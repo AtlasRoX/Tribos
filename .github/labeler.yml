@@ -1,0 +1,71 @@
+# Auto-labeling configuration for PRs based on files changed
+
+# Documentation changes
+documentation:
+  - changed-files:
+    - any-glob-to-any-file: ['docs/**', '*.md', 'mkdocs.yml']
+
+# CI/CD changes
+ci:
+  - changed-files:
+    - any-glob-to-any-file: ['.github/**', 'pyproject.toml', 'uv.lock']
+
+# Dependencies
+dependencies:
+  - changed-files:
+    - any-glob-to-any-file: ['pyproject.toml', 'uv.lock']
+
+# Oderun module
+oderun:
+  - changed-files:
+    - any-glob-to-any-file: ['tribos/oderun/**']
+
+# Papersearch module
+papersearch:
+  - changed-files:
+    - any-glob-to-any-file: ['tribos/papersearch/**']
+
+# Celldata module
+celldata:
+  - changed-files:
+    - any-glob-to-any-file: ['tribos/celldata/**']
+
+# Targetgraph module
+targetgraph:
+  - changed-files:
+    - any-glob-to-any-file: ['tribos/targetgraph/**']
+
+# Tests
+tests:
+  - changed-files:
+    - any-glob-to-any-file: ['**/tests/**', '**/test_*.py', '**/*_test.py']
+
+# Docker
+docker:
+  - changed-files:
+    - any-glob-to-any-file: ['**/Dockerfile*', '**/docker-compose*.yml']
+
+# Frontend/App (Streamlit apps and the Next.js web app)
+frontend:
+  - changed-files:
+    - any-glob-to-any-file: ['app/frontend/**', 'web/**']
+
+# FastAPI backend
+backend:
+  - changed-files:
+    - any-glob-to-any-file: ['app/backend/**']
+
+# Shared pipeline: orchestrator, planner, verifier, tools, memory
+core:
+  - changed-files:
+    - any-glob-to-any-file: ['tribos/agents/**', 'tribos/tribos/**', 'tribos/tools/**', 'tribos/utils/**', 'tribos/sources/**', 'tribos/extensions/**']
+
+# Clinical R&D modules
+clinical:
+  - changed-files:
+    - any-glob-to-any-file: ['tribos/trials/**', 'tribos/drugintel/**', 'tribos/diseaseintel/**', 'tribos/variants/**']
+
+# Datasets, provenance, export and evaluation
+data-provenance:
+  - changed-files:
+    - any-glob-to-any-file: ['tribos/datasets/**', 'tribos/provenance/**', 'tribos/export/**', 'tribos/evals/**']
