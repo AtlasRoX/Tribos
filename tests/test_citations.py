@@ -19,7 +19,7 @@ from tribos.agents.citations import (
     scan_answer,
     scan_keys,
 )
-from tribos.tribos.agents.verifier import ClinicalVerifier, DefectItem, DefectSeverity, VerificationReport
+from tribos.verify.verifier import ClinicalVerifier, DefectItem, DefectSeverity, VerificationReport
 from tribos.sources.base import CitationRecord
 from tribos.tools.registry import ToolResult
 from tests.fakes import make_offline_orchestrator

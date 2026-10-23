@@ -47,7 +47,7 @@ NO_DEFAULT_HELPERS = {"_switch"}  # off|auto|on switches whose default is "auto"
 HELPER_DEFAULTS = {"_switch": "auto", "env_flag": "auto"}
 
 # Variables that must appear even if a future refactor hides them from the scan, with a short description.
-REQUIRED = ("TAVILY_API_KEY", "NVIDIA_API_KEY", "TRIBOS_SYNLETHDB_DIR", "TRIBOS_DEPMAP_DIR", "TRIBOS_DATA_DIR",
+REQUIRED = ("TAVILY_API_KEY", "NVIDIA_API_KEY", "TRIBOS_DATA_DIR",
             "TRIBOS_AUTH_MODE")
 
 SETTINGS_PATH = ROOT / "tribos" / "config" / "settings.py"

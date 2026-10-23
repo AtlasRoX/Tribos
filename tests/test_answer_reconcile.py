@@ -9,7 +9,7 @@ from typing import Any, Dict, List
 import pytest
 
 from tribos.agents.orchestration import verify as verify_stage
-from tribos.tribos.agents.verifier import (
+from tribos.verify.verifier import (
     COMPUTED_CONFIDENCE_NOTE,
     prefer_primary_trial_reports,
     reconcile_confidence_line,
@@ -213,7 +213,7 @@ def test_other_sentences_are_untouched():
 
 
 def test_verify_helper_keeps_text_on_failure(monkeypatch):
-    from tribos.tribos.agents import verifier as verifier_mod
+    from tribos.verify import verifier as verifier_mod
 
     def boom(*_a: Any) -> Any:
         raise RuntimeError("x")

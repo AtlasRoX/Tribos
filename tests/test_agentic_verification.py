@@ -23,7 +23,7 @@ from tribos.agentic.config import AGENTIC
 from tribos.agentic.control import RunControl
 from tribos.agentic.llm import AgentLLM
 from tribos.agentic.state import AgentState
-from tribos.tribos.agents.verifier import ClinicalVerifier
+from tribos.verify.verifier import ClinicalVerifier
 from tribos.tools.registry import ToolResult
 from tests.agentic_fakes import ScriptedLLM, collect_events, make_agentic_orchestrator
 

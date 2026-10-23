@@ -19,7 +19,7 @@ from tribos.agents import authoritative_orchestrator as orch_module
 from tribos.agents.prompts import SYNTHESIS_SYSTEM_PROMPT, build_evidence_block, get_synthesis_system_prompt
 from tribos.agents.query_context import SourceDecision
 from tribos.extensions import hooks
-from tribos.tribos.agents.verifier import ClinicalVerifier
+from tribos.verify.verifier import ClinicalVerifier
 from tribos.provenance import run_manifest
 from tribos.sources import CitationRecord, EvidenceSource, register_source, unregister_source
 from tribos.tools.registry import ErrorType, ToolResult, WebSurferSearchInput
@@ -434,19 +434,19 @@ async def test_recorder_noop_and_registry_reporting(monkeypatch):
         assert run_manifest.current_recorder() is rec
         seen: List[Dict[str, Any]] = []
         monkeypatch.setattr(run_manifest, "record_tool_call", lambda **kw: seen.append(kw))
-        ok = await reg.execute("targetgraph_kegg_pathways", target_symbol="KRAS")
-        bad = await reg.execute("targetgraph_kegg_pathways", query="x")
+        ok = await reg.execute("websurfer_search", query="heat equation")
+        bad = await reg.execute("websurfer_search", max_results=99)
         missing = await reg.execute("not_a_tool")
         assert ok.success and bad.error_type == ErrorType.VALIDATION_ERROR and missing.error_type == ErrorType.NOT_FOUND
-        assert [s["tool_name"] for s in seen] == ["targetgraph_kegg_pathways", "targetgraph_kegg_pathways", "not_a_tool"]
-        assert seen[0]["inputs"] == {"target_symbol": "KRAS"} and seen[1]["inputs"] is None
-        assert seen[1]["raw_inputs"] == {"query": "x"} and seen[0]["entry"].name == "targetgraph_kegg_pathways"
+        assert [s["tool_name"] for s in seen] == ["websurfer_search", "websurfer_search", "not_a_tool"]
+        assert seen[0]["inputs"] == {"query": "heat equation", "max_results": 3} and seen[1]["inputs"] is None
+        assert seen[1]["raw_inputs"] == {"max_results": 99} and seen[0]["entry"].name == "websurfer_search"
 
         def boom(**_kw):
             raise RuntimeError("recorder bug")
 
         monkeypatch.setattr(run_manifest, "record_tool_call", boom)
-        assert (await reg.execute("targetgraph_kegg_pathways", target_symbol="KRAS")).success
+        assert (await reg.execute("websurfer_search", query="heat equation")).success
         # record_tool_call was monkeypatched for every call, so nothing reached the recorder.
         m = await rec.finalize(response="r", duration=1.0)
         assert m["schema_version"] == "tribos.run_manifest/1" and m["tool_calls"] == []

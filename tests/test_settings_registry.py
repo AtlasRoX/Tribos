@@ -89,7 +89,7 @@ def test_registry_entries_are_well_formed():
         if _gen_module().SECRET_RE.search(name):
             assert setting.secret, name
     for secret in ("TAVILY_API_KEY", "NVIDIA_API_KEY", "OPENAI_API_KEY", "TRIBOS_JWT_SECRET", "TRIBOS_API_TOKENS",
-                   "MILVUS_PASSWORD", "MILVUS_TOKEN", "TRIBOS_EVAL_TOKEN"):
+                   "NVIDIA_NIM_API_KEY", "TRIBOS_USER_HASH_SALT", "TRIBOS_EVAL_TOKEN"):
         assert REGISTRY[secret].secret, secret
 
 
@@ -179,7 +179,7 @@ def test_get_bool_words_and_fallback(monkeypatch, caplog):
         assert get_bool("TRIBOS_SANDBOX") is expected, word
     monkeypatch.delenv("TRIBOS_SANDBOX", raising=False)
     assert get_bool("TRIBOS_SANDBOX") is False
-    assert get_bool("TRIBOS_PRIMEKG_PRELOAD") is True or "TRIBOS_PRIMEKG_PRELOAD" in os.environ
+    assert get_bool("TRIBOS_LLM_FALLBACK") is True or "TRIBOS_LLM_FALLBACK" in os.environ
     with caplog.at_level(logging.WARNING, logger="tribos.config.settings"):
         monkeypatch.setenv("TRIBOS_SANDBOX", "maybe")
         assert get_bool("TRIBOS_SANDBOX") is False

@@ -17,7 +17,7 @@ Precedence for state directories: a specific variable (`TRIBOS_MEMORY_DIR`, `TRI
 `TRIBOS_UPLOAD_ROOT`, `TRIBOS_JOBS_DIR`, `TRIBOS_TOOL_CACHE_DIR`) wins over `TRIBOS_DATA_DIR`; with
 neither set, every store keeps its historical location under the workspace.
 
-168 variables.
+130 variables.
 
 ## State directories
 
@@ -63,7 +63,6 @@ neither set, every store keeps its historical location under the workspace.
 | `TRIBOS_HEALTH_CACHE_S` | float (>= 0) | `60.0` | `app/backend/main.py` | Seconds the upstream readiness probes of /api/health are cached. |
 | `TRIBOS_MAX_CONCURRENT_CHATS_PER_USER` | int (>= 1) | `2` | `app/backend/main.py` | Questions one user may have running at once (over it the request is refused). |
 | `TRIBOS_MAX_CONCURRENT_TITLES_PER_USER` | int (>= 1) | `2` | `app/backend/main.py` | Model-generated thread titles per user at once (over it a heuristic title is used). |
-| `TRIBOS_PRIMEKG_PRELOAD` | bool | `true` | `app/backend/main.py` | Load the local PrimeKG graph in the background at startup (0/off/false/no disables). |
 | `TRIBOS_SSE_HEARTBEAT_S` | float (>= 0.05) | `15.0` | `app/backend/main.py`<br>`app/backend/routers/jobs.py` | Seconds between keep-alive comments on chat and job event streams. |
 | `TRIBOS_STRICT_CONFIG` | bool | `false` | `app/backend/main.py` | Fail startup when configuration validation reports a problem instead of only logging it. |
 | `TRIBOS_STRICT_ROUTERS` | bool | `false` | `app/backend/main.py` | Fail startup when an optional API router cannot be imported instead of disabling it. |
@@ -91,13 +90,13 @@ neither set, every store keeps its historical location under the workspace.
 
 | Variable | Type | Default | Read at | Description |
 | --- | --- | --- | --- | --- |
-| `Tribos_LLM_MODEL` | str | `gpt-4o-mini` | `tribos/evals/cassette.py`<br>`tribos/evals/runner.py`<br>`tribos/celldata/agents/scp_agent.py` (+1) | Default model id when a request names none (the orchestrator default when unset; gpt-4o-mini for the Celldata SCP agent). |
+| `Tribos_LLM_MODEL` | str | unset | `tribos/evals/cassette.py`<br>`tribos/evals/runner.py`<br>`tribos/utils/llm/llm_factory.py` | Default model id when a request names none (the orchestrator default when unset; gpt-4o-mini for the Celldata SCP agent). |
 | `LLM_STREAM_TIMEOUT` | float | `120.0` | `tribos/utils/llm/llm_factory.py` | Read timeout in seconds between streamed completion chunks. |
 | `LLM_STREAM_TOTAL_TIMEOUT` | float | `1800.0` | `tribos/utils/llm/llm_factory.py` | Wall-clock cap in seconds on one streamed completion. |
 | `LLM_TIMEOUT` | float | `60.0` | `tribos/utils/llm/llm_factory.py` | Per-request LLM client timeout in seconds. |
-| `NVIDIA_API_KEY` | str | (secret, unset) | `tribos/structintel/clients.py`<br>`tribos/utils/llm/llm_factory.py`<br>`app/backend/main.py` (+1) | NVIDIA NIM models (default LLM provider) and the NIM structure tools. |
+| `NVIDIA_API_KEY` | str | (secret, unset) | `tribos/utils/llm/llm_factory.py`<br>`app/backend/main.py` | NVIDIA NIM models (default LLM provider) and the NIM structure tools. |
 | `NVIDIA_NIM_API_KEY` | str | (secret, unset) | `tribos/utils/llm/llm_factory.py`<br>`app/backend/main.py` | Alternative name for NVIDIA_API_KEY (used when that one is unset). |
-| `OPENAI_API_KEY` | str | (secret, unset) | `tribos/utils/llm/llm_factory.py`<br>`app/backend/main.py`<br>`app/frontend/streamlit_app.py` (+1) | OpenAI models; also the fallback when no NVIDIA key is set. |
+| `OPENAI_API_KEY` | str | (secret, unset) | `tribos/utils/llm/llm_factory.py`<br>`app/backend/main.py` | OpenAI models; also the fallback when no NVIDIA key is set. |
 | `TRIBOS_ALLOWED_MODELS` | list | unset | `tribos/utils/llm/llm_factory.py` | Extra comma-separated model ids callers may select besides the built-in catalog. |
 | `TRIBOS_LLM_FALLBACK` | bool | `true` | `tribos/utils/llm/llm_factory.py` | Allow fallback to an available provider when the requested model key is unset. |
 | `TRIBOS_SYNTHESIS_MODEL` | str | unset | `tribos/agents/orchestration/draft.py` | Model that writes the final answer (default: the turn's model). |
@@ -196,22 +195,12 @@ neither set, every store keeps its historical location under the workspace.
 
 | Variable | Type | Default | Read at | Description |
 | --- | --- | --- | --- | --- |
-| `LITERATURE_SERVICE_MCP_URL` | str | `https://example.org/mcp/` | `tribos/utils/literature_service/client.py`<br>`app/frontend/utils/streamlit_utils.py` | LiteratureService MCP server URL. |
+| `LITERATURE_SERVICE_MCP_URL` | str | `https://example.org/mcp/` | `tribos/utils/literature_service/client.py` | LiteratureService MCP server URL. |
 | `LITERATURE_SERVICE_TIMEOUT` | float | `25.0` | `tribos/utils/literature_service/client.py` | LiteratureService and direct-adapter request timeout in seconds. |
-| `NCBI_API_KEY` | str | (secret, unset) | `tribos/datasets/geo.py`<br>`tribos/papersearch/pubmed_fallback.py`<br>`tribos/utils/literature_service/entity_resolver.py` (+2) | NCBI E-utilities key (raises the rate limit from 3 to 10 requests/s). |
-| `NCBI_EMAIL` | str | unset | `tribos/datasets/geo.py`<br>`tribos/papersearch/pubmed_fallback.py`<br>`tribos/variants/clients.py` | Contact e-mail sent with NCBI E-utilities requests. |
-| `OPENFDA_API_KEY` | str | (secret, unset) | `tribos/drugintel/openfda_client.py` | openFDA key (raises the daily request quota). |
+| `NCBI_API_KEY` | str | (secret, unset) | `tribos/datasets/geo.py`<br>`tribos/papersearch/pubmed_fallback.py`<br>`tribos/utils/literature_service/entity_resolver.py` (+1) | NCBI E-utilities key (raises the rate limit from 3 to 10 requests/s). |
+| `NCBI_EMAIL` | str | unset | `tribos/datasets/geo.py`<br>`tribos/papersearch/pubmed_fallback.py` | Contact e-mail sent with NCBI E-utilities requests. |
 | `TRIBOS_CROSSREF_MAILTO` | str | unset | `tribos/papersearch/integrity.py` | Contact e-mail for the Crossref polite pool (citation integrity checks). |
-| `TRIBOS_DEPMAP_DIR` | path | unset | `tribos/sources_extra/depmap.py` | Directory with DepMap CRISPRGeneEffect.csv (optional source). |
-| `TRIBOS_DEPMAP_RELEASE` | str | unset | `tribos/sources_extra/depmap.py` | DepMap release label recorded in provenance (default: the directory name). |
-| `TRIBOS_DRUGINTEL_TIMEOUT` | float | `12.0` | `tribos/drugintel/chembl_client.py`<br>`tribos/drugintel/structures.py` | ChEMBL request timeout in seconds. |
-| `TRIBOS_OMICS_PROMPT_RULES` | bool | `false` | `tribos/extensions/omics_sources.py` | Register the static omics prompt hooks alongside the omics source tools. |
-| `TRIBOS_OPENFDA_TIMEOUT` | float | `10.0` | `tribos/drugintel/openfda_client.py` | openFDA request timeout in seconds. |
-| `TRIBOS_PRIMEKG_DIR` | path | unset | `tribos/kgintel/store.py` | Local PrimeKG store directory (default ~/.cache/tribos/primekg). |
 | `TRIBOS_PROVENANCE_PROBES` | off \| auto \| on | `auto` | `tribos/provenance/source_versions.py` | Live source-version probes for run manifests: off, auto (off under pytest) or on. |
-| `TRIBOS_SYNLETHDB_DIR` | path | unset | `tribos/sources_extra/synlethdb.py` | Directory with the SynLethDB human SL bulk file (source skipped without it). |
-| `TRIBOS_SYNLETHDB_RELEASE` | str | unset | `tribos/sources_extra/synlethdb.py` | SynLethDB release label recorded in provenance (default: the file name). |
-| `TARGETGRAPH_TRUST_LOCAL_PICKLES` | bool | `false` | `tribos/targetgraph/utils/integrity.py` | Load unverified local pickles without SHA-256 sidecars in Targetgraph (unsafe). |
 
 ## TRIBOS_UPLOAD_*: Uploads and datasets
 
@@ -231,8 +220,6 @@ neither set, every store keeps its historical location under the workspace.
 | `TRIBOS_BIOMODELS_REVISION_TTL_S` | float (>= 0) | `86400.0` | `tribos/oderun/engine.py` | Seconds a cached BioModels SBML download is trusted before checking its revision. |
 | `TRIBOS_CALIBRATION_BACKEND` | least_squares \| copasi | `least_squares` | `tribos/oderun/calibration.py` | Model calibration backend: least_squares or copasi. |
 | `TRIBOS_COPASI_LOCK_WAIT` | float | `20.0` | `tribos/oderun/engine.py` | Seconds a simulation waits for COPASI to be free before timing out. |
-| `TRIBOS_CELLDATA_MAX_CELLS` | int (>= 1) | `50000` | `tribos/celldata/engine.py` | Cells kept for single-cell analysis (larger datasets are subsampled). |
-| `TRIBOS_CELLDATA_UMAP_MAX_CELLS` | int (>= 1) | `20000` | `tribos/celldata/engine.py` | Cells embedded for the UMAP plot. |
 
 ## TRIBOS_SANDBOX_*: Code sandbox
 
@@ -250,44 +237,9 @@ neither set, every store keeps its historical location under the workspace.
 | `TRIBOS_EVAL_CACHE` | path | unset | `tribos/evals/datasets.py` | Downloaded benchmark datasets cache (default ~/.cache/tribos/evals). |
 | `TRIBOS_EVAL_TOKEN` | str | (secret, unset) | `tribos/evals/runner.py` | Bearer token the eval runner sends to a remote Tribos API. |
 
-## Milvus and PrimeKG vector dump
-
-| Variable | Type | Default | Read at | Description |
-| --- | --- | --- | --- | --- |
-| `AUTO_INSTALL_PACKAGES` | bool | `true` | `tribos/targetgraph/milvus_data_dump.py` | Let the PrimeKG vector dump pip-install missing packages (`true` only). |
-| `BATCH_SIZE` | int (>= 1) | `500` | `tribos/targetgraph/milvus_data_dump.py` | Rows per Milvus insert in the PrimeKG vector dump. |
-| `CAGRA_GRAPH_DEGREE` | int (>= 1) | `32` | `tribos/targetgraph/milvus_data_dump.py` | GPU_CAGRA index graph degree. |
-| `CAGRA_INTERMEDIATE_GRAPH_DEGREE` | int (>= 1) | `40` | `tribos/targetgraph/milvus_data_dump.py` | GPU_CAGRA index intermediate graph degree. |
-| `CAGRA_SEARCH_WIDTH` | int (>= 1) | `64` | `tribos/targetgraph/milvus_data_dump.py` | GPU_CAGRA index search width. |
-| `CHUNK_SIZE` | int (>= 1) | `5` | `tribos/targetgraph/milvus_data_dump.py` | Parquet chunks loaded at once by the PrimeKG vector dump. |
-| `DATA_DIR` | path | `default_data_dir` | `tribos/targetgraph/milvus_data_dump.py` | PrimeKG vector dump input directory (default: the bundled data directory). |
-| `FORCE_CPU` | bool | `false` | `tribos/targetgraph/milvus_data_dump.py` | Force CPU mode in the PrimeKG vector dump even when GPU libraries exist (`true` only). |
-| `HNSW_EF_CONSTRUCTION` | int (>= 1) | `200` | `tribos/targetgraph/milvus_data_dump.py` | HNSW index efConstruction. |
-| `HNSW_M` | int (>= 1) | `16` | `tribos/targetgraph/milvus_data_dump.py` | HNSW index M (links per node). |
-| `LOG_LEVEL` | str | `INFO` | `tribos/papersearch/tools/pdf/question_and_answer.py`<br>`tribos/papersearch/tools/pdf/utils/collection_manager.py`<br>`tribos/papersearch/tools/pdf/utils/generate_answer.py` (+3) | Logging level of the papersearch PDF tools (uppercase: DEBUG, INFO, WARNING, ERROR). |
-| `MILVUS_DATABASE` | str | `t2kg_primekg` | `tribos/targetgraph/milvus_data_dump.py` | Milvus database the PrimeKG vector dump writes to. |
-| `MILVUS_HOST` | str | `127.0.0.1` / `localhost` | `tribos/papersearch/tools/pdf/utils/vector_store.py`<br>`tribos/targetgraph/milvus_data_dump.py` | Milvus host when no MILVUS_URI is set. |
-| `MILVUS_PASSWORD` | str | (secret) | `tribos/targetgraph/milvus_data_dump.py` | Milvus password for the PrimeKG vector dump (stock credential when unset). |
-| `MILVUS_PORT` | int (1 to 65535) | `19530` | `tribos/papersearch/tools/pdf/utils/vector_store.py`<br>`tribos/targetgraph/milvus_data_dump.py` | Milvus port when no MILVUS_URI is set. |
-| `MILVUS_TOKEN` | str | (secret, unset) | `tribos/papersearch/tools/pdf/utils/singleton_manager.py`<br>`tribos/papersearch/tools/pdf/utils/vector_store.py`<br>`tribos/targetgraph/utils/database/milvus_connection_manager.py` | Milvus/Zilliz access token. |
-| `MILVUS_URI` | str | unset | `tribos/papersearch/tools/pdf/utils/singleton_manager.py`<br>`tribos/papersearch/tools/pdf/utils/vector_store.py`<br>`tribos/targetgraph/utils/database/milvus_connection_manager.py` (+2) | Milvus URI (Zilliz Cloud, server or Milvus Lite file); unset uses host/port or embedded Milvus Lite. |
-| `MILVUS_USER` | str | `root` | `tribos/targetgraph/milvus_data_dump.py` | Milvus user for the PrimeKG vector dump. |
-
-## Streamlit frontend
-
-| Variable | Type | Default | Read at | Description |
-| --- | --- | --- | --- | --- |
-| `AZURE_OPENAI_API_VERSION` | str | `2024-02-01` | `app/frontend/utils/streamlit_utils.py` | Azure OpenAI API version. |
-| `AZURE_OPENAI_DEPLOYMENT` | str | unset | `app/frontend/utils/streamlit_utils.py` | Azure OpenAI deployment name. |
-| `AZURE_OPENAI_ENDPOINT` | str | unset | `app/frontend/utils/streamlit_utils.py` | Azure OpenAI endpoint for `Azure/` models in the Streamlit apps. |
-| `AZURE_OPENAI_MODEL_NAME` | str | `dic_llm_models[model_name]` | `app/frontend/utils/streamlit_utils.py` | Azure OpenAI model name (default: the selected catalog model). |
-| `AZURE_OPENAI_MODEL_VERSION` | str | unset | `app/frontend/utils/streamlit_utils.py` | Azure OpenAI model version. |
-| `OPENAI_BASE_URL` | str | unset | `app/frontend/utils/streamlit_utils.py` | Custom OpenAI-compatible base URL for `OpenAI/` models in the Streamlit apps. |
-| `TRIBOS_STREAMLIT_USER` | str | `cfg.app.frontend.default_user` | `app/frontend/utils/streamlit_utils.py` | User id that labels uploads and memory in the Streamlit apps (default from the app config). |
-
 ## Testing
 
 | Variable | Type | Default | Read at | Description |
 | --- | --- | --- | --- | --- |
 | `TRIBOS_LOAD_DOTENV` | bool | `true` | `app/backend/main.py` | Load the workspace `.env` when the API module is imported; tests/conftest.py sets 0 so a developer `.env` never reaches pytest. |
-| `PYTEST_CURRENT_TEST` | str | unset | `tribos/agentic/jobs.py`<br>`tribos/agentic/router_store.py`<br>`tribos/provenance/run_store.py` (+7) | Set by pytest; `auto` switches and default stores treat its presence as a test run. Never set it yourself. |
+| `PYTEST_CURRENT_TEST` | str | unset | `tribos/agentic/jobs.py`<br>`tribos/agentic/router_store.py`<br>`tribos/provenance/run_store.py` (+6) | Set by pytest; `auto` switches and default stores treat its presence as a test run. Never set it yourself. |
