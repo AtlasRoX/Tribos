@@ -37,7 +37,7 @@ from tribos.utils.llm.llm_factory import (
     usable_key,
 )
 from tribos.utils.literature_service import LiteratureServiceMCPClient
-from tribos.utils.memory import get_clinical_memory_engine
+from tribos.utils.memory import get_research_memory_engine
 
 from app.backend.auth import auth_disabled, get_current_user
 from app.backend.limits import UserConcurrencyLimiter
@@ -611,21 +611,21 @@ ThreadIdPath = Path(..., min_length=1, max_length=MAX_THREAD_ID_CHARS)
 @app.post("/api/reset")
 async def reset_session(req: ResetRequest, user_id: str = Depends(get_current_user)) -> dict[str, Any]:
     """Clear working memory for exactly the given thread_id (caller's memories only)."""
-    await asyncio.to_thread(get_clinical_memory_engine().clear_thread_memory, req.thread_id, user_id)
+    await asyncio.to_thread(get_research_memory_engine().clear_thread_memory, req.thread_id, user_id)
     return {"success": True, "thread_id": req.thread_id, "message": "Session and thread memory reset"}
 
 
 @app.get("/api/memory/stats")
 async def memory_stats_endpoint(user_id: str = Depends(get_current_user)) -> dict[str, Any]:
     """Return clinical memory metrics for the authenticated user."""
-    engine = get_clinical_memory_engine()
+    engine = get_research_memory_engine()
     return await asyncio.to_thread(engine.get_memory_stats, user_id)
 
 
 @app.get("/api/memory/thread/{thread_id}")
 async def get_thread_memory_endpoint(thread_id: str = ThreadIdPath, user_id: str = Depends(get_current_user)) -> dict[str, Any]:
     """Retrieve the authenticated user's dialogue history for a thread."""
-    engine = get_clinical_memory_engine()
+    engine = get_research_memory_engine()
     history = await asyncio.to_thread(engine.get_conversation_history, thread_id, user_id)
     return {"thread_id": thread_id, "turns": history, "count": len(history)}
 
@@ -633,7 +633,7 @@ async def get_thread_memory_endpoint(thread_id: str = ThreadIdPath, user_id: str
 @app.get("/api/memory/entities")
 async def get_entities_vault_endpoint(user_id: str = Depends(get_current_user)) -> dict[str, Any]:
     """Retrieve biological entities referenced in the authenticated user's memories."""
-    engine = get_clinical_memory_engine()
+    engine = get_research_memory_engine()
     entities = await asyncio.to_thread(engine.get_entity_vault, user_id)
     return {"entities": entities, "count": len(entities)}
 
@@ -641,7 +641,7 @@ async def get_entities_vault_endpoint(user_id: str = Depends(get_current_user)) 
 @app.post("/api/memory/search")
 async def search_memory_endpoint(req: MemorySearchRequest, user_id: str = Depends(get_current_user)) -> dict[str, Any]:
     """BM25 search across the authenticated user's historical memory chunks and findings."""
-    engine = get_clinical_memory_engine()
+    engine = get_research_memory_engine()
     results = await asyncio.to_thread(engine.search_memory, req.query, req.thread_id, user_id, None, req.top_k or 5)
     return {"query": req.query, "results": results, "count": len(results)}
 
@@ -649,7 +649,7 @@ async def search_memory_endpoint(req: MemorySearchRequest, user_id: str = Depend
 @app.delete("/api/memory/thread/{thread_id}")
 async def clear_thread_memory_endpoint(thread_id: str = ThreadIdPath, user_id: str = Depends(get_current_user)) -> dict[str, Any]:
     """Clear the authenticated user's memory for exactly this thread id."""
-    engine = get_clinical_memory_engine()
+    engine = get_research_memory_engine()
     await asyncio.to_thread(engine.clear_thread_memory, thread_id, user_id)
     return {"success": True, "thread_id": thread_id, "message": "Thread memory cleared"}
 
@@ -657,7 +657,7 @@ async def clear_thread_memory_endpoint(thread_id: str = ThreadIdPath, user_id: s
 @app.delete("/api/memory/clear")
 async def clear_all_memory_endpoint(user_id: str = Depends(get_current_user)) -> dict[str, Any]:
     """Clear all memories belonging to the authenticated user."""
-    engine = get_clinical_memory_engine()
+    engine = get_research_memory_engine()
     await asyncio.to_thread(engine.clear_all_memory, user_id)
     return {"success": True, "message": "All of your clinical memory was cleared"}
 

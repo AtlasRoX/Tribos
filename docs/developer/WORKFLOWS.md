@@ -1,9 +1,9 @@
 # GitHub Workflows Documentation — Tribos
 
 > **Tribos** — Biomedical Research Assistant  
-> **Made by ChronoStrider Engineering (ChronoStrider Enginnerings)**
+> **Made by ChronoStrider Engineering**
 
-This document provides a comprehensive overview of all GitHub Actions workflows in the **Tribos** repository, made by **ChronoStrider Engineering** (**ChronoStrider Enginnerings**), detailing their purpose, triggers, and functionality.
+This document provides a comprehensive overview of all GitHub Actions workflows in the **Tribos** repository, made by **ChronoStrider Engineering** (**ChronoStrider Engineering**), detailing their purpose, triggers, and functionality.
 
 ## Overview
 
@@ -347,8 +347,8 @@ GITHUB_TOKEN            # GitHub API access (auto-provided)
 Add these badges to your README for real-time status monitoring:
 
 ```markdown
-[![Security Audit](https://github.com/AtlasRoX/tribos-CS/actions/workflows/security_audit.yml/badge.svg)](https://github.com/AtlasRoX/tribos-CS/actions/workflows/security_audit.yml)
-[![SonarCloud](https://github.com/AtlasRoX/tribos-CS/actions/workflows/sonarcloud.yml/badge.svg)](https://github.com/AtlasRoX/tribos-CS/actions/workflows/sonarcloud.yml)
+[![Security Audit](https://github.com/AtlasRoX/trib/actions/workflows/security_audit.yml/badge.svg)](https://github.com/AtlasRoX/trib/actions/workflows/security_audit.yml)
+[![SonarCloud](https://github.com/AtlasRoX/trib/actions/workflows/sonarcloud.yml/badge.svg)](https://github.com/AtlasRoX/trib/actions/workflows/sonarcloud.yml)
 ```
 
 ### Common Issues & Solutions

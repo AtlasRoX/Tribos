@@ -101,7 +101,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--semantic", action="store_true", help="add the model's semantic features")
     parser.add_argument("--samples", type=int, default=1, help="semantic feature samples per question (1-5)")
-    parser.add_argument("--model", default=None, help="model id (default: Tribos_LLM_MODEL)")
+    parser.add_argument("--model", default=None, help="model id (default: TRIBOS_LLM_MODEL)")
     parser.add_argument("--cache", type=Path, help="JSON file caching the model's semantic features per question")
     parser.add_argument("--set", default="benchmark", choices=("benchmark", "holdout"), help="question set to route")
     parser.add_argument("--json", action="store_true", help="print the report as JSON")
@@ -115,7 +115,7 @@ def main() -> int:
         from dotenv import load_dotenv
 
         load_dotenv(ROOT / ".env")  # the model key the app uses
-    args.model = args.model or os.getenv("Tribos_LLM_MODEL") or "gpt-4o-mini"
+    args.model = args.model or os.getenv("TRIBOS_LLM_MODEL") or "gpt-4o-mini"
     if args.cache:
         cache_semantic_features(args.cache)
     bench = load_benchmark(args.set)

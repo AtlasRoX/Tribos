@@ -19,7 +19,7 @@ from tribos.agents.citations import (
     scan_answer,
     scan_keys,
 )
-from tribos.verify.verifier import ClinicalVerifier, DefectItem, DefectSeverity, VerificationReport
+from tribos.verify.verifier import TribosVerifier, DefectItem, DefectSeverity, VerificationReport
 from tribos.sources.base import CitationRecord
 from tribos.tools.registry import ToolResult
 from tests.fakes import make_offline_orchestrator
@@ -138,7 +138,7 @@ def test_doi_in_another_case_resolves_to_the_pmid_entry():
 def test_unobserved_pmid_with_defect_goes_to_unverified():
     tools = _lit(_passages(_record("pmid_42511798")))
     answer = "KRAS G12C review (PMID: 42511798); another claim (PMID: 99999999)."
-    report = ClinicalVerifier().verify_response("KRAS G12C", answer, tools)
+    report = TribosVerifier().verify_response("KRAS G12C", answer, tools)
     assert any(d.claim == "PMID 99999999" for d in report.defects)
     cmap = build_citation_map(answer, tools, report)
     assert "PMID:99999999" not in cmap["entries"]
@@ -328,7 +328,7 @@ def test_verifier_claim_support_marks_grounded_highlight():
         "Treatment-related adverse events of sotorasib were pooled from CodeBreaK 100 (NCT03600883) "
         "and graded according to CTCAE v5.0 (PMID: 39846981)."
     )
-    report = ClinicalVerifier().verify_response("sotorasib safety", answer, tools)
+    report = TribosVerifier().verify_response("sotorasib safety", answer, tools)
     assert report.claim_support and report.claim_support[0]["evidence_key"] == "PMID:39846981"
     cmap = build_citation_map(answer, tools, report)
     support = next(s for s in cmap["supports"] if s["key"] == "PMID:39846981")

@@ -1,7 +1,7 @@
 # Tribos — Web Application
 
 > **Tribos** — Clinical and Translational R&D Web Interface  
-> **Made by ChronoStrider Engineering (ChronoStrider Enginnerings)**
+> **Made by ChronoStrider Engineering**
 
 This is the Next.js frontend application for **Tribos**, the biomedical research assistant.
 
@@ -37,4 +37,4 @@ npm start
 - **Backend API:** Connects to Tribos FastAPI via `NEXT_PUBLIC_API_URL` (default `http://127.0.0.1:8000`)
 
 ---
-**Tribos** — Engineered by **ChronoStrider Engineering** (**ChronoStrider Enginnerings**).
+**Tribos** — Engineered by **ChronoStrider Engineering** (**ChronoStrider Engineering**).

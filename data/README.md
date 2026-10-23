@@ -1,7 +1,7 @@
 # Tribos — Datasets Directory
 
 > **Tribos** — Biomedical Research Assistant  
-> **Made by ChronoStrider Engineering (ChronoStrider Enginnerings)**
+> **Made by ChronoStrider Engineering**
 
 Default root for dataset paths typed into a question (`TRIBOS_DATASET_ROOTS` overrides it; see
 `tribos/datasets/paths.py`). Uploaded datasets live in the per-user upload store, not here.

@@ -32,7 +32,7 @@ from tribos.datasets.provenance import postprocess_celldata_result, postprocess_
 from tribos.datasets.store import DatasetNotFound, DatasetStoreError, get_dataset_store, reset_dataset_store
 from tribos.extensions import hooks, load_extensions
 from tribos.extensions import uploads as uploads_ext
-from tribos.verify.verifier import ClinicalVerifier
+from tribos.verify.verifier import TribosVerifier
 from tribos.tools.registry import ToolResult
 from tests.fakes import called, make_offline_orchestrator
 
@@ -722,14 +722,14 @@ async def test_unverified_geo_accession_is_a_critical_identifier(store, monkeypa
     assert accession not in ctx.observed_identifiers()["geo"]
     assert accession not in json.dumps(hooks.apply_serialization_filters("celldata", lum.data))
 
-    from tribos.utils.memory.clinical_memory import ClinicalMemoryEngine
+    from tribos.utils.memory.research_memory import ResearchMemoryEngine
 
-    assert accession not in ClinicalMemoryEngine.collect_identifiers(lum.data, "celldata")["geo"]
+    assert accession not in ResearchMemoryEngine.collect_identifiers(lum.data, "celldata")["geo"]
     tag = re.search(r"<dataset_provenance [^>]*/>", build_evidence_block({"celldata": lum}, "r", query_context=ctx)).group(0)
     assert accession not in tag and f'geo_status="{status}"' in tag and 'geo_verified="false"' in tag
 
     answer = f"This dataset comes from GEO series {accession}."
-    report = ClinicalVerifier().verify_response(
+    report = TribosVerifier().verify_response(
         "Cluster this dataset", answer, {"celldata": lum}, context_identifiers=ctx.observed_identifiers(), query_context=ctx
     )
     assert any(d.category == "IDENTIFIER" and d.severity.value == "CRITICAL" and accession in d.description for d in report.defects)
@@ -747,7 +747,7 @@ async def test_uploaded_sbml_model_id_is_not_a_biomodels_citation(store, upload_
     )
     assert viv.data["provenance"]["sbml_model_id"] == "BIOMD0000000010"
     assert "BIOMD0000000010" not in json.dumps(hooks.apply_serialization_filters("oderun", viv.data))
-    report = ClinicalVerifier().verify_response(
+    report = TribosVerifier().verify_response(
         "q", "The uploaded model is BioModels entry BIOMD0000000010.", {"oderun": viv},
         context_identifiers=ctx.observed_identifiers(), query_context=ctx,
     )

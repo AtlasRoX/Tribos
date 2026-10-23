@@ -1,7 +1,7 @@
 # Test Fixtures — Tribos
 
 > **Tribos** — Biomedical Research Assistant  
-> **Made by ChronoStrider Engineering (ChronoStrider Enginnerings)**
+> **Made by ChronoStrider Engineering**
 
 ## test_atlas.h5ad
 

@@ -65,11 +65,11 @@ def test_data_dir_drives_every_state_dir(monkeypatch, tmp_path):
     assert Path(jobs.default_jobs_dir()) == tmp_path / "jobs"
     assert reliability._cache_dir() == tmp_path / "tool_cache"
 
-    from tribos.utils.memory.clinical_memory import ClinicalMemoryEngine
+    from tribos.utils.memory.research_memory import ResearchMemoryEngine
 
-    engine = ClinicalMemoryEngine()
+    engine = ResearchMemoryEngine()
     assert Path(engine.storage_dir) == tmp_path / "memory"
-    assert (tmp_path / "memory" / "clinical_memory_v2.db").is_file()
+    assert (tmp_path / "memory" / "research_memory_v2.db").is_file()
 
     from tribos.oderun.engine import OderunSimulationEngine
 
@@ -91,9 +91,9 @@ def test_specific_env_wins_over_data_dir(monkeypatch, tmp_path):
     assert Path(jobs.default_jobs_dir()) == tmp_path / "j"
     assert reliability._cache_dir() == tmp_path / "c"
 
-    from tribos.utils.memory.clinical_memory import ClinicalMemoryEngine
+    from tribos.utils.memory.research_memory import ResearchMemoryEngine
 
-    assert Path(ClinicalMemoryEngine().storage_dir) == tmp_path / "m"
+    assert Path(ResearchMemoryEngine().storage_dir) == tmp_path / "m"
 
 
 # -----------------------------------------------------------------------------

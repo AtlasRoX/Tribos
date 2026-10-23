@@ -1,27 +1,27 @@
 # Tribos
 
 > **Tribos** — Biomedical Research Assistant for Clinical and Translational R&D  
-> **Made by ChronoStrider Engineering (ChronoStrider Enginnerings)**
+> **Made by ChronoStrider Engineering**
 
 <!--  Project Info -->
 
-![RELEASE](https://img.shields.io/github/v/release/AtlasRoX/tribos-CS?label=RELEASE)
+![RELEASE](https://img.shields.io/github/v/release/AtlasRoX/trib?label=RELEASE)
 ![Python Version from PEP 621 TOML](https://img.shields.io/python/required-version-toml?tomlFilePath=https%3A%2F%2Fraw.githubusercontent.com%2Fatlasrox%2FTribos%2Frefs%2Fheads%2Fmain%2Fpyproject.toml)
 
 <!--  Deployment Workflows -->
 
-[![Pages Deployment](https://github.com/AtlasRoX/tribos-CS/actions/workflows/pages/pages-build-deployment/badge.svg)](https://github.com/AtlasRoX/tribos-CS/actions/workflows/pages/pages-build-deployment)
-[![MkDocs Deploy](https://github.com/AtlasRoX/tribos-CS/actions/workflows/mkdocs_deploy.yml/badge.svg)](https://github.com/AtlasRoX/tribos-CS/actions/workflows/mkdocs_deploy.yml)
-[![Release](https://github.com/AtlasRoX/tribos-CS/actions/workflows/release.yml/badge.svg)](https://github.com/AtlasRoX/tribos-CS/actions/workflows/release.yml)
-[![Docker Build & Push](https://github.com/AtlasRoX/tribos-CS/actions/workflows/docker_build.yml/badge.svg)](https://github.com/AtlasRoX/tribos-CS/actions/workflows/docker_build.yml)
+[![Pages Deployment](https://github.com/AtlasRoX/trib/actions/workflows/pages/pages-build-deployment/badge.svg)](https://github.com/AtlasRoX/trib/actions/workflows/pages/pages-build-deployment)
+[![MkDocs Deploy](https://github.com/AtlasRoX/trib/actions/workflows/mkdocs_deploy.yml/badge.svg)](https://github.com/AtlasRoX/trib/actions/workflows/mkdocs_deploy.yml)
+[![Release](https://github.com/AtlasRoX/trib/actions/workflows/release.yml/badge.svg)](https://github.com/AtlasRoX/trib/actions/workflows/release.yml)
+[![Docker Build & Push](https://github.com/AtlasRoX/trib/actions/workflows/docker_build.yml/badge.svg)](https://github.com/AtlasRoX/trib/actions/workflows/docker_build.yml)
 
 <!--  Tests -->
 
-[![TESTS Tribos](https://github.com/AtlasRoX/tribos-CS/actions/workflows/tests_tribos.yml/badge.svg)](https://github.com/AtlasRoX/tribos-CS/actions/workflows/tests_tribos.yml)
-[![Oderun](https://github.com/AtlasRoX/tribos-CS/actions/workflows/tests_oderun.yml/badge.svg)](https://github.com/AtlasRoX/tribos-CS/actions/workflows/tests_oderun.yml)
-[![Targetgraph](https://github.com/AtlasRoX/tribos-CS/actions/workflows/tests_targetgraph.yml/badge.svg)](https://github.com/AtlasRoX/tribos-CS/actions/workflows/tests_targetgraph.yml)
-[![TESTS Papersearch](https://github.com/AtlasRoX/tribos-CS/actions/workflows/tests_papersearch.yml/badge.svg)](https://github.com/AtlasRoX/tribos-CS/actions/workflows/tests_papersearch.yml)
-[![Celldata](https://github.com/AtlasRoX/tribos-CS/actions/workflows/tests_celldata.yml/badge.svg)](https://github.com/AtlasRoX/tribos-CS/actions/workflows/tests_celldata.yml)
+[![TESTS Tribos](https://github.com/AtlasRoX/trib/actions/workflows/tests_tribos.yml/badge.svg)](https://github.com/AtlasRoX/trib/actions/workflows/tests_tribos.yml)
+[![Oderun](https://github.com/AtlasRoX/trib/actions/workflows/tests_oderun.yml/badge.svg)](https://github.com/AtlasRoX/trib/actions/workflows/tests_oderun.yml)
+[![Targetgraph](https://github.com/AtlasRoX/trib/actions/workflows/tests_targetgraph.yml/badge.svg)](https://github.com/AtlasRoX/trib/actions/workflows/tests_targetgraph.yml)
+[![TESTS Papersearch](https://github.com/AtlasRoX/trib/actions/workflows/tests_papersearch.yml/badge.svg)](https://github.com/AtlasRoX/trib/actions/workflows/tests_papersearch.yml)
+[![Celldata](https://github.com/AtlasRoX/trib/actions/workflows/tests_celldata.yml/badge.svg)](https://github.com/AtlasRoX/trib/actions/workflows/tests_celldata.yml)
 
 <!--  Docker Pulls -->
 
@@ -32,7 +32,7 @@
 
 ## Introduction
 
-Welcome to **Tribos** — engineered and maintained by **ChronoStrider Engineering** (**ChronoStrider Enginnerings**).
+Welcome to **Tribos** — engineered and maintained by **ChronoStrider Engineering** (**ChronoStrider Engineering**).
 
 Tribos brings together AI-driven tools and autonomous agents to help researchers and pharma interact seamlessly with complex biological data.
 
@@ -67,10 +67,10 @@ _We now have all the agents available on Docker Hub._
 
 Choose your agent below for detailed Docker instructions:
 
-- [Tribos](https://github.com/AtlasRoX/tribos-CS/blob/main/tribos/tribos/install.md)
-- [Targetgraph](https://github.com/AtlasRoX/tribos-CS/blob/main/tribos/targetgraph/install.md)
-- [Oderun](https://github.com/AtlasRoX/tribos-CS/blob/main/tribos/oderun/install.md)
-- [Papersearch](https://github.com/AtlasRoX/tribos-CS/blob/main/tribos/papersearch/install.md)
+- [Tribos](https://github.com/AtlasRoX/trib/blob/main/tribos/tribos/install.md)
+- [Targetgraph](https://github.com/AtlasRoX/trib/blob/main/tribos/targetgraph/install.md)
+- [Oderun](https://github.com/AtlasRoX/trib/blob/main/tribos/oderun/install.md)
+- [Papersearch](https://github.com/AtlasRoX/trib/blob/main/tribos/papersearch/install.md)
 
 #### Option 2: git (for developers and contributors)
 
@@ -79,7 +79,7 @@ Choose your agent below for detailed Docker instructions:
 1. **Clone the repository:**
 
 ```sh
-git clone https://github.com/AtlasRoX/tribos-CS && cd tribos-CS
+git clone https://github.com/AtlasRoX/trib && cd tribos-CS
 ```
 
 2. **Install dependencies:**

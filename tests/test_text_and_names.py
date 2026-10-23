@@ -15,7 +15,7 @@ from tribos.papersearch.synthesis_engine import _section_sentences
 from tribos.verify import verifier
 from tribos.sources import names
 from tribos.utils import text
-from tribos.utils.memory.clinical_memory import classify_instructions
+from tribos.utils.memory.research_memory import classify_instructions
 
 
 def _cut(t: str):
@@ -42,7 +42,7 @@ def test_sentence_spans_abbreviations_newlines_and_tables():
 
 def test_verifier_split_sentences_matches_spans():
     t = "KRAS G12C is common. Sotorasib (e.g. in CodeBreaK) works.\n- A bullet."
-    assert verifier.ClinicalVerifier._split_sentences(t) == [s.strip() for s in _cut(t)]
+    assert verifier.TribosVerifier._split_sentences(t) == [s.strip() for s in _cut(t)]
 
 
 def test_nli_split_sentences_uses_shared_splitter():

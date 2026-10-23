@@ -66,13 +66,13 @@ def test_every_default_store_resolves_under_the_test_state_root():
 
 
 def test_process_wide_memory_engine_writes_outside_the_repository(monkeypatch):
-    from tribos.utils.memory import clinical_memory
+    from tribos.utils.memory import research_memory
 
-    repo_db = REPO_ROOT / ".tribos_memory" / "clinical_memory_v2.db"
+    repo_db = REPO_ROOT / ".tribos_memory" / "research_memory_v2.db"
     before = repo_db.stat().st_mtime_ns if repo_db.exists() else None
 
-    monkeypatch.setattr(clinical_memory, "_GLOBAL_CLINICAL_MEMORY", None)
-    engine = clinical_memory.get_clinical_memory_engine()
+    monkeypatch.setattr(research_memory, "_GLOBAL_RESEARCH_MEMORY", None)
+    engine = research_memory.get_research_memory_engine()
     assert _under(Path(engine.storage_dir), _conftest().TEST_STATE_ROOT)
     asyncio.run(engine.consolidate_turn(thread_id="hermeticity_probe", query="q", response="r",
                                         tool_results={"targetgraph": "EGFR probe finding"}, user_id="user_probe"))
@@ -91,7 +91,7 @@ def test_process_wide_memory_engine_writes_outside_the_repository(monkeypatch):
 def test_offline_run_has_no_keys_and_no_registered_settings_from_the_developer_environment():
     scrubbed = _conftest().scrubbed_variable_names
     for key in ("NVIDIA_API_KEY", "NVIDIA_NIM_API_KEY", "OPENAI_API_KEY", "TAVILY_API_KEY", "TRIBOS_AUTH_MODE",
-                "TRIBOS_CONFIDENCE_CALIBRATION", "Tribos_LLM_MODEL", "TRIBOS_SYNLETHDB_DIR"):
+                "TRIBOS_CONFIDENCE_CALIBRATION", "TRIBOS_LLM_MODEL", "TRIBOS_SYNLETHDB_DIR"):
         assert key not in os.environ, key
     # The scrub covers registered settings and any secret-looking name, but not pytest's own variables.
     fake_env = {"TRIBOS_AUTH_MODE": "disabled", "ANTHROPIC_API_KEY": "x", "SOME_SERVICE_TOKEN": "x",

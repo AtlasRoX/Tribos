@@ -6,7 +6,7 @@ Every environment variable read by `tribos/` and `app/` (tests excluded). Types,
 come from the settings registry (`tribos/config/settings.py`); the "Read at" column comes from scanning the
 code. Regenerate with `python scripts/gen_env_reference.py`; CI can run it with `--check`, which also fails when a
 variable read in the code is not registered. A commented template is in
-[`.env.example`](https://github.com/AtlasRoX/tribos-CS/blob/main/.env.example).
+[`.env.example`](https://github.com/AtlasRoX/trib/blob/main/.env.example).
 
 At startup the API validates the environment (`tribos.config.validate_environment`): unparsable or
 out-of-range numbers, unknown choices, non-boolean flags and `TRIBOS_*` names that no code reads (likely
@@ -26,7 +26,7 @@ neither set, every store keeps its historical location under the workspace.
 | `TRIBOS_DATASET_ROOTS` | list | unset | `tribos/datasets/paths.py` | Directories (os.pathsep-separated) that typed dataset paths may point into; <cwd>/data when unset. |
 | `TRIBOS_DATA_DIR` | path | unset | `tribos/utils/paths.py` | One data root (`~` expanded): memory/, runs/, uploads/, jobs/, tool_cache/ default under it. |
 | `TRIBOS_JOBS_DIR` | path | unset | `tribos/agentic/jobs.py` | Background-job SQLite store directory (wins over TRIBOS_RUNS_DIR/jobs). |
-| `TRIBOS_MEMORY_DIR` | path | unset | `tribos/utils/memory/clinical_memory.py`<br>`tribos/utils/memory/project_store.py` | Clinical memory vault directory (wins over TRIBOS_DATA_DIR); also the projects store fallback. |
+| `TRIBOS_MEMORY_DIR` | path | unset | `tribos/utils/memory/project_store.py`<br>`tribos/utils/memory/research_memory.py` | Clinical memory vault directory (wins over TRIBOS_DATA_DIR); also the projects store fallback. |
 | `TRIBOS_PROJECTS_DIR` | path | unset | `tribos/utils/memory/project_store.py` | Projects store directory (wins over TRIBOS_MEMORY_DIR and TRIBOS_DATA_DIR). |
 | `TRIBOS_RUNS_DIR` | path | unset | `tribos/agentic/jobs.py`<br>`tribos/agentic/router_store.py`<br>`tribos/provenance/run_store.py` (+1) | Run-manifest store (wins over TRIBOS_DATA_DIR; also hosts jobs/ and tool_cache/). |
 | `TRIBOS_TOOL_CACHE_DIR` | path | unset | `tribos/tools/reliability.py` | Tool-result SQLite cache directory (wins over TRIBOS_RUNS_DIR/tool_cache). |
@@ -90,7 +90,6 @@ neither set, every store keeps its historical location under the workspace.
 
 | Variable | Type | Default | Read at | Description |
 | --- | --- | --- | --- | --- |
-| `Tribos_LLM_MODEL` | str | unset | `tribos/evals/cassette.py`<br>`tribos/evals/runner.py`<br>`tribos/utils/llm/llm_factory.py` | Default model id when a request names none (the orchestrator default when unset; gpt-4o-mini for the Celldata SCP agent). |
 | `LLM_STREAM_TIMEOUT` | float | `120.0` | `tribos/utils/llm/llm_factory.py` | Read timeout in seconds between streamed completion chunks. |
 | `LLM_STREAM_TOTAL_TIMEOUT` | float | `1800.0` | `tribos/utils/llm/llm_factory.py` | Wall-clock cap in seconds on one streamed completion. |
 | `LLM_TIMEOUT` | float | `60.0` | `tribos/utils/llm/llm_factory.py` | Per-request LLM client timeout in seconds. |
@@ -99,6 +98,7 @@ neither set, every store keeps its historical location under the workspace.
 | `OPENAI_API_KEY` | str | (secret, unset) | `tribos/utils/llm/llm_factory.py`<br>`app/backend/main.py` | OpenAI models; also the fallback when no NVIDIA key is set. |
 | `TRIBOS_ALLOWED_MODELS` | list | unset | `tribos/utils/llm/llm_factory.py` | Extra comma-separated model ids callers may select besides the built-in catalog. |
 | `TRIBOS_LLM_FALLBACK` | bool | `true` | `tribos/utils/llm/llm_factory.py` | Allow fallback to an available provider when the requested model key is unset. |
+| `TRIBOS_LLM_MODEL` | str | unset | `tribos/evals/cassette.py`<br>`tribos/evals/runner.py`<br>`tribos/utils/llm/llm_factory.py` | Default model id when a request names none (the orchestrator default when unset; gpt-4o-mini for the Celldata SCP agent). |
 | `TRIBOS_SYNTHESIS_MODEL` | str | unset | `tribos/agents/orchestration/draft.py` | Model that writes the final answer (default: the turn's model). |
 
 ## TRIBOS_AGENT_*: Agentic runtime
@@ -188,8 +188,8 @@ neither set, every store keeps its historical location under the workspace.
 
 | Variable | Type | Default | Read at | Description |
 | --- | --- | --- | --- | --- |
-| `TRIBOS_SEARXNG_URL` | str | unset | `tribos/tools/web_search.py` | Base URL of a SearXNG instance with the JSON format enabled (used after Tavily). |
 | `TAVILY_API_KEY` | str | (secret, unset) | `tribos/tools/web_search.py` | Tavily web search (first provider when set). |
+| `TRIBOS_SEARXNG_URL` | str | unset | `tribos/tools/web_search.py` | Base URL of a SearXNG instance with the JSON format enabled (used after Tavily). |
 
 ## Data sources
 
@@ -241,5 +241,5 @@ neither set, every store keeps its historical location under the workspace.
 
 | Variable | Type | Default | Read at | Description |
 | --- | --- | --- | --- | --- |
-| `TRIBOS_LOAD_DOTENV` | bool | `true` | `app/backend/main.py` | Load the workspace `.env` when the API module is imported; tests/conftest.py sets 0 so a developer `.env` never reaches pytest. |
 | `PYTEST_CURRENT_TEST` | str | unset | `tribos/agentic/jobs.py`<br>`tribos/agentic/router_store.py`<br>`tribos/provenance/run_store.py` (+6) | Set by pytest; `auto` switches and default stores treat its presence as a test run. Never set it yourself. |
+| `TRIBOS_LOAD_DOTENV` | bool | `true` | `app/backend/main.py` | Load the workspace `.env` when the API module is imported; tests/conftest.py sets 0 so a developer `.env` never reaches pytest. |

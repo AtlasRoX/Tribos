@@ -234,10 +234,10 @@ def _upload(store) -> Any:
 
 
 def test_tool_is_off_by_default_and_reads_only_bound_datasets(monkeypatch, upload_store):
-    from tribos.tools.registry import BiomedicalToolRegistry
+    from tribos.tools.registry import ToolRegistry
 
     monkeypatch.delenv("TRIBOS_SANDBOX", raising=False)
-    reg = BiomedicalToolRegistry()
+    reg = ToolRegistry()
     sandbox_ext.register_tools(reg)
     assert reg.get_entry(sandbox_ext.TOOL_NAME) is None
     off = sandbox_ext.run_analysis("result = 1\n", [])

@@ -141,7 +141,7 @@ Every paper below was checked against its arXiv abstract or HTML page, an offici
     - Meta-review feedback is appended to the other agents' prompts. This gives test-time improvement without fine-tuning.
   - Verified via: https://arxiv.org/abs/2502.18864 and https://arxiv.org/html/2502.18864v1
 
-- **BioDiscoveryAgent: An AI Agent for Designing Genetic Perturbation Experiments**: Yusuf Roohani et al., 2024, ICLR 2025. arXiv:2405.17631. https://arxiv.org/abs/2405.17631
+- **DiscoveryAgent: An AI Agent for Designing Genetic Perturbation Experiments**: Yusuf Roohani et al., 2024, ICLR 2025. arXiv:2405.17631. https://arxiv.org/abs/2405.17631
   - Technique to borrow: a closed-loop experiment design.
     - Each round the prompt holds the research problem, the measurement definition, results from previous rounds and an exclusion list ("Do not include any genes from this prompt (since they're already tested)").
     - The agent returns a Reflection, a Research Plan (at most 5 sentences) and a Solution (a batch of 128 genes, or 32 for small screens). Invalid or repeated genes trigger re-prompting.

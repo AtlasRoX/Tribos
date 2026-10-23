@@ -31,14 +31,14 @@ REPO = Path(__file__).resolve().parents[1]
 # 1. One typography fold ------------------------------------------------------------------------------------------
 def test_orchestrator_and_verifier_fold_the_same_characters():
     from tribos.agents.authoritative_orchestrator import normalize_typography
-    from tribos.verify.verifier import ClinicalVerifier
+    from tribos.verify.verifier import TribosVerifier
     from tribos.utils.text import fold_typography
 
     sample = "Mos\u2011P \u2212 0.4\u2009mM, on\u2010target\u2012x, hyphen\u00adated, et\u202fal., a\u00a0b, c\u2007d, e\u200af"
     folded = fold_typography(sample)
     assert folded == "Mos-P - 0.4 mM, on-target-x, hyphenated, et al., a b, c d, e f"
     assert normalize_typography(sample) == folded
-    assert ClinicalVerifier._normalize_typography(sample) == folded
+    assert TribosVerifier._normalize_typography(sample) == folded
     # Range dashes carry meaning and are kept.
     assert fold_typography("HR 0.23\u20130.41 \u2014 n=10") == "HR 0.23\u20130.41 \u2014 n=10"
     assert fold_typography(None) == "" and fold_typography("") == ""
@@ -87,9 +87,9 @@ class _In(BaseModel):
 
 
 def _registry(name: str, executor: Any, adapter: str = "DIRECT_REST", timeout: float = 5.0) -> Any:
-    from tribos.tools.registry import AdapterType, BiomedicalToolRegistry, ToolUniverseEntry
+    from tribos.tools.registry import AdapterType, ToolRegistry, ToolUniverseEntry
 
-    reg = BiomedicalToolRegistry.__new__(BiomedicalToolRegistry)
+    reg = ToolRegistry.__new__(ToolRegistry)
     reg._tools, reg._executors = {}, {}
     reg.register(
         ToolUniverseEntry(name=name, description="t", domain="general", adapter_type=AdapterType(adapter),

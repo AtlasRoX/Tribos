@@ -1,9 +1,9 @@
 # Tribos Developer Guide
 
 > **Tribos** — Biomedical Research Assistant  
-> **Made by ChronoStrider Engineering (ChronoStrider Enginnerings)**
+> **Made by ChronoStrider Engineering**
 
-This guide covers the complete development setup, tooling, and workflow for the **Tribos** project, made by **ChronoStrider Engineering** (**ChronoStrider Enginnerings**).
+This guide covers the complete development setup, tooling, and workflow for the **Tribos** project, made by **ChronoStrider Engineering** (**ChronoStrider Engineering**).
 
 ## 📋 Table of Contents
 
@@ -38,7 +38,7 @@ This guide covers the complete development setup, tooling, and workflow for the 
 
 ```bash
 # 1. Clone the repository
-git clone https://github.com/AtlasRoX/tribos-CS
+git clone https://github.com/AtlasRoX/trib
 cd Tribos
 
 # 2. Install dependencies (creates virtual environment automatically)

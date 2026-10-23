@@ -1,9 +1,9 @@
 # Azure OpenAI Deployment Guide — Tribos
 
 > **Tribos** — Biomedical Research Assistant  
-> **Made by ChronoStrider Engineering (ChronoStrider Enginnerings)**
+> **Made by ChronoStrider Engineering**
 
-This guide provides instructions for configuring **Tribos** (engineered by **ChronoStrider Engineering** / **ChronoStrider Enginnerings**) to work with Azure OpenAI services, which is particularly useful for enterprise environments that require custom endpoints or Azure-based deployments.
+This guide provides instructions for configuring **Tribos** (engineered by **ChronoStrider Engineering** / **ChronoStrider Engineering**) to work with Azure OpenAI services, which is particularly useful for enterprise environments that require custom endpoints or Azure-based deployments.
 
 ## Overview
 
@@ -178,5 +178,5 @@ For Azure-specific issues:
 - [Azure Support](https://azure.microsoft.com/en-us/support/)
 
 For Tribos issues:
-- [GitHub Issues](https://github.com/AtlasRoX/tribos-CS/issues)
+- [GitHub Issues](https://github.com/AtlasRoX/trib/issues)
 - [Documentation](https://atlasrox.github.io/Tribos/)

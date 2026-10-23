@@ -35,7 +35,7 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   title: "Tribos | Clinical R&D Assistant",
   description:
-    "Tribos - Advanced Autonomous Clinical R&D Multi-Agent Intelligence System. Made by ChronoStrider Engineering (ChronoStrider Enginnerings).",
+    "Tribos - Advanced Autonomous Clinical R&D Multi-Agent Intelligence System. Made by ChronoStrider Engineering.",
   icons: {
     icon: "/icon-tight.png",
     shortcut: "/icon-tight.png",

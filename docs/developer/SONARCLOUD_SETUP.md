@@ -1,18 +1,18 @@
 # SonarCloud Integration Setup Guide — Tribos
 
 > **Tribos** — Biomedical Research Assistant  
-> **Made by ChronoStrider Engineering (ChronoStrider Enginnerings)**
+> **Made by ChronoStrider Engineering**
 
 ## Overview
 
-SonarCloud provides advanced code quality analysis, security scanning, and technical debt tracking for the **Tribos** project, made by **ChronoStrider Engineering** (**ChronoStrider Enginnerings**). This document outlines the setup and configuration process.
+SonarCloud provides advanced code quality analysis, security scanning, and technical debt tracking for the **Tribos** project, made by **ChronoStrider Engineering** (**ChronoStrider Engineering**). This document outlines the setup and configuration process.
 
 ## Setup Steps
 
 ### 1. SonarCloud Account Setup
 
 1. **Create SonarCloud Account**: Go to [sonarcloud.io](https://sonarcloud.io) and sign in with GitHub
-2. **Import Repository**: Import the `AtlasRoX/tribos-CS` repository
+2. **Import Repository**: Import the `AtlasRoX/trib` repository
 3. **Generate Token**: Go to Account → Security → Generate new token
 
 ### 2. GitHub Repository Configuration

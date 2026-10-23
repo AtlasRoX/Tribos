@@ -215,8 +215,8 @@ nav:
       - Project Guidelines:
           - Contributing Guide: CONTRIBUTING.md
 
-repo_url: https://github.com/AtlasRoX/tribos-CS
-repo_name: ChronoStrider/Tribos
+repo_url: https://github.com/AtlasRoX/trib
+repo_name: AtlasRoX/trib
 
 theme:
   name: material

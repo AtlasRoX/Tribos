@@ -23,7 +23,7 @@ from tribos.agentic.config import AGENTIC
 from tribos.agentic.control import RunControl
 from tribos.agentic.llm import AgentLLM
 from tribos.agentic.state import AgentState
-from tribos.verify.verifier import ClinicalVerifier
+from tribos.verify.verifier import TribosVerifier
 from tribos.tools.registry import ToolResult
 from tests.agentic_fakes import ScriptedLLM, collect_events, make_agentic_orchestrator
 
@@ -187,7 +187,7 @@ def _tool_results() -> Dict[str, ToolResult]:
 
 
 def _verify(response: str, judge=None):
-    return ClinicalVerifier().verify_response(
+    return TribosVerifier().verify_response(
         query="KRAS signaling in pancreatic cancer and sotorasib survival",
         response_markdown=response,
         tool_results=_tool_results(),
@@ -280,7 +280,7 @@ def test_llm_precompute_fills_cache_and_judge_serves_it(monkeypatch):
     scores = nli.find_scores(state.bag["nli_scores"], MECH_SUPPORTED)
     assert scores["contradiction"] == 0.95 and scores["backend"] == "llm" and scores["best_source"] == "PMID:123456"
 
-    report = ClinicalVerifier().verify_response(
+    report = TribosVerifier().verify_response(
         query=state.query, response_markdown=MECH_SUPPORTED, tool_results=state.tool_results, entailment_judge=judge
     )
     c = claim_by_text(report, "drives pancreatic")

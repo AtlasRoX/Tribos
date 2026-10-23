@@ -1,7 +1,7 @@
 # Evaluating Tribos
 
 > **Tribos** — Evaluation Suites & Benchmarks  
-> **Made by ChronoStrider Engineering (ChronoStrider Enginnerings)**
+> **Made by ChronoStrider Engineering**
 
 `tribos.evals` measures how well Tribos handles clinical and research questions, at three levels:
 
@@ -91,7 +91,7 @@ Every answer-level result reports these metrics. They are computed from stored o
 
   Model-written artifacts never count as evidence: claim confidence, the agent plan, run trace and dialogue, hypotheses and project memory.
 - `answer.no_internal_leak`: a research answer must not contain:
-  - internal component names (Papersearch, Targetgraph, Oderun, Celldata, BioDiscovery, in any case);
+  - internal component names (Papersearch, Targetgraph, Oderun, Celldata, Discovery, in any case);
   - evidence-field keys (`clinical_trials`, `structure_intel`, `total_reports`, `tool_status`, …);
   - internal step ids (`agent.gaps.9-12`);
   - prompt tags (`[CLINICAL_CLAIM]`).

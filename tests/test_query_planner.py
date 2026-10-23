@@ -16,10 +16,10 @@ import pytest
 
 from tribos.agents import authoritative_orchestrator as orch_module
 from tribos.agents import query_planner as qp
-from tribos.agents.discovery import BioDiscoveryEngine
+from tribos.agents.discovery import DiscoveryEngine
 from tribos.agents.prompts import build_evidence_block
 from tribos.agents.query_context import QueryContext, ResolvedEntity
-from tribos.verify.verifier import ClinicalVerifier
+from tribos.verify.verifier import TribosVerifier
 from tribos.tools.registry import ToolResult
 from tests.fakes import build_recording_registry, called, make_offline_orchestrator
 
@@ -401,9 +401,9 @@ def test_unvalidated_entities_never_whitelist_ids():
 
 def test_discovery_matches_species_through_aliases():
     viv = ToolResult(success=True, tool_name="oderun", data={"initial_concentrations": {"Erk2-PP": 10.0, "Mos": 5.0}, "final_concentrations": {"Erk2-PP": 200.0, "Mos": 5.1}})
-    report = BioDiscoveryEngine.prioritize_hypotheses("q", "MAPK1", {"oderun": viv}, target_aliases=["ERK2"])
+    report = DiscoveryEngine.prioritize_hypotheses("q", "MAPK1", {"oderun": viv}, target_aliases=["ERK2"])
     assert "target species" in json.dumps(report.model_dump())
-    without = BioDiscoveryEngine.prioritize_hypotheses("q", "MAPK1", {"oderun": viv})
+    without = DiscoveryEngine.prioritize_hypotheses("q", "MAPK1", {"oderun": viv})
     assert "model species" in json.dumps(without.model_dump())
 
 

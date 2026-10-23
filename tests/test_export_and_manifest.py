@@ -27,7 +27,7 @@ from tribos.provenance import source_versions as sv
 from tribos.provenance.rerun import diff_runs, numeric_change
 from tribos.provenance.run_store import RunStore, get_run_store
 from tribos.tools.registry import AdapterType, ErrorType, ToolResult, ToolUniverseEntry
-from tribos.utils.memory.clinical_memory import ClinicalMemoryEngine
+from tribos.utils.memory.research_memory import ResearchMemoryEngine
 from tests import fakes
 from tests.fakes import build_recording_registry, make_offline_orchestrator
 
@@ -77,8 +77,8 @@ def api(monkeypatch, tmp_path, runs_dir):
 
     from app.backend import main as backend_main
 
-    engine = ClinicalMemoryEngine(storage_dir=str(tmp_path / "api_mem"))
-    monkeypatch.setattr(backend_main, "get_clinical_memory_engine", lambda: engine)
+    engine = ResearchMemoryEngine(storage_dir=str(tmp_path / "api_mem"))
+    monkeypatch.setattr(backend_main, "get_research_memory_engine", lambda: engine)
     monkeypatch.delenv("TRIBOS_AUTH_MODE", raising=False)
     monkeypatch.delenv("TRIBOS_JWT_SECRET", raising=False)
     monkeypatch.setenv("TRIBOS_API_TOKENS", "alice-token:alice,bob-token:bob")

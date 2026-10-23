@@ -1,14 +1,14 @@
 # Tribos
 
 > **Tribos** — Biomedical Research Assistant for Clinical and Translational R&D  
-> **Made by ChronoStrider Engineering (ChronoStrider Enginnerings)**
+> **Made by ChronoStrider Engineering**
 
-[![Tests](https://github.com/AtlasRoX/tribos-CS/actions/workflows/tests_tribos.yml/badge.svg)](https://github.com/AtlasRoX/tribos-CS/actions/workflows/tests_tribos.yml)
-[![Web](https://github.com/AtlasRoX/tribos-CS/actions/workflows/tests_web.yml/badge.svg)](https://github.com/AtlasRoX/tribos-CS/actions/workflows/tests_web.yml)
-[![Evals](https://github.com/AtlasRoX/tribos-CS/actions/workflows/evals.yml/badge.svg)](https://github.com/AtlasRoX/tribos-CS/actions/workflows/evals.yml)
-[![Docs](https://github.com/AtlasRoX/tribos-CS/actions/workflows/mkdocs_deploy.yml/badge.svg)](https://github.com/AtlasRoX/tribos-CS/actions/workflows/mkdocs_deploy.yml)
+[![Tests](https://github.com/AtlasRoX/trib/actions/workflows/tests_tribos.yml/badge.svg)](https://github.com/AtlasRoX/trib/actions/workflows/tests_tribos.yml)
+[![Web](https://github.com/AtlasRoX/trib/actions/workflows/tests_web.yml/badge.svg)](https://github.com/AtlasRoX/trib/actions/workflows/tests_web.yml)
+[![Evals](https://github.com/AtlasRoX/trib/actions/workflows/evals.yml/badge.svg)](https://github.com/AtlasRoX/trib/actions/workflows/evals.yml)
+[![Docs](https://github.com/AtlasRoX/trib/actions/workflows/mkdocs_deploy.yml/badge.svg)](https://github.com/AtlasRoX/trib/actions/workflows/mkdocs_deploy.yml)
 
-Tribos is an advanced research assistant for clinical and translational R&D, created and engineered by **ChronoStrider Engineering** (**ChronoStrider Enginnerings**). It answers questions about targets,
+Tribos is an advanced research assistant for clinical and translational R&D, created and engineered by **ChronoStrider Engineering** (**ChronoStrider Engineering**). It answers questions about targets,
 drugs, trials, variants and pathways by planning tool calls across public biomedical sources, then writing
 an answer whose claims are checked against the evidence it retrieved and cited inline (PMIDs, NCT ids, ChEMBL
 ids, FDA application numbers, DrugBank ids).
@@ -74,7 +74,7 @@ The local-file sources are skipped, with a note in the answer, until they are co
 Requires Python 3.12+, [uv](https://docs.astral.sh/uv/) and Node.js 22+.
 
 ```sh
-git clone https://github.com/AtlasRoX/tribos-CS && cd tribos-CS
+git clone https://github.com/AtlasRoX/trib && cd tribos-CS
 uv sync --extra dev --frozen
 cp .env.example .env        # then uncomment and fill in what you need (at least one LLM key)
 ```
@@ -147,5 +147,5 @@ uv run mkdocs serve                      # documentation site
 
 ## Acknowledgements & Credits
 
-- **Engineering & Architecture:** **ChronoStrider Engineering** (**ChronoStrider Enginnerings**).
+- **Engineering & Architecture:** **ChronoStrider Engineering** (**ChronoStrider Engineering**).
 

@@ -1,7 +1,7 @@
 # Contributing Guidelines — Tribos
 
 > **Tribos** — Biomedical Research Assistant  
-> **Made by ChronoStrider Engineering (ChronoStrider Enginnerings)**
+> **Made by ChronoStrider Engineering**
 
 Thank you for your interest in contributing to **Tribos**. Whether it's a bug report, new feature, correction, or additional
 documentation, we greatly value feedback and contributions from our community.
@@ -15,7 +15,7 @@ In addition, please review our [CodeOps](./ops/CodeOps.md) to understand our app
 
 ### Reporting Bugs/Feature Requests
 
-Please use the [GitHub issue tracker](https://github.com/AtlasRoX/tribos-CS/issues) to report bugs or suggest features.
+Please use the [GitHub issue tracker](https://github.com/AtlasRoX/trib/issues) to report bugs or suggest features.
 
 When filing an issue, please check existing open, or recently closed, issues to make sure somebody else hasn't already
 reported the issue. Please try to include as much information as you can following the bug and feature templates that we provide.

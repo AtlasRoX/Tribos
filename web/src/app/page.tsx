@@ -203,7 +203,7 @@ function parseBackendUrl(value: string): string | null {
   }
 }
 
-export default function ClinicalRDAssistant() {
+export default function TribosAssistant() {
   const [messages, setMessages] = useState<Message[]>([]);
 
   const [inputMessage, setInputMessage] = useState("");
