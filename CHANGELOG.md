@@ -2,6 +2,23 @@
 
 <!-- version list -->
 
+## v1.2.0 (2026-11-05)
+
+### Documentation
+
+- Remove biomedical-era leftovers and another project's template docs
+
+- **readme**: Anti-hallucination and context sections, YouTube demo thumbnail
+
+- **readme**: Link the demo video on YouTube
+
+- **readme**: Link the demo video release
+
+### Features
+
+- **context**: Name the admission gate the Lumo Admission Gate
+
+
 ## v1.1.1 (2026-11-05)
 
 ### Bug Fixes
