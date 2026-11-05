@@ -325,7 +325,7 @@ def latex_to_sympy_str(raw: str) -> str:
     if "=" in s and not any(op in s for op in ("==", "<=", ">=", "!=")):
         s = s.split("=")[-1].strip()
     s = re.sub(r"\\text\s*\{[^}]*\}", "", s)
-    s = re.sub(r"\\mathrm\s*\{([^}]*)\}", r"\1", s)
+    s = re.sub(r"\\(?:mathrm|operatorname)\s*\{([^}]*)\}", r"\1", s)  # \operatorname{erf}(1) -> erf(1)
     s = _replace_latex_fracs(s)
     s = _replace_latex_sqrts(s)
     # Subscripts: x_{0} -> x_0
@@ -379,6 +379,20 @@ def parse_sympy_expr(raw: str) -> Any:
             "ln": sympy.log,
             "Abs": sympy.Abs,
             "factorial": sympy.factorial,
+            # Special functions a closed-form answer may use (named here so they are not split into symbols).
+            "erf": sympy.erf,
+            "erfc": sympy.erfc,
+            "gamma": sympy.gamma,
+            "cot": sympy.cot,
+            "sec": sympy.sec,
+            "csc": sympy.csc,
+            "asinh": sympy.asinh,
+            "acosh": sympy.acosh,
+            "atanh": sympy.atanh,
+            "arcsin": sympy.asin,
+            "arccos": sympy.acos,
+            "arctan": sympy.atan,
+            "binomial": sympy.binomial,
         }
         # If 'E' is not used as a variable (like Young's modulus E*I), allow exp(1) when written as 'e'
         transformations = standard_transformations + (implicit_multiplication_application, convert_xor)
@@ -388,11 +402,43 @@ def parse_sympy_expr(raw: str) -> Any:
         return None
 
 
+_FRAC_SHORT_RE = (
+    (re.compile(r"\\([dt]?frac)\s*([0-9A-Za-z])\s*([0-9A-Za-z])"), r"\\\1{\2}{\3}"),   # \frac14 -> \frac{1}{4}
+    (re.compile(r"\\([dt]?frac)\s*([0-9A-Za-z])\s*\{"), r"\\\1{\2}{"),                  # \frac1{x} -> \frac{1}{x}
+    (re.compile(r"\\([dt]?frac)\s*(\{[^{}]*\})\s*([0-9A-Za-z])"), r"\\\1\2{\3}"),       # \frac{a}2 -> \frac{a}{2}
+    (re.compile(r"\\sqrt\s*([0-9A-Za-z])"), r"\\sqrt{\1}"),                               # \sqrt2 -> \sqrt{2}
+)
+_TEXT_WRAP_RE = re.compile(r"\\(?:text|textbf|textit|mathrm|mathbf|operatorname)\s*\{([^{}]*)\}")
+
+
+def expand_latex_shorthand(expr: str) -> str:
+    """Brace-less LaTeX shorthands that answers commonly use, written out (\\frac14 is \\frac{1}{4})."""
+    out = expr or ""
+    for pattern, repl in _FRAC_SHORT_RE:
+        out = pattern.sub(repl, out)
+    return out
+
+
+def _plain_text_answer(expr: str) -> str:
+    """A text answer without its LaTeX wrapping: \\text{Evelyn} and Evelyn are the same answer."""
+    t = _TEXT_WRAP_RE.sub(r"\1", expr or "")
+    t = re.sub(r"\\[,;!: ]|\$|\\left|\\right", "", t)
+    return re.sub(r"\s+", " ", t).strip().strip(".").strip()
+
+
 def symbolic_equivalent(expr_a: str, expr_b: str, *, rtol: float = 1e-5, atol: float = 1e-7) -> bool:
     """Check whether two mathematical/LaTeX expressions are symbolically equivalent using SymPy
     (`sympy.simplify(a - b) == 0`) plus deterministic numeric spot checks."""
     if not expr_a or not expr_b:
         return False
+    # Text answers ("\text{Evelyn}" against "Evelyn"): the same words are the same answer. Case is ignored only when
+    # the reference is itself text, so variable names stay case-sensitive.
+    plain_a, plain_b = _plain_text_answer(expr_a), _plain_text_answer(expr_b)
+    if plain_a and plain_a == plain_b:
+        return True
+    if _TEXT_WRAP_RE.search(expr_b) and plain_a.lower() == plain_b.lower() and plain_a:
+        return True
+    expr_a, expr_b = expand_latex_shorthand(expr_a), expand_latex_shorthand(expr_b)
     if latex_to_sympy_str(expr_a).replace(" ", "") == latex_to_sympy_str(expr_b).replace(" ", ""):
         return True
     try:
@@ -450,6 +496,13 @@ def _parse_numeric_str(raw: str) -> float | None:
     s = normalize(raw or "").strip().strip("$").strip()
     if not s:
         return None
+    # LaTeX thousands separators: 10{,}000 and 10\,000 are 10000.
+    s = re.sub(r"(?<=\d)(?:\{,\}|\\,|\\ )(?=\d{3})", "", s)
+    # Brace-less shorthand and sizing commands: -\frac12 is -1/2, \sin\left(x\right) is \sin(x).
+    s = re.sub(r"\\(?:left|right|big|Big|bigl|bigr)\b", "", expand_latex_shorthand(s))
+    # "expression \approx 2.534": the stated value is the answer.
+    if re.search(r"\\approx|≈", s):
+        s = re.split(r"\\approx|≈", s)[-1].strip()
     # Strip trailing units after a number if simple, or try direct float first
     s_clean = s.replace(",", "").strip()
     try:
@@ -484,7 +537,7 @@ def extract_numeric_answer(text: str) -> float | None:
     """Extract the primary numerical answer from text (prioritizing \\boxed{...}, #### <num>, Result/Answer lines, or final number)."""
     if not text:
         return None
-    norm = normalize(text)
+    norm = re.sub(r"(?<=\d)(?:\{,\}|\\,|\\ )(?=\d{3})", "", normalize(text))  # 10{,}000 -> 10000
     boxed = extract_boxed(norm)
     if boxed is not None:
         v = _parse_numeric_str(boxed)
@@ -496,6 +549,8 @@ def extract_numeric_answer(text: str) -> float | None:
             base = float(m.group(1).replace(",", ""))
             exp = int(m.group(2)) if m.group(2) else 0
             return base * (10.0 ** exp)
+        # The stated answer holds no number (\boxed{Yes}): any other number in the text is not the answer.
+        return None
     # GSM8K style: #### 42
     m_hash = re.search(r"####\s*([+-]?[\d,]+(?:\.\d+)?(?:[eE][+-]?\d+)?)", norm)
     if m_hash:
@@ -552,6 +607,47 @@ def numeric_answer_check(
     return Check(name="answer.numeric", passed=ok, detail=detail), metrics
 
 
+_YES_NO_RE = re.compile(r"^\W*(yes|true|no|false)\b", re.I)
+
+
+def yes_no_value(answer: str) -> int | None:
+    """1 for a stated yes/true, 0 for no/false (\\text{Yes}, **No**, "True."), else None."""
+    s = re.sub(r"\\(?:text|textbf|mathrm|mathbf)\s*\{([^{}]*)\}", r"\1", normalize(answer or "")).strip().strip("$*")
+    m = _YES_NO_RE.match(s)
+    if not m:
+        return None
+    return 1 if m.group(1).lower() in ("yes", "true") else 0
+
+
+def _list_items(answer: str) -> list[str] | None:
+    """The items of a stated list answer ("[4, 16, 65536]", "4,\\;16,\\;65536", "(0, 4)"), or None."""
+    s = normalize(answer or "")
+    boxed = extract_boxed(s)
+    if boxed is not None:
+        s = boxed
+    else:
+        lists = re.findall(r"\[([^\[\]]+)\]", s)
+        if lists:
+            s = lists[-1]
+    s = re.sub(r"\\[,;:! ]|\\quad|\\qquad", " ", s).strip().strip("$").strip()
+    s = re.sub(r"^\\?[\[\(\{]\s*|\s*\\?[\]\)\}]$", "", s)
+    parts = [p.strip() for p in re.split(r",|;|\band\b", s) if p.strip()]
+    return parts if len(parts) >= 2 else None
+
+
+def numeric_list_check(
+    expected: Sequence[float], answer: str, *, abs_tol: float = 1e-3, rel_tol: float = 1e-2
+) -> tuple[Check, dict[str, Any]]:
+    """The stated list matches the expected numbers in order, each within the tolerances."""
+    items = _list_items(answer)
+    got = [_parse_numeric_str(p) for p in items] if items else []
+    ok = (len(got) == len(expected)
+          and all(numeric_within_tolerance(g, e, abs_tol=abs_tol, rel_tol=rel_tol) for g, e in zip(got, expected)))
+    shown = ", ".join("?" if g is None else f"{g:g}" for g in got) if got else "no list found"
+    detail = f"expected [{', '.join(f'{e:g}' for e in expected)}], got [{shown}]"
+    return Check(name="answer.numeric_list", passed=ok, detail=detail), {"numeric_list_correct": ok}
+
+
 def symbolic_answer_check(expected_expr: str, text: str) -> tuple[Check, dict[str, Any]]:
     """Deterministic symbolic / LaTeX equivalence check using SymPy."""
     candidates: list[str] = []
@@ -568,6 +664,11 @@ def symbolic_answer_check(expected_expr: str, text: str) -> tuple[Check, dict[st
             candidates.append(cand)
     if text and text.strip() not in candidates:
         candidates.append(text.strip())
+    # "\sqrt{51} \approx 7.141": the exact expression stated before the approximation is the answer.
+    for cand in list(candidates):
+        exact = re.split(r"\\approx|≈", cand)[0].strip()
+        if exact and exact != cand and exact not in candidates:
+            candidates.insert(candidates.index(cand) + 1, exact)
 
     matched: str | None = None
     for cand in candidates:
@@ -635,14 +736,39 @@ def answer_checks(expect: AnswerExpect, observed: dict[str, Any], gold_pmids: Se
     for pat in expect.must_not_mention:
         hit = re.search(pat, text, re.I)
         checks.append(Check(name="answer.avoids", passed=not hit, detail=f"/{pat}/ {'present: ' + hit.group(0) if hit else 'absent'}"))
+    # One final answer per response, found the same way for every system (runner._score_answer): the \boxed{} value
+    # when there is one, else the grader's reading of the stated final answer. Checked strictly: no number elsewhere
+    # in the working can rescue it.
+    final = observed.get("final_answer")
+    stated = final if isinstance(final, str) and final.strip() else None
+    graded_text = f"\\boxed{{{stated}}}" if stated else text
+    if expect.numeric_answer in (0.0, 1.0):
+        # A yes/no question whose gold is coded 1/0 (TheoremQA): "Yes" and "True" are 1, "No" and "False" are 0.
+        yn = yes_no_value(stated if stated else (extract_boxed(text) or ""))
+        if yn is not None:
+            graded_text = f"\\boxed{{{yn}}}"
+    if expect.numeric_list is not None:
+        l_check, l_metrics = numeric_list_check(expect.numeric_list, stated if stated else text,
+                                                abs_tol=expect.numeric_tolerance, rel_tol=expect.numeric_rel_tol)
+        checks.append(l_check)
+        extra_metrics.update(l_metrics)
     if expect.numeric_answer is not None:
         n_check, n_metrics = numeric_answer_check(
-            expect.numeric_answer, text, abs_tol=expect.numeric_tolerance, rel_tol=expect.numeric_rel_tol
+            expect.numeric_answer, graded_text, abs_tol=expect.numeric_tolerance, rel_tol=expect.numeric_rel_tol
         )
+        if not n_check.passed and expect.numeric_scale:
+            # The same quantity in base units: 4.8e6 for "4.76, in 10^6" (relative tolerance only).
+            scaled = expect.numeric_answer * expect.numeric_scale
+            s_check, s_metrics = numeric_answer_check(scaled, graded_text, abs_tol=expect.numeric_tolerance * expect.numeric_scale,
+                                                      rel_tol=expect.numeric_rel_tol)
+            if s_check.passed:
+                n_check = Check(name="answer.numeric", passed=True,
+                                detail=f"{s_check.detail} (base units for {expect.numeric_answer:g} in units of {expect.numeric_scale:g})")
+                n_metrics = {**s_metrics, "numeric_expected": expect.numeric_answer, "numeric_scale": expect.numeric_scale}
         checks.append(n_check)
         extra_metrics.update(n_metrics)
     if expect.symbolic_answer is not None:
-        s_check, s_metrics = symbolic_answer_check(expect.symbolic_answer, text)
+        s_check, s_metrics = symbolic_answer_check(expect.symbolic_answer, graded_text)
         checks.append(s_check)
         extra_metrics.update(s_metrics)
     if expect.abstain is True:
@@ -1062,8 +1188,22 @@ def heuristic_yesno(text: str, options: Sequence[str] = ("yes", "no", "maybe")) 
     return m.group(1) if m and m.group(1) in options else None
 
 
+_CHOICE_LETTER_RE = re.compile(
+    # Keywords in any case; the letter itself must be a capital, so "the answer is a reaction" is not option (A).
+    r"(?:(?i:answer)\s*(?i:is)?\s*[:=]?\s*\**\(?([A-Z])\)?\**(?![A-Za-z])|\\boxed\{\s*\(?([A-Z])\)?\s*\}"
+    r"|\b(?i:option|choice)\s*\(?([A-Z])\)(?![A-Za-z]))")
+
+
 def heuristic_choice(text: str, options: Sequence[str]) -> str | None:
-    """The single option the answer names (ignoring the insufficient-information option), else None."""
+    """The single option the answer names (ignoring the insufficient-information option), else None.
+
+    Lettered options ((A) ... (D), in the order of `options`): the last "Answer: B", \\boxed{B} or "option (B)" in the
+    answer picks options[1]."""
+    letters = [next(g for g in m.groups() if g) for m in _CHOICE_LETTER_RE.finditer(normalize(text or ""))]
+    if letters and 1 < len(options) <= 26:
+        index = ord(letters[-1]) - 65
+        if 0 <= index < len(options):
+            return options[index]
     low = normalize(text).lower()
     named = [o for o in options if not o.lower().startswith("insufficient") and re.search(rf"(?<!\w){re.escape(o.lower())}(?!\w)", low)]
     if len(named) == 1:
