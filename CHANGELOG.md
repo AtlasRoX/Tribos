@@ -2,6 +2,17 @@
 
 <!-- version list -->
 
+## v1.2.1 (2026-11-05)
+
+### Bug Fixes
+
+- **context**: Abbreviations no longer split sentences in the Lumo gate
+
+### Testing
+
+- **context**: Sentences keep abbreviations and decimals together
+
+
 ## v1.2.0 (2026-11-05)
 
 ### Documentation
