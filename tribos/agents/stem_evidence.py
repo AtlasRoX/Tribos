@@ -964,6 +964,9 @@ def render_chemistry(res: Any) -> list[str]:
             pairs = [f"{p.get('a')} / {p.get('b')}: {p.get('relation')}" for p in (ring.get("pairs") or [])[:15]]
             if pairs:
                 out.append(f"<pairs>{_text('; '.join(pairs), 1200)}</pairs>")
+        if c.get("bridges"):
+            # Plain-language directions in a bridged bicycle: read these for endo/exo and syn/anti.
+            out.append(f"<bridges>{_text('; '.join(c['bridges']), 1600)}</bridges>")
         for dist in (c.get("distances") or [])[:10]:
             if isinstance(dist, dict):
                 out.append(f'<distance a="{_attr(dist.get("a"))}" b="{_attr(dist.get("b"))}">'

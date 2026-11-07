@@ -303,3 +303,28 @@ def test_route_questions_with_sulfonation_get_the_blocking_group_note() -> None:
          "(A) i) EtCl/AlCl3; ii) SO3/H2SO4; iii) HNO3/H2SO4; iv) dilute H2SO4 (B) i) EtCl/AlCl3; ii) HNO3/H2SO4")
     assert "aromatic_blocking_group" in [c.key for c in conventions_for(q)]
     assert "aromatic_blocking_group" not in [c.key for c in conventions_for("What is the pH of 0.1 M H2SO4?")]
+
+
+# --- bridged bicycles in plain words, and binary storage units ----------------------------------------------------------------
+
+def test_bridged_bicycles_say_which_bridge_each_substituent_points_toward() -> None:
+    from tribos.physis.chemistry import compute_option_stereo
+
+    q = ("Which adduct forms?\n(A) (3aR,4S,7R,7aS)-3a,4,7,7a-tetrahydro-4,7-methanoisobenzofuran-1,3-dione\n"
+         "(B) (3aR,4R,7S,7aS)-3a,4,7,7a-tetrahydro-4,7-methanoisobenzofuran-1,3-dione\n"
+         "(C) isobenzofuran-1,3-dione\n\nChoose the single correct option.")
+    by = {c["option"]: c for c in compute_option_stereo(q)["configurations"]}
+    endo = {k: any(s.startswith("C1 at 7a points toward the 5=6 bridge") for s in c["bridges"]) for k, c in by.items()}
+    assert endo["A"] != endo["B"]  # one is endo (toward the new C=C bridge), the other exo (toward C8)
+    assert all("away from" in s for c in by.values() for s in c["bridges"])
+
+
+def test_stored_data_is_counted_in_binary_units() -> None:
+    from tribos.agents.conventions import conventions_for
+
+    def keys(q: str) -> list[str]:
+        return [c.key for c in conventions_for(q)]
+
+    assert "binary_storage_units" in keys("Determine the storage requirement of a 10-minute video in Gbytes.")
+    assert "binary_storage_units" not in keys("A 10 Mbps link sends a 100 Kbyte file; how long does it take?")
+    assert "binary_storage_units" not in keys("How many bytes does a 1 GB file hold if 1 GB = 10^9 bytes?")

@@ -98,6 +98,17 @@ CONVENTIONS: tuple[Convention, ...] = (
               "more\"); do not give a signed value such as -25."),
     ),
     Convention(
+        key="binary_storage_units",
+        # "Determine the storage requirement ... in Gbytes": computing texts count stored data in powers of two.
+        requires=(_rx(r"\b(?:storage|memory|disk|file\s+size|stor(?:e|ed|ing)|bytes?\s+(?:needed|required))\b"),
+                  _rx(r"\b[KMGT](?:i?bytes?|iB|B)\b|\b(?:kilo|mega|giga|tera)bytes?\b")),
+        excludes=_rx(r"\b(?:10\^?9|1e9|decimal|SI\s+prefix|1\s*GB\s*=\s*10)\b|\bbps\b|\bbits?\s+per\s+second\b|\bMbps\b"),
+        note=("STORAGE UNITS: in computing exercises, Kbyte, Mbyte and Gbyte of stored data are binary unless the "
+              "question says otherwise: 1 Kbyte = 2^10 bytes, 1 Mbyte = 2^20 bytes, 1 Gbyte = 2^30 bytes. Give the "
+              "result in these units, state the convention, and add the decimal (10^9) figure only as a side note. "
+              "Data rates (bit/s) stay decimal."),
+    ),
+    Convention(
         key="aromatic_blocking_group",
         # A route question on a benzene ring whose options include sulfonation: the reversible blocking-group strategy.
         requires=(_rx(r"\b(?:synthes\w+|sequence|route)\b"),
@@ -119,7 +130,9 @@ CONVENTIONS: tuple[Convention, ...] = (
         note=("STEREODESCRIPTORS: decide the product's geometry from the mechanism first (which groups end up cis or "
               "trans, syn or anti, endo or exo), and say why. Then match that geometry to the options through the "
               "<chemistry> ring-face results when they are present: they list, for each option's descriptor set, "
-              "which substituents share a face of each ring, computed with the CIP rules. Do not assign R/S by hand "
+              "which substituents share a face of each ring, computed with the CIP rules. In a bridged bicycle read "
+              "<bridges>: in a Diels-Alder adduct, endo means the dienophile's substituents point toward the bridge "
+              "that holds the new C=C bond, exo toward the other bridge. Do not assign R/S by hand "
               "when such a result exists; if none exists, assign each centre's CIP priorities explicitly, one centre "
               "at a time, and check that the descriptors of the chosen option give the geometry you derived."),
     ),

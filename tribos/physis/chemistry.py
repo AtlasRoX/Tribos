@@ -421,6 +421,62 @@ def ring_faces(m: Any, mh: Any, labels: dict[int, str]) -> list[dict[str, Any]]:
     return out
 
 
+def bridge_relations(m: Any, mh: Any, labels: dict[int, str]) -> list[str]:
+    """For every bridged bicycle in the structure (two bridgeheads joined by three bridges of at least one atom), the
+    bridge each substituent of a bridge points toward: what "endo", "exo", "syn" and "anti" mean in a Diels-Alder
+    adduct, said in plain words ("C1 at 7a points toward the C5=C6 bridge, away from the C8 bridge")."""
+    import networkx as nx
+    import numpy as np
+
+    pos = mh.GetConformer().GetPositions()
+    ring_info = m.GetRingInfo()
+    in_ring = {a.GetIdx() for a in m.GetAtoms() if ring_info.NumAtomRings(a.GetIdx())}
+    graph = nx.Graph()
+    for bond in m.GetBonds():
+        a, b = bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()
+        if a in in_ring and b in in_ring and bond.IsInRing():
+            graph.add_edge(a, b)
+    heads = [a for a in graph.nodes if graph.degree(a) >= 3]
+
+    def name(atoms: list[int]) -> str:
+        text = "-".join(_centre_name(i, m, labels) for i in atoms)
+        if len(atoms) == 2:
+            bond = m.GetBondBetweenAtoms(atoms[0], atoms[1])
+            if bond is not None and bond.GetBondTypeAsDouble() == 2.0:
+                text = "=".join(_centre_name(i, m, labels) for i in atoms)
+        return f"the {text} bridge"
+
+    out: list[str] = []
+    seen: set[tuple[int, int]] = set()
+    for a, b in itertools.combinations(heads, 2):
+        if graph.has_edge(a, b):
+            continue
+        paths = [p[1:-1] for p in nx.all_simple_paths(graph, a, b, cutoff=5) if len(p) > 2]
+        paths.sort(key=len)
+        bridges: list[list[int]] = []
+        for path in paths:  # three bridges sharing no atom
+            if all(not set(path) & set(other) for other in bridges):
+                bridges.append(path)
+            if len(bridges) == 3:
+                break
+        if len(bridges) < 3 or (min(a, b), max(a, b)) in seen:
+            continue
+        seen.add((min(a, b), max(a, b)))
+        skeleton = {a, b, *itertools.chain.from_iterable(bridges)}
+        centroids = [pos[br].mean(axis=0) for br in bridges]
+        for i, bridge in enumerate(bridges):
+            others = [j for j in range(3) if j != i]
+            for atom in bridge:
+                for nb in m.GetAtomWithIdx(atom).GetNeighbors():
+                    if nb.GetIdx() in skeleton:
+                        continue
+                    d = {j: float(np.linalg.norm(pos[nb.GetIdx()] - centroids[j])) for j in others}
+                    near, far = sorted(others, key=lambda j: d[j])
+                    out.append(f"{_atom_name(nb, labels)} at {_centre_name(atom, m, labels)} points toward "
+                               f"{name(bridges[near])}, away from {name(bridges[far])}")
+    return out[:24]
+
+
 def _distances(mh: Any, labels: dict[int, str], pairs: list[list[str]] | None) -> list[dict[str, Any]]:
     import numpy as np
 
@@ -480,6 +536,9 @@ def stereo_configurations(
             item["geometry"] = "unavailable: the embedded geometry did not keep the configuration"
             return item
         item["rings"] = ring_faces(m, mh, labels)
+        bridges = bridge_relations(m, mh, labels)
+        if bridges:
+            item["bridges"] = bridges
         dist = _distances(mh, labels, distance_pairs)
         if dist:
             item["distances"] = dist
