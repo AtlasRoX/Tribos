@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install uv
-        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
 
       - name: Set up Python
         run: uv python install 3.12
@@ -56,18 +56,6 @@ jobs:
           path: |
             audit-report.json
             audit-report.md
-
-      - name: Run safety check
-        run: |
-          uv run safety check --output json > safety-report.json
-        continue-on-error: true
-
-      - name: Upload safety report
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: safety-report
-          path: safety-report.json
 
       # Fails on any known vulnerability in the lock. A finding that is reviewed and accepted (no fix exists, or the
       # code path is unused) goes into PIP_AUDIT_IGNORE with a comment, e.g. "GHSA-xxxx-xxxx-xxxx PYSEC-2024-1".
@@ -113,7 +101,7 @@ jobs:
           merge-multiple: true
 
       - name: Install uv
-        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
 
       - name: Set up Python
         run: uv python install 3.12
@@ -134,7 +122,6 @@ jobs:
           name: consolidated-security-report
           path: |
             audit-report.*
-            safety-report.json
 
   # Generate security summary
   security-summary:
@@ -165,10 +152,6 @@ jobs:
             echo "**pip-audit:** $VULN_COUNT vulnerabilities found" >> security-summary.md
           else
             echo "**pip-audit:** report missing (the scan did not run)" >> security-summary.md
-          fi
-
-          if [ -f safety-report.json ]; then
-            echo "**safety:** Additional dependency scan completed" >> security-summary.md
           fi
 
           echo "" >> security-summary.md
