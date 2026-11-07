@@ -220,3 +220,65 @@ def test_the_difference_between_two_quantities_is_reported_as_a_positive_amount(
     assert "difference_is_positive" in keys("A scores 40 and B scores 65. What is the difference between their scores?")
     assert "difference_is_positive" not in keys("Compute the signed difference between x and y.")
     assert "difference_is_positive" not in keys("Find the potential difference across the resistor.")
+
+
+# --- fused names with hydro prefixes and bridges ------------------------------------------------------------------------------
+
+@pytest.mark.parametrize(("name", "formula"), [
+    ("3a,4,7,7a-tetrahydro-4,7-methanoisobenzofuran-1,3-dione", "C9H8O3"),
+    ("8-chloro-3a,4,7,7a-tetrahydro-4,7-methanoisobenzofuran-1,3-dione", "C9H7ClO3"),
+    ("3a,4,7,7a-tetrahydroisobenzofuran-1,3-dione", "C8H8O3"),
+    ("isobenzofuran-1,3-dione", "C8H4O3"),
+    ("1,4-dihydro-1,4-epoxynaphthalene", "C10H8O"),
+    ("diethyl 1,4,4a,4b,5,8,8a,8b-octahydro-1,4-ethano-5,8-methanobiphenylene-10,11-dicarboxylate", "C21H26O4"),
+])
+def test_fused_bridged_names_are_built(name: str, formula: str) -> None:
+    from rdkit import Chem
+    from rdkit.Chem import rdMolDescriptors
+
+    from tribos.physis.names import parse_name
+
+    parsed = parse_name(name)
+    assert parsed is not None
+    assert rdMolDescriptors.CalcMolFormula(Chem.MolFromSmiles(parsed.smiles)) == formula
+
+
+def _bonds(smiles: str) -> dict[tuple[int, int], float]:
+    from rdkit import Chem
+
+    mol = Chem.MolFromSmiles(smiles)
+    return {tuple(sorted((b.GetBeginAtom().GetAtomMapNum(), b.GetEndAtom().GetAtomMapNum()))): b.GetBondTypeAsDouble()
+            for b in mol.GetBonds() if b.GetBeginAtom().GetAtomMapNum() and b.GetEndAtom().GetAtomMapNum()}
+
+
+def test_fused_numbering_letter_locants_and_bridges() -> None:
+    from tribos.physis.fused_names import locant_number
+    from tribos.physis.names import parse_name
+
+    assert (locant_number("3a"), locant_number("7a"), locant_number("4b"), locant_number("8")) == (301, 701, 402, 8)
+    nadic = parse_name("(3aR,4S,7R,7aS)-3a,4,7,7a-tetrahydro-4,7-methanoisobenzofuran-1,3-dione")
+    bonds = _bonds(nadic.smiles)
+    assert bonds[(5, 6)] == 2.0 and (4, 8) in bonds and (7, 8) in bonds and (301, 701) in bonds
+    assert nadic.locants["301"] == "3a" and nadic.descriptors == "(3aR,4S,7R,7aS)"
+    # Bridges are numbered on from the parent, the one at the higher bridgehead (8) first: methano C9, then the
+    # ethano bridge from its end at bridgehead 4 (C10) to its end at bridgehead 1 (C11).
+    cage = _bonds(parse_name("diethyl 1,4,4a,4b,5,8,8a,8b-octahydro-1,4-ethano-5,8-methanobiphenylene-10,11-"
+                             "dicarboxylate").smiles)
+    assert (5, 9) in cage and (8, 9) in cage and (4, 10) in cage and (1, 11) in cage and (10, 11) in cage
+    assert cage[(2, 3)] == 2.0 and cage[(6, 7)] == 2.0
+
+
+def test_endo_and_exo_fused_adducts_differ_in_geometry() -> None:
+    from tribos.physis.chemistry import compute_option_stereo
+
+    q = ("Which adduct forms?\n(A) (3aR,4S,7R,7aS)-3a,4,7,7a-tetrahydro-4,7-methanoisobenzofuran-1,3-dione\n"
+         "(B) (3aR,4R,7S,7aS)-3a,4,7,7a-tetrahydro-4,7-methanoisobenzofuran-1,3-dione\n"
+         "(C) isobenzofuran-1,3-dione\n\nChoose the single correct option.")
+    data = compute_option_stereo(q)
+    assert data is not None and data["source"] == "answer options"
+    faces = {}
+    for c in data["configurations"]:
+        ring = next(r for r in c["rings"] if set(r["ring"].split("-")) == {"3a", "4", "8", "7", "7a"})
+        side = {t: ("a" if t in ring["face_a"] else "b") for t in ring["face_a"] + ring["face_b"]}
+        faces[c["option"]] = side["C1 at 7a"] == side["C5 at 4"]  # anhydride on the alkene's face: endo
+    assert faces["A"] != faces["B"]

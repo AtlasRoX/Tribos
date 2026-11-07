@@ -20,7 +20,7 @@ rather than to a guess.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 _STEMS = {"meth": 1, "eth": 2, "prop": 3, "but": 4, "pent": 5, "hex": 6, "hept": 7, "oct": 8, "non": 9, "dec": 10,
@@ -60,10 +60,18 @@ class ParsedName:
     descriptors: str  # "(1S,4R)" or ""
     parent_size: int
     ring: bool
+    locants: dict[str, str] = field(default_factory=dict)  # atom-map number -> locant label, for letter locants
+
+
+_ESTER_LEAD_RE = re.compile(r"^\s*((?:di|tri)?(?:methyl|ethyl|propyl|benzyl|tert-butyl))\s+(?=\()", re.I)
 
 
 def _split_descriptors(name: str) -> tuple[str, str]:
     text = name.strip()
+    ester = _ESTER_LEAD_RE.match(text)
+    if ester:  # "dimethyl (1R,4S)-...-dicarboxylate": the descriptors follow the ester's alkyl word
+        descriptors, rest = _split_descriptors(text[ester.end():])
+        return descriptors, f"{ester.group(1)} {rest}"
     m = _DESCRIPTOR_PREFIX_RE.match(text)
     if not m:
         return "", text
@@ -123,7 +131,14 @@ def parse_name(name: str) -> ParsedName | None:
                 parent, attachments = m, found
                 break
     if parent is None:
-        return None
+        # Fused ring names with hydro prefixes and bridges (tribos.physis.fused_names).
+        from .fused_names import parse_fused
+
+        fused = parse_fused(_split_descriptors(str(name or ""))[1].strip().lower())
+        if fused is None:
+            return None
+        return ParsedName(smiles=fused[0], descriptors=descriptors, parent_size=len(fused[1]), ring=True,
+                          locants=fused[1])
     topology = _topology(parent)
     if topology is None:
         return None

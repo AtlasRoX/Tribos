@@ -183,7 +183,7 @@ def option_structures(question: str) -> list[dict[str, Any]]:
         m = _OPTION_SMILES_RE.search(rest)
         if m:
             smiles, source = m.group(1).rstrip(".,;"), "smiles"
-        elif "=" not in body and " " not in body.strip().rstrip(".") and len(body) <= 200:
+        elif "=" not in body and len(body.strip().rstrip(".").split()) <= 2 and len(body) <= 200:
             parsed = parse_name(body.rstrip("."))
             if parsed is not None:
                 smiles, source = parsed.smiles, "name"
@@ -193,7 +193,7 @@ def option_structures(question: str) -> list[dict[str, Any]]:
                         from rdkit import Chem
 
                         base = _parse(parsed.smiles)
-                        labels = _take_locants(base, None)
+                        labels = _take_locants(base, parsed.locants or None)
                         Chem.RemoveStereochemistry(base)
                         elements = _stereo_elements(base)
                         wanted = {_element_for_locant(base, elements, labels, loc, letter_): letter_

@@ -314,8 +314,15 @@ The name grammar covers substituted chains, carbocycles, von Baeyer bicycles and
 - the suffixes -ol, -one, -amine, -thiol and -al;
 - alkyl, halo, hydroxy, alkoxy, nitro, amino, oxo and similar prefixes.
 
-Fused ring names (such as "methanoisobenzofuran") and aromatic parents return nothing. Those are left to a planned
-tool call.
+Fused ring names with hydro prefixes and bridges are built by `tribos/physis/fused_names.py`:
+
+- parents: isobenzofuran, isoindole, benzofuran, naphthalene and biphenylene, with letter locants (3a, 7a, 4b);
+- bridges: methano, ethano, propano, epoxy and etheno, numbered by the IUPAC rules;
+- hydro prefixes, -one/-ol/-carboxylic acid suffixes, and esters ("dimethyl ...-10,11-dicarboxylate").
+
+The remaining ring carbons are paired into double bonds. On four options that give both a name and a SMILES, the
+structures built from the names matched the SMILES exactly, all ten stereocentres included. Other fused parents
+return nothing and are left to a planned tool call.
 
 ---
 

@@ -802,7 +802,7 @@ def _relation(a: Any, b: Any) -> str:
 # -- Public: answer options named with stereodescriptors ----------------------------------------------------------------
 _OPTION_MARK_RE = re.compile(r"^\(?([A-Ha-h])[).:]\s*")
 _OPTION_NAME_RE = re.compile(
-    r"(?:\((?:rel-)?\d{1,3}[a-z]?'*[RSEZ]\*?(?:\s*,\s*\d{1,3}[a-z]?'*[RSEZrs]\*?)*\)|\([RSEZ]\))-[A-Za-z0-9,()\[\]'\-]+")
+    r"(?:\b(?:di|tri)?(?:methyl|ethyl|propyl|benzyl|tert-butyl)\s+)?(?:\((?:rel-)?\d{1,3}[a-z]?'*[RSEZ]\*?(?:\s*,\s*\d{1,3}[a-z]?'*[RSEZrs]\*?)*\)|\([RSEZ]\))-[A-Za-z0-9,()\[\]'\-]+")
 
 
 _OPTION_SMILES_RE = re.compile(r"SMILES\s*:\s*(\S+)", re.I)
@@ -920,7 +920,7 @@ def compute_option_stereo(question: str) -> dict[str, Any] | None:
     constitutions: list[dict[str, Any]] = []
     notes: list[str] = []
     for smiles, members in groups.items():
-        result = stereo_configurations(smiles, [p.descriptors for _, _, p in members])
+        result = stereo_configurations(smiles, [p.descriptors for _, _, p in members], members[0][2].locants or None)
         constitutions.append({**result["constitution"], "options": [letter for letter, _, _ in members]})
         for (letter, name, _), config in zip(members, result["configurations"]):
             for key in ("same_compound_as", "enantiomer_of", "achiral"):
