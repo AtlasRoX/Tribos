@@ -282,3 +282,24 @@ def test_endo_and_exo_fused_adducts_differ_in_geometry() -> None:
         side = {t: ("a" if t in ring["face_a"] else "b") for t in ring["face_a"] + ring["face_b"]}
         faces[c["option"]] = side["C1 at 7a"] == side["C5 at 4"]  # anhydride on the alkene's face: endo
     assert faces["A"] != faces["B"]
+
+
+# --- textbook exercises and the aromatic blocking-group convention --------------------------------------------------------------
+
+def test_a_textbook_exercise_citing_its_own_equation_needs_no_search() -> None:
+    from tribos.agents.evidence_need import assess_evidence_need
+
+    q = ("The wave function given by Equation 4.21 is not normalized as it stands. Determine the normalization "
+         "constant, given that the one-electron parts are normalized.")
+    need = assess_evidence_need(q)
+    assert need.level == "none" and need.kind == "self_contained"
+    assert assess_evidence_need("Cite papers that use Equation 4.21 to determine the constant.").level == "required"
+
+
+def test_route_questions_with_sulfonation_get_the_blocking_group_note() -> None:
+    from tribos.agents.conventions import conventions_for
+
+    q = ("Which sequence of reactions gives 2-ethyl-1-nitrobenzene from benzene in high yield? "
+         "(A) i) EtCl/AlCl3; ii) SO3/H2SO4; iii) HNO3/H2SO4; iv) dilute H2SO4 (B) i) EtCl/AlCl3; ii) HNO3/H2SO4")
+    assert "aromatic_blocking_group" in [c.key for c in conventions_for(q)]
+    assert "aromatic_blocking_group" not in [c.key for c in conventions_for("What is the pH of 0.1 M H2SO4?")]

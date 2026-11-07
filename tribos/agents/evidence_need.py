@@ -197,6 +197,14 @@ def _numeric_multiple_choice(text: str) -> bool:
     return is_multiple_choice(text) and len(_OPTION_VALUE_RE.findall(text or "")) >= 3
 
 
+# A reference to the exercise's own book: "Equation 9.39", "Eq. (4.12)", "Example 3.2", "Problem 7-14", "Figure 2.5".
+_TEXTBOOK_REF_RE = re.compile(
+    r"\b(?:equation|eq\.|example|problem|exercise|figure|fig\.|table)\s*\(?\d+[.\-]\d+[a-z]?\)?", re.IGNORECASE)
+_EXERCISE_ASK_RE = re.compile(
+    r"\b(?:determine|calculate|compute|find|show|derive|evaluate|estimate|what\s+is|how\s+(?:much|many|long|far))\b",
+    re.IGNORECASE)
+TEXTBOOK_REASON = ("a textbook exercise that refers to the book's own equations or examples: answered by reasoning and "
+                   "computation from the question, no outside evidence needed; ask for sources to search the literature")
 CHOICE_REASON = ("a choose-one question: the answer is one of the options given, decided by reasoning from the question "
                  "and established knowledge, so no outside evidence is needed; ask for sources to search the literature")
 
@@ -274,6 +282,11 @@ def assess_evidence_need(query: str, ctx: Any = None) -> EvidenceNeed:
         if _PROOF_RE.search(text) or re.search(r"(?i)\b(?:attempt|investigat\w*|derive|prove|disprove)\b", text):
             return EvidenceNeed("optional", "current", STATUS_MIXED_REASON, status)
         return EvidenceNeed("required", "current", STATUS_REASON, status)
+    if _TEXTBOOK_REF_RE.search(text) and _EXERCISE_ASK_RE.search(text):
+        # "The wave function given by Equation 9.39 ... Determine the normalization constant": a textbook exercise. A
+        # search cannot recover the book's own equation; a generic page about the topic pulled one answer away from the
+        # exercise's intended reading (benchmark run 2026-11-07, scibench-9.9_4).
+        return EvidenceNeed("none", "self_contained", TEXTBOOK_REASON, _match(_TEXTBOOK_REF_RE, text))
     # A choose-one item: the answer is one of its options, decided by reasoning from what the question gives and from
     # established knowledge. Retrieval on its words ("measured", "typically", named systems) added model calls and
     # distracting passages, and in one case the wrong option (benchmark failure analysis, 2026-11-06).

@@ -98,6 +98,20 @@ CONVENTIONS: tuple[Convention, ...] = (
               "more\"); do not give a signed value such as -25."),
     ),
     Convention(
+        key="aromatic_blocking_group",
+        # A route question on a benzene ring whose options include sulfonation: the reversible blocking-group strategy.
+        requires=(_rx(r"\b(?:synthes\w+|sequence|route)\b"),
+                  _rx(r"\bbenzene\b|\bbenzen\w+|\baromatic\b|\barene\b"),
+                  _rx(r"\bSO3\b|\bsulfonat\w+|\bfuming\s+sulfuric\b")),
+        note=("AROMATIC SYNTHESIS (high yield): substituent effects decide each step. A tert-butyl or other bulky group "
+              "directs an electrophile almost only para; an ortho product in high yield needs the para position blocked "
+              "first by sulfonation (SO3/H2SO4), which is removed at the end (dilute H2SO4, heat). Nitration of an "
+              "aniline in strong acid acts on the anilinium ion (meta-directing); Friedel-Crafts fails on deactivated "
+              "rings and on anilines; a diazonium salt is made from an amine (Fe/HCl reduces nitro to amine first) and "
+              "hydrolysed to the phenol by heating in water. Check every step of each option in its written order and "
+              "choose the sequence in which each step gives the required isomer as the major product."),
+    ),
+    Convention(
         key="stereodescriptor_options",
         # Two or more candidate structures named with stereodescriptor sets, "(1R,2S,3R)-...", "(3aR,...,7aS)-...".
         # Case-sensitive: "(3s)" is a time.
