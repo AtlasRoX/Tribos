@@ -308,9 +308,92 @@ def execute_physis_uncertainty(
         )
 
 
+class PhysisFluidInput(BaseModel):
+    fluid: str = Field(
+        ...,
+        min_length=1,
+        max_length=80,
+        description="Fluid name, formula, CAS number or refrigerant number (e.g. 'Water', 'steam', 'CO2', 'Nitrogen', "
+                    "'R134a', 'R-123', 'HCFC-22', 'Ammonia', 'Air').",
+    )
+    operation: str = Field(
+        default="state",
+        description="'state' (properties at T and P, or at T and a vapour quality), 'throttle' (isenthalpic Joule-"
+                    "Thomson expansion from T, P to final_pressure: final temperature and temperature change), "
+                    "'isentropic' (reversible adiabatic expansion or compression to final_pressure), or 'saturation' "
+                    "(saturation pressure at T, or temperature at P, with latent heat).",
+    )
+    temperature: str | float | None = Field(
+        default=None, description="Temperature with its unit ('50 degC', '323.15 K', '77 degF'); a bare number is kelvin.")
+    pressure: str | float | None = Field(
+        default=None, description="Pressure with its unit ('1.5 bar', '101.325 kPa', '2 atm', '30 psi'); a bare number is Pa.")
+    final_pressure: str | float | None = Field(
+        default=None, description="End pressure of a 'throttle' or 'isentropic' process, with its unit.")
+    quality: float | None = Field(default=None, ge=0.0, le=1.0, description="Vapour quality 0..1 for a two-phase state.")
+    outputs: list[str] | None = Field(
+        default=None,
+        description="Properties to report at the state: density, molar_density, molar_volume, cp, cp_molar, cv, "
+                    "cv_molar, enthalpy, enthalpy_molar, entropy, entropy_molar, internal_energy, "
+                    "compressibility_factor, speed_of_sound, viscosity, thermal_conductivity, joule_thomson, "
+                    "isothermal_compressibility, expansion_coefficient, molar_mass, quality.",
+    )
+
+
+def execute_physis_fluid_properties(
+    fluid: str,
+    operation: str = "state",
+    temperature: str | float | None = None,
+    pressure: str | float | None = None,
+    final_pressure: str | float | None = None,
+    quality: float | None = None,
+    outputs: list[str] | None = None,
+) -> Any:
+    from tribos.physis.fluids import fluid_properties
+    from tribos.tools.registry import ErrorType, ToolResult
+
+    try:
+        data = fluid_properties(fluid, operation, temperature, pressure, final_pressure, quality, outputs)
+    except ValueError as exc:
+        return ToolResult(success=False, tool_name="physis_fluid_properties", error=str(exc),
+                          error_type=ErrorType.VALIDATION_ERROR)
+    except Exception as exc:  # noqa: BLE001 - CoolProp raises plain exceptions for states outside an EOS's range
+        return ToolResult(success=False, tool_name="physis_fluid_properties", error=f"{type(exc).__name__}: {exc}"[:500],
+                          error_type=ErrorType.VALIDATION_ERROR)
+    return ToolResult(
+        success=True,
+        tool_name="physis_fluid_properties",
+        data=data,
+        canonical_ids={},
+        metadata={"engine": data["method"], "eos_reference": data["eos_reference"], "verified": True},
+    )
+
+
 def register_tools(registry: Any) -> None:
-    """Register all 7 Physis physical/mathematical reference tools in the ToolRegistry."""
+    """Register the Physis physical/mathematical reference tools in the ToolRegistry."""
     from tribos.tools.registry import AdapterType, ToolUniverseEntry
+
+    registry.register(
+        ToolUniverseEntry(
+            name="physis_fluid_properties",
+            description=(
+                "Thermophysical properties of real fluids (water/steam, refrigerants such as R134a or R123, CO2, air, "
+                "nitrogen, ammonia, hydrocarbons; 130+ fluids) from their reference equations of state via CoolProp: "
+                "density, heat capacities, enthalpy, entropy, compressibility factor, speed of sound, viscosity, "
+                "thermal conductivity and the Joule-Thomson coefficient at a temperature and pressure; the final "
+                "temperature of a throttling (isenthalpic, Joule-Thomson) or isentropic expansion; saturation "
+                "pressure or temperature and latent heat."
+            ),
+            domain="physis",
+            adapter_type=AdapterType.LOCAL_COMPUTE,
+            input_schema=PhysisFluidInput,
+            canonical_id_types=[],
+            timeout_seconds=20.0,
+            tags=["thermodynamics", "fluids", "coolprop", "equation_of_state", "refrigerant", "steam", "joule_thomson",
+                  "enthalpy", "entropy", "saturation", "thermophysical_properties"],
+            is_async=False,
+        ),
+        executor=execute_physis_fluid_properties,
+    )
 
     registry.register(
         ToolUniverseEntry(

@@ -221,7 +221,7 @@ async def request_dag_approval(state: Any, graph: PlanGraph, round_no: int) -> d
 # when it parses as a closed computation, or the symbolic answer would stand in for the requested numerical check.
 SPECIALISED_TOOLS = frozenset({
     "dynamis_solve_pde", "dynamis_monte_carlo_integrate", "physis_engineering_calc", "physis_propagate_uncertainty", "archivon_read_paper",
-    "archivon_reproduce_paper",
+    "archivon_reproduce_paper", "physis_fluid_properties",
 })
 
 
@@ -284,7 +284,18 @@ def needs_specialised_tool(state: Any) -> bool:
         )
         if not any(k in query_lower for k in eng_keywords):
             return False
+    if hits == ["physis_fluid_properties"]:
+        # Words such as "pressure" or "density" alone do not make a question about a real fluid's equation of state.
+        if not _FLUID_QUESTION_RE.search(state.clean_query or state.query or ""):
+            return False
     return True
+
+
+# A question about a real fluid's state: a named fluid or refrigerant with a process or property that needs its EOS.
+_FLUID_QUESTION_RE = re.compile(
+    r"\b(?:joule[\s-]*thomson|throttl\w*|isenthalp\w*|refrigerant\w*|R-?\d{2,4}[a-z]?\b|steam\b|"
+    r"saturat\w+\s+(?:pressure|temperature|vapou?r|liquid)|latent\s+heat|compressibility\s+factor|"
+    r"thermophysical|real[\s-]gas|equation\s+of\s+state|coolprop)", re.I)
 
 class PlanExecutePhase(AgentPhase):
     key = "plan_execute"
