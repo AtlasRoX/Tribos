@@ -207,3 +207,16 @@ def test_the_sync_strips_private_blocks_links_and_internal_entries() -> None:
     fake = "API_KEY = " + '"' + "abcdefghij" + "klmnopqrstu" + '"'  # built here so this file holds no key-like line
     assert sync.SECRET.search(fake) and not sync.SECRET.search("api_key = None")
     assert json.loads(json.dumps({"ok": True}))  # the module imports cleanly
+
+
+# --- "the difference between" is a positive amount ---------------------------------------------------------------------------
+
+def test_the_difference_between_two_quantities_is_reported_as_a_positive_amount() -> None:
+    from tribos.agents.conventions import conventions_for
+
+    def keys(q: str) -> list[str]:
+        return [c.key for c in conventions_for(q)]
+
+    assert "difference_is_positive" in keys("A scores 40 and B scores 65. What is the difference between their scores?")
+    assert "difference_is_positive" not in keys("Compute the signed difference between x and y.")
+    assert "difference_is_positive" not in keys("Find the potential difference across the resistor.")
