@@ -14,6 +14,10 @@
 
 ### Bug Fixes
 
+- **agents**: "The difference between" two quantities is reported as a positive amount, with which one is larger
+
+- **website**: The benchmark table shows one complete run of the current version
+
 - **writer**: A named system such as the Lorenz equations is integrated in seconds, within its time limit
 
 - **verify**: Values stated at two named points ("at r = 0 ... at r = 1 ...") are no longer read as a contradiction
