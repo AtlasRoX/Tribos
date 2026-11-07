@@ -87,6 +87,18 @@ CONVENTIONS: tuple[Convention, ...] = (
               "doubling each round (capped by the receiver window and ssthresh) until the whole object is sent. "
               "Latency = 2 RTT + O/R + the sum of the idle times. Build the window-by-window timeline and show it."),
     ),
+    Convention(
+        key="stereodescriptor_options",
+        # Two or more candidate structures named with stereodescriptor sets, "(1R,2S,3R)-...", "(3aR,...,7aS)-...".
+        # Case-sensitive: "(3s)" is a time.
+        requires=(re.compile(r"(?:\((?:rel-)?\d{1,3}[a-z]?'*[RSEZ]\*?(?:\s*,\s*\d{1,3}[a-z]?'*[RSEZrs]\*?)+\)-[\s\S]*){2}"),),
+        note=("STEREODESCRIPTORS: decide the product's geometry from the mechanism first (which groups end up cis or "
+              "trans, syn or anti, endo or exo), and say why. Then match that geometry to the options through the "
+              "<chemistry> ring-face results when they are present: they list, for each option's descriptor set, "
+              "which substituents share a face of each ring, computed with the CIP rules. Do not assign R/S by hand "
+              "when such a result exists; if none exists, assign each centre's CIP priorities explicitly, one centre "
+              "at a time, and check that the descriptors of the chosen option give the geometry you derived."),
+    ),
 )
 
 
