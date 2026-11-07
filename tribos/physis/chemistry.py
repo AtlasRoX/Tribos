@@ -358,6 +358,7 @@ def _embed(m: Any) -> Any | None:
     mh = Chem.AddHs(m)
     params = AllChem.ETKDGv3()
     params.randomSeed = EMBED_SEED
+    params.timeout = 10  # seconds: a strained cage otherwise embeds for minutes
     if AllChem.EmbedMolecule(mh, params) != 0:
         params.useRandomCoords = True
         if AllChem.EmbedMolecule(mh, params) != 0:

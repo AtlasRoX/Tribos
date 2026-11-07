@@ -24,6 +24,10 @@ from typing import Any
 import numpy as np
 
 TOLERANCE = 0.3  # angstrom
+MAX_DIRECTIONS = 250  # candidate axes and mirror normals tested (the cost grows with their number)
+MAX_ATOMS = 90  # larger structures are not searched: the cost grows with the square of the atom count
+TIME_BUDGET_S = 8.0  # one point-group search; past it the result is reported as unavailable
+EMBED_TIMEOUT_S = 5  # seconds per conformer embedding
 _ANGLE_TOL = 0.05  # radians, for deduplicating directions
 _MAX_ORDER = 8
 
@@ -85,6 +89,8 @@ class _Molecule:
             u = d / n
             if all(abs(abs(float(np.dot(u, v))) - 1.0) > 1 - np.cos(_ANGLE_TOL) for v in out):
                 out.append(u)
+                if len(out) >= MAX_DIRECTIONS:
+                    break
         return out
 
     def axis_order(self, axis: np.ndarray) -> int:
@@ -123,16 +129,36 @@ def _is_linear(m: _Molecule) -> bool:
     return bool(s[1] < m.tol and s[2] < m.tol)
 
 
-def classify(coords: np.ndarray, elements: list[str], masses: np.ndarray, tol: float = TOLERANCE) -> dict[str, Any]:
-    """The Schoenflies point group of a geometry, with the symmetry elements found."""
+def classify(coords: np.ndarray, elements: list[str], masses: np.ndarray, tol: float = TOLERANCE,
+             deadline: float | None = None) -> dict[str, Any]:
+    """The Schoenflies point group of a geometry, with the symmetry elements found. Past `deadline` (a time.monotonic
+    value) the search stops with TimeoutError."""
+    import time
+
+    if len(coords) > MAX_ATOMS:
+        raise ValueError(f"more than {MAX_ATOMS} atoms: too large for the symmetry search")
     m = _Molecule(np.asarray(coords, float), list(elements), np.asarray(masses, float), tol)
+    budget = deadline if deadline is not None else time.monotonic() + TIME_BUDGET_S
+
+    def check() -> None:
+        if time.monotonic() > budget:
+            raise TimeoutError("the symmetry search exceeded its time budget")
+
     inversion = m.is_symmetry(-np.eye(3))
     if _is_linear(m):
         return {"point_group": "D∞h" if inversion else "C∞v", "elements": ["C∞"] + (["i"] if inversion else [])}
     dirs = m.candidate_directions()
-    axes = _merge([(u, m.axis_order(u)) for u in dirs if True])
-    axes = [(u, n) for u, n in axes if n >= 2]
-    mirrors = [u for u, _ in _merge([(u, 1) for u in dirs if m.has_mirror(u)])]
+    found: list[tuple[np.ndarray, int]] = []
+    for u in dirs:
+        check()
+        found.append((u, m.axis_order(u)))
+    axes = [(u, n) for u, n in _merge(found) if n >= 2]
+    planes: list[tuple[np.ndarray, int]] = []
+    for u in dirs:
+        check()
+        if m.has_mirror(u):
+            planes.append((u, 1))
+    mirrors = [u for u, _ in _merge(planes)]
     elements = (["i"] if inversion else []) + [f"C{n}" for _, n in axes] + ["σ"] * len(mirrors)
     summary = {"proper_axes": sorted((n for _, n in axes), reverse=True), "mirror_planes": len(mirrors),
                "inversion": inversion}
@@ -184,19 +210,28 @@ def _conformer(mol: Any, conformers: int = 12, seed: int = 0x5EED) -> tuple[Any,
     mh = Chem.AddHs(mol)
     params = AllChem.ETKDGv3()
     params.randomSeed = seed
+    params.timeout = EMBED_TIMEOUT_S  # per conformer: a strained cage (C60) otherwise embeds for minutes
+    if mol.GetNumHeavyAtoms() > 25:
+        conformers = min(conformers, 4)
     ids = list(AllChem.EmbedMultipleConfs(mh, numConfs=conformers, params=params))
     if not ids:
         params.useRandomCoords = True
         ids = list(AllChem.EmbedMultipleConfs(mh, numConfs=conformers, params=params))
     if not ids:
         return None
-    if AllChem.MMFFHasAllMoleculeParams(mh):
-        field = "MMFF94"
-        results = AllChem.MMFFOptimizeMoleculeConfs(mh, maxIters=2000)
-    elif AllChem.UFFHasAllMoleculeParams(mh):
-        field = "UFF"
-        results = AllChem.UFFOptimizeMoleculeConfs(mh, maxIters=2000)
-    else:
+    try:
+        if mh.GetNumConformers() != len(ids):
+            return None  # a timed-out embedding leaves no usable conformer set
+        has_mmff, has_uff = AllChem.MMFFHasAllMoleculeParams(mh), AllChem.UFFHasAllMoleculeParams(mh)
+        if has_mmff:
+            field = "MMFF94"
+            results = AllChem.MMFFOptimizeMoleculeConfs(mh, maxIters=2000)
+        elif has_uff:
+            field = "UFF"
+            results = AllChem.UFFOptimizeMoleculeConfs(mh, maxIters=2000)
+    except RuntimeError:  # RDKit's "Bad Conformer Id" after a timed-out embedding
+        return None
+    if not (has_mmff or has_uff):
         # An unrelaxed embedding of, say, hexavalent sulphur is not its real shape: no group rather than a wrong one.
         raise ValueError("no force-field parameters for this structure's atoms (e.g. hypervalent main-group "
                          "centres): its geometry, and so its point group, cannot be computed here")
@@ -215,6 +250,8 @@ def point_group(smiles: str, tol: float = TOLERANCE) -> dict[str, Any]:
     mol = _parse(smiles)
     for atom in mol.GetAtoms():
         atom.SetAtomMapNum(0)
+    if Chem.AddHs(mol).GetNumAtoms() > MAX_ATOMS:
+        raise ValueError(f"more than {MAX_ATOMS} atoms: too large for the symmetry search")
     built = _conformer(mol)
     if built is None:
         raise ValueError("no 3D geometry could be embedded for this structure")
@@ -223,20 +260,30 @@ def point_group(smiles: str, tol: float = TOLERANCE) -> dict[str, Any]:
     masses = np.array([a.GetMass() for a in mh.GetAtoms()])
     heavy = [i for i, e in enumerate(elements) if e != "H"]
 
+    import time
+
+    deadline = time.monotonic() + TIME_BUDGET_S
+
     def groups(conf_id: int) -> tuple[dict[str, Any], dict[str, Any]]:
         pos = mh.GetConformer(conf_id).GetPositions()
-        full = classify(pos, elements, masses, tol)
-        frame = classify(pos[heavy], [elements[i] for i in heavy], masses[heavy], tol) if len(heavy) >= 2 else full
+        full = classify(pos, elements, masses, tol, deadline)
+        frame = classify(pos[heavy], [elements[i] for i in heavy], masses[heavy], tol, deadline) if len(heavy) >= 2 else full
         return full, frame
 
-    full, frame = groups(window[0][0])
+    try:
+        full, frame = groups(window[0][0])
+    except TimeoutError as exc:
+        raise ValueError(str(exc)) from exc
     # Low-energy conformers can be more symmetric than the minimum (a relaxed geometry is rarely exact); the most
     # symmetric one within the window is reported beside it.
     best = (group_order(full["point_group"]), full["point_group"], 0.0)
-    for conf_id, de in window[1:]:
+    for conf_id, de in window[1:5]:  # at most four more conformers
         if de > SYMMETRIC_WINDOW_KCAL:
             break
-        alt, _ = groups(conf_id)
+        try:
+            alt, _ = groups(conf_id)
+        except (TimeoutError, ValueError):
+            break
         if group_order(alt["point_group"]) > best[0]:
             best = (group_order(alt["point_group"]), alt["point_group"], de)
     return {

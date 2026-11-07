@@ -17,6 +17,7 @@ so a matched structure is never presented as a proved mechanism. Runs in the aug
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from html import escape
@@ -393,7 +394,7 @@ class ChemAgentPhase(AgentPhase):
                          agent=AGENT_NAME)
         from .llm import AgentLLMUnavailable, BudgetExhausted
 
-        options = option_structures(question)
+        options = await asyncio.to_thread(option_structures, question)
         user = f"<question>\n{question}\n</question>"
         solution: ChemSolution | None = None
         report: dict[str, Any] = {}
@@ -405,7 +406,9 @@ class ChemAgentPhase(AgentPhase):
                 logger.info("Chemistry agent: no usable reply (%s)", exc)
                 break
             solution = reply
-            report = check_solution(question, reply, options)
+            # Structure checks are CPU work (RDKit, 3D embedding, symmetry): off the event loop, so a large molecule
+            # never stalls the other runs sharing it.
+            report = await asyncio.to_thread(check_solution, question, reply, options)
             feedback = repair_feedback(report, reply.answer)
             if not feedback or attempt == MAX_REPAIRS:
                 break
