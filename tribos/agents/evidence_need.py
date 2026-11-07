@@ -197,6 +197,17 @@ def _numeric_multiple_choice(text: str) -> bool:
     return is_multiple_choice(text) and len(_OPTION_VALUE_RE.findall(text or "")) >= 3
 
 
+CHOICE_REASON = ("a choose-one question: the answer is one of the options given, decided by reasoning from the question "
+                 "and established knowledge, so no outside evidence is needed; ask for sources to search the literature")
+
+
+def _choice_item(text: str) -> bool:
+    """A multiple-choice question whose options are candidate answers (not a lettered list of tasks)."""
+    from .question_text import is_choice_question
+
+    return is_choice_question(text)
+
+
 _ASKS_WHEN_RE = re.compile(r"\bwhen\s+(?:will|would|does|do|is|are)\b|\bhow\s+soon\b", re.I)
 
 
@@ -242,6 +253,11 @@ def assess_evidence_need(query: str, ctx: Any = None) -> EvidenceNeed:
     if lit_words:
         explicit = [w for w in lit_words if not _INCIDENTAL_LITERATURE_RE.fullmatch(w)]
         closed = is_closed_problem(text)
+        if not explicit and not closed and _choice_item(text):
+            # "Preliminary studies indicate that X has multiple chiral centres. Which step is most crucial? (A) ...":
+            # in a choose-one item these words narrate it. Searching on them returned papers that argued for a
+            # wrong option (benchmark failure analysis,. "According to" can still name a source.
+            closed = not any(re.match(r"according\s+to", w, re.I) for w in lit_words)
         if explicit or not closed:
             return EvidenceNeed("required", "literature", "the question asks for published sources", (explicit or lit_words)[0])
     time_words = [m.group(0) for m in _TIME_RE.finditer(text)]
@@ -258,11 +274,15 @@ def assess_evidence_need(query: str, ctx: Any = None) -> EvidenceNeed:
         if _PROOF_RE.search(text) or re.search(r"(?i)\b(?:attempt|investigat\w*|derive|prove|disprove)\b", text):
             return EvidenceNeed("optional", "current", STATUS_MIXED_REASON, status)
         return EvidenceNeed("required", "current", STATUS_REASON, status)
+    # A choose-one item: the answer is one of its options, decided by reasoning from what the question gives and from
+    # established knowledge. Retrieval on its words ("measured", "typically", named systems) added model calls and
+    # distracting passages, and in one case the wrong option (benchmark failure analysis, 2026-11-06).
+    choice = _choice_item(text)
     empirical = _match(_EMPIRICAL_RE, text)
-    if empirical:
+    if empirical and not choice:
         return EvidenceNeed("optional", "empirical", "the answer uses measured or tabulated values", empirical)
     entities = _domain_entities(ctx)
-    if entities:
+    if entities and not choice:
         models_only = all(kind == "systems" for kind, _ in entities)
         if models_only and (getattr(ctx, "is_simulation_intent", False) or _MATH_NOTATION_RE.search(text)):
             # A model the question states and asks to simulate or solve ("the damped oscillator x'' + 0.5x' + 4x = 0"):
@@ -309,6 +329,8 @@ def assess_evidence_need(query: str, ctx: Any = None) -> EvidenceNeed:
         return EvidenceNeed("none", "self_contained", SELF_CONTAINED_REASON, qtype)
     if qtype == "conceptual":
         return EvidenceNeed("none", "established_knowledge", ESTABLISHED_REASON, qtype)
+    if choice:
+        return EvidenceNeed("none", "self_contained", CHOICE_REASON, "choose-one question")
     return EvidenceNeed("optional", "open", "the answer may depend on published findings", qtype)
 
 
