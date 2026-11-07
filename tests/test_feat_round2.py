@@ -204,5 +204,6 @@ def test_the_sync_strips_private_blocks_links_and_internal_entries() -> None:
     out = sync.transform("CHANGELOG.md", changelog.encode()).decode()
     assert "Tribos" not in out and "failure analysis" not in out and "### Documentation" not in out
     assert "- **agents**: Chemeia" in out
-    assert sync.SECRET.search('API_KEY = "abcdefghijklmnopqrstu"') and not sync.SECRET.search("api_key = None")
+    fake = "API_KEY = " + '"' + "abcdefghij" + "klmnopqrstu" + '"'  # built here so this file holds no key-like line
+    assert sync.SECRET.search(fake) and not sync.SECRET.search("api_key = None")
     assert json.loads(json.dumps({"ok": True}))  # the module imports cleanly
