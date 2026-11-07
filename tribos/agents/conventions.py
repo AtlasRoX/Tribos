@@ -98,6 +98,17 @@ CONVENTIONS: tuple[Convention, ...] = (
               "more\"); do not give a signed value such as -25."),
     ),
     Convention(
+        key="mixing_from_unequal_pressures",
+        # Gases in separate compartments, then mixed: each starts at its own pressure.
+        requires=(_rx(r"\b(?:gibbs\s+(?:free\s+)?energy|entropy)\s+of\s+mixing\b|\bmixing\b"),
+                  _rx(r"\b(?:compartments?|partition|separated|divided)\b")),
+        note=("MIXING FROM SEPARATE COMPARTMENTS: each gas expands from its own initial pressure p_i to its final "
+              "partial pressure p_i,f, so Delta_mix G = sum n_i R T ln(p_i,f / p_i) and Delta_mix S = -sum n_i R "
+              "ln(p_i,f / p_i). Use the mole-fraction form n R T sum x_i ln x_i only when every gas starts at the same "
+              "pressure (equal pressures, compartment volumes in proportion to the amounts). Compute each gas's initial "
+              "pressure from its amount and compartment volume first."),
+    ),
+    Convention(
         key="binary_storage_units",
         # "Determine the storage requirement ... in Gbytes": computing texts count stored data in powers of two.
         requires=(_rx(r"\b(?:storage|memory|disk|file\s+size|stor(?:e|ed|ing)|bytes?\s+(?:needed|required))\b"),

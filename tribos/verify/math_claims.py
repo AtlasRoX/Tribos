@@ -382,6 +382,30 @@ def _is_separator(tok: Tok) -> bool:
     return False
 
 
+_NOT_PRODUCTS = frozenset({
+    "sin", "cos", "tan", "cot", "sec", "csc", "sinh", "cosh", "tanh", "ln", "log", "exp", "max", "min", "det", "gcd",
+    "lcm", "mod", "deg", "lim", "sup", "inf", "arg", "erf", "rad", "and", "or", "if", "for", "at", "as", "is", "to",
+})
+
+
+def _split_letter_products(tokens: list[Tok]) -> list[Tok]:
+    """"3ab(a+b)" is 3*a*b*(a+b) when a and b are single-letter symbols of the same statement: the tokenizer reads "ab"
+    as a word (a unit or prose), which cut the term short and made a true identity look false. Only words of two or
+    three letters, every one of which the statement also uses on its own, are split; function names never are."""
+    letters = {t.value for t in tokens if t.kind == "letter"}
+    if not letters:
+        return tokens
+    out: list[Tok] = []
+    for i, t in enumerate(tokens):
+        if (t.kind == "word" and 2 <= len(t.value) <= 3 and t.value.isalpha() and t.value not in _NOT_PRODUCTS
+                and all(ch in letters for ch in t.value)
+                and (i > 0 and (tokens[i - 1].kind in ("num", "letter") or tokens[i - 1].value in (")", "}", "*", "+", "-", "=", "(")))):
+            out.extend(Tok("letter", ch) for ch in t.value)
+        else:
+            out.append(t)
+    return out
+
+
 def _clean_tokens(tokens: list[Tok]) -> list[Tok] | None:
     """Drop alignment marks and environment names; None for content that is never checkable (matrices, cases)."""
     out: list[Tok] = []
@@ -1438,6 +1462,10 @@ class _Auditor:
                         return PASSED, ""
                 except Exception:  # noqa: BLE001 - no limit: judged by the samples below
                     pass
+            if rel == "eq" and self._restates_question_equation(left - right):
+                # "Let a = x - 3, b = x - 7; the equation is a^3 + b^3 = (a + b)^3": the question's own equation in the
+                # answer's notation, a condition to solve, not an identity that should hold for every x.
+                return PASSED, "restates the equation the question asks to solve"
             op_label = {"lt": "<", "le": "<=", "gt": ">", "ge": ">=", "ne": "!="}.get(rel, rel)
             return FAILED, f"{_short(a.text)} and {_short(b.text)} differ under {op_label} ({worst})"
         if ok < 3:
@@ -1816,6 +1844,46 @@ class _Auditor:
         bound = self.env.bound_heading.get(c) or ""
         here = (st.context or "").split(" · ")[0]
         return bool(bound and here != bound and _PART_HEADING_RE.match(here) and _PART_HEADING_RE.match(bound))
+
+    def _restates_question_equation(self, diff: Any) -> bool:
+        """Whether lhs - rhs of a statement is the question's own equation (lhs - rhs), up to sign or a constant factor,
+        once the answer's definitions are substituted."""
+        cached = getattr(self, "_question_diffs", None)
+        if cached is None:
+            cached = []
+            for _pos, body, _in_table in _segments(self.query or ""):
+                try:
+                    split = _split_relations(_clean_tokens(tokenize(body)) or [])
+                except Exception:  # noqa: BLE001
+                    continue
+                if not split:
+                    continue
+                terms, rels = split
+                for (lt, rt), r in zip(zip(terms, terms[1:]), rels):
+                    if r != "eq":
+                        continue
+                    try:
+                        lhs, rhs = self.term(lt).expr, self.term(rt).expr
+                        if lhs is not None and rhs is not None:
+                            cached.append(sp.expand(self.env.resolve(lhs) - self.env.resolve(rhs)))
+                    except Exception:  # noqa: BLE001 - an unreadable equation in the question is skipped
+                        continue
+            self._question_diffs = cached
+        if not cached or diff is None:
+            return False
+        try:
+            d = sp.expand(diff)
+            for q in cached:
+                if q == 0 or not (d.free_symbols & q.free_symbols):
+                    continue
+                if sp.expand(d - q) == 0 or sp.expand(d + q) == 0:
+                    return True
+                ratio = sp.simplify(d / q)
+                if ratio.is_number and ratio != 0:
+                    return True
+        except Exception:  # noqa: BLE001
+            return False
+        return False
 
     def _other_parameter_set(self, head: tuple[str, str, tuple[sp.Symbol, ...]], st: _Statement) -> bool:
         """The statement's sentence sets a parameter of the question to a value the question does not fix ("$c = 0.4$
@@ -2423,7 +2491,7 @@ def audit_answer(
         case_id = next((cid for p, cid in reversed(case_marks) if p <= pos), "")
 
         try:
-            tokens = _join_continuations(tokenize(body))
+            tokens = _split_letter_products(_join_continuations(tokenize(body)))
         except Exception:  # noqa: BLE001
             continue
         if any(t.kind == "cmd" and t.value == "forall" for t in tokens) and any(

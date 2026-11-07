@@ -328,3 +328,26 @@ def test_stored_data_is_counted_in_binary_units() -> None:
     assert "binary_storage_units" in keys("Determine the storage requirement of a 10-minute video in Gbytes.")
     assert "binary_storage_units" not in keys("A 10 Mbps link sends a 100 Kbyte file; how long does it take?")
     assert "binary_storage_units" not in keys("How many bytes does a 1 GB file hold if 1 GB = 10^9 bytes?")
+
+
+# --- the auditor: letter products and the question's own equation; mixing from separate compartments ---------------------------
+
+def test_letter_products_and_a_restated_equation_are_not_false_statements() -> None:
+    from tribos.verify.math_claims import audit_answer
+
+    q = "Find the roots of $(x - 2)^3 + (x - 6)^3 = (2x - 8)^3.$"
+    answer = ("The roots are $x = 2$, $x = 4$, $x = 6$.\n\nLet $a = x-2$ and $b = x-6$, so $a+b = 2x-8$. The required "
+              "equation is:\n$$a^3+b^3=(a+b)^3.$$\nSince $(a+b)^3 = a^3+b^3+3ab(a+b)$, this gives $3ab(a+b)=0$.")
+    report = audit_answer(answer, q)
+    assert not [c for c in report.claims if c.status == "failed"], [(c.text, c.detail) for c in report.claims]
+    wrong = audit_answer("Since $(a+b)^3 = a^3+b^3+2ab(a+b)$, we get the roots.", "Expand $(a+b)^3$ for $a = 1$, $b = 2$.")
+    assert any(c.status == "failed" for c in wrong.claims) or all(c.status != "passed" for c in wrong.claims)
+
+
+def test_mixing_from_separate_compartments_uses_each_gas_pressure() -> None:
+    from tribos.agents.conventions import conventions_for
+
+    q = ("A container is divided into two equal compartments holding 2.0 mol He and 1.0 mol Ar at 300 K. Calculate the "
+         "Gibbs energy of mixing when the partition is removed.")
+    assert "mixing_from_unequal_pressures" in [c.key for c in conventions_for(q)]
+    assert "mixing_from_unequal_pressures" not in [c.key for c in conventions_for("Mix 2 L of water and 1 L of ethanol.")]
