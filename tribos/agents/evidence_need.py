@@ -45,6 +45,22 @@ _TIME_RE = re.compile(
     r"world\s+record|market\s+prices?|(?:in|since|as\s+of|during|until)\s+(?:19|20)\d{2})\b",
     re.IGNORECASE,
 )
+# Words that ask for sources or for current facts only when they are not part of a problem's story. In a closed
+# problem they narrate it: "a survey was taken of a group's viewing habits", "W is adjusted according to TCP Reno",
+# "Younglove and McLinden published a compendium", "a recent college graduate borrows $100,000", "in 1976 it was
+# believed". "Give references", "recent papers" or "as of 2026" still ask, whatever else the question holds.
+_INCIDENTAL_LITERATURE_RE = re.compile(
+    r"(?:survey|published|reported\s+(?:in|by)|according\s+to|studies|study\s+(?:shows?|found|reports?)|"
+    r"historical(?:ly)?|history\s+of|publications?|journals?)",
+    re.IGNORECASE,
+)
+_INCIDENTAL_TIME_RE = re.compile(r"(?:recent(?:ly)?|(?:in|since|during|until)\s+(?:19|20)\d{2})", re.IGNORECASE)
+# The answer format of an exercise: "(Express the final numerical answer in kJ.)", "How long (in ms) ...".
+_FINAL_ANSWER_RE = re.compile(
+    r"\b(?:express|give|report|round)\s+(?:the\s+|your\s+)?(?:final\s+)?(?:numerical\s+)?answer\b"
+    r"|\(\s*in\s+[A-Za-zµΩ°$%/^·\-\s]{1,16}\)",
+    re.IGNORECASE,
+)
 # Values that come from measurement, tables or standards rather than from the question.
 _EMPIRICAL_RE = re.compile(
     # Not "standard deviation", "an experiment tosses a coin" or "the data set 1, 2, 3": statistics and probability
@@ -103,6 +119,8 @@ _MATH_OBJECT_RE = re.compile(
     r"integrals?|inequalit(?:y|ies)|equations?|roots?|digits?|numbers?)\b", re.I)
 # A quantity the question gives: a number with a unit ("120 L", "4 L/min", "3.2 kg").
 _GIVEN_QUANTITY_RE = re.compile(r"(?<![\w.])\d+(?:\.\d+)?\s*([A-Za-zµΩ°][A-Za-z/^0-9·*]{0,10})")
+# Data sizes and rates ("350 Kbytes", "20 KB", "10 Mbps", "1 Gbit/s"): quantities of a networking or storage problem.
+_DATA_UNIT_RE = re.compile(r"^(?:[kKMGT]i?)?(?:bytes?|bits?|B|bit/s|bps)$|^[kKMGT]b(?:it)?/?s$")
 _ASKS_VALUE_RE = re.compile(
     r"\b(?:how\s+(?:long|much|many|far|fast|big|high|large|often)|calculate|compute|find|determine|work\s+out|"
     r"what\s+(?:is|are|was|will\s+be)\s+the\s+(?:value|total|time|speed|rate|area|volume|mass|cost|force|energy|power|"
@@ -117,6 +135,9 @@ def _given_quantities(text: str) -> int:
     count = 0
     for m in _GIVEN_QUANTITY_RE.finditer(text or ""):
         unit_word = m.group(1).split("/")[0]
+        if _DATA_UNIT_RE.match(m.group(1)):
+            count += 1
+            continue
         if not is_unit_word(unit_word):
             continue
         if len(unit_word) == 1 and unit_word.isalpha():
@@ -176,6 +197,20 @@ def _numeric_multiple_choice(text: str) -> bool:
     return is_multiple_choice(text) and len(_OPTION_VALUE_RE.findall(text or "")) >= 3
 
 
+_ASKS_WHEN_RE = re.compile(r"\bwhen\s+(?:will|would|does|do|is|are)\b|\bhow\s+soon\b", re.I)
+
+
+def is_closed_problem(text: str) -> bool:
+    """An exercise that carries its own data: it asks for a value ("how long", "calculate", "(in ms)", "Express the
+    final numerical answer in K") and gives the numbers to compute it from."""
+    t = text or ""
+    final = bool(_FINAL_ANSWER_RE.search(t))
+    if not (final or _ASKS_VALUE_RE.search(t) or _WORD_ASK_RE.search(t) or _ASKS_WHEN_RE.search(t)):
+        return False
+    numbers = len(_NUMBER_RE.findall(t))
+    return _given_quantities(t) >= 2 or numbers >= 3 or (final and numbers >= 1) or is_word_problem(t)
+
+
 def is_word_problem(text: str) -> bool:
     """A self-contained arithmetic word problem: one value asked for, at least three numbers, story arithmetic words.
     Callers check sources, dates, measured values and named real-world entities first."""
@@ -202,12 +237,19 @@ def assess_evidence_need(query: str, ctx: Any = None) -> EvidenceNeed:
     if contract.pure_copy:
         return EvidenceNeed("none", "format", FORMAT_REASON, "literal copy")
     text = mask_instructions(str(query or ""))
-    lit = _match(_LITERATURE_RE, text)
-    if lit:
-        return EvidenceNeed("required", "literature", "the question asks for published sources", lit)
-    when = _match(_TIME_RE, text)
-    if when:
-        return EvidenceNeed("required", "current", "the answer depends on recent or dated information", when)
+    closed = None  # computed only when an incidental source or time word needs it
+    lit_words = [m.group(0) for m in _LITERATURE_RE.finditer(text)]
+    if lit_words:
+        explicit = [w for w in lit_words if not _INCIDENTAL_LITERATURE_RE.fullmatch(w)]
+        closed = is_closed_problem(text)
+        if explicit or not closed:
+            return EvidenceNeed("required", "literature", "the question asks for published sources", (explicit or lit_words)[0])
+    time_words = [m.group(0) for m in _TIME_RE.finditer(text)]
+    if time_words:
+        explicit = [w for w in time_words if not _INCIDENTAL_TIME_RE.fullmatch(w)]
+        closed = is_closed_problem(text) if closed is None else closed
+        if explicit or not closed:
+            return EvidenceNeed("required", "current", "the answer depends on recent or dated information", (explicit or time_words)[0])
     status = _match(_STATUS_NEED_RE, text)
     if status:
         # Audit I38: the accepted status of a named problem is a fact about the field, not about the question's own
