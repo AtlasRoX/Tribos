@@ -59,6 +59,7 @@ STATE_DIR_VARS = (
     "TRIBOS_JOBS_DIR",
     "TRIBOS_TOOL_CACHE_DIR",
     "TRIBOS_ROUTER_DIR",
+    "TRIBOS_CONTINUUM_DIR",
 )
 # Never scrubbed: pytest's own variable and the switch that selects this mode.
 _KEEP = {"PYTEST_CURRENT_TEST", "TRIBOS_LIVE_TESTS"}

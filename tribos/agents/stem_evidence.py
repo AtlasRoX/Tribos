@@ -980,6 +980,30 @@ def render_chemistry(res: Any) -> list[str]:
     return out
 
 
+def render_continuum(res: Any) -> list[str]:
+    """A solver study: its verdict, and its numbers only when it earned its seal (worked out again from the checks)."""
+    from ..continuum.studies import holds, quantities
+
+    d = _data(res)
+    earned, reason = holds(d)
+    out = [f'<solver_study kind="{_attr(d.get("kind"))}" title="{_attr(d.get("title"))}" run="{_attr(d.get("run_id"))}" '
+           f'verified="{str(earned).lower()}" seal="{_attr(d.get("wanted_seal") if earned else "none")}">']
+    if earned:
+        out.append(f"<values>{_json({q['name']: q['value'] for q in quantities(d)})}</values>")
+    else:
+        out.append(f"<not_verified>{_text(reason, 500)}. Its numbers are withheld: report that the study did not pass, and "
+                   "why.</not_verified>")
+    for c in [c for c in (d.get("report") or {}).get("checks") or [] if not c.get("passed")][:LIST_ITEMS]:
+        out.append(f'<failed_check level="{_attr(c.get("level"))}" name="{_attr(c.get("name"))}">{_text(c.get("detail"), 300)}'
+                   "</failed_check>")
+    for r in (d.get("requirements") or [])[:LIST_ITEMS]:
+        out.append(f'<requirement name="{_attr(r.get("name"))}" met="{str(bool(r.get("passed"))).lower()}">'
+                   f"{_json({k: r.get(k) for k in ('value', 'minimum', 'maximum', 'unit')})}</requirement>")
+    out += [f"<assumption>{_text(a, 300)}</assumption>" for a in (d.get("assumptions") or [])[:LIST_ITEMS]]
+    out += [f"<note>{_text(n, 400)}</note>" for n in (d.get("notes") or [])[:6]]
+    return [*out, "</solver_study>"]
+
+
 # Tools rendered by their own renderer wherever their result appears (see render_tool_result).
 TOOL_RENDERERS = {
     "physis_molecule": render_chemistry,
@@ -988,6 +1012,10 @@ TOOL_RENDERERS = {
     "analysis_run_python": render_calcula,
     "dynamis_monte_carlo_integrate": render_dynamis,
     "dynamis_solve_pde": render_dynamis,
+    "continuum_build_geometry": render_continuum,
+    "continuum_run_fea": render_continuum,
+    "continuum_run_circuit": render_continuum,
+    "continuum_run_cfd": render_continuum,
     "dynamis_fit_parameters": render_dynamis,
     "physis_propagate_uncertainty": render_physis,
     "physis_engineering_calc": render_engineering_calc,

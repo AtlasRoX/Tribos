@@ -1,0 +1,6 @@
+# The CAD kernel and the mesher of the continuum solver image (docker/Dockerfile.continuum). The solvers themselves come
+# from Debian. For development without a container, install this file into a Python environment of its own, never into
+# the one Tribos runs in (docs/agentic/continuum-solvers.md).
+
+cadquery==2.8.0
+gmsh==5.0.0

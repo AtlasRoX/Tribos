@@ -200,6 +200,9 @@ node_modules/
 # Evaluation harness outputs (python -m tribos.evals)
 eval_runs/
 
+# Self-improving outer loop outputs (python -m tribos.evolve.cli)
+.evolve_runs/
+
 # Large scientific data files: fetch them instead of committing (see data/README.md)
 data/*.h5ad
 data/*.h5ad.*

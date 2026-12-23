@@ -10,6 +10,10 @@ Verification tiers, strongest first:
   computed    ran once in the sandbox
   sourced     a published source states it (with a citation)
   reasoned    an argument only
+
+A finding of a solver run (kind "continuum") also carries a seal: geometry_valid, mesh_verified, solver_converged or
+mesh_independent (tribos.verify.physical). The seal is worked out from the run's checks each time it is asked for, and
+without the one its test needs the finding settles nothing, whatever its status says.
 """
 
 from __future__ import annotations
@@ -18,7 +22,10 @@ import base64
 import math
 import os
 import re
+from collections.abc import Mapping
 from typing import Any
+
+from .continuum import seal_problem
 
 TIER_RANK = {"formal": 6, "certified": 5, "replicated": 4, "computed": 3, "sourced": 2, "reasoned": 1, "none": 0}
 TIER_LABEL = {"formal": "Lean-verified", "certified": "Certified", "replicated": "Replicated", "computed": "Computed",
@@ -42,6 +49,17 @@ def meets(tier: str | None, required: str | None) -> bool:
     if r in ("sourced", "reasoned"):
         return rank(t) >= rank(r)
     return rank(t) >= rank(r)
+
+
+def holds_up(finding: dict[str, Any], seal: str | None = None) -> bool:
+    """The finding passed, and a solver run has the seal its test needs (and `seal`, when a deliverable asks for one)."""
+    return finding.get("status") == "passed" and not seal_problem(finding, seal)
+
+
+def is_strong(finding: Mapping[str, Any]) -> bool:
+    """Verified, not only computed: a solver run with its seal, or a result at `replicated` or stronger."""
+    f = dict(finding)
+    return holds_up(f) and (f.get("kind") == "continuum" or rank(f.get("tier")) >= rank("replicated"))
 
 
 def next_id(ledger: list[dict[str, Any]]) -> str:
@@ -134,7 +152,12 @@ def finding_line(f: dict[str, Any], *, numbers: int = 12) -> str:
     qs = "; ".join(f"{q['name']} = {shown(q['value'])}" for q in (f.get("quantities") or [])[:numbers])
     proof = f.get("proof") or {}
     extra = f" Lean: {proof.get('lean_status')}." if proof.get("lean_status") else ""
-    return (f"{f['id']} [{f['status']}, {TIER_LABEL.get(f.get('tier') or 'none')}] test {f.get('test_id')} "
+    status = f["status"]
+    label = str(TIER_LABEL.get(f.get("tier") or "none"))
+    if f.get("kind") == "continuum":
+        missing = seal_problem(f)
+        label += f", NO SEAL ({missing[:200]})" if missing else f", seal {f.get('seal')}"
+    return (f"{f['id']} [{status}, {label}] test {f.get('test_id')} "
             f"(round {f.get('round')}): {str(f.get('summary') or '')[:600]}" + (f" Values: {qs}." if qs else "") + extra)
 
 
@@ -277,5 +300,6 @@ def unsupported_numbers(text: str, evidence: set[str]) -> list[str]:
     return list(dict.fromkeys(bad))[:40]
 
 
-__all__ = ["TIER_LABEL", "TIER_RANK", "evidence_numbers", "finding_line", "ledger_text", "meets", "next_id",
+__all__ = ["TIER_LABEL", "TIER_RANK", "evidence_numbers", "finding_line", "holds_up", "is_strong", "ledger_text",
+           "meets", "misattributed_numbers", "next_id",
            "quantities_from_result", "rank", "save_figures", "unsupported_numbers"]

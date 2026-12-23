@@ -361,6 +361,7 @@ async def _agentic_preflight(run: RunContext) -> Any | None:
             start_time=run.start_time,
             tool_policy=getattr(run, "tool_policy", None) or getattr(ctx, "tool_policy", None),
         )
+        agent_state.bag["recall_memory"], agent_state.bag["persist_memory"] = run.recall_memory, run.persist_memory
         if run.routing is not None:
             agent_state.bag["routing"] = run.routing  # the same dict: escalation is recorded on the run's routing
         agent_rt = ao.AgenticRuntime(agent_state)

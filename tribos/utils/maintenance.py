@@ -7,7 +7,9 @@ Periodic retention sweep for local state, triggered lazily (no scheduler or app-
   (`tribos.tools.reliability.purge_expired_cache`);
 - jobs: finished jobs older than TRIBOS_JOB_TTL_DAYS (default 30) deleted with their events
   (`tribos.agentic.jobs.purge_finished_jobs`);
-- run store: only the newest TRIBOS_MAX_RUNS (default 500) manifests kept (`RunStore.prune`).
+- run store: only the newest TRIBOS_MAX_RUNS (default 500) manifests kept (`RunStore.prune`);
+- solver runs: only the newest TRIBOS_CONTINUUM_MAX_RUNS (default 200) kept (`tribos.continuum.store.prune`);
+- procedural memory, when it is on: smoke tests that are due run again (`tribos.memory.procedural.maintenance`).
 
 `schedule_maintenance()` is called from the job store, the tool cache and the run store. It is cheap (it looks
 at a timestamp file at most once a minute) and, when TRIBOS_MAINTENANCE_INTERVAL_H hours (default 6) have
@@ -29,6 +31,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from tribos.utils.files import replace_file
 from tribos.utils.paths import WORKSPACE_ROOT, data_root
 
 logger = logging.getLogger(__name__)
@@ -83,7 +86,7 @@ def _mark(now: float) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
         tmp.write_text(json.dumps({"last": now}), encoding="utf-8")
-        os.replace(tmp, path)
+        replace_file(tmp, path)
     except OSError:
         logger.debug("Could not write the maintenance timestamp %s", path, exc_info=True)
 
@@ -122,6 +125,27 @@ def run_maintenance(*, force: bool = False) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001
         logger.debug("Run-store maintenance failed", exc_info=True)
         results["runs"] = {"error": type(exc).__name__}
+
+    try:
+        from tribos.continuum.store import prune
+
+        results["continuum"] = {"deleted": prune()}
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Solver-run maintenance failed", exc_info=True)
+        results["continuum"] = {"error": type(exc).__name__}
+
+    try:
+        from tribos.agentic.procedural_memory import feature_enabled
+
+        if feature_enabled():
+            from tribos.memory.procedural.admission import AdmissionGate
+            from tribos.memory.procedural.maintenance import run_smoke_tests
+            from tribos.memory.procedural.store import get_skill_store
+
+            results["skills"] = run_smoke_tests(AdmissionGate(get_skill_store()))
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Skill maintenance failed", exc_info=True)
+        results["skills"] = {"error": type(exc).__name__}
 
     logger.info("Maintenance sweep: %s", results)
     return results

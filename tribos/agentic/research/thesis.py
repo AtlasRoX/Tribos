@@ -23,6 +23,7 @@ import re
 from typing import Any
 
 from .charter import charter_text
+from .continuum import seal_problem
 from .judge import STOP_TEXT
 from .ledger import (
     TIER_LABEL,
@@ -294,6 +295,23 @@ def _listing(code: str, limit: int = LISTING_LINES) -> str:
     return "\n".join(lines[:limit] + [f"# … {len(lines) - limit} more lines in the reproducibility bundle"])
 
 
+def _study_record(f: dict[str, Any]) -> list[str]:
+    """A solver run as a table of its checks; its spec, input and result files are in the bundle."""
+    p = f["physics"]
+    missing = seal_problem(f)
+    out = ["", f"### A.{f['id']} — test {f['test_id']}, {p['kind']} study "
+               f"({'seal ' + str(f.get('seal')) if not missing else 'no seal: ' + _cell(missing)})", "",
+           f"Run `{p['run_id']}`, in the folder `continuum/{f['id']}` of the bundle.", "",
+           "| Level | Check | Value | Limit | |", "|---|---|---|---|---|"]
+    out += [f"| {c['level']} | {_cell(c['name'])} | {_q(c.get('value'))} | {_cell(c['relation'])} {c['limit']:g} | "
+            f"{'passed' if c.get('passed') else 'failed'} |" for c in p["report"]["checks"]]
+    for title, lines in (("Assumed by the model", p.get("assumptions")), ("Notes", p.get("notes")),
+                         ("Changed after a failed run", [c for a in p.get("attempts") or [] for c in a["changes"]])):
+        if lines:
+            out += ["", f"{title}: " + "; ".join(_cell(x) for x in lines) + "."]
+    return out
+
+
 def _appendix_code(campaign: dict[str, Any]) -> str:
     out = ["The core of the code behind every computed value, as run in the Tribos sandbox. The complete code of every "
            "finding and of its separate re-implementation, the Lean sources and the findings ledger are in the "
@@ -303,6 +321,8 @@ def _appendix_code(campaign: dict[str, Any]) -> str:
             continue
         cells = [c["code"] for c in f.get("cells") or [] if c.get("status") == "ok"]
         lean = (f.get("proof") or {}).get("lean_code")
+        if f.get("physics"):
+            out += _study_record(f)
         if not cells and not lean:
             continue
         out += ["", f"### A.{f['id']} — test {f['test_id']} ({TIER_LABEL.get(f.get('tier'), '')})", ""]

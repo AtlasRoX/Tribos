@@ -283,9 +283,11 @@ async def test_csv_with_non_numeric_column_is_an_ordinary_table_but_not_a_matrix
 
 @pytest.mark.asyncio
 async def test_size_cap_while_streaming_leaves_no_part_file(store, upload_root, monkeypatch):
-    monkeypatch.setenv("TRIBOS_UPLOAD_MAX_MB_CSV", "0.0001")  # very small cap
+    monkeypatch.setenv("TRIBOS_UPLOAD_MAX_MB_CSV", "0.0001")  # about 105 bytes
+    data = _csv_bytes() * 10  # one copy is below the cap where pandas ends a line with one byte (Linux, macOS)
+    assert len(data) > 1000
     with pytest.raises(DatasetStoreError) as err:
-        await store.create_from_stream("alice", _chunks(_csv_bytes()), "data.csv", _prov())
+        await store.create_from_stream("alice", _chunks(data), "data.csv", _prov())
     assert (err.value.status_code, err.value.reason_code) == (413, "too_large")
     assert _no_part_files(upload_root)
     assert not list(store.user_dir("alice").iterdir())

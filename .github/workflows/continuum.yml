@@ -1,0 +1,52 @@
+name: Continuum solvers
+
+# Builds the solver image and runs the real solvers against textbook answers. Only when something of theirs changes:
+# the image takes several minutes, and every other test uses stand-ins and needs no solver.
+on:
+  pull_request:
+    paths:
+      - "docker/Dockerfile.continuum"
+      - "docker/continuum-requirements.txt"
+      - "tribos/continuum/**"
+      - "tribos/verify/physical.py"
+      - "tests/continuum/**"
+      - ".github/workflows/continuum.yml"
+  push:
+    branches: [main]
+    paths:
+      - "docker/Dockerfile.continuum"
+      - "docker/continuum-requirements.txt"
+      - "tribos/continuum/**"
+      - "tribos/verify/physical.py"
+      - "tests/continuum/**"
+      - ".github/workflows/continuum.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  solvers:
+    name: Real solvers in the container
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+
+      - name: Install dependencies
+        run: |
+          uv python install 3.12
+          uv sync --frozen --extra dev
+
+      - name: Build the image
+        run: docker build -f docker/Dockerfile.continuum -t tribos-continuum:local .
+
+      # A skipped test here would hide an image that does not work, so skips count as failures.
+      - name: Run the solvers
+        run: |
+          uv run pytest -q -m integration tests/continuum -rs | tee result.txt
+          ! grep -E "[0-9]+ skipped" result.txt
+        shell: bash

@@ -236,6 +236,15 @@ def test_replay_skips_cases_without_a_cassette_and_flags_stale_ones(monkeypatch,
     assert not stale.passed and "query changed" in stale.checks[0].detail
 
 
+def test_only_a_changed_memory_option_makes_a_recording_stale():
+    """Recordings from before the procedural-memory option count as made with it off, which is how they ran."""
+    case = golden_case()
+    off = Evaluator(RunConfig(levels=["answer"]))._cassette_identity(case)
+    on = Evaluator(RunConfig(levels=["answer"], procedural_memory=True))._cassette_identity(case)
+    assert "procedural_memory" not in str(off)
+    assert on["run_options"]["agent_options"]["procedural_memory"] is True
+
+
 def test_large_cassettes_are_gzipped_and_load(tmp_path, monkeypatch):
     monkeypatch.setattr(cas, "GZIP_ABOVE_BYTES", 100)
     c = cas.new_recording(cas.cassette_path(tmp_path, "golden", "big"), {"case_id": "big"})

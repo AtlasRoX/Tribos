@@ -36,7 +36,19 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
-SOURCE_WEIGHTS = {"official": 3, "internal": 2, "external": 1, "unverified": 0, "outdated": -2, "false": -3}
+from ..evolve.config import harness
+
+_TUNED = harness().context_gate
+# The weight a source's agreement adds. The positive weights are tunable downwards only (evolve/config.py); the
+# weights of unverified (forum), outdated and false (retracted) sources are fixed here and never tuned.
+SOURCE_WEIGHTS = {"official": _TUNED.weight_official, "internal": _TUNED.weight_internal,
+                  "external": _TUNED.weight_external, "unverified": 0, "outdated": -2, "false": -3}
+# What a reliable source's contradiction takes away. Fixed, so that no tuning can admit a statement the original
+# weights would have withheld.
+CONFLICT_WEIGHTS = {"official": 3, "internal": 2, "external": 1}
+# Ranking only (which relevant sentences are kept within the budget), never admission.
+_RANK_BOOST = {"official": _TUNED.rank_boost_official, "internal": _TUNED.rank_boost_internal,
+               "external": _TUNED.rank_boost_external}
 
 # Sentence boundary: ., ! or ? followed by space and an upper-case letter, digit or opening bracket. Abbreviations
 # ("et al.", "Fig.", "e.g.") and decimals are not boundaries.
@@ -51,9 +63,10 @@ _STOP = frozenset(
 )
 _FORUM_HOSTS = ("reddit.com", "quora.com", "stackexchange.com", "stackoverflow.com", "twitter.com", "x.com",
                 "facebook.com", "medium.com", "tiktok.com", "youtube.com", "answers.com")
-MIN_SENTENCE_CHARS = 25
-CONFLICT_OVERLAP = 0.8
-PER_PASSAGE_MAX_SENTENCES = 6
+MIN_SENTENCE_CHARS = _TUNED.min_sentence_chars
+CORROBORATION_OVERLAP = _TUNED.corroboration_overlap
+CONFLICT_OVERLAP = _TUNED.conflict_overlap
+PER_PASSAGE_MAX_SENTENCES = _TUNED.per_passage_max_sentences
 
 
 def tokens(text: str) -> list[str]:
@@ -123,7 +136,7 @@ def relate(a: str, b: str) -> str:
         return "new"
     j = len(sa & sb) / len(sa | sb)
     na, nb = _numbers(a), _numbers(b)
-    if j >= 0.7 and na == nb:
+    if j >= CORROBORATION_OVERLAP and na == nb:
         return "same"
     # Scientific text often states different values under different conditions ("100 C at 1 atm", "120 C at 2 atm"),
     # so a conflict needs 80% shared words: the same statement with another number.
@@ -176,7 +189,7 @@ class GateResult:
                 "saved_pct": round(100 * (1 - self.chars_out / self.chars_in), 1) if self.chars_in else 0.0}
 
 
-def _bm25(query: list[str], docs: list[list[str]], k1: float = 1.2, b: float = 0.75) -> list[float]:
+def bm25(query: list[str], docs: list[list[str]], k1: float = _TUNED.bm25_k1, b: float = _TUNED.bm25_b) -> list[float]:
     n = len(docs)
     if not n or not query:
         return [0.0] * n
@@ -221,12 +234,12 @@ def gate(query: str, passages: list[dict[str, Any]], budget_chars: int, text_key
             sentences_in += 1
             if len(s) >= MIN_SENTENCE_CHARS:
                 raw.append((i, pos, s, cls, src))
-    scores = _bm25(q, [tokens(s) for _, _, s, _, _ in raw])
+    scores = bm25(q, [tokens(s) for _, _, s, _, _ in raw])
     for (i, pos, s, cls, src), sc in zip(raw, scores, strict=True):
         facts.append(Fact(doc=i, source=src, text=s, position=pos, score=sc, cls=cls))
 
     # Relevance: the best sentences overall, at most PER_PASSAGE_MAX_SENTENCES per passage, until the budget is spent.
-    ranked = sorted((f for f in facts if f.score > 0), key=lambda f: -f.score)
+    ranked = sorted((f for f in facts if f.score > 0), key=lambda f: -f.score * _RANK_BOOST.get(f.cls, 1.0))
     chosen: list[Fact] = []
     used = 0
     per_doc: Counter[int] = Counter()
@@ -251,10 +264,8 @@ def gate(query: str, passages: list[dict[str, Any]], budget_chars: int, text_key
                 a.K += wb
                 b.K += wa
             elif rel == "conflict":
-                if wb > 0:
-                    a.K -= wb
-                if wa > 0:
-                    b.K -= wa
+                a.K -= CONFLICT_WEIGHTS.get(b.cls, 0)
+                b.K -= CONFLICT_WEIGHTS.get(a.cls, 0)
 
     texts: dict[int, str] = {}
     by_doc: dict[int, list[Fact]] = {}
@@ -272,6 +283,20 @@ def gate(query: str, passages: list[dict[str, Any]], budget_chars: int, text_key
 # ------------------------------------------------------------------------------------------------- query guard
 # Liar-paradox guard: a self-referential query has no grounding
 # context (K = 0), so it is answered without retrieval or a model call.
+def gate_procedures(blocks: list[str], budget_chars: int, max_items: int) -> list[int]:
+    """Indices of the recalled procedures that fit, best first. A procedure is kept whole or left out: half a template
+    is worse than none."""
+    kept: list[int] = []
+    used = 0
+    for i, block in enumerate(blocks):
+        if len(kept) >= max_items:
+            break
+        if used + len(block) + 1 <= budget_chars:
+            kept.append(i)
+            used += len(block) + 1
+    return kept
+
+
 _LIAR = re.compile(r"\b(?:this (?:statement|sentence) is (?:false|a lie|not true)|will you answer [\"']?no[\"']? to this "
                    r"question|i am lying right now|the next statement is true\W+the previous statement is false)\b",
                    re.I)
@@ -281,5 +306,5 @@ def is_self_referential(query: str) -> bool:
     return bool(_LIAR.search(query or ""))
 
 
-__all__ = ["SOURCE_WEIGHTS", "Fact", "GateResult", "gate", "is_self_referential", "passage_class", "relate",
-           "split_sentences", "url_class"]
+__all__ = ["SOURCE_WEIGHTS", "Fact", "GateResult", "bm25", "gate", "gate_procedures", "is_self_referential", "passage_class",
+           "relate", "split_sentences", "url_class"]

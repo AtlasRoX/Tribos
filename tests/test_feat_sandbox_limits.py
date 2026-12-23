@@ -8,6 +8,7 @@ Offline: no network and no real model. The real subprocess backend runs the cell
 from __future__ import annotations
 
 import os
+import sys
 
 import pytest
 
@@ -98,6 +99,7 @@ def test_the_registry_tool_timeout_cannot_exceed_the_server_ceiling(monkeypatch:
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the memory cap is enforced through the Windows Job Object")
+@pytest.mark.skipif(sys.platform == "darwin", reason="macOS has no RLIMIT_AS; the next test covers what is reported")
 def test_the_memory_cap_trips() -> None:
     report = run_code(
         "x = bytearray(400 * 1024 * 1024)\nresult = len(x)\n",
@@ -110,7 +112,16 @@ def test_the_memory_cap_trips() -> None:
 
 def test_the_memory_limit_is_reported() -> None:
     report = run_code("result = 1\n", timeout_s=20, memory_mb=512)
-    assert report["limits"].get("memory")
+    if sys.platform == "darwin":  # not in force there, so it must say so
+        assert report["limits"]["memory"] == "none" and report["limits"]["degraded"]
+    else:
+        assert "512" in report["limits"]["memory"]
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="only macOS refuses the limit")
+def test_strict_limits_refuse_a_run_without_a_memory_limit() -> None:
+    report = run_code("result = 1\n", timeout_s=20, memory_mb=512, strict_limits=True)
+    assert report["status"] == "failed" and "RLIMIT_AS" in report["error"]
 
 
 # =============================================================================

@@ -180,15 +180,18 @@ class FormalProofPhase(AgentPhase):
             llm = AgentLLM(llm._factory, prover_model, llm._api_key, llm.budget, llm.timeout_seconds)
 
         async def complete(system: str, user: str) -> str:
-            return await llm.complete(system, user, phase=PHASE_KEY)
+            from ..agents.prompts_tunable import with_hint
+
+            return await llm.complete(with_hint(system, "lean"), user, phase=PHASE_KEY)
 
         async def on_step(text: str) -> None:
             await state.step("agent_formal", f"Lean: {text}", status="running", agent=AGENT_NAME)
 
         async def work() -> dict[str, Any]:
             from ..config.settings import get_float
+            from ..evolve.config import harness
 
-            budget_s = float(get_float("TRIBOS_FORMAL_BUDGET_S"))
+            budget_s = float(get_float("TRIBOS_FORMAL_BUDGET_S", harness().tools.lean_budget_s))
             progress: list[dict[str, Any]] = []
             part = formal_part(question)
             try:

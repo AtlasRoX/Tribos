@@ -31,6 +31,7 @@ from typing import Any
 from pydantic import BaseModel, Field, ValidationError
 
 from ..agents.evidence_need import is_closed_computation, is_computation_request, is_self_contained
+from ..evolve.config import harness
 from .budget import BudgetExhausted, RunBudget
 from .config import (
     AGENTIC,
@@ -56,19 +57,20 @@ DIRECT = "direct"
 APPROACHES = (DIRECT, AGENTIC, SUPERVISOR, SWARM, DEBATE)
 ROUTER_LLM_TIMEOUT_S = 8.0
 ROUTER_MAX_OUTPUT_TOKENS = 1024  # the feature reply is a small JSON object
-SOFTMAX_TEMPERATURE = 0.4
-LLM_WEIGHT = 0.65  # share of the semantic (model) features in the structural blend; the rest is the deterministic signals
+_TUNED = harness().router  # bounded thresholds and score weights (tribos/evolve/harness_config.yaml)
+SOFTMAX_TEMPERATURE = _TUNED.softmax_temperature
+LLM_WEIGHT = _TUNED.llm_weight  # share of the semantic (model) features in the structural blend; the rest is the deterministic signals
 # A specialist flag only the model raised counts this much: on the routing benchmark the model over-called
 # "exploratory" and "open-ended" for plain lookups, while the keyword patterns for these flags are high-precision.
-SEMANTIC_ONLY_WEIGHT = 0.45
-ADJUDICATE_BELOW = 0.5  # top probability under this, with a close runner-up: ask the model to adjudicate
-ADJUDICATE_MARGIN = 0.2
-UNCERTAIN_BELOW = 0.45  # escalation trigger: the route itself was uncertain
+SEMANTIC_ONLY_WEIGHT = _TUNED.semantic_only_weight
+ADJUDICATE_BELOW = _TUNED.adjudicate_below  # top probability under this, with a close runner-up: ask the model to adjudicate
+ADJUDICATE_MARGIN = _TUNED.adjudicate_margin
+UNCERTAIN_BELOW = _TUNED.uncertain_below  # escalation trigger: the route itself was uncertain
 # The escalated debate needs one call per critic plus the rewrite (topologies.DebatePhase).
 ESCALATION_MIN_LLM_CALLS = 4
 # Share of Debate's hypothesis/contested terms removed when the question is a brief of BRIEF_MIN_PARTS+ parts.
-DEBATE_PARTS_DAMPING = 0.6
-BRIEF_MIN_PARTS = 3
+DEBATE_PARTS_DAMPING = _TUNED.debate_parts_damping
+BRIEF_MIN_PARTS = _TUNED.brief_min_parts
 # Shown with a Debate route so the researcher sees what it costs before approving the plan.
 DEBATE_COST_NOTE = (
     "Debate adds a critic round (2-3 critics, up to two rounds) and at least one whole-answer rewrite on top of "
@@ -635,53 +637,58 @@ def score_terms(f: dict[str, float]) -> dict[str, list[tuple[str, float]]]:
     - Supervisor takes open-ended, multi-facet questions without explicit parts.
     - Debate is reserved for hypotheses and contested conclusions with stakes (debate gains over voting are small:
       Choi et al., NeurIPS 2025), damped in a brief of three or more parts where one contested point is one part.
-    - Swarm only takes low-stakes exploration, because independent agents amplify errors (Cemri et al. 2025)."""
+    - Swarm only takes low-stakes exploration, because independent agents amplify errors (Cemri et al. 2025).
+
+    The weights come from the harness configuration; the swarm's high-stakes terms are a safety rule and are fixed."""
+    direct, plan, debate, supervisor, swarm = (_TUNED.direct, _TUNED.plan_execute, _TUNED.debate, _TUNED.supervisor,
+                                               _TUNED.swarm)
     # Debate needs "contested" (a claim in dispute), which an ordinary comparison is not: a comparison only adds weight
     # to a dispute, never starts one (the router prompt says so too; debate costs ~19 model calls against 4-6).
     contested_weight = max(f["high_stakes"], f["recommendation"], f["comparison"])
-    hypothesis_term = 2.4 * f["hypothesis"]
-    contested_term = 1.0 * f["contested"] + 1.4 * f["contested"] * contested_weight
+    hypothesis_term = debate.hypothesis * f["hypothesis"]
+    contested_term = debate.contested * f["contested"] + debate.contested_stakes * f["contested"] * contested_weight
     parallel = max(f["decomposable"], f["explicit_parts"], f["multi_domain"])
     return {
         DIRECT: [
-            ("bias", 1.0),
-            ("explicit_parts", -0.9 * f["explicit_parts"]),
-            ("decomposable", -0.7 * f["decomposable"]),
-            ("breadth", -0.2 * f["breadth"]),
-            ("multi_domain", -0.5 * f["multi_domain"]),
-            ("open_ended", -0.3 * f["open_ended"] - 0.4 * f["open_ended"] * f["breadth"]),
-            ("exploratory", -0.6 * f["exploratory"]),
+            ("bias", direct.bias),
+            ("explicit_parts", direct.explicit_parts * f["explicit_parts"]),
+            ("decomposable", direct.decomposable * f["decomposable"]),
+            ("breadth", direct.breadth * f["breadth"]),
+            ("multi_domain", direct.multi_domain * f["multi_domain"]),
+            ("open_ended", direct.open_ended * f["open_ended"]
+             + direct.open_ended_breadth * f["open_ended"] * f["breadth"]),
+            ("exploratory", direct.exploratory * f["exploratory"]),
         ],
         AGENTIC: [
-            ("bias", 0.5),
-            ("explicit_parts", 0.9 * f["explicit_parts"]),
-            ("decomposable", 0.8 * f["decomposable"]),
-            ("computational", 0.6 * f["computational"] * parallel),
-            ("multi_domain", 0.4 * f["multi_domain"]),
-            ("breadth", 0.3 * f["breadth"] * parallel),  # several facets matter only when they can run in parallel
+            ("bias", plan.bias),
+            ("explicit_parts", plan.explicit_parts * f["explicit_parts"]),
+            ("decomposable", plan.decomposable * f["decomposable"]),
+            ("computational", plan.computational_parallel * f["computational"] * parallel),
+            ("multi_domain", plan.multi_domain * f["multi_domain"]),
+            ("breadth", plan.breadth_parallel * f["breadth"] * parallel),  # several facets matter only when they can run in parallel
         ],
         DEBATE: [
-            ("bias", 0.2),
+            ("bias", debate.bias),
             ("hypothesis", hypothesis_term),
             ("contested", contested_term),
             ("brief", -DEBATE_PARTS_DAMPING * f.get("brief", 0.0) * (hypothesis_term + contested_term)),
-            ("computational", -0.8 * f["computational"]),
+            ("computational", debate.computational * f["computational"]),
         ],
         SUPERVISOR: [
-            ("bias", 0.2),
-            ("open_ended", 1.8 * f["open_ended"] * f["breadth"]),
-            ("multi_domain", 0.9 * f["multi_domain"] * (1 - f["explicit_parts"])),
-            ("target_evaluation", 0.6 * f["target_evaluation"] * f["open_ended"]),
-            ("explicit_parts", -0.9 * f["explicit_parts"]),
-            ("sequential", -0.6 * f["sequential"]),
-            ("computational", -0.6 * f["computational"]),
+            ("bias", supervisor.bias),
+            ("open_ended", supervisor.open_ended_breadth * f["open_ended"] * f["breadth"]),
+            ("multi_domain", supervisor.multi_domain * f["multi_domain"] * (1 - f["explicit_parts"])),
+            ("target_evaluation", supervisor.target_evaluation * f["target_evaluation"] * f["open_ended"]),
+            ("explicit_parts", supervisor.explicit_parts * f["explicit_parts"]),
+            ("sequential", supervisor.sequential * f["sequential"]),
+            ("computational", supervisor.computational * f["computational"]),
         ],
         SWARM: [
-            ("bias", -0.2),
-            ("exploratory", 2.0 * f["exploratory"] * (1 - f["high_stakes"])),
+            ("bias", swarm.bias),
+            ("exploratory", swarm.exploratory * f["exploratory"] * (1 - f["high_stakes"])),
             ("high_stakes", -1.0 * f["high_stakes"]),
-            ("computational", -0.8 * f["computational"]),
-            ("explicit_parts", -0.4 * f["explicit_parts"]),
+            ("computational", swarm.computational * f["computational"]),
+            ("explicit_parts", swarm.explicit_parts * f["explicit_parts"]),
         ],
     }
 

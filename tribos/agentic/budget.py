@@ -23,6 +23,10 @@ first draft and the verifier's revision (FINAL_PHASES), so a run that runs out o
 checked answer. An optional call that would cross into the reserve raises BudgetExhausted and sets
 `optional_exhausted_reason` (optional work stops) without setting `exhausted_reason` (the run is not finished).
 
+Stage shares. `stage_token_shares` (tribos/evolve/harness_config.yaml, empty by default) caps what one optional stage
+may spend, as a share of the tokens before the reserve. A stage that reaches its share stops; the other stages and the
+final calls are unaffected.
+
 Per-call admission (source audit 2026-10-18, F2). `admit()` charges a call's prompt estimate plus an output
 allocation that fits in its pool (optional calls: before the reserve; final calls: the whole budget) and returns an
 `Allocation` whose `output_cap` is the max_tokens the provider must be sent, never the global remainder, so
@@ -40,6 +44,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..evolve.config import harness
 from .config import env_float, env_int
 
 # What remaining_seconds() reports when the run has no time limit: finite, so callers can still use it in min() and
@@ -101,6 +106,7 @@ class RunBudget:
     tokens_provider: int = 0  # tokens charged from provider-reported usage
     tokens_from_estimates: int = 0  # tokens charged from character estimates (no usage reported)
     unreconciled_calls: int = 0  # failed/cancelled calls whose real usage is unknown (prompt estimate kept)
+    stage_token_shares: dict[str, float] = field(default_factory=dict)  # optional stage -> share (module docstring)
 
     @classmethod
     def from_env(cls, overrides: dict[str, Any] | None = None, effort_level: str | None = None) -> RunBudget:
@@ -111,6 +117,7 @@ class RunBudget:
         base_llm_calls = profile.get("max_llm_calls", 40)
         base_seconds = profile.get("max_seconds", 0.0)
         base_draft_rounds = profile.get("max_draft_rounds", 2)
+        tuned = harness().budget
 
         b = cls(
             max_tool_calls=env_int("TRIBOS_AGENT_MAX_TOOL_CALLS", base_tool_calls, 1, 200),
@@ -118,8 +125,9 @@ class RunBudget:
             max_tokens=env_int("TRIBOS_AGENT_MAX_TOKENS", 250_000, 1_000, 2_000_000),
             max_seconds=env_float("TRIBOS_AGENT_MAX_SECONDS", base_seconds, 0.0, 7_200.0),
             max_draft_rounds=env_int("TRIBOS_AGENT_MAX_DRAFT_ROUNDS", base_draft_rounds, 0, 5),
-            max_plan_nodes=env_int("TRIBOS_AGENT_MAX_PLAN_NODES", 12, 1, 40),
-            max_replans=env_int("TRIBOS_AGENT_MAX_REPLANS", 1, 0, 3),
+            max_plan_nodes=env_int("TRIBOS_AGENT_MAX_PLAN_NODES", tuned.max_plan_nodes, 1, 40),
+            max_replans=env_int("TRIBOS_AGENT_MAX_REPLANS", tuned.max_replans, 0, 3),
+            stage_token_shares={k: v for k, v in tuned.stage_token_shares.items() if k not in FINAL_PHASES},
         )
         # Request overrides can only tighten the server limits, never raise them.
         for key, value in (overrides or {}).items():
@@ -199,6 +207,14 @@ class RunBudget:
     def optional_remaining_tokens(self) -> int:
         return max(0, self.max_tokens - self.final_reserve_tokens - self.tokens)
 
+    def stage_remaining_tokens(self, phase: str) -> int | None:
+        """What an optional stage may still spend of its share; None when the stage has no share of its own."""
+        share = self.stage_token_shares.get(phase)
+        if share is None or phase in FINAL_PHASES:
+            return None
+        spent = self.by_phase.get(phase, {}).get("tokens", 0)
+        return max(0, int(share * (self.max_tokens - self.final_reserve_tokens)) - spent)
+
     def _phase(self, phase: str) -> dict[str, int]:
         return self.by_phase.setdefault(phase or "agent", {"tool_calls": 0, "llm_calls": 0, "tokens": 0})
 
@@ -241,6 +257,9 @@ class RunBudget:
             if self.final_reserve_tokens and self.tokens + total > self.max_tokens - self.final_reserve_tokens:
                 self.optional_exhausted_reason = self._reserve_reason(total)
                 raise BudgetExhausted(self.optional_exhausted_reason)
+            stage_left = self.stage_remaining_tokens(phase)
+            if stage_left is not None and total > stage_left:
+                raise BudgetExhausted(f"the {phase} stage has used its share of the token budget")
         # An optional call must fit with its output; a final call only needs its prompt to fit (the answer is written
         # with whatever is left rather than not at all).
         need = est if is_final else total
@@ -286,6 +305,12 @@ class RunBudget:
                 self.optional_exhausted()
                 raise BudgetExhausted(self.optional_exhausted_reason)
             room = self.max_tokens - self.final_reserve_tokens - self.tokens - est
+            stage_left = self.stage_remaining_tokens(phase)
+            if stage_left is not None and stage_left - est < room:
+                if stage_left - est < floor:
+                    # Only this stage stops: the other optional stages still have their tokens.
+                    raise BudgetExhausted(f"the {phase} stage has used its share of the token budget")
+                room = stage_left - est
         if room < floor:
             need = est + floor
             if is_final:

@@ -119,11 +119,18 @@ def test_lean_timeout_kills_the_child_process_that_holds_the_pipes(tmp_path):
         _run_tree([sys.executable, str(parent)], str(tmp_path), timeout=3)
     assert time.monotonic() - t < 20
     child = int(pid_file.read_text())
+
+    def running() -> bool:
+        try:
+            return psutil.Process(child).status() != psutil.STATUS_ZOMBIE
+        except psutil.NoSuchProcess:  # it can end between the lookup and the question
+            return False
+
     for _ in range(50):
-        if not psutil.pid_exists(child) or psutil.Process(child).status() == psutil.STATUS_ZOMBIE:
+        if not running():
             break
         time.sleep(0.1)
-    assert not psutil.pid_exists(child) or psutil.Process(child).status() == psutil.STATUS_ZOMBIE
+    assert not running()
 
 
 def test_premise_hints_look_up_unknown_names_in_loogle(monkeypatch):

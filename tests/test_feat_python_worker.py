@@ -344,9 +344,10 @@ async def test_worker_targeted_code_repair_and_provenance():
 
 
 @pytest.mark.asyncio
-async def test_worker_container_engine_refusal_when_unavailable():
+async def test_worker_container_engine_refusal_when_unavailable(monkeypatch):
     """Verify configured container engine explicitly refuses when unavailable on host."""
-    # 'docker' is not installed on this host
+    # The machine running this test may have Docker (GitHub's runners do), so the lookup finds nothing here.
+    monkeypatch.setattr("tribos.scientific.worker.shutil.which", lambda _name: None)
     worker = PythonExecutionWorker(container_engine="docker")
     assert worker.isolation_available is False
     res = await worker.execute_job(ExecutionJobRequest(code="result = 1", task_id="docker_test"))

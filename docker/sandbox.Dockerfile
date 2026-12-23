@@ -35,14 +35,14 @@ COPY --from=uv /uv /usr/local/bin/uv
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
     UV_PYTHON_DOWNLOADS=never \
-    UV_PROJECT_ENVIRONMENT=/opt/sandbox/venv \
-    UV_NO_DEV=1
+    VIRTUAL_ENV=/opt/sandbox/venv
 
 WORKDIR /build
 
 COPY docker/sandbox-requirements.txt ./
 RUN --mount=type=cache,target=/root/.cache/uv \
-  uv pip install --python /usr/local/bin/python3 --requirement sandbox-requirements.txt
+  uv venv --python /usr/local/bin/python3 "${VIRTUAL_ENV}" \
+  && uv pip install --requirement sandbox-requirements.txt
 
 # ---------------------------------------------------------------------------------------------------------
 # Runtime: the interpreter, the scientific stack and nothing else.
@@ -51,11 +51,10 @@ FROM python:${PYTHON_VERSION}-slim AS runtime
 
 # libgomp1 is the OpenMP runtime the numeric stack links against; without it the wheels import but crash.
 # Nothing here is a shell, a compiler or a network tool: the container runs one command and nothing else.
+# The user and group 65534 (nobody, nogroup) the code runs as are part of the Debian base image.
 RUN apt-get update \
   && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libgomp1 \
   && rm -rf /var/lib/apt/lists/* \
-  && groupadd --system --gid 65534 nobody \
-  && useradd --system --uid 65534 --gid 65534 --home-dir /tmp --no-create-home --shell /usr/sbin/nologin nobody \
   && mkdir -p /work /io /out \
   && chmod 1777 /work /io /out
 

@@ -58,7 +58,7 @@ export interface Campaign {
 export type Tier = "formal" | "certified" | "replicated" | "computed" | "sourced" | "reasoned" | "none";
 
 export interface ResearchLoopState {
-  phase: "review" | "charter" | "testing" | "judging" | "thesis" | "done" | string;
+  phase: "review" | "charter" | "inputs" | "testing" | "judging" | "thesis" | "done" | string;
   stop_reason: string | null;
   instructions?: string[];
   test_runs?: number;
@@ -73,8 +73,12 @@ export interface ResearchTest {
   id: string; title: string; kind: string; objective: string; method?: string; acceptance?: string; quantities: string[];
   serves: string[]; hypotheses: string[]; depends_on: string[]; cost: string; tier: Tier; status: string; attempts: number;
   round_added: number; last_error?: string | null; finding_ids: string[];
+  /** The finding this test was answered with, because its configuration had already been run. */
+  duplicate_of?: string;
 }
 export interface ResearchCharter {
+  /** Questions a planned simulation cannot do without; asked once, before the first round. */
+  missing_inputs?: { input: string; question: string; tests: string[] }[];
   summary: string; deliverables: Deliverable[]; hypotheses: Hypothesis[]; tests: ResearchTest[];
   revisions?: { round: number; added: string[]; reason: string }[];
 }

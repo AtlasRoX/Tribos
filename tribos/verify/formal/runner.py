@@ -187,7 +187,10 @@ def _limit_memory() -> None:  # pragma: no cover - runs in the child on POSIX
         import resource
 
         limit = MEMORY_LIMIT_MB * 1024 * 1024
-        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+        # macOS refuses this limit. An error raised here would stop the checker from starting at all; without the limit
+        # the timeout still ends a check that grows.
+        with contextlib.suppress(ValueError, OSError):
+            resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
 
 
 # Loading all of Mathlib (`import Mathlib`) takes several GB of memory; this set covers most competition and textbook

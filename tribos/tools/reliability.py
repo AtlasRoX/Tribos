@@ -132,7 +132,9 @@ def cache_enabled() -> bool:
 
 
 def _max_retries() -> int:
-    return _env_int("TRIBOS_TOOL_RETRIES", 2, 0, 5)
+    from ..evolve.config import harness
+
+    return _env_int("TRIBOS_TOOL_RETRIES", harness().tools.network_retries, 0, 5)
 
 
 def _threshold() -> int:

@@ -221,6 +221,7 @@ async def request_dag_approval(state: Any, graph: PlanGraph, round_no: int) -> d
 # when it parses as a closed computation, or the symbolic answer would stand in for the requested numerical check.
 SPECIALISED_TOOLS = frozenset({
     "dynamis_solve_pde", "dynamis_monte_carlo_integrate", "physis_engineering_calc", "physis_propagate_uncertainty", "archivon_read_paper",
+    "continuum_build_geometry", "continuum_run_fea", "continuum_run_circuit", "continuum_run_cfd",
     "archivon_reproduce_paper", "physis_fluid_properties", "physis_molecule", "physis_stereo",
 })
 

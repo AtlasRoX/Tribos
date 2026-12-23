@@ -27,7 +27,8 @@ LIMITS_NOTE = (
     "bit for bit. Automatic checks cover: every number in the chapters must appear in the evidence, and a number "
     "attached to a different quantity than the one it is the value of is flagged; verdicts on deliverables and "
     "hypotheses need findings of their own tests at the required level; a Lean proof counts only when the kernel "
-    "reports no axioms beyond Lean's standard three. The reasoning in the prose is not checked."
+    "reports no axioms beyond Lean's standard three; a solver run counts only with its physics seal, which covers the "
+    "numerical solution and not whether the model represents the real object. The reasoning in the prose is not checked."
 )
 
 
@@ -100,6 +101,8 @@ def environment_manifest(campaign: dict[str, Any], refs: list[dict[str, Any]] | 
         "models": {"research": campaign.get("model") or DEFAULT_ORCHESTRATOR_MODEL,
                    "replication": str(get_str("TRIBOS_RESEARCH_REPLICATION_MODEL") or "").strip() or "same as research"},
         "sandbox": _sandbox(),
+        "solvers": [dict(e) for e in {tuple(sorted((k, str(v)) for k, v in (f["physics"].get("environment") or {}).items()))
+                                      for f in campaign.get("ledger") or [] if f.get("physics")}],
         "randomness": "Sandbox cells choose their own seeds; a cell that draws random numbers without a seed is not "
                       "reproducible to the digit (its code is in the bundle).",
         "sources": [{"title": r.get("title"), "url": r.get("url"),

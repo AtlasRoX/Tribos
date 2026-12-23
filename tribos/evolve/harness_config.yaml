@@ -1,0 +1,81 @@
+# Tunable knobs of the Tribos harness (schema and bounds: tribos/evolve/config.py).
+# Written by dump_config(); the outer loop proposes changes to this file and a person reviews them.
+# An environment variable that is set explicitly (docs/configuration.md) wins over the value here.
+schema_version: 1
+version: baseline
+parent: null
+router:
+  softmax_temperature: 0.4
+  llm_weight: 0.65
+  semantic_only_weight: 0.45
+  adjudicate_below: 0.5
+  adjudicate_margin: 0.2
+  uncertain_below: 0.45
+  debate_parts_damping: 0.6
+  brief_min_parts: 3
+  direct:
+    bias: 1.0
+    explicit_parts: -0.9
+    decomposable: -0.7
+    breadth: -0.2
+    multi_domain: -0.5
+    open_ended: -0.3
+    open_ended_breadth: -0.4
+    exploratory: -0.6
+  plan_execute:
+    bias: 0.5
+    explicit_parts: 0.9
+    decomposable: 0.8
+    computational_parallel: 0.6
+    multi_domain: 0.4
+    breadth_parallel: 0.3
+  debate:
+    bias: 0.2
+    hypothesis: 2.4
+    contested: 1.0
+    contested_stakes: 1.4
+    computational: -0.8
+  supervisor:
+    bias: 0.2
+    open_ended_breadth: 1.8
+    multi_domain: 0.9
+    target_evaluation: 0.6
+    explicit_parts: -0.9
+    sequential: -0.6
+    computational: -0.6
+  swarm:
+    bias: -0.2
+    exploratory: 2.0
+    computational: -0.8
+    explicit_parts: -0.4
+context_gate:
+  budget_chars: 6000
+  per_passage_max_sentences: 6
+  min_sentence_chars: 25
+  bm25_k1: 1.2
+  bm25_b: 0.75
+  corroboration_overlap: 0.7
+  conflict_overlap: 0.8
+  weight_official: 3
+  weight_internal: 2
+  weight_external: 1
+  rank_boost_official: 1.0
+  rank_boost_internal: 1.0
+  rank_boost_external: 1.0
+budget:
+  max_plan_nodes: 12
+  max_replans: 1
+  stage_token_shares: {}
+tools:
+  network_retries: 2
+  math_max_repairs: 4
+  math_max_strategies: 6
+  math_max_llm_steps: 6
+  math_time_budget_s: 90.0
+  math_fallback_order:
+  - simplify first
+  - expand first
+  - numeric scan
+  - wide numeric scan
+  - numeric quadrature
+  lean_budget_s: 150.0

@@ -10,6 +10,7 @@ export const FEATURE_ARTIFACT_KEYS: readonly string[] = [
   "monte_carlo",
   "uncertainty",
   "pde",
+  "continuum",
   "engineering_calc",
   "paper_reproduction",
   "formal_proof",

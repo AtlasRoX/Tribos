@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -176,7 +178,10 @@ def test_child_env_is_scrubbed_and_network_blocked(monkeypatch):
         "PATH", "SYSTEMROOT", "WINDIR", "PATHEXT", "TEMP", "TMP", "TMPDIR", "PYTHONHASHSEED", "MPLBACKEND",
         "MPLCONFIGDIR", "NUMBA_CACHE_DIR", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
         "PYTHONIOENCODING",
-    }
+        # The program sets these for itself: Python without a locale on POSIX, and CoreFoundation on macOS.
+    } | ({"LC_CTYPE"} if os.name == "posix" else set()) | (
+        {"__CF_USER_TEXT_ENCODING"} if sys.platform == "darwin" else set()
+    )
     assert probe["net"].startswith("PermissionError") and "network access is disabled" in probe["net"]
     assert probe["raw"] == "PermissionError" and probe["dns"] == "PermissionError"
 

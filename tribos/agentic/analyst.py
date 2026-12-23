@@ -32,6 +32,7 @@ from pydantic import BaseModel, Field
 from .budget import BudgetExhausted
 from .guardrails import SPOTLIGHT_RULE, neutralise, spotlight
 from .llm import AgentLLMUnavailable
+from .procedural_memory import recalled_procedures
 from .runtime import AgentPhase, PhaseOutcome, register_phase
 from .sandbox import (
     ANALYSABLE_KINDS,
@@ -261,7 +262,7 @@ def _observation(report: dict[str, Any]) -> str:
     return "\n".join(parts)
 
 
-def _user_prompt(query: str, inp: Any, preview_text: str, attempts: list[dict[str, Any]]) -> str:
+def _user_prompt(query: str, inp: Any, preview_text: str, attempts: list[dict[str, Any]], procedures: str = "") -> str:
     out = [
         "<question>",
         spotlight(query, "researcher_question", 2000),
@@ -270,6 +271,8 @@ def _user_prompt(query: str, inp: Any, preview_text: str, attempts: list[dict[st
         spotlight(preview_text, f"dataset:{inp.name}", 3500),
         "</dataset>",
     ]
+    if procedures:
+        out.append(procedures)
     for a in attempts[-3:]:
         out.append(f'<attempt n="{a["iteration"]}">')
         out.append(f"<code>\n{escape(a['code'][:4000], quote=False)}\n</code>")
@@ -398,9 +401,11 @@ class AnalystPhase(AgentPhase):
         if state.llm.available:
             author = "llm"
             system = _system_prompt(inputs)
+            procedures = recalled_procedures(state, tools=[TOOL_NAME])
             for i in range(1, MAX_ITERATIONS + 1):
                 try:
-                    step = await state.llm.json(system, _user_prompt(query, inp, preview_text, attempts), schema=AnalystStep, phase=PHASE_KEY)
+                    step = await state.llm.json(system, _user_prompt(query, inp, preview_text, attempts, procedures),
+                                                schema=AnalystStep, phase=PHASE_KEY)
                 except (ValueError, AgentLLMUnavailable) as exc:
                     logger.info("Analyst model step failed: %s", exc)
                     break

@@ -25,6 +25,8 @@ from collections.abc import AsyncIterable, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 
+from tribos.utils.files import replace_file
+
 from .models import (
     DATASET_ID_RE,
     UPLOAD_KINDS,
@@ -164,7 +166,7 @@ def _write_json_atomic(path: Path, payload: dict) -> None:
         json.dump(payload, fh, indent=1, ensure_ascii=False)
         fh.flush()
         os.fsync(fh.fileno())
-    os.replace(tmp, path)
+    replace_file(tmp, path)
 
 
 async def _iterate(chunks: Chunks):

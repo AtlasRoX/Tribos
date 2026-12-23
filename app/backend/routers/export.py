@@ -287,7 +287,8 @@ async def rerun_stored(run_id: str, req: RerunRequest, user_id: str = Depends(ge
             recall_memory=False,
             # PRV-004: the original configuration, not the classic pipeline by default.
             **({"framework": framework} if framework else {}),
-            **({"agent_options": dict(agent_options)} if agent_options else {}),
+            # A rerun reproduces the run: it never recalls a procedure learned since then.
+            agent_options={**agent_options, "procedural_memory": False},
             **({"project_id": project_id} if project_id else {}),
             interactive=False,
         )

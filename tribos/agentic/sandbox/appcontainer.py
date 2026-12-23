@@ -13,7 +13,8 @@ what it may reach. Windows grants an access only when all three of these allow i
    This closes what app containers may do by default: read the user's registry, where `setx` keeps API keys.
 
 The third list holds one SID for the Python runtime (_RUNTIME) and a random one for each run, so two runs at the same
-time cannot open each other's files.
+time cannot open each other's files. The default access list of the run's token names that SID too, so they cannot open
+each other's processes either.
 
 The child also runs on a desktop of its own, away from the user's screen, windows and clipboard. A job object the parent
 owns caps memory, CPU time and the process count, and ends the whole tree. The code cannot loosen it, unlike the job
@@ -193,6 +194,7 @@ def _api() -> Any:
         ("advapi32", "IsTokenRestricted", bl, (hd,)),
         ("advapi32", "OpenProcessToken", bl, (hd, dw, ctypes.POINTER(hd))),
         ("advapi32", "GetTokenInformation", bl, (hd, ctypes.c_int, vp, dw, pd)),
+        ("advapi32", "SetTokenInformation", bl, (hd, ctypes.c_int, vp, dw)),
         ("advapi32", "ConvertSidToStringSidW", bl, (vp, ctypes.POINTER(wintypes.LPWSTR))),
         ("advapi32", "ConvertStringSecurityDescriptorToSecurityDescriptorW", bl, (ws, dw, pp, pd)),
         ("advapi32", "ConvertSecurityDescriptorToStringSecurityDescriptorW", bl,
@@ -294,6 +296,26 @@ def _own_sids() -> tuple[str, str | None]:
         _api().CloseHandle(token)
 
 
+def _set_default_dacl(token: int, sddl: str) -> None:
+    """Set the access list Windows puts on what a process with this token creates, and on the process itself."""
+    api = _api()
+    descriptor, dacl = ctypes.c_void_p(), ctypes.c_void_p()
+    present, defaulted = wintypes.BOOL(), wintypes.BOOL()
+    _check(api.ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, ctypes.byref(descriptor), None))
+    try:
+        _check(
+            api.GetSecurityDescriptorDacl(
+                descriptor, ctypes.byref(present), ctypes.byref(dacl), ctypes.byref(defaulted)
+            )
+        )
+        if not present or not dacl.value:  # a null DACL would grant everyone everything
+            raise OSError("the default access list is empty")
+        # TokenDefaultDacl: a structure whose only member is the pointer to the list
+        _check(api.SetTokenInformation(token, 6, ctypes.byref(dacl), ctypes.sizeof(dacl)))
+    finally:
+        api.LocalFree(descriptor)
+
+
 def _restricted_token(run_sid: str) -> int:
     """Our own token without its privileges, limited to what the restricting SIDs may do as well."""
     api = _api()
@@ -311,6 +333,15 @@ def _restricted_token(run_sid: str) -> int:
         _check(  # DISABLE_MAX_PRIVILEGE
             api.CreateRestrictedToken(token, 0x1, 0, None, 0, None, len(texts), sids, ctypes.byref(restricted))
         )
+        try:
+            # Our own default list often names the logon session, which every run has in common. With it, a run could
+            # open the process of another run and read its memory. This one names the run instead; Windows adds the
+            # container.
+            owners = (_own_sids()[0], "SY", run_sid)
+            _set_default_dacl(restricted.value or 0, "D:" + "".join(f"(A;;GA;;;{sid})" for sid in owners))
+        except BaseException:
+            api.CloseHandle(restricted)
+            raise
         return restricted.value or 0
     finally:
         for entry in sids:
