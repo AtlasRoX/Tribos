@@ -144,6 +144,7 @@ def _container_argv(
     timeout_s: float,
     max_disk_mb: int,
     max_processes: int,
+    name: str = "",
 ) -> list[str]:
     """The hardened docker/podman invocation.
 
@@ -155,6 +156,7 @@ def _container_argv(
         engine,
         "run",
         "--rm",
+        *(("--name", name) if name else ()),
         # No route to the host or the internet: the code has no way out of the container.
         "--network",
         "none",
@@ -266,7 +268,7 @@ class ContainerBackend:
                 data_path = os.path.join(io_dir, f"data_{token}.json")
                 with open(data_path, "w", encoding="utf-8") as fh:
                     json.dump(request.data, fh, default=str)
-            for f in (code_path, boot_path, cfg_path, data_path):
+            for f in (code_path, boot_path, data_path):
                 if f:
                     _make_world_readable(f)
 
@@ -280,7 +282,8 @@ class ContainerBackend:
                 "inputs": sorted(request.input_files or {}),
                 "input_dir": CONTAINER_INPUTS,
                 "memory_mb": memory_mb,
-                "cpu_s": int(timeout_s) + 5,
+                # A backstop behind the wall-clock limit below, so a busy loop is reported as a timeout.
+                "cpu_s": int(timeout_s) + 15,
                 "max_output_bytes": max_output_bytes,
                 "install_guards": True,
                 "max_disk_bytes": max_disk_bytes,
@@ -300,7 +303,9 @@ class ContainerBackend:
             }
             with open(cfg_path, "w", encoding="utf-8") as fh:
                 json.dump(cfg, fh)
+            _make_world_readable(cfg_path)
 
+            container_name = f"tribos-sandbox-{token}"
             argv = _container_argv(
                 engine_path,
                 image,
@@ -313,6 +318,7 @@ class ContainerBackend:
                 timeout_s=timeout_s,
                 max_disk_mb=int(request.max_disk_mb or 256),
                 max_processes=max_processes,
+                name=container_name,
             )
             # The container runtime's own stdout and stderr land here, in the run root. They are not inside
             # the io mount, which the container sees read-only.
@@ -338,9 +344,9 @@ class ContainerBackend:
                         proc.wait(timeout=timeout_s + 10)
                     except subprocess.TimeoutExpired:
                         timed_out = True
-                        kill_tree(proc)
             finally:
                 if proc is not None and proc.poll() is None:
+                    _stop_container(engine_path, container_name)
                     kill_tree(proc)
 
             seconds = round(time.perf_counter() - t0, 3)
@@ -402,6 +408,21 @@ class ContainerBackend:
             return _empty("failed", f"{type(exc).__name__}: {str(exc)[:200]}")
         finally:
             rmtree(root)
+
+
+def _stop_container(engine: str, name: str) -> None:
+    """End a container. Ending only the client that started it would leave the code running."""
+    try:
+        subprocess.run(
+            [engine, "kill", name],
+            capture_output=True,
+            timeout=_PROBE_TIMEOUT_S,
+            check=False,
+            env={"PATH": os.environ.get("PATH", "")},
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.warning("The sandbox container %s could not be stopped: %s", name, type(exc).__name__)
 
 
 def _make_world_readable(path: str) -> None:

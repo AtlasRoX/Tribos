@@ -292,7 +292,7 @@ def test_no_secret_reaches_the_container() -> None:
 @pytest.mark.skipif(not _runtime_and_image(), reason="no container runtime with the sandbox image is available")
 def test_the_code_runs_in_the_container() -> None:
     report = ContainerBackend().run(ExecutionRequest(code="result = 6 * 7\n", timeout_s=60))
-    assert report["status"] == "ok"
+    assert report["status"] == "ok", report
     assert report["result"] == 42
     assert report["limits"].get("backend") == "container"
 
@@ -300,9 +300,58 @@ def test_the_code_runs_in_the_container() -> None:
 @pytest.mark.skipif(not _runtime_and_image(), reason="no container runtime with the sandbox image is available")
 def test_the_container_times_out() -> None:
     report = ContainerBackend().run(
-        ExecutionRequest(code="import time\ntime.sleep(600)\n", timeout_s=5),
+        ExecutionRequest(code="while True:\n    pass\n", timeout_s=5),
     )
+    assert report["status"] == "timeout", report
+    engine = container_mod._container_engine()
+    running = subprocess.run([engine, "ps", "--format", "{{.Names}}"], capture_output=True, text=True, timeout=30)
+    assert running.returncode == 0 and "tribos-sandbox-" not in running.stdout
+
+
+def test_a_run_past_its_time_ends_the_container_and_not_only_the_client(monkeypatch, tmp_path) -> None:
+    calls = []
+
+    class _Client:
+        returncode = None
+
+        def __init__(self, argv, **_kw):
+            calls.append(list(argv))
+
+        def poll(self):
+            return None
+
+        def wait(self, timeout):
+            raise subprocess.TimeoutExpired("docker", timeout)
+
+    monkeypatch.setattr(container_mod, "_container_engine", lambda: "docker")
+    monkeypatch.setattr(container_mod.subprocess, "Popen", _Client)
+    monkeypatch.setattr(container_mod.subprocess, "run", lambda argv, **_kw: calls.append(list(argv)))
+    monkeypatch.setattr(container_mod, "kill_tree", lambda proc: calls.append(["client"]))
+    report = ContainerBackend().run(ExecutionRequest(code="result = 1\n", timeout_s=1))
     assert report["status"] == "timeout"
+    started, killed, client = calls
+    assert killed == ["docker", "kill", started[started.index("--name") + 1]] and client == ["client"]
+
+
+def test_the_bootstrap_starts_when_its_config_cannot_be_deleted() -> None:
+    """The container mounts it read-only; any other refusal still stops the run."""
+    from tribos.agentic.sandbox.runner import _BOOTSTRAP
+
+    start = _BOOTSTRAP[_BOOTSTRAP.index("try:\n    _os.remove") : _BOOTSTRAP.index("_WORK = ")]
+
+    class _Os:
+        def __init__(self, code):
+            self.code = code
+
+        def remove(self, _path):
+            raise OSError(self.code, "refused")
+
+    class _Sys:
+        argv = ["bootstrap", "config"]
+
+    exec(start, {"_os": _Os(30), "_sys": _Sys})  # noqa: S102 - our own source
+    with pytest.raises(OSError):
+        exec(start, {"_os": _Os(13), "_sys": _Sys})  # noqa: S102 - our own source
 
 
 # =============================================================================
