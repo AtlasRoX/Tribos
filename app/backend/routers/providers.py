@@ -22,7 +22,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.backend.auth import get_current_user
 from tribos.utils.llm import providers
-from tribos.utils.llm.providers import Provider, ProviderError, UnknownProviderError, usable_key
+from tribos.utils.llm.providers import (
+    KeyRefusedError,
+    Provider,
+    ProviderError,
+    UnknownProviderError,
+    usable_key,
+)
 
 router = APIRouter(prefix="/api/providers", tags=["providers"])
 
@@ -117,5 +123,8 @@ async def provider_models(
         raise HTTPException(status_code=422, detail=f"Add the {provider.name} API key first.")
     try:
         return {"models": await list_models(provider, key)}
+    except KeyRefusedError as exc:
+        # A status of its own: the page does not save a refused key, but does when the provider is only out of reach.
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ProviderError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

@@ -1,6 +1,6 @@
 // AI providers (app/backend/routers/providers.py): the built-in ones and those the user adds. Keys are never read back.
 
-import { jsonInit, requestJson, type AuthHeaders } from "./apiClient.ts";
+import { ApiError, jsonInit, requestJson, type AuthHeaders } from "./apiClient.ts";
 
 export interface ProviderModel {
   id: string;
@@ -55,6 +55,16 @@ export const removeProvider = (backendUrl: string, auth: AuthHeaders, id: string
   requestJson<unknown>(at(backendUrl, id), { method: "DELETE", headers: auth() });
 
 /** The models the provider serves now. Fails with the reason when the key or the address is wrong. */
+/** Asks the provider whether it accepts a key, before the key is kept. Only a refusal throws: when the provider cannot be
+ *  reached or has no model list, the key may still be good. */
+export async function checkKey(backendUrl: string, auth: AuthHeaders, id: string, apiKey: string): Promise<void> {
+  try {
+    await loadModels(backendUrl, auth, id, apiKey);
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 400) throw new Error(err.detail || "The provider does not accept this key.");
+  }
+}
+
 export const loadModels = (backendUrl: string, auth: AuthHeaders, id: string, apiKey?: string) =>
   requestJson<{ models: ProviderModel[] }>(at(backendUrl, id, "/models"), jsonInit("POST", { api_key: apiKey || undefined }, auth))
     .then((r) => r.models);

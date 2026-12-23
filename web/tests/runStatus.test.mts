@@ -47,6 +47,7 @@ test("claim counts name checked claims and explain a different finding count ins
   assert.equal(claimSummary(c, 30, 8).note, "");
   assert.equal(claimSummary({ supported: 29, contradicted: 0, unsupported: 1, not_checked: 0 }, 30).summary, "1 of 30 claims lacks support in the retrieved evidence");
   assert.equal(claimSummary({ supported: 3, contradicted: 0, unsupported: 0, not_checked: 0 }, 3).summary, "All 3 claims checked and supported by the evidence");
+  assert.equal(claimSummary({ supported: 1, contradicted: 0, unsupported: 0, not_checked: 0 }, 1, 1).summary, "1 problem found in this answer; 1 of 1 claim supported by the evidence");
 });
 
 test("undecided claims are never summarised as supported (audit I13: 'All 2 checked claims supported' over 2 undecided)", () => {

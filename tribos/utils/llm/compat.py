@@ -15,6 +15,7 @@ import logging
 import re
 import threading
 import weakref
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
@@ -22,7 +23,7 @@ from urllib.parse import urlsplit
 import httpx
 from openai import DefaultAsyncHttpxClient, DefaultHttpxClient
 
-from .providers import Provider, ProviderError
+from .providers import KeyRefusedError, Provider, ProviderError, resolve
 
 logger = logging.getLogger(__name__)
 
@@ -185,6 +186,36 @@ class _Exchange:
 
 
 REFUSAL_CODES = (400, 422)
+OPENAI_BASE_URL = "https://api.openai.com/v1"
+
+# The hosts that refused a key during the current run (see `watch_keys`).
+_refused_hosts: ContextVar[set[str] | None] = ContextVar("tribos_refused_key_hosts", default=None)
+_BAD_KEY_RE = re.compile(rb"api[ _-]?key", re.I)
+
+
+def key_refused(status: int, content: bytes) -> bool:
+    """Whether an error reply is about the key. Gemini and xAI answer 400 to a wrong key, others 401."""
+    return status == 401 or (status == 400 and _BAD_KEY_RE.search(content) is not None)
+
+
+def watch_keys() -> None:
+    """From here on, this context and the tasks it starts remember which providers refused their key."""
+    _refused_hosts.set(set())
+
+
+def refused_provider(model: str) -> Provider | None:
+    """The provider of `model` when it has refused its key since `watch_keys`."""
+    hosts = _refused_hosts.get()
+    if not hosts:
+        return None
+    provider = resolve(model)[0]
+    return provider if urlsplit(provider.base_url or OPENAI_BASE_URL).hostname in hosts else None
+
+
+def _note_refusal(request: httpx.Request, status: int, content: bytes) -> None:
+    hosts = _refused_hosts.get()
+    if hosts is not None and key_refused(status, content):
+        hosts.add(request.url.host)
 
 
 class CompatClient(DefaultHttpxClient):
@@ -194,7 +225,11 @@ class CompatClient(DefaultHttpxClient):
         exchange = _Exchange(request, self.headroom)
         while True:
             response = super().send(exchange.request, **kwargs)
-            if response.status_code not in REFUSAL_CODES or not exchange.correct(response.read()):
+            if response.status_code != 401 and response.status_code not in REFUSAL_CODES:
+                return response
+            content = response.read()
+            _note_refusal(request, response.status_code, content)
+            if response.status_code == 401 or not exchange.correct(content):
                 return response
             response.close()
 
@@ -206,7 +241,11 @@ class AsyncCompatClient(DefaultAsyncHttpxClient):
         exchange = _Exchange(request, self.headroom)
         while True:
             response = await super().send(exchange.request, **kwargs)
-            if response.status_code not in REFUSAL_CODES or not exchange.correct(await response.aread()):
+            if response.status_code != 401 and response.status_code not in REFUSAL_CODES:
+                return response
+            content = await response.aread()
+            _note_refusal(request, response.status_code, content)
+            if response.status_code == 401 or not exchange.correct(content):
                 return response
             await response.aclose()
 
@@ -253,7 +292,8 @@ _NOT_CHAT_RE = re.compile(
 async def list_models(provider: Provider, key: str | None, transport: httpx.AsyncBaseTransport | None = None) -> list[dict[str, str]]:
     """[{id, name}] of the chat models the provider serves for this key. Raises ProviderError with a reason the user
     can act on; the provider's own error text is not repeated."""
-    base = (provider.base_url or "https://api.openai.com/v1").rstrip("/")
+    base = (provider.base_url or OPENAI_BASE_URL).rstrip("/")
+    refused = KeyRefusedError(f"{provider.name} does not accept this key. It may be incomplete, revoked or expired.")
     headers = {"Accept": "application/json"}
     if key and provider.id == "anthropic":
         headers |= {"x-api-key": key, "anthropic-version": "2023-06-01"}
@@ -267,11 +307,17 @@ async def list_models(provider: Provider, key: str | None, transport: httpx.Asyn
                     # Its model list is public and says nothing about the key.
                     probe = await client.get(f"{base}/key", headers=headers)
                     if probe.status_code in (401, 403):
-                        raise ProviderError(f"{provider.name} does not accept this key.")
+                        raise refused
                 async with client.stream("GET", url, headers=headers) as response:
                     if response.status_code in (401, 403):
-                        raise ProviderError(f"{provider.name} does not accept this key." if key
-                                            else f"{provider.name} needs an API key.")
+                        raise refused if key else ProviderError(f"{provider.name} needs an API key.")
+                    if response.status_code == 400 and key:
+                        detail = await response.aread()
+                        if provider.id == "anthropic" and b"workspace" in detail.lower():
+                            raise KeyRefusedError("This key belongs to the whole Anthropic organization, and Tribos cannot "
+                                                  "name a workspace. Create a key for one workspace.")
+                        if key_refused(400, detail):
+                            raise refused
                     if response.status_code != 200:
                         raise ProviderError(f"{provider.name} did not send a model list (status {response.status_code}). "
                                             "Check the address, or type the model id yourself.")
@@ -302,4 +348,4 @@ async def list_models(provider: Provider, key: str | None, transport: httpx.Asyn
     return [{"id": i, "name": n} for i, n in sorted(found.items())]
 
 
-__all__ = ["AsyncCompatClient", "CompatClient", "Corrections", "http_clients", "learn", "list_models"]
+__all__ = ["AsyncCompatClient", "CompatClient", "Corrections", "http_clients", "learn", "key_refused", "list_models", "refused_provider", "watch_keys"]

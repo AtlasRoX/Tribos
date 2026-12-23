@@ -47,6 +47,10 @@ class ProviderError(ValueError):
     """The provider settings are not usable; the message is written for the user."""
 
 
+class KeyRefusedError(ProviderError):
+    """The provider answered that this key is not good."""
+
+
 class UnknownProviderError(ProviderError):
     """A model id names a provider that is not set up."""
 
@@ -553,7 +557,7 @@ def is_allowed_model(model: str | None) -> bool:
 
 
 __all__ = [
-    "BUILTIN", "BoundKey", "Model", "Provider", "ProviderError", "UnknownProviderError", "add_provider",
+    "BUILTIN", "BoundKey", "KeyRefusedError", "Model", "Provider", "ProviderError", "UnknownProviderError", "add_provider",
     "all_providers", "allowed_model_ids", "any_available", "available", "bind_key", "canonical", "catalog",
     "check_base_url", "default_model", "editable", "get_provider", "is_allowed_model", "model_ref", "remove_provider",
     "resolve", "server_key", "set_models", "usable_key", "vision_model",

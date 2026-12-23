@@ -96,7 +96,7 @@ def fallback_reason(err: BaseException) -> str:
     if "RateLimit" in name or "429" in str(err):
         return "the model rate limit was reached"
     if "AuthenticationError" in name or "401" in str(err):
-        return "model authentication failed"
+        return "the AI provider did not accept the API key; check it in Settings, AI model"
     sanitized = sanitize_error_message(err)
     if sanitized:
         return f"{name}: {sanitized[:120]}"

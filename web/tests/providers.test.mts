@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { activeModel, isUsable, keyFor, modelAfterSetup, modelGroups } from "../src/lib/models.ts";
-import { addProvider, chooseModels, loadModels, removeProvider } from "../src/services/providerService.ts";
+import { addProvider, checkKey, chooseModels, loadModels, removeProvider } from "../src/services/providerService.ts";
 import { ApiError } from "../src/services/apiClient.ts";
 
 const MODELS = [
@@ -54,4 +54,7 @@ test("provider requests carry the token, and a failed check gives the server's r
   assert.deepEqual(JSON.parse(String(calls[3][1].body)), { api_key: "sk-1" });
   answer = () => new Response(JSON.stringify({ detail: "OpenAI does not accept this key." }), { status: 422 });
   await assert.rejects(loadModels("http://x", auth, "openai"), (e: unknown) => e instanceof ApiError && e.detail === "OpenAI does not accept this key.");
+  await checkKey("http://x", auth, "openai", "sk-1"); // no list, but no refusal either: the key may be good
+  answer = () => new Response(JSON.stringify({ detail: "OpenAI does not accept this key." }), { status: 400 });
+  await assert.rejects(checkKey("http://x", auth, "openai", "sk-1"), /OpenAI does not accept this key/);
 });

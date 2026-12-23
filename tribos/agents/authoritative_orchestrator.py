@@ -56,12 +56,14 @@ from ..sources import EvidenceSource, SourceRunState, get_sources  # noqa: F401
 from ..sources.names import INTERNAL_ONLY_KEYS
 from ..sources.names import public_name as source_public_name
 from ..tools.registry import ErrorType, ToolRegistry, ToolResult, get_tool_registry
+from ..utils.llm.compat import refused_provider, watch_keys
 from ..utils.llm.llm_factory import (  # noqa: F401
     astream_with_reasoning,
     default_model,
     get_llm,
     stream_timeout,
 )
+from ..utils.llm.providers import KeyRefusedError
 from ..utils.memory import get_research_memory_engine
 from ..utils.memory.research_memory import MemoryContextPackage  # noqa: F401
 from ..utils.text import fold_typography
@@ -740,7 +742,11 @@ class AuthoritativeOrchestrator:
                 parts.append("; ".join(labels))
         elif name == "websurfer":
             results = data.get("results") or []
+            opened = [p for p in data.get("pages") or [] if isinstance(p, dict) and not p.get("error")]
             title = f"Found {len(results)} web result{'s' if len(results) != 1 else ''}"
+            if opened:
+                title = f"Opened {len(opened)} linked page{'s' if len(opened) != 1 else ''}" + (f", {title[0].lower()}{title[1:]}" if results else "")
+                parts.extend(str(p.get("title"))[:80] for p in opened)
             titles = [str(r.get("title")) for r in results[:3] if isinstance(r, dict) and r.get("title")]
             if titles:
                 parts.append("; ".join(titles))
@@ -1168,9 +1174,12 @@ class AuthoritativeOrchestrator:
                 except Exception as exc:  # noqa: BLE001
                     logger.debug("Project activity not recorded: %s", exc)
             return result
-        except RunCancelled as exc:
+        except (RunCancelled, KeyRefusedError) as exc:
             duration = round(time.perf_counter() - start_time, 2)
-            resp = f"The run was cancelled ({exc}). Nothing further was searched or written."
+            refused = isinstance(exc, KeyRefusedError)
+            resp = str(exc) if refused else f"The run was cancelled ({exc}). Nothing further was searched or written."
+            outcome = (TaskOutcome(task_status="failed", reason="The AI provider did not accept the API key.", can_retry=True)
+                       if refused else TaskOutcome(task_status="cancelled", reason=str(exc) or "Cancelled by the user."))
             return AuthoritativeOrchestrationResult(
                 thread_id=thread_id,
                 response=resp,
@@ -1183,7 +1192,7 @@ class AuthoritativeOrchestrator:
                 verification_report={"passed": False, "verification_score": 0.0, "defects": []},
                 execution_artifacts={"agent_run": control.to_dict()} if control is not None else {},
                 run_manifest=None,
-                task_status=TaskOutcome(task_status="cancelled", reason=str(exc) or "Cancelled by the user.").model_dump(),
+                task_status=outcome.model_dump(),
             )
         finally:
             if control is not None and run_control is None:
@@ -1250,6 +1259,7 @@ class AuthoritativeOrchestrator:
             dataset_owners=dict(dataset_owners or {}),
         )
         run.pending["thoughts"] = run.thoughts
+        watch_keys()
         run.show_reasoning = _show_reasoning()
         # Explicit prohibitions (search, formal proof, code) enforced at dispatch and context layers.
         from ..tools.policy import enforce_tool_policy, extract_tool_policy
@@ -1374,6 +1384,21 @@ class AuthoritativeOrchestrator:
             status="done" if entries else "error",
         )
 
+    @staticmethod
+    def _stop_on_refused_key(run: RunContext) -> None:
+        """The provider refused the key when the question was read, so no answer can be written: say that at once instead
+        of searching first. A question the engines can compute goes on, because its result needs no model."""
+        from .evidence_need import EvidenceNeed
+
+        need: EvidenceNeed | None = getattr(run.ctx, "evidence_need", None)
+        computes = need is not None and need.kind in ("closed_computation", "self_contained")
+        if computes or run.requested_plan is not None or run.dataset_ids:
+            return
+        provider = refused_provider(run.model_name)
+        if provider is not None:
+            raise KeyRefusedError(f"{provider.name} did not accept the API key, so there is no answer. The key may be "
+                                  "incomplete, revoked or expired. Check it in Settings, AI model, then ask again.")
+
     async def _run_stages(self, run: RunContext) -> AuthoritativeOrchestrationResult:
         # Stage 0: greeting, query context and memory, agentic pre-evidence phases, source routing.
         result = await plan_stage.start(run)
@@ -1390,6 +1415,7 @@ class AuthoritativeOrchestrator:
         # and the agent phases skip what they already answer (presentation.facts_cover_question).
         await run.timed("computed_results", presentation_stage.compute_results(run))
 
+        self._stop_on_refused_key(run)
         # Stages 1-3: evidence and computational tools, agentic follow-up work, artifacts, prioritization.
         await run.timed("evidence", gather_stage.run_evidence(run))
         await run.timed("computations", gather_stage.run_computations(run))

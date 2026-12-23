@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 from tribos.utils.llm import compat, llm_factory
-from tribos.utils.llm.providers import BUILTIN, Provider, ProviderError
+from tribos.utils.llm.providers import BUILTIN, KeyRefusedError, Provider, ProviderError
 
 URL = "https://api.example.com/v1/chat/completions"
 
@@ -197,3 +197,55 @@ async def test_a_local_server_that_is_off_is_reported_as_such() -> None:
 
     with pytest.raises(ProviderError, match="running on this computer"):
         await _list(BY_ID["ollama"], None, handler)
+
+
+@pytest.mark.parametrize(("provider", "answer"), [
+    ("anthropic", httpx.Response(401, json={"error": {"message": "Invalid Anthropic API Key"}})),
+    ("google", httpx.Response(400, json=[{"error": {"message": "API key not valid. Please pass a valid API key."}}])),
+    ("anthropic", httpx.Response(400, json={"error": {"message": "anthropic-workspace-id is required"}})),
+])
+@pytest.mark.anyio
+async def test_a_refused_key_is_told_apart_from_other_failures(provider: str, answer: httpx.Response) -> None:
+    with pytest.raises(KeyRefusedError):
+        await _list(BY_ID[provider], "k", lambda _request: answer)
+    with pytest.raises(ProviderError) as caught:
+        await _list(BY_ID[provider], "k", lambda _request: httpx.Response(400, json={"error": {"message": "bad limit"}}))
+    assert not isinstance(caught.value, KeyRefusedError)
+
+
+@pytest.mark.anyio
+async def test_a_run_remembers_which_provider_refused_its_key() -> None:
+    status = 401
+    transport = httpx.MockTransport(lambda _request: httpx.Response(status, json={"error": {"message": "no"}}))
+    compat.watch_keys()
+    async with compat.AsyncCompatClient(transport=transport) as client:
+        async def call() -> None:
+            await client.post("https://api.anthropic.com/v1/chat/completions", json={"model": "claude-x"})
+
+        status = 500
+        await call()
+        assert compat.refused_provider("claude-opus-5-6") is None
+        status = 401
+        await asyncio.create_task(call())  # a task of the run, as the router's call is
+    found = compat.refused_provider("claude-opus-5-6")
+    assert found is not None and found.id == "anthropic"
+    assert compat.refused_provider("gemini-helium") is None
+    compat.watch_keys()
+    assert compat.refused_provider("claude-opus-5-6") is None
+
+
+@pytest.mark.parametrize(("kind", "stops"), [("literature", True), ("open", True), ("closed_computation", False)])
+def test_a_refused_key_stops_a_run_that_needs_the_model(monkeypatch: pytest.MonkeyPatch, kind: str, stops: bool) -> None:
+    from types import SimpleNamespace
+
+    from tribos.agents import authoritative_orchestrator as orchestrator
+
+    monkeypatch.setattr(orchestrator, "refused_provider", lambda _model: BY_ID["anthropic"])
+    run: Any = SimpleNamespace(ctx=SimpleNamespace(evidence_need=SimpleNamespace(kind=kind)), requested_plan=None,
+                               dataset_ids=None, model_name="claude-opus-5-6")
+    stop = orchestrator.AuthoritativeOrchestrator._stop_on_refused_key
+    if stops:
+        with pytest.raises(KeyRefusedError, match=r"Anthropic.*Settings"):
+            stop(run)
+    else:
+        stop(run)

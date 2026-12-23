@@ -153,6 +153,9 @@ export function claimSummary(counts: ClaimCountsLike, total: number, defectCount
   const of = `${total} claim${total === 1 ? "" : "s"}`;
   let summary: string;
   // "All supported" only when every claim was decided and supported: an undecided claim is not a supported one.
+  // A finding about the answer as a whole ("does not address the question") comes first, or a failed answer reads as a pass.
+  if (kinds.length === 0 && defectCount > 0)
+    return { summary: `${defectCount} problem${defectCount === 1 ? "" : "s"} found in this answer; ${total} of ${of} supported by the evidence`, note: "" };
   if (kinds.length === 0) summary = `All ${of} checked and supported by the evidence`;
   else if (kinds.length === 1) {
     const k = kinds[0];

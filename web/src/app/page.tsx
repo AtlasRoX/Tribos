@@ -112,7 +112,7 @@ import { generateDynamicTitle, plainMath } from "@/lib/dynamicTitle";
 import { normalizeLegacyAgentName, normalizeThoughtAgents } from "@/lib/legacyNames";
 import { DEFAULT_MODEL_ID, migrateSavedModel } from "@/lib/modelMigration";
 import { activeModel, isUsable, keyFor, modelAfterSetup, modelGroups, NO_KEYS, providerOf, type SessionKeys } from "@/lib/models";
-import { fetchProviders, type AiProvider, type ProviderList } from "@/services/providerService";
+import { checkKey, fetchProviders, type AiProvider, type ProviderList } from "@/services/providerService";
 import { finalizeThoughts, mergeThought } from "@/components/agentic/thoughts";
 import { renderableAnswer, resolveAnswer } from "@/lib/assistantAnswer";
 import { parseAnswerUi, type AnswerUi } from "@/lib/genui";
@@ -549,6 +549,7 @@ export default function TribosAssistant() {
   };
 
   const saveProviderKey = async (provider: AiProvider, key: string) => {
+    if (key) await checkKey(backendUrl, authHeaders, provider.id, key);
     if (!desktop) {
       const { [provider.id]: _old, ...others } = sessionKeys;
       const keys = key ? { ...others, [provider.id]: key } : others;

@@ -116,7 +116,7 @@ function ProviderPanel({ provider: p, editable, backendUrl, authHeaders, desktop
                 onClick={() => void run("key", "The key could not be removed", () => onKey(p, ""))}>Remove</button>
             ) : (
               <button type="submit" className="btn btn-primary" disabled={busy !== "" || !key.trim()} aria-label={`Save the ${p.name} key`}>
-                {busy === "key" ? "Saving…" : "Save key"}
+                {busy === "key" ? "Checking…" : "Save key"}
               </button>
             )}
           </div>

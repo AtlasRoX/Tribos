@@ -108,7 +108,7 @@ export function ConnectModel({ providers, desktop, onSave, onMore }: {
           onChange={(e) => setKey(e.target.value)}
           aria-describedby="connect-model-note"
         />
-        <button type="submit" className="btn btn-primary" disabled={busy || !key.trim()}>{busy ? "Saving…" : "Save key"}</button>
+        <button type="submit" className="btn btn-primary" disabled={busy || !key.trim()}>{busy ? "Checking…" : "Save key"}</button>
       </div>
       <button type="button" className={styles.connectMore} onClick={onMore}>Use a local model or another provider</button>
       {problem && <div className="settings-field-error" role="alert">{problem}</div>}
