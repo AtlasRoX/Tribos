@@ -249,9 +249,10 @@ ignore_missing_imports = true
 
 # Third-party modules the strictly checked modules import that ship no type information (no py.typed, no stubs in the
 # lock), and what the optional `vision` extra brings. CI installs cv2 and pypdfium2 but not indra_ocr (AUDIT-115).
+# cadquery, OCP and gmsh exist only in the solver image (docker/Dockerfile.continuum).
 [[tool.mypy.overrides]]
 module = ["sympy.*", "mpmath.*", "scipy.*", "psutil.*", "cv2.*", "indra_ocr.*", "pypdfium2.*",
-          "yaml.*"]
+          "yaml.*", "cadquery.*", "OCP.*", "gmsh.*"]
 ignore_missing_imports = true
 
 [tool.bandit]

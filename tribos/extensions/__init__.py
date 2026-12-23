@@ -25,6 +25,7 @@ EXTENSION_MODULES: tuple[str, ...] = (
     "tribos.extensions.axiom",
     "tribos.extensions.dynamis",
     "tribos.extensions.pde",
+    "tribos.extensions.continuum",
     "tribos.extensions.physis",
     "tribos.extensions.engcalc",
     "tribos.extensions.papers",

@@ -34,6 +34,7 @@ logger = logging.getLogger(__name__)
 ASSETS = Path(__file__).parent / "assets" / "katex"
 _IMG_RE = re.compile(r"^!\[(?P<alt>[^\]]*)\]\((?P<src>[^)]+)\)\s*$", re.M)
 _SAFE_FILE = re.compile(r"^[A-Za-z0-9_.-]{1,120}$")
+_STATE_FILE = re.compile(r"^(?:state|record)_r\d{3,5}\.json$")
 
 
 @functools.lru_cache(maxsize=1)
@@ -525,6 +526,32 @@ def thesis_docx(campaign: dict[str, Any], files_dir: str) -> bytes:
     return out.getvalue()
 
 
+_SOLVER_FILES_BYTES = 200_000_000  # per finding; the summary names what did not fit
+
+
+def _add_solver_run(z: zipfile.ZipFile, finding: dict[str, Any]) -> None:
+    """The files of a solver run: its spec, CAD files, meshes, solver input and output, logs and result, each unchanged
+    since the run (checked by SHA-256). Files that are gone, changed or too large are named in MISSING.txt."""
+    from ..continuum import store
+
+    folder, run_id = f"continuum/{finding['id']}", str(finding["physics"].get("run_id") or "")
+    result = store.load(run_id)
+    if result is None:
+        z.writestr(f"{folder}/MISSING.txt", f"The files of run {run_id} are no longer kept on this computer.\n")
+        return
+    z.writestr(f"{folder}/result.json", result.model_dump_json(indent=1))
+    left, missing = _SOLVER_FILES_BYTES, []
+    for item in sorted(result.artifacts, key=lambda a: a.bytes):
+        path = store.artifact_path(run_id, item.name) if item.bytes <= left else None
+        if path is None:
+            missing.append(f"{item.name}  {item.bytes} bytes  sha256 {item.sha256}")
+            continue
+        z.write(path, f"{folder}/{item.name}")
+        left -= item.bytes
+    if missing:
+        z.writestr(f"{folder}/MISSING.txt", "Not included (gone, changed since the run, or too large):\n" + "\n".join(missing) + "\n")
+
+
 def thesis_bundle(campaign: dict[str, Any], files_dir: str) -> bytes:
     thesis = campaign.get("thesis") or {}
     out = io.BytesIO()
@@ -532,8 +559,13 @@ def thesis_bundle(campaign: dict[str, Any], files_dir: str) -> bytes:
         z.writestr("thesis.md", thesis.get("markdown") or "")
         if os.path.isdir(files_dir):
             for name in sorted(os.listdir(files_dir)):
-                if _SAFE_FILE.match(name):
+                if _SAFE_FILE.match(name) and os.path.isfile(os.path.join(files_dir, name)):
                     z.write(os.path.join(files_dir, name), f"files/{name}")
+        # What the judge was given in each round (research/state.py): one snapshot per round and the record behind it.
+        states = os.path.join(files_dir, "artifacts", "state")
+        for name in sorted(os.listdir(states)) if os.path.isdir(states) else []:
+            if _STATE_FILE.match(name):
+                z.write(os.path.join(states, name), f"state/{name}")
         for f in campaign.get("ledger") or []:
             code = "\n\n".join(c["code"] for c in f.get("cells") or [] if c.get("status") == "ok")
             if code:
@@ -543,6 +575,8 @@ def thesis_bundle(campaign: dict[str, Any], files_dir: str) -> bytes:
             lean = (f.get("proof") or {}).get("lean_code")
             if lean:
                 z.writestr(f"proofs/{f['id']}_{f['test_id']}.lean", lean + "\n")
+            if f.get("physics"):
+                _add_solver_run(z, f)
         slim = [{k: v for k, v in f.items() if k not in ("cells",)} for f in campaign.get("ledger") or []]
         z.writestr("ledger.json", json.dumps({"goal": campaign.get("goal"), "charter": campaign.get("charter"),
                                               "findings": slim, "rounds": campaign.get("rounds")},
@@ -557,7 +591,9 @@ def thesis_bundle(campaign: dict[str, Any], files_dir: str) -> bytes:
                                 "`manifest.json` records the software, library, Lean and model versions, the sandbox "
                                 "it ran in, and the sources with their retrieval times. `proofs/` holds Lean 4 proofs "
                                 "that compiled with no axioms beyond Lean's standard three. `ledger.json` lists every "
-                                "finding with its verification level. The plan, judgements and prose were written by a "
+                                "finding with its verification level. `state/` holds the state of the project "
+                                "after each round, as the judge was given it. `continuum/` holds the spec, input, output and "
+                                "logs of every solver run; `result.json` lists its checks and the SHA-256 of each file. The plan, judgements and prose were written by a "
                                 "language model and are not reproducible bit for bit; see `limits` in the manifest.\n")
     return out.getvalue()
 

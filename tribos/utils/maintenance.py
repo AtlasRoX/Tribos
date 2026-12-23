@@ -8,6 +8,7 @@ Periodic retention sweep for local state, triggered lazily (no scheduler or app-
 - jobs: finished jobs older than TRIBOS_JOB_TTL_DAYS (default 30) deleted with their events
   (`tribos.agentic.jobs.purge_finished_jobs`);
 - run store: only the newest TRIBOS_MAX_RUNS (default 500) manifests kept (`RunStore.prune`);
+- solver runs: only the newest TRIBOS_CONTINUUM_MAX_RUNS (default 200) kept (`tribos.continuum.store.prune`);
 - procedural memory, when it is on: smoke tests that are due run again (`tribos.memory.procedural.maintenance`).
 
 `schedule_maintenance()` is called from the job store, the tool cache and the run store. It is cheap (it looks
@@ -124,6 +125,14 @@ def run_maintenance(*, force: bool = False) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001
         logger.debug("Run-store maintenance failed", exc_info=True)
         results["runs"] = {"error": type(exc).__name__}
+
+    try:
+        from tribos.continuum.store import prune
+
+        results["continuum"] = {"deleted": prune()}
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Solver-run maintenance failed", exc_info=True)
+        results["continuum"] = {"error": type(exc).__name__}
 
     try:
         from tribos.agentic.procedural_memory import feature_enabled

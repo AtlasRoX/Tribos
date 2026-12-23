@@ -17,7 +17,7 @@ Precedence for state directories: a specific variable (`TRIBOS_MEMORY_DIR`, `TRI
 `TRIBOS_UPLOAD_ROOT`, `TRIBOS_JOBS_DIR`, `TRIBOS_TOOL_CACHE_DIR`) wins over `TRIBOS_DATA_DIR`; with
 neither set, every store keeps its historical location under the workspace.
 
-244 variables.
+255 variables.
 
 ## State directories
 
@@ -101,6 +101,8 @@ neither set, every store keeps its historical location under the workspace.
 | `TRIBOS_MAX_JOBS_PER_USER` | int (1 to 100) | `3` | `tribos/agentic/jobs.py` | Queued + running background jobs per user. |
 | `TRIBOS_RESEARCH_CODEACT_STEPS` | int (2 to 30) | `10` | `tribos/agentic/research/loop.py` | Python cells one research experiment may run. |
 | `TRIBOS_RESEARCH_CROSS_CHECK` | bool | `true` | `tribos/agentic/research/loop.py` | Re-implement each numeric research result independently and compare (the 'replicated' verification tier). |
+| `TRIBOS_RESEARCH_DUPLICATE_DISTANCE` | float (0 to 0.2) | `0.01` | `tribos/agentic/research/loop.py` | How close a new configuration may lie to one that already ran, as a share of each parameter's range, before the earlier result is returned instead; 0 stops exact repeats only. |
+| `TRIBOS_RESEARCH_INSPECT_TURNS` | int (0 to 5) | `2` | `tribos/agentic/research/loop.py` | Times the research judge may ask to see artifacts (3 at a time, 1500 tokens each) before it judges a round. |
 | `TRIBOS_RESEARCH_MAX_HOURS` | int (1 to 72) | `8` | `tribos/agentic/research/loop.py` | Safety ceiling on a research project's wall-clock hours before it writes its thesis with what it has. |
 | `TRIBOS_RESEARCH_MAX_ROUNDS` | int (1 to 40) | `12` | `tribos/agentic/research/loop.py` | Safety ceiling on research-loop rounds; a project normally stops earlier, when it reaches a conclusion or stops making progress. |
 | `TRIBOS_RESEARCH_MAX_TEST_RUNS` | int (5 to 1000) | `120` | `tribos/agentic/research/loop.py` | Safety ceiling on test runs (experiments, proofs, literature checks) in one research project. |
@@ -108,6 +110,7 @@ neither set, every store keeps its historical location under the workspace.
 | `TRIBOS_RESEARCH_REPLICATION_MODEL` | str | `` | `tribos/agentic/research/manifest.py`<br>`tribos/agentic/research/runner.py` | Model that re-implements numeric research results (must be in the allowed model list); empty means the research model, in a separate session. |
 | `TRIBOS_RESEARCH_SANDBOX_TIMEOUT_S` | int (30 to 1800) | `300` | `tribos/agentic/research/loop.py`<br>`tribos/agentic/sandbox/__init__.py` | Seconds one sandboxed cell of a research-project experiment may run (chat cells keep TRIBOS_SANDBOX_TIMEOUT_S). |
 | `TRIBOS_RESEARCH_STAGNATION_ROUNDS` | int (1 to 6) | `2` | `tribos/agentic/research/loop.py` | Consecutive research rounds without progress after which the project stops and writes its thesis. |
+| `TRIBOS_RESEARCH_STATE_TOKENS` | int (3000 to 32000) | `6000` | `tribos/agentic/research/loop.py` | Ceiling, in estimated tokens, on the project state given to the planner and the judge in each research round. It does not grow with the number of rounds. |
 | `TRIBOS_RESEARCH_TEST_RETRIES` | int (0 to 5) | `2` | `tribos/agentic/research/loop.py` | Times a failed research test is retried with a different method before it is marked blocked. |
 | `TRIBOS_THESIS_PDF_ENGINE` | auto \| chromium \| fpdf | `auto` | `tribos/export/thesis.py` | Thesis PDF renderer: chromium (typeset HTML with KaTeX, via Playwright), fpdf (built-in fallback) or auto. |
 
@@ -307,6 +310,19 @@ neither set, every store keeps its historical location under the workspace.
 | `TRIBOS_SANDBOX_SAGE_TIMEOUT_S` | int (10 to 600) | `120` | `tribos/agentic/sandbox/__init__.py` | Wall-clock limit of one SageMath execution, in seconds. |
 | `TRIBOS_SANDBOX_STRICT_LIMITS` | bool | `false` | `tribos/agentic/sandbox/__init__.py` | Fail a sandboxed execution whose resource limits could not be applied instead of running it degraded. |
 | `TRIBOS_SANDBOX_TIMEOUT_S` | int (5 to 110) | `60` | `tribos/agentic/sandbox/__init__.py` | Seconds one sandboxed execution may run. |
+
+## TRIBOS_CONTINUUM_*: Continuum solvers (CAD, FEA, circuits, CFD)
+
+| Variable | Type | Default | Read at | Description |
+| --- | --- | --- | --- | --- |
+| `TRIBOS_CONTINUUM_BACKEND` | auto \| container \| local \| off | `auto` | `tribos/continuum/runner.py` | Where solvers run: auto or container (isolated, from TRIBOS_CONTINUUM_IMAGE), local (programs on this computer, no network isolation, development only), off. Never a silent substitute. |
+| `TRIBOS_CONTINUUM_CPUS` | float (0.5 to 64) | `2.0` | `tribos/continuum/runner.py` | Processor cores one solver job may use. |
+| `TRIBOS_CONTINUUM_DIR` | path | unset | `tribos/continuum/store.py` | Where solver runs keep their CAD files, meshes, results and logs (default <TRIBOS_DATA_DIR>/continuum, else data/continuum). |
+| `TRIBOS_CONTINUUM_DISK_MB` | int (64 to 65536) | `1024` | `tribos/continuum/runner.py` | Limit on the files one solver job may write, in MB. |
+| `TRIBOS_CONTINUUM_IMAGE` | str | `tribos-continuum:local` | `tribos/continuum/runner.py` | Container image with the solvers (docker/Dockerfile.continuum); pin it by digest in production. |
+| `TRIBOS_CONTINUUM_MAX_RUNS` | int (1 to 100000) | `200` | `tribos/continuum/store.py` | How many solver runs to keep; the oldest are deleted by the maintenance sweep. |
+| `TRIBOS_CONTINUUM_MEMORY_MB` | int (512 to 131072) | `4096` | `tribos/continuum/runner.py` | Memory limit of one solver job, in MB. |
+| `TRIBOS_CONTINUUM_TIMEOUT_S` | int (10 to 7200) | `600` | `tribos/continuum/runner.py` | Wall-clock limit of one solver job, in seconds. |
 
 ## TRIBOS_MATH_*: Mathematics agent
 

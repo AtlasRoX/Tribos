@@ -22,6 +22,8 @@ Tribos can run each question through one of five orchestration frameworks. Choos
 - Reading question images (two OCR engines, cross-checked vision readings, coverage gate): [`image-reading.md`](image-reading.md)
 - Offline tuning of the harness against the verifier, with an evaluator firewall: [`self-improving-outer-loop.md`](self-improving-outer-loop.md)
 - Methods kept from verified findings and offered as templates: [`procedural-memory.md`](procedural-memory.md)
+- What travels between research rounds, and how repeated runs are stopped: [`markovian-research-loop.md`](markovian-research-loop.md)
+- 3D geometry, stress, flow and circuit solvers with verification seals: [`continuum-solvers.md`](continuum-solvers.md)
 - Code sandbox threat model: [`sandbox-security.md`](sandbox-security.md)
 - Code sandbox operations runbook: [`sandbox-operations.md`](sandbox-operations.md)
 

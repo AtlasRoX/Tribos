@@ -688,6 +688,8 @@ class CampaignManager:
         return fresh
 
     async def _drive(self, campaign_id: str) -> None:
+        from .research.charter import InputNeeded
+
         campaign = self.store.claim(campaign_id)
         if campaign is None or campaign.get("status") == "cancelled":
             return  # gone, cancelled, or another live server process is driving it
@@ -715,6 +717,8 @@ class CampaignManager:
             fresh.update(finished_at=time.time(), owner=None)
             self.store.save(fresh)
             raise
+        except InputNeeded as exc:
+            campaign.update(status="failed", error=str(exc)[:2000])
         except Exception as exc:  # noqa: BLE001
             logger.error("Campaign %s failed", campaign_id, exc_info=True)
             campaign.update(status="failed", error=f"{type(exc).__name__}: {exc}"[:300])
@@ -837,8 +841,18 @@ class CampaignManager:
                 raise JobError("This project has no plan yet; resume it first", 409)
             self._check_quota(user_id, exclude=campaign_id)
             loop = campaign.setdefault("loop", {})
-            loop.setdefault("instructions", []).append(instruction)
-            loop.update(replan=True, stop_reason=None, phase="testing")
+            if loop.get("phase") == "inputs" and not campaign.get("rounds"):
+                # The project asked for missing inputs before its first round: this is the answer, not a new
+                # deliverable. The plan is written again with it.
+                loop.setdefault("answers", []).append(instruction)
+                loop.update(stop_reason=None, phase="charter")
+                campaign["charter"] = None
+                for s in campaign["stages"]:
+                    if s.get("key") == "charter":
+                        s["status"] = "pending"
+            else:
+                loop.setdefault("instructions", []).append(instruction)
+                loop.update(replan=True, stop_reason=None, phase="testing")
             campaign["thesis"] = {"status": "pending"}
             self._reset_for_run(campaign)
             campaign["note"] = None

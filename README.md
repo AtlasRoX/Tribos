@@ -386,6 +386,8 @@ commented template.
 | Topic | Where |
 | :--- | :--- |
 | The research loop: charter, tiers, judge, stopping rules, thesis | [docs/agentic/research-loop.md](docs/agentic/research-loop.md) |
+| What travels between research rounds, and how repeated runs are stopped | [docs/agentic/markovian-research-loop.md](docs/agentic/markovian-research-loop.md) |
+| 3D geometry, stress, flow and circuit solvers (optional container image) | [docs/agentic/continuum-solvers.md](docs/agentic/continuum-solvers.md) |
 | Image reading: OCR, vision readings and consensus | [docs/agentic/image-reading.md](docs/agentic/image-reading.md) |
 | Context gate and admission scoring | [docs/agentic/context-gate.md](docs/agentic/context-gate.md) |
 | Auto routing | [docs/agentic/auto-routing.md](docs/agentic/auto-routing.md) |

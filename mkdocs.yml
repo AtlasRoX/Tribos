@@ -75,6 +75,8 @@ nav:
       - Auto-Routing: agentic/auto-routing.md
       - Self-Improving Outer Loop: agentic/self-improving-outer-loop.md
       - Procedural Memory: agentic/procedural-memory.md
+      - Research Loop State: agentic/markovian-research-loop.md
+      - Continuum Solvers: agentic/continuum-solvers.md
       - Reasoning Loop & References: agentic/references-agent-loop.md
       - Verification & Tools: agentic/references-verification-tools-data.md
       - Platform API: agentic/platform-api.md

@@ -8,6 +8,7 @@
 // MessageArtifacts itself.
 
 import type React from "react";
+import { ContinuumArtifact } from "./ContinuumArtifact";
 import { EngineeringCalcArtifact } from "./EngineeringCalcArtifact";
 import { FormalProofArtifact } from "./FormalProofArtifact";
 import { PaperArtifact } from "./PaperArtifact";
@@ -38,6 +39,7 @@ export const FEATURE_ARTIFACTS: FeatureArtifact[] = [
   // Feature entries (one line each), e.g. { key: "pde", Component: PdeArtifact },
   { key: "uncertainty", Component: UncertaintyArtifact },
   { key: "pde", Component: PdeArtifact },
+  { key: "continuum", Component: ContinuumArtifact },
   { key: "engineering_calc", Component: EngineeringCalcArtifact },
   { key: "paper_reproduction", Component: PaperArtifact },
   { key: "formal_proof", Component: FormalProofArtifact },

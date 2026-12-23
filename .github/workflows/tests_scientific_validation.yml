@@ -133,6 +133,7 @@ jobs:
           tribos/export/thesis.py tribos/export/svgchart.py tribos/verify/formal/runner.py
           tribos/agentic/sandbox/policy.py tribos/agentic/sandbox/gateway.py
           tribos/evolve tribos/agents/prompts_tunable tribos/memory/procedural
+          tribos/continuum tribos/verify/physical.py
 
       # Report only: strict mypy has never been enforced on the rest of the codebase (617 errors in 133 files on
       # 2026-11-04). Move modules into the blocking step above as they become clean.

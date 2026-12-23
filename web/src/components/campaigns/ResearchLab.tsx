@@ -36,7 +36,7 @@ export interface ResearchLabProps {
 type Tab = "overview" | "findings" | "proofs" | "thesis" | "literature" | "activity";
 
 const PHASE: Record<string, string> = {
-  review: "Reading the literature", charter: "Writing the research plan", testing: "Running experiments",
+  review: "Reading the literature", charter: "Writing the research plan", inputs: "Waiting for your answer", testing: "Running experiments",
   judging: "Judging the evidence", thesis: "Writing the thesis", done: "Finished",
 };
 const STOP: Record<string, string> = {
@@ -233,7 +233,7 @@ function Overview({ c, onFinding }: { c: Campaign; onFinding: (id: string) => vo
               </span>
               <span className={styles.tId}>{t.id}</span>
               <span className={styles.tKind}>{t.kind}</span>
-              <span className={styles.tTitle} title={t.objective}>{t.title}</span>
+              <span className={styles.tTitle} title={t.objective}>{t.title}{t.duplicate_of ? ` (not run again: same setup as ${t.duplicate_of})` : ""}</span>
               <span className={styles.tServes}>{[...t.serves, ...t.hypotheses].join(" ")}</span>
               {t.finding_ids.slice(-1).map((f) => <button key={f} type="button" className={styles.chipBtn} onClick={() => onFinding(f)}>{f}</button>)}
             </li>
@@ -480,6 +480,7 @@ function ThesisReader({ c, backendUrl, authHeaders }: { c: Campaign; backendUrl:
 
 export function ResearchLab(props: ResearchLabProps) {
   const { c, backendUrl, authHeaders, busy, linkCopied, onStop, onResume, onDelete, onCopyLink, onContinue } = props;
+  const questions = c.loop?.phase === "inputs" ? c.charter?.missing_inputs ?? [] : [];
   const [tab, setTab] = useState<Tab>("overview");
   const [focus, setFocus] = useState<string | null>(null);
   const [goalOpen, setGoalOpen] = useState(false);
@@ -579,10 +580,17 @@ export function ResearchLab(props: ResearchLabProps) {
 
       {!isActive(c) && c.charter && (
         <section className={styles.continue} aria-labelledby="lab-continue">
-          <h3 id="lab-continue">Push the research further</h3>
-          <p className={styles.muted}>Your instruction becomes a new deliverable; the loop plans tests for it, runs rounds until it is settled, and rewrites the thesis.</p>
-          <textarea rows={3} value={next} maxLength={4000} onChange={(e) => setNext(e.target.value)} aria-label="Follow-up instruction"
-            placeholder="e.g. Extend the computation to 10^7 and test whether the variance grows like ln N." />
+          <h3 id="lab-continue">{questions.length > 0 ? "Answer before the first simulation" : "Push the research further"}</h3>
+          {questions.length > 0 ? (
+            <>
+              <ol>{questions.map((q) => <li key={q.question}>{q.question}</li>)}</ol>
+              <p className={styles.muted}>The plan is written again with your answer. Press Resume to go on without one: the tests then state the values they assume.</p>
+            </>
+          ) : (
+            <p className={styles.muted}>Your instruction becomes a new deliverable; the loop plans tests for it, runs rounds until it is settled, and rewrites the thesis.</p>
+          )}
+          <textarea rows={3} value={next} maxLength={4000} onChange={(e) => setNext(e.target.value)} aria-label={questions.length > 0 ? "Your answer" : "Follow-up instruction"}
+            placeholder={questions.length > 0 ? "e.g. The air enters at 25 °C." : "e.g. Extend the computation to 10^7 and test whether the variance grows like ln N."} />
           <button type="button" className={styles.btnPrimary} disabled={!next.trim() || busy}
             onClick={() => void onContinue(next.trim()).then(() => setNext(""))}>
             {busy ? <Loader2 className={styles.spin} /> : <Play />} Continue research

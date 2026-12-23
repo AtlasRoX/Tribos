@@ -6,33 +6,53 @@ The loop is a state machine over the stored campaign record, so a project resume
 Stop and Resume) continues where it was: a finished review, charter, test or round is never redone. Each test retries
 with its error up to TRIBOS_RESEARCH_TEST_RETRIES times inside its round; after that it is blocked, and the judge may
 plan a different test for the gap.
+
+Between rounds only the project's state travels (state_reducer): the analysis, the judgement and the planning of new tests
+each start from the anchor and that state, never from earlier prompts or replies. Before a test runs, its configuration
+is looked up in the registry of runs (param_registry); a repeat returns the earlier finding, starts no solver and uses up
+no test run.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
-import re
 import time
 from typing import Any, cast
 
 from ..procedural_memory import after_research_test, research_reference
-from .charter import CHARTER_SYSTEM, add_tests, goal_items, validate_charter
+from .artifact_reader import artifacts_root, finding_ref, record_ref, write_file, write_finding
+from .charter import (
+    CHARTER_SYSTEM,
+    PHYSICAL_NOTE,
+    RUN_NOTE,
+    InputNeeded,
+    add_tests,
+    goal_items,
+    validate_charter,
+)
+from .continuum import plan_note, run_continuum
 from .dashboard import build_dashboard
 from .estimate import estimate, measured
 from .judge import (
     ANALYSIS_SYSTEM,
-    JUDGE_SYSTEM,
+    MAX_ANALYSIS_CHARS,
     apply_judgement,
+    ask_judge,
+    judge_context,
     made_progress,
     progress_snapshot,
-    round_context,
     stop_reason,
 )
 from .ledger import ledger_text, next_id
 from .model import ResearchModel
+from .outage import is_provider_outage
+from .param_registry import Duplicate, ParamRegistry, RunClaims, run_of_test
 from .runner import run_compute, run_literature, run_prove
+from .state import BudgetRemaining, CampaignState, SnapshotStore
+from .state_reducer import full_record, reduce_state, round_results
 from .thesis import write_thesis
 
 logger = logging.getLogger("tribos.research")
@@ -50,18 +70,15 @@ EFFORTS = {"high": {"plan": "medium", "code": "medium", "write": "medium"},
 
 
 def _settings() -> dict[str, Any]:
-    from ...config.settings import get_bool, get_int
+    from ...config.settings import get_bool, get_float, get_int
 
     return {"max_rounds": get_int("TRIBOS_RESEARCH_MAX_ROUNDS"), "max_hours": float(get_int("TRIBOS_RESEARCH_MAX_HOURS")),
             "max_test_runs": get_int("TRIBOS_RESEARCH_MAX_TEST_RUNS"), "parallel": get_int("TRIBOS_RESEARCH_PARALLEL_TESTS"),
             "steps": get_int("TRIBOS_RESEARCH_CODEACT_STEPS"), "retries": get_int("TRIBOS_RESEARCH_TEST_RETRIES"),
             "stagnation": get_int("TRIBOS_RESEARCH_STAGNATION_ROUNDS"), "cross_check": get_bool("TRIBOS_RESEARCH_CROSS_CHECK"),
-            "timeout": get_int("TRIBOS_RESEARCH_SANDBOX_TIMEOUT_S")}
-
-
-_OUTAGE_RE = re.compile(r"APIConnectionError|Connection error|ConnectError|ConnectTimeout|ReadTimeout|"
-                        r"RemoteProtocolError|RateLimit|ServiceUnavailable|InternalServerError|EmptyReply|"
-                        r"model service was unreachable", re.I)
+            "timeout": get_int("TRIBOS_RESEARCH_SANDBOX_TIMEOUT_S"), "state_tokens": get_int("TRIBOS_RESEARCH_STATE_TOKENS"),
+            "duplicate_distance": get_float("TRIBOS_RESEARCH_DUPLICATE_DISTANCE"),
+            "inspect_turns": get_int("TRIBOS_RESEARCH_INSPECT_TURNS")}
 
 
 def active_seconds(loop: dict[str, Any], now: float | None = None) -> float:
@@ -98,11 +115,6 @@ def round_seconds(campaign: dict[str, Any], rnd: dict[str, Any]) -> float:
         total += cur_end - cast(float, cur_start)
     wall = float(rnd.get("finished_at") or 0) - float(rnd.get("started_at") or 0)
     return min(total, wall) if wall > 0 and total > 0 else (total or max(0.0, wall))
-
-
-def is_provider_outage(error: Any) -> bool:
-    """A failure caused by the model service (unreachable, timed out, overloaded), not by the research itself."""
-    return bool(error) and bool(_OUTAGE_RE.search(str(error)))
 
 
 def _lean_retries(t: dict[str, Any]) -> int:
@@ -154,6 +166,9 @@ class ResearchLoop:
         self.cfg = _settings()
         self.effort = EFFORTS.get(str(campaign.get("effort_level") or "high"), EFFORTS["high"])
         self.files_dir = os.path.join(manager.store.storage_dir, f"{campaign['campaign_id']}_files")
+        self.artifacts = artifacts_root(self.files_dir)
+        self.snapshots = SnapshotStore(self.artifacts)
+        self.claims = RunClaims(self.registry)
         self._last_save = 0.0
         self._history: dict[tuple, float] | None = None
 
@@ -247,6 +262,62 @@ class ResearchLoop:
                "agent_options": {"effort_level": self.c.get("effort_level") or "high", "allow_clarification": False}}
         return {k: v for k, v in req.items() if v is not None}
 
+    # -- state between rounds ----------------------------------------------------------------------------------
+    def registry(self) -> ParamRegistry:
+        """The configurations already answered, read from the ledger."""
+        return ParamRegistry.from_campaign(self.c, epsilon=self.cfg["duplicate_distance"], ref=finding_ref)
+
+    def budget(self) -> BudgetRemaining:
+        loop, cfg = self.c["loop"], self.cfg
+        return BudgetRemaining(rounds=max(0, cfg["max_rounds"] - len(self.c["rounds"])),
+                               wall_clock_sec=max(0, int(cfg["max_hours"] * 3600 - active_seconds(loop))),
+                               solver_runs=max(0, cfg["max_test_runs"] - int(loop.get("test_runs") or 0)))
+
+    def _reduce(self, campaign: dict[str, Any], prev: CampaignState | None, *, judged: bool) -> CampaignState:
+        return reduce_state(prev, round_results(campaign, budget=self.budget(), judged=judged), self.c["ledger"],
+                            max_state_tokens=self.cfg["state_tokens"])
+
+    def state_after(self, round_no: int) -> CampaignState | None:
+        """The state a round left: its snapshot, or, when there is none that can be read (a project from before
+        snapshots, a crash between two writes), the same worked out again from the project's record."""
+        if round_no < 1:
+            return None
+        stored = self.snapshots.load(round_no)
+        if stored is not None and stored.campaign_id == self.c["campaign_id"]:
+            return stored
+        rounds = self.c["rounds"][:round_no]
+        state = self._reduce({**self.c, "rounds": rounds}, None, judged=True)
+        quiet = next((i for i, r in enumerate(reversed(rounds)) if r.get("progress")), len(rounds))
+        return state.model_copy(update={"rounds_without_progress": quiet})
+
+    def state_now(self) -> CampaignState:
+        """The state as the judge of the current round, or the planner between two rounds, is given it."""
+        return self._reduce(self.c, self.state_after(len(self.c["rounds"]) - 1), judged=False)
+
+    def write_state(self, rnd: dict[str, Any], state: CampaignState) -> None:
+        """Add the snapshot of a judged round and the full record behind it. The project's own record is saved first, so
+        a crash in between loses only files that `catch_up` writes again."""
+        results = round_results(self.c, budget=state.budget_remaining)
+        write_file(self.artifacts, record_ref(rnd["round"]).removeprefix("artifact://"),
+                   json.dumps(full_record(results, self.c["ledger"]), ensure_ascii=False, indent=1, default=str))
+        self.snapshots.append(state)
+
+    def catch_up(self) -> None:
+        """On start and resume: write what is missing on disk for work that is finished in the record."""
+        try:
+            for f in self.c["ledger"]:
+                if f.get("status") not in ("running", "interrupted", "duplicate"):
+                    write_finding(self.artifacts, f)
+            last = self.c["rounds"][-1] if self.c["rounds"] else None
+            if last and not last.get("finished_at"):
+                last = self.c["rounds"][-2] if len(self.c["rounds"]) > 1 else None
+            if last and self.c.get("charter") and last["round"] not in self.snapshots.rounds():
+                state = self.state_after(last["round"])
+                if state is not None:
+                    self.snapshots.append(state)
+        except OSError as exc:
+            logger.warning("research.artifacts could not be written: %s", exc)
+
     # -- phases ------------------------------------------------------------------------------------------------
     async def review(self) -> None:
         rev = self.c["review"]
@@ -287,10 +358,13 @@ class ResearchLoop:
         user = (f"Research goal:\n{self.c['goal']}\n\nNumbered parts of the goal: "
                 f"{'; '.join(goal_items(self.c['goal'])) or '(none)'}\n\nLiterature review:\n"
                 f"{str(self.c['review'].get('response') or '(no review available)')[:16000]}")
+        if self.c["loop"].get("answers"):
+            user += "\n\nInputs the user gave when asked (use them; do not ask again):\n" + "\n".join(self.c["loop"]["answers"][-3:])
+        solvers = await asyncio.to_thread(plan_note)
         raw: Any = {}
         for attempt in range(2):
             try:
-                raw = await self.model.json(CHARTER_SYSTEM, user, effort=self.effort["plan"])
+                raw = await self.model.json(CHARTER_SYSTEM + RUN_NOTE + PHYSICAL_NOTE + solvers, user, effort=self.effort["plan"])
                 break
             except Exception as exc:  # noqa: BLE001
                 logger.warning("research.charter attempt %s failed: %s", attempt + 1, exc)
@@ -300,6 +374,15 @@ class ResearchLoop:
         self.end_stage(rec, "succeeded")
         self.activity(f"Plan: {len(ch['deliverables'])} deliverables, {len(ch['hypotheses'])} hypotheses, "
                       f"{len(ch['tests'])} tests")
+
+    def ask_for_inputs(self) -> None:
+        """Stop once, before the first round, when a planned simulation has no value for something it cannot do without.
+        The user answers with an instruction, or resumes and lets the tests state an assumption."""
+        loop, questions = self.c["loop"], self.c["charter"].get("missing_inputs") or []
+        if not questions or self.c["rounds"] or loop.get("inputs_asked") or loop.get("instructions"):
+            return
+        loop.update(inputs_asked=True, phase="inputs")
+        raise InputNeeded(questions)
 
     def ready_tests(self) -> list[dict[str, Any]]:
         tests = self.c["charter"]["tests"]
@@ -323,13 +406,41 @@ class ResearchLoop:
             if f.get("status") in ("passed", "disputed") and ft and (
                     ft["id"] in (t.get("depends_on") or []) or set(ft["serves"]) & set(t["serves"])):
                 ids.add(f["id"])
+        ids |= {x["duplicate_of"] for x in self.c["charter"]["tests"]
+                if x.get("duplicate_of") and x["status"] in ("passed", "disputed") and x["id"] in (t.get("depends_on") or [])}
         return ledger_text(self.c["ledger"], ids=sorted(ids), limit_chars=6000) if ids else ""
 
     async def run_test(self, t: dict[str, Any], round_no: int) -> None:
+        try:
+            await self._run_test(t, round_no)
+        finally:
+            self.claims.release(t["id"])
+
+    def answer_with(self, t: dict[str, Any], rec: dict[str, Any], hit: Duplicate | None, finding_id: str) -> None:
+        """Settle a test with the earlier finding of the same configuration: nothing is run for it."""
+        cached = next(f for f in self.c["ledger"] if f["id"] == finding_id)
+        status = {"passed": "passed", "refuted": "passed", "disputed": "disputed"}.get(str(cached["status"]), "blocked")
+        message = hit.message if hit is not None else f"the same solver study as {finding_id}, which {cached['status']}"
+        t.update(status=status, duplicate_of=finding_id, last_error=f"not run: {message}"[:600] if status == "blocked" else None)
+        t["finding_ids"] = [*(t.get("finding_ids") or []), finding_id]
+        self.c["rounds"][-1].setdefault("duplicates", []).append({
+            "test": t["id"], "finding": finding_id, "status": cached["status"], "exact": hit is None or hit.exact,
+            "distance": hit.distance if hit is not None else 0.0, "message": message, "ref": finding_ref(cached)})
+        rec["response"] = f"Not run: {message}"
+        self.end_stage(rec, "succeeded" if status != "blocked" else "failed", t["last_error"])
+        self.activity(f"{t['id']} not run: {message}", t["id"])
+        logger.info("research.duplicate %s %s of %s", self.c["campaign_id"], t["id"], finding_id)
+
+    async def _run_test(self, t: dict[str, Any], round_no: int) -> None:
         rec = self.stage(f"{t['id']}@{round_no}", f"{t['id']} · {t['title']}", "test", round_no)
         t.update(status="running", started_at=time.time())
         self.start_stage(rec, "testing")
         self.c["loop"]["phase"] = "testing"
+        config = run_of_test(t, self.c["charter"])
+        hit = await self.claims.claim(t, config)
+        if hit is not None:
+            self.answer_with(t, rec, hit, hit.record.finding_id)
+            return
         finding: dict[str, Any] = {}
         for attempt in range(self.cfg["retries"] + 1):
             if self.cancelled():
@@ -354,6 +465,10 @@ class ResearchLoop:
                 elif t["kind"] == "literature":
                     finding = await run_literature(self.job, t, goal=self.c["goal"], context=self.test_context(t),
                                                    finding_id=fid, request=self.base_request(web=True))
+                elif t["kind"] == "continuum":
+                    finding = await run_continuum(self.model, t, context=self.test_context(t), finding_id=fid,
+                                                  files_dir=self.files_dir, effort=self.effort["code"], on_progress=progress,
+                                                  claims=self.claims)
                 else:
                     finding = await run_compute(self.model, t, goal=self.c["goal"], context=self.test_context(t),
                                                 finding_id=fid, files_dir=self.files_dir, steps=self.cfg["steps"],
@@ -366,8 +481,18 @@ class ResearchLoop:
                 finding = {"id": fid, "test_id": t["id"], "kind": t["kind"], "status": "failed", "tier": "none",
                            "summary": "", "quantities": [], "series": [], "error": f"{type(exc).__name__}: {str(exc)[:300]}"}
             finding.update(round=round_no, attempt=attempt + 1, finished_at=time.time())
+            if config.comparable:
+                finding["config"] = config.to_json()
             placeholder.clear()
             placeholder.update(finding)
+            if finding["status"] == "duplicate":
+                self.c["loop"]["test_runs"] -= 1
+                self.answer_with(t, rec, None, finding["duplicate_of"])
+                return
+            try:
+                await asyncio.to_thread(write_finding, self.artifacts, finding)
+            except OSError as exc:  # the finding itself is in the ledger; `catch_up` writes its files later
+                logger.warning("research.artifacts of %s could not be written: %s", fid, exc)
             after_research_test(self.c, finding, self.model)
             t.setdefault("finding_ids", []).append(fid)
             logger.info("research.test %s %s %s tier=%s %.0fs", self.c["campaign_id"], t["id"], finding["status"],
@@ -385,6 +510,8 @@ class ResearchLoop:
             t["last_error"] = str(finding.get("error") or "failed")[:600]
             self.activity(f"{t['id']} failed: {t['last_error'][:160]}", t["id"])
             self.save()
+            if (finding.get("physics") or {}).get("status") == "solver_unavailable":
+                break  # trying again does not install it, and nothing else may stand in for it
         st: Any = finding.get("status")
         t["status"] = {"passed": "passed", "disputed": "disputed", "refuted": "passed"}.get(st, "blocked")
         self.end_stage(rec, "succeeded" if t["status"] != "blocked" else "failed",
@@ -397,15 +524,16 @@ class ResearchLoop:
         rec = self.stage(f"analysis@{r}", f"Analysis and judgement (round {r})", "judge", r)
         self.start_stage(rec, "judging")
         before = progress_snapshot(self.c)
-        context = round_context(self.c)
+        context = judge_context(self.c, self.state_now())
         try:
             rnd["analysis"] = await self.model.text(ANALYSIS_SYSTEM, context, effort=self.effort["plan"], max_tokens=24000)
         except Exception as exc:  # noqa: BLE001
             rnd["analysis"] = f"(The analysis could not be written: {type(exc).__name__}.)"
         self.activity(f"Round {r}: judging what is established")
         try:
-            raw = await self.model.json(JUDGE_SYSTEM, f"{context}\n\nCritical analysis of this round:\n{rnd['analysis']}",
-                                        effort=self.effort["plan"])
+            raw = await ask_judge(
+                self.model, f"{context}\n\nCritical analysis of this round:\n{rnd['analysis'][:MAX_ANALYSIS_CHARS]}",
+                root=self.artifacts, effort=self.effort["plan"], turns=self.cfg["inspect_turns"])
         except Exception as exc:  # noqa: BLE001
             # The model stayed unreachable through its retries. Judging nothing would read as "no progress" and could
             # end the project early; the round stays open instead, and Resume judges it again.
@@ -418,11 +546,18 @@ class ResearchLoop:
         added = add_tests(self.c["charter"], accepted["new_tests"], r + 1, "judge: gaps and discrepancies")
         after = progress_snapshot(self.c)
         rnd.update(judgement={k: v for k, v in accepted.items() if k != "new_tests"}, added_tests=added,
-                   progress=made_progress(before, after), concluded=accepted["concluded"],
+                   progress=made_progress(self.c, before, after, r), concluded=accepted["concluded"],
                    headline=accepted["headline"], finished_at=time.time())
         rnd["seconds"] = round_seconds(self.c, rnd)
         rec["response"] = rnd["analysis"]
         self.end_stage(rec, "succeeded")
+        state = self._reduce(self.c, self.state_after(r - 1), judged=True)
+        rnd["state_tokens"] = state.tokens()
+        self.save()
+        try:
+            await asyncio.to_thread(self.write_state, rnd, state)
+        except OSError as exc:
+            logger.warning("research.state of round %s could not be written: %s", r, exc)
         self.c["dashboard"] = build_dashboard(self.c)
         logger.info("research.round %s r=%s progress=%s concluded=%s added=%s", self.c["campaign_id"], r,
                     rnd["progress"], rnd["concluded"], added)
@@ -438,8 +573,8 @@ class ResearchLoop:
         ch["deliverables"].append({"id": did, "title": instr[:200], "acceptance": instr[:800], "tier": "replicated",
                                    "status": "open", "evidence": [], "note": "added by a follow-up instruction"})
         try:
-            raw = await self.model.json(JUDGE_SYSTEM, round_context(self.c) + f"\n\nPlan tests for the new deliverable {did}.",
-                                        effort=self.effort["plan"])
+            raw = await ask_judge(self.model, judge_context(self.c, self.state_now()) + f"\n\nPlan tests for the new deliverable {did}.",
+                                  root=self.artifacts, effort=self.effort["plan"], turns=self.cfg["inspect_turns"])
             proposed = [t for t in (raw.get("new_tests") if isinstance(raw, dict) else []) or [] if isinstance(t, dict)]
         except Exception:  # noqa: BLE001
             proposed = []
@@ -544,12 +679,14 @@ class ResearchLoop:
             if f.get("status") == "running":  # left by a stop or restart mid-test; the test runs again
                 f.update(status="interrupted", error="the server stopped during this run")
         rearm_after_outage(self.c)
+        await asyncio.to_thread(self.catch_up)
         loop = self.c["loop"]
         # Active time only: a project paused overnight (an outage, a Stop) must not reach the time ceiling while idle.
         loop["segment_started"] = time.time()
         try:
             await self.review()
             await self.plan()
+            self.ask_for_inputs()
             if not loop.get("stop_reason"):
                 await self.rounds()
             self.c["dashboard"] = build_dashboard(self.c)
@@ -561,4 +698,4 @@ class ResearchLoop:
             self.save()
 
 
-__all__ = ["ResearchLoop", "init_loop_state"]
+__all__ = ["ResearchLoop", "init_loop_state", "is_provider_outage"]

@@ -89,6 +89,7 @@ GROUPS: dict[str, str] = {
     "Uploads and datasets": "TRIBOS_UPLOAD",
     "Simulation and single-cell analysis": "",
     "Code sandbox": "TRIBOS_SANDBOX",
+    "Continuum solvers (CAD, FEA, circuits, CFD)": "TRIBOS_CONTINUUM",
     "Mathematics agent": "TRIBOS_MATH",
     "Image input (OCR and vision)": "TRIBOS_VISION",
     "Evaluations": "TRIBOS_EVAL",
@@ -114,6 +115,7 @@ _SRC = "Data sources"
 _UP = "Uploads and datasets"
 _SIM = "Simulation and single-cell analysis"
 _SBX = "Code sandbox"
+_CONT = "Continuum solvers (CAD, FEA, circuits, CFD)"
 _MATH = "Mathematics agent"
 _VIS = "Image input (OCR and vision)"
 _EVAL = "Evaluations"
@@ -185,6 +187,9 @@ _SETTINGS: Sequence[Setting] = (
     Setting("TRIBOS_RESEARCH_CODEACT_STEPS", "int", 10, "Python cells one research experiment may run.", _JOBS, min=2, max=30),
     Setting("TRIBOS_RESEARCH_TEST_RETRIES", "int", 2, "Times a failed research test is retried with a different method before it is marked blocked.", _JOBS, min=0, max=5),
     Setting("TRIBOS_RESEARCH_STAGNATION_ROUNDS", "int", 2, "Consecutive research rounds without progress after which the project stops and writes its thesis.", _JOBS, min=1, max=6),
+    Setting("TRIBOS_RESEARCH_STATE_TOKENS", "int", 6000, "Ceiling, in estimated tokens, on the project state given to the planner and the judge in each research round. It does not grow with the number of rounds.", _JOBS, min=3000, max=32000),
+    Setting("TRIBOS_RESEARCH_DUPLICATE_DISTANCE", "float", 0.01, "How close a new configuration may lie to one that already ran, as a share of each parameter's range, before the earlier result is returned instead; 0 stops exact repeats only.", _JOBS, min=0.0, max=0.2),
+    Setting("TRIBOS_RESEARCH_INSPECT_TURNS", "int", 2, "Times the research judge may ask to see artifacts (3 at a time, 1500 tokens each) before it judges a round.", _JOBS, min=0, max=5),
     Setting("TRIBOS_RESEARCH_REPLICATION_MODEL", "str", "", "Model that re-implements numeric research results (must be in the allowed model list); empty means the research model, in a separate session.", _JOBS),
     Setting("TRIBOS_RESEARCH_CROSS_CHECK", "bool", True, "Re-implement each numeric research result independently and compare (the 'replicated' verification tier).", _JOBS),
     Setting("TRIBOS_THESIS_PDF_ENGINE", "str", "auto", "Thesis PDF renderer: chromium (typeset HTML with KaTeX, via Playwright), fpdf (built-in fallback) or auto.", _JOBS, choices=("auto", "chromium", "fpdf")),
@@ -379,6 +384,15 @@ _SETTINGS: Sequence[Setting] = (
     Setting("TRIBOS_SANDBOX_SAGE_ENABLED", "bool", True, "Offer the SageMath tools. TRIBOS_SANDBOX=off overrides this.", _SBX),
     Setting("TRIBOS_SANDBOX_SAGE_TIMEOUT_S", "int", 120, "Wall-clock limit of one SageMath execution, in seconds.", _SBX, min=10, max=600),
     Setting("TRIBOS_SANDBOX_SAGE_ALLOW_WSL", "bool", False, "Allow SageMath to run inside WSL, where the Python-level sandbox guards do not apply.", _SBX),
+    # --- Continuum solvers ---------------------------------------------------------------------------------------
+    Setting("TRIBOS_CONTINUUM_BACKEND", "str", "auto", "Where solvers run: auto or container (isolated, from TRIBOS_CONTINUUM_IMAGE), local (programs on this computer, no network isolation, development only), off. Never a silent substitute.", _CONT, choices=("auto", "container", "local", "off")),
+    Setting("TRIBOS_CONTINUUM_IMAGE", "str", "tribos-continuum:local", "Container image with the solvers (docker/Dockerfile.continuum); pin it by digest in production.", _CONT),
+    Setting("TRIBOS_CONTINUUM_DIR", "path", None, "Where solver runs keep their CAD files, meshes, results and logs (default <TRIBOS_DATA_DIR>/continuum, else data/continuum).", _CONT),
+    Setting("TRIBOS_CONTINUUM_MAX_RUNS", "int", 200, "How many solver runs to keep; the oldest are deleted by the maintenance sweep.", _CONT, min=1, max=100000),
+    Setting("TRIBOS_CONTINUUM_TIMEOUT_S", "int", 600, "Wall-clock limit of one solver job, in seconds.", _CONT, min=10, max=7200),
+    Setting("TRIBOS_CONTINUUM_MEMORY_MB", "int", 4096, "Memory limit of one solver job, in MB.", _CONT, min=512, max=131072),
+    Setting("TRIBOS_CONTINUUM_CPUS", "float", 2.0, "Processor cores one solver job may use.", _CONT, min=0.5, max=64),
+    Setting("TRIBOS_CONTINUUM_DISK_MB", "int", 1024, "Limit on the files one solver job may write, in MB.", _CONT, min=64, max=65536),
     # --- Mathematics agent -----------------------------------------------------------------------------------------
     Setting("TRIBOS_MATH_AGENT", "bool", True, "Run the verified mathematics agent (bounded ReAct loop over the Axiom tools with an independent verifier) on mathematical questions.", _MATH),
     # Off by default: on the 2026-11-06 benchmark it changed 4 answers, all from right to wrong, and fixed none.

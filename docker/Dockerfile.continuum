@@ -1,0 +1,58 @@
+# syntax=docker/dockerfile:1
+#
+# Tribos continuum image: the CAD kernel, the mesher and the solvers for 3D studies and circuits.
+#
+#   docker build -f docker/Dockerfile.continuum -t tribos-continuum:local .
+#   podman build -f docker/Dockerfile.continuum -t tribos-continuum:local .
+#
+# The image is optional, and it is separate from the desktop installer and the API image, which stay small. Without it
+# every study returns the status `solver_unavailable`.
+#
+#   CadQuery (OpenCascade)   geometry, STEP and STL
+#   Gmsh                     tetrahedral meshes
+#   CalculiX (ccx)           linear static stress
+#   ngspice                  circuits
+#   OpenFOAM (openfoam.com)  incompressible flow
+#
+# It holds no server code and no credentials. The programs Tribos runs in it are passed in at run time, read-only, and
+# never written by a language model. The isolation comes from the flags of tribos/continuum/runner.py: --network none,
+# --read-only, tmpfs /work and /tmp with a size limit, --memory, --cpus, --pids-limit, --cap-drop ALL,
+# --security-opt no-new-privileges and the user nobody.
+#
+# Pin the image by digest in production (TRIBOS_CONTINUUM_IMAGE).
+
+ARG PYTHON_VERSION=3.12
+
+# Bookworm, because the next Debian release (trixie) has no calculix-ccx package.
+FROM python:${PYTHON_VERSION}-slim-bookworm
+
+# The libraries after the solvers are what the Gmsh and OpenCascade wheels load, also without a display.
+RUN apt-get update \
+  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    calculix-ccx ngspice openfoam \
+    libfontconfig1 libgl1 libglu1-mesa libgomp1 libxcursor1 libxfixes3 libxft2 libxinerama1 libxrender1 \
+  && rm -rf /var/lib/apt/lists/*
+
+COPY docker/continuum-requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir --no-compile --requirement /tmp/requirements.txt && rm /tmp/requirements.txt
+
+# WM_PROJECT_DIR is where OpenFOAM finds its etc/controlDict; Debian sets it only in a shell profile, and no shell runs
+# here. FOAM_SIGFPE makes a division by zero end the solver instead of filling the fields with NaN.
+ENV WM_PROJECT_DIR=/usr/share/openfoam \
+    FOAM_SIGFPE=true \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONIOENCODING=utf-8 \
+    HOME=/tmp
+
+# A broken installation fails here and not in the first study.
+RUN python3 -c "import cadquery, gmsh; gmsh.initialize(); gmsh.finalize(); cadquery.Workplane().box(1, 1, 1)" \
+  && command -v ccx && ngspice --version > /dev/null && simpleFoam -help > /dev/null \
+  && command -v gmshToFoam checkMesh \
+  && mkdir -p /work /in /out && chmod 1777 /work /out
+
+# Matches CONTAINER_USER in tribos/agentic/sandbox/container.py.
+USER 65534:65534
+WORKDIR /work
+
+ENTRYPOINT []
+CMD ["python3", "-c", "print('tribos continuum image ready')"]

@@ -19,9 +19,11 @@ goal ─► literature review ─► charter (deliverables, hypotheses, tests as
 |---|---|---|
 | Review | `loop.py` | One research job with search on and memory recall off. If it fails, the plan is made from the goal alone and the thesis says so. |
 | Charter | `charter.py` | One model call proposes deliverables, hypotheses and tests. Code validates it: every numbered part of the goal becomes a deliverable, ids are renumbered, dependency cycles are broken, and each deliverable gets at least one test. |
-| Tests | `runner.py` | **compute / simulate / estimate:** a CodeAct session in the sandbox, with the research time ceiling. The last cell sets `result`, which holds named quantities and chart series. An independent re-implementation, which never sees the first one's code, is compared quantity by quantity. **prove:** a written proof plus Lean 4 formalisation. **literature:** a cited research job. |
+| Tests | `runner.py` | **compute / simulate / estimate:** a CodeAct session in the sandbox, with the research time ceiling. The last cell sets `result`, which holds named quantities and chart series. An independent re-implementation, which never sees the first one's code, is compared quantity by quantity. **prove:** a written proof plus Lean 4 formalisation. **literature:** a cited research job. **continuum:** a CAD, stress, flow or circuit study that must earn its seal ([continuum-solvers.md](continuum-solvers.md)). |
+| Duplicate guard | `param_registry.py` | Before a test runs, its configuration is compared in SI units with every run so far. A repeat returns the earlier finding and starts nothing ([markovian-research-loop.md](markovian-research-loop.md)). |
 | Ledger | `ledger.py` | One finding per test run: numbers, code, stdout, figures, checks and a verification tier. |
-| Judge | `judge.py` | An analysis and a judgement per round. Code accepts only what the evidence supports (see below). |
+| State | `state.py`, `state_reducer.py` | Code works out the project's state after each round. It has a fixed size limit and is the only thing that travels to the next round. |
+| Judge | `judge.py` | An analysis and a judgement per round, each from the goal and the state alone. Code accepts only what the evidence supports (see below). |
 | Thesis | `thesis.py` | Chapters are written one call each. Tables, figures, proofs, references and appendices are assembled from the ledger. |
 | Exports | `tribos/export/thesis.py` | Typeset HTML (Google Sans, KaTeX, Tribos cover), printed to PDF by headless Chromium. DOCX, Markdown, and a reproducibility bundle with code, Lean files and `ledger.json`. |
 
@@ -50,6 +52,8 @@ The judge (a model) proposes; `judge.apply_judgement` keeps only what the ledger
   deliverable's tier, **and comes from a test the charter planned for that deliverable** (`serves`). A strong finding
   of another deliverable's test does not settle this one. Otherwise the deliverable falls back to "partial" or "open",
   with the reason in its note.
+- **solver runs:** a `continuum` finding counts only with the seal its test asks for, worked out again from its checks.
+  A deliverable served by such a test needs that seal too, so no calculation can stand in for the simulation.
 - **infeasible:** needs a stated reason, for example "open problem".
 - **hypothesis verdicts:** "supported" or "refuted" needs a finding of a test planned for that hypothesis, at the
   `sourced` level or stronger (a model-written argument alone decides nothing). "Supported" may not cite a finding
@@ -76,7 +80,8 @@ The judge (a model) proposes; `judge.apply_judgement` keeps only what the ledger
 The loop stops at the first of these:
 - **concluded**;
 - **stagnated:** `TRIBOS_RESEARCH_STAGNATION_ROUNDS` rounds with no deliverable newly settled, no hypothesis newly
-  decided and no new finding at replicated or stronger;
+  decided or decided the other way, and no new finding at replicated or stronger. When the charter has objectives, a
+  verified design counts only if it moves the Pareto frontier;
 - **nothing left to run;**
 - a **safety ceiling:** `TRIBOS_RESEARCH_MAX_ROUNDS`, `TRIBOS_RESEARCH_MAX_HOURS` or `TRIBOS_RESEARCH_MAX_TEST_RUNS`.
 
@@ -116,6 +121,8 @@ The thesis is never written over a broken judgement.
   conversations once leaked a Lorenz simulation into a Collatz project.
 - **Durable state:** the loop is a state machine over the stored campaign record. After a restart or a Stop and
   Resume it continues where it was; finished work is never redone.
+- **Files of a project:** `<campaign>_files/artifacts/` holds a snapshot of the state per round and the files of every
+  finding. The thesis bundle includes the snapshots.
 
 ## Accuracy tools
 
@@ -153,6 +160,9 @@ These are available to every agent, registered in `tribos/extensions/axiom.py` a
 | `TRIBOS_RESEARCH_TEST_RETRIES` | 2 |
 | `TRIBOS_RESEARCH_STAGNATION_ROUNDS` | 2 |
 | `TRIBOS_RESEARCH_CROSS_CHECK` | on |
+| `TRIBOS_RESEARCH_STATE_TOKENS` | 6000 |
+| `TRIBOS_RESEARCH_DUPLICATE_DISTANCE` | 0.01 |
+| `TRIBOS_RESEARCH_INSPECT_TURNS` | 2 |
 | `TRIBOS_THESIS_PDF_ENGINE` | `auto` (`chromium`, or the `fpdf` fallback) |
 
 Details are in [configuration.md](../configuration.md).

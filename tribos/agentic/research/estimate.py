@@ -17,6 +17,7 @@ PRIOR = {
     ("simulate", "s"): 150, ("simulate", "m"): 360, ("simulate", "l"): 800,
     ("estimate", "s"): 90, ("estimate", "m"): 200, ("estimate", "l"): 400,
     ("prove", "s"): 150, ("prove", "m"): 300, ("prove", "l"): 600,
+    ("continuum", "s"): 180, ("continuum", "m"): 480, ("continuum", "l"): 1200,
     ("literature", "s"): 180, ("literature", "m"): 240, ("literature", "l"): 360,
 }
 REVIEW_S, CHARTER_S, ANALYSIS_S, JUDGE_S, THESIS_S = 300, 90, 90, 90, 540

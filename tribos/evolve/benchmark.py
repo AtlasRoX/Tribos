@@ -180,6 +180,7 @@ def isolated_env(spec: RunSpec, state_dir: Path, workspace: Path, base: Mapping[
         "TRIBOS_DATA_DIR": str(state_dir), "TRIBOS_RUNS_DIR": str(state_dir / "runs"),
         "TRIBOS_MEM0_DIR": str(state_dir / "mem0"), "TRIBOS_LEMMA_LIBRARY": str(state_dir / "lemmas.json"),
         "TRIBOS_ROUTER_DIR": str(state_dir / "router"), "TRIBOS_TOOL_CACHE_DIR": str(state_dir / "tool_cache"),
+        "TRIBOS_CONTINUUM_DIR": str(state_dir / "continuum"),
         "TRIBOS_MEM0_ENABLED": "0", "TRIBOS_PROCEDURAL_MEMORY_ENABLED": "0", "TRIBOS_ROUTER_LEARNING": "off", "TRIBOS_TOOL_CACHE": "off",
         "TRIBOS_FORMAL_BACKGROUND": "0",
     })

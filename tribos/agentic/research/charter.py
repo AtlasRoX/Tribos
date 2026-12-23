@@ -6,6 +6,12 @@ Validation rules (deterministic, after the model):
 - Every numbered part of the goal ("(1) ...", "2. ...") is a deliverable, whether or not the model listed it.
 - Ids are renumbered D1.., H1.., T1..; references to unknown ids are dropped; a dependency cycle is broken.
 - Every deliverable is served by at least one test; an unserved one gets a compute test of its own.
+- A continuum test (CAD, finite elements, circuit, flow) names its study and its seal. A deliverable it serves needs that
+  seal too, and one that needs a seal has a continuum test, so a hand calculation cannot settle it.
+- A test may state its configuration ("run"): solver, parameters and boundary conditions with units, mesh level. The
+  charter may give the range of each parameter and the objectives. They feed the duplicate check (param_registry) and
+  the Pareto frontier (state_reducer); rows that cannot be read are dropped.
+- Inputs the goal leaves open are kept only for tests that simulate something physical.
 - Caps: 12 deliverables, 8 hypotheses, 24 tests per charter (40 in all after revisions).
 """
 
@@ -14,13 +20,18 @@ from __future__ import annotations
 import re
 from typing import Any
 
-KINDS = ("compute", "prove", "simulate", "literature", "estimate")
+from .continuum import reaches, study_fields, valid_seal
+from .param_registry import clean_parameters, clean_run
+from .state_reducer import clean_objectives
+
+KINDS = ("compute", "prove", "simulate", "literature", "estimate", "continuum")
 TIERS = ("formal", "certified", "replicated", "computed", "sourced", "reasoned")
 COSTS = ("s", "m", "l")
 MAX_DELIVERABLES = 12
 MAX_HYPOTHESES = 8
 MAX_TESTS = 24
 MAX_TESTS_TOTAL = 40
+MAX_QUESTIONS = 5
 _NUM_RE = re.compile(r"(?:^|\s)\((\d{1,2})\)\s+|(?:^|\n)\s*(\d{1,2})[.)]\s+")
 
 CHARTER_SYSTEM = """You plan a research project the way a careful scientist writes a pre-registered study plan.
@@ -45,6 +56,30 @@ Rules:
 - Split big work into tests that can run in parallel; use depends_on only when a test needs another test's numbers.
 - Never plan a test for something the goal does not ask for. Never claim an open problem will be solved: plan what can be established and state the rest as limits.
 - Reply with the JSON object only."""
+
+
+RUN_NOTE = """
+
+A test at a definite design point or operating point (a sweep, a simulation, a comparison of variants) also states its configuration:
+"run": {"solver": "the solver, model or scheme", "params": {"spacing": "4.2 mm"}, "boundary_conditions": {"inlet_velocity": "3 m/s"}, "mesh_level": "coarse|medium|fine", "method_changed": false}
+Write each physical value with its unit, and use the same names in every test. One test is one configuration. A configuration that was already run, or one next to it, is not run again: the earlier result is returned. To run it again on purpose, use a different solver or mesh_level and set "method_changed": true. Tests that have no physical configuration (proofs, literature, exact arithmetic) leave "run" out."""
+
+PHYSICAL_NOTE = """
+
+For a goal about a physical system add three more fields to the object:
+"parameters": [{"name": "spacing", "unit": "mm", "min": 2, "max": 8}] - every quantity a test varies, with its range;
+"objectives": [{"name": "heat_rejection", "unit": "W", "goal": "max"}, {"name": "pressure_drop", "unit": "Pa", "goal": "min", "at_most": 150}] - at most 4, only when the goal asks for a best design; "goal" is max, min or limit, and each test that evaluates a design reports all of them in "quantities";
+"missing_inputs": [{"input": "inlet temperature", "question": "What is the inlet temperature?", "tests": ["T1"]}] - only an input without which a simulation would be meaningless and that the goal neither states nor lets you choose (geometry, material, load, restraint, unit). Leave the list empty when a usual value can be assumed: state the assumption in the test instead."""
+
+
+class InputNeeded(RuntimeError):
+    """The project waits for the user: a planned simulation has no value for an input it cannot do without."""
+
+    def __init__(self, questions: list[dict[str, Any]]) -> None:
+        self.questions = questions
+        super().__init__("The simulation needs more information before it can start: "
+                         + " ".join(f"({i}) {q['question']}" for i, q in enumerate(questions, 1))
+                         + " Answer with 'Continue research', or press Resume to go on with stated assumptions.")
 
 
 def goal_items(goal: str) -> list[str]:
@@ -116,7 +151,9 @@ def normalise_test(raw: dict[str, Any], new_id: str, *, d_ids: set[str], h_ids: 
     kind = kind if kind in KINDS else "compute"
     tier = str(raw.get("tier") or "").lower()
     if tier not in TIERS:
-        tier = {"prove": "formal", "literature": "sourced"}.get(kind, "replicated")
+        tier = {"prove": "formal", "literature": "sourced", "continuum": "computed"}.get(kind, "replicated")
+    # What a solver run can reach; its seal, not a second implementation, is what makes it trustworthy.
+    tier = "computed" if kind == "continuum" else tier
     cost = str(raw.get("cost") or "m").lower()
     quantities = [re.sub(r"[^a-z0-9_]+", "_", str(q).lower()).strip("_")[:60]
                   for q in (raw.get("quantities") or []) if str(q).strip()][:24]
@@ -128,6 +165,8 @@ def normalise_test(raw: dict[str, Any], new_id: str, *, d_ids: set[str], h_ids: 
         "hypotheses": [h for h in (raw.get("hypotheses") or []) if h in h_ids],
         "depends_on": list(raw.get("depends_on") or []), "cost": cost if cost in COSTS else "m", "tier": tier,
         "status": "pending", "attempts": 0, "round_added": round_added, "last_error": None, "finding_ids": [],
+        **({"run": run} if (run := clean_run(raw.get("run"))) else {}),
+        **(study_fields(raw, f"{raw.get('title')} {raw.get('objective')} {raw.get('method')}") if kind == "continuum" else {}),
     }
 
 
@@ -139,6 +178,27 @@ def _match_required_tiers(tests: list[dict[str, Any]], deliverables: list[dict[s
         if t["kind"] in ("compute", "simulate", "estimate") and t["tier"] in ("computed", "reasoned"):
             if any(need.get(d) in ("replicated", "certified") for d in t["serves"]):
                 t["tier"] = "replicated"
+
+
+def _match_seals(tests: list[dict[str, Any]], deliverables: list[dict[str, Any]]) -> None:
+    """A deliverable planned to be settled by a solver run needs that run's seal, whether or not the model said so. Its
+    level of verification is then `computed`: the seal is the stricter condition."""
+    for d in deliverables:
+        runs = [t for t in tests if t["kind"] == "continuum" and d["id"] in t["serves"]]
+        if runs and all(t["study"] == "circuit" for t in runs):
+            d["seal"] = "solver_converged"  # the only one a circuit has
+        d["seal"] = d.get("seal") or next((t["seal"] for t in runs), None)
+        if d["seal"]:
+            d["tier"] = "computed"
+    _raise_seals(tests, deliverables)
+
+
+def _raise_seals(tests: list[dict[str, Any]], deliverables: list[dict[str, Any]]) -> None:
+    """A test for a deliverable that needs mesh independence shows it, if its study can."""
+    strict = {d["id"] for d in deliverables if d.get("seal") == "mesh_independent"}
+    for t in tests:
+        if t["kind"] == "continuum" and t["study"] in ("structural", "flow") and strict & set(t["serves"]):
+            t["seal"] = "mesh_independent"
 
 
 def validate_charter(raw: Any, goal: str) -> dict[str, Any]:
@@ -165,7 +225,7 @@ def validate_charter(raw: Any, goal: str) -> dict[str, Any]:
     out_d = [{"id": d_map[str(d.get("id") or f"D{i}")], "title": _clean(d.get("title"), 200) or f"Deliverable {i}",
               "acceptance": _clean(d.get("acceptance") or d.get("title"), 800),
               "tier": (str(d.get("tier") or "").lower() if str(d.get("tier") or "").lower() in TIERS else "replicated"),
-              "status": "open", "evidence": [], "note": ""}
+              "seal": valid_seal(d.get("seal")), "status": "open", "evidence": [], "note": ""}
              for i, d in enumerate(deliverables, 1)]
     out_h = [{"id": h_map[str(h.get("id") or f"H{i}")], "statement": _clean(h.get("statement"), 800),
               "falsification": _clean(h.get("falsification"), 600), "verdict": "untested", "evidence": [], "note": ""}
@@ -183,16 +243,34 @@ def validate_charter(raw: Any, goal: str) -> dict[str, Any]:
     for t in tests:
         t["depends_on"] = [d for d in t["depends_on"] if d in known and d != t["id"]]
     _break_cycles(tests)
+    _match_seals(tests, out_d)
     _match_required_tiers(tests, out_d)
     served = {d for t in tests for d in t["serves"]}
     for d in out_d:
-        if d["id"] not in served:
+        settled_by = [t for t in tests if t["kind"] == "continuum" and d["id"] in t["serves"] and reaches(t["study"], d["seal"])
+                      ] if d["seal"] else []
+        if not settled_by and (d["seal"] or d["id"] not in served):
             tid = f"T{len(tests) + 1}"
-            tests.append(normalise_test({"title": d["title"], "kind": "compute", "objective": d["acceptance"],
+            tests.append(normalise_test({"title": d["title"], "kind": "continuum" if d["seal"] else "compute",
+                                         "seal": d["seal"], "objective": d["acceptance"],
                                          "acceptance": d["acceptance"], "serves": [d["id"]], "tier": d["tier"]},
                                         tid, d_ids=d_ids, h_ids=h_ids, round_added=1))
     return {"summary": _clean(raw.get("summary"), 2000), "deliverables": out_d, "hypotheses": out_h, "tests": tests,
+            "parameters": clean_parameters(raw.get("parameters")), "objectives": clean_objectives(raw.get("objectives")),
+            "missing_inputs": _missing_inputs(raw.get("missing_inputs"), tests, t_map),
             "revisions": [{"round": 1, "added": [t["id"] for t in tests], "reason": "initial plan"}]}
+
+
+def _missing_inputs(raw: Any, tests: list[dict[str, Any]], t_map: dict[str, str]) -> list[dict[str, Any]]:
+    """The questions worth stopping for: each names a planned simulation that needs the answer."""
+    physical = {t["id"] for t in tests if t["kind"] in ("continuum", "simulate") or t.get("run")}
+    out = []
+    for row in raw if isinstance(raw, list) else []:
+        needed = sorted({t_map.get(str(t), "") for t in row.get("tests") or []} & physical) if isinstance(row, dict) else []
+        question = _clean(row.get("question") or row.get("input"), 300) if needed else ""
+        if question:
+            out.append({"input": _clean(row.get("input"), 120), "question": question, "tests": needed})
+    return out[:MAX_QUESTIONS]
 
 
 def add_tests(charter: dict[str, Any], proposed: list[Any], round_no: int, reason: str) -> list[str]:
@@ -213,6 +291,7 @@ def add_tests(charter: dict[str, Any], proposed: list[Any], round_no: int, reaso
         if not t["serves"] and not t["hypotheses"]:
             continue  # a test that settles nothing the goal asks for
         _match_required_tiers([t], charter["deliverables"])
+        _raise_seals([t], charter["deliverables"])
         tests.append(t)
         known.add(tid)
         titles.add(t["title"].lower())
@@ -225,7 +304,8 @@ def add_tests(charter: dict[str, Any], proposed: list[Any], round_no: int, reaso
 def charter_text(charter: dict[str, Any], *, with_tests: bool = True) -> str:
     """The charter as plain text for prompts."""
     lines = ["Deliverables:"]
-    lines += [f"- {d['id']} [{d.get('status', 'open')}] {d['title']} — done when: {d['acceptance']}" for d in charter["deliverables"]]
+    lines += [f"- {d['id']} [{d.get('status', 'open')}] {d['title']} — done when: {d['acceptance']}"
+              + (f" (needs a solver run with the seal {d['seal']})" if d.get("seal") else "") for d in charter["deliverables"]]
     if charter["hypotheses"]:
         lines.append("Hypotheses:")
         lines += [f"- {h['id']} [{h.get('verdict', 'untested')}] {h['statement']} (refuted if: {h['falsification']})"
@@ -237,4 +317,4 @@ def charter_text(charter: dict[str, Any], *, with_tests: bool = True) -> str:
     return "\n".join(lines)
 
 
-__all__ = ["CHARTER_SYSTEM", "KINDS", "TIERS", "add_tests", "charter_text", "goal_items", "validate_charter"]
+__all__ = ["CHARTER_SYSTEM", "KINDS", "InputNeeded", "PHYSICAL_NOTE", "RUN_NOTE", "TIERS", "add_tests", "charter_text", "goal_items", "validate_charter"]
