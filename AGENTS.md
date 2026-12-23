@@ -5,6 +5,7 @@ Tribos is a multi-agent research assistant for engineering, physics and mathemat
 - **Backend:** a FastAPI app in `app/backend`.
 - **Agent pipeline:** `tribos/`, written in Python 3.12.
 - **Frontend:** Next.js 16 / React 19 in `web/`. Read [web/AGENTS.md](web/AGENTS.md) before any web work, because this Next.js version differs from older ones.
+- **Windows app:** a Tauri 2 shell in `desktop/` around the same frontend and backend. See [desktop/README.md](desktop/README.md).
 
 Work to pick up next is in [docs/FEATURE_ROADMAP.md](docs/FEATURE_ROADMAP.md). The current audit and its remediation log are in [the internal notes](the internal notes); earlier audits and repair reports are in [docs/history/](docs/history/).
 
@@ -88,6 +89,14 @@ Never commit `.env`. Tests must not need the network: use the fakes in `tests/fa
   - refused for replay in `tribos/provenance/rerun.py` (`UNSAFE_TOOL_RE`).
 - **Settings.** Every `TRIBOS_*` env var must be a `Setting(...)` in `tribos/config/settings.py`. Then regenerate the docs with `gen_env_reference.py`; CI checks that they match.
 - **API routers.** Optional routers go in the router list in `app/backend/main.py` (around line 125). Use `get_current_user` for auth and the per-user limits in `app/backend/limits.py`.
+- **Windows app.** `desktop/src-tauri` bundles the web UI as a static export (`TRIBOS_DESKTOP=1 npx next build`) and
+  starts the engine, `app/backend/desktop.py`, with the bundled Python.
+  - Shell and engine exchange JSON lines over stdin/stdout; the module docstring of `desktop.py` is the protocol. Never
+    print to the real stdout there, and never put a key or token on a command line.
+  - The engine's port and token change on every launch. Browser storage must be filed under `DESKTOP_HISTORY_KEY`
+    (`web/src/lib/desktop.ts`), never under the address.
+  - The page may call only the commands listed in `build.rs` and granted in `capabilities/main.json`.
+  - Keep `import app.backend.main` light: heavy packages are imported on first use and warmed up after start.
 - **Research projects.** `tribos/agentic/campaign.py` stores and drives them. Loop mode (the default in the app) is `tribos/agentic/research/`: charter, parallel tests with independent replication, findings ledger, a judge with deterministic evidence rules, adaptive stopping, time estimate and a thesis. Thesis exports (Chromium PDF, DOCX, bundle) are `tribos/export/thesis.py`; the web view is `web/src/components/campaigns/ResearchLab.tsx`. See [docs/agentic/research-loop.md](docs/agentic/research-loop.md).
 - **Projects.** The store is `tribos/utils/memory/project_store.py` (SQLite) and the API is `app/backend/routers/projects.py`. Facts extracted from runs come from `tribos/agentic/project_memory.py`. In the browser, chats live in localStorage (`web/src/services/localStorageService.ts`).
 

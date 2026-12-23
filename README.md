@@ -5,18 +5,19 @@
 <p align="center">
   <a href="#see-it-work"><b>Demo</b></a> &nbsp;·&nbsp;
   <a href="#what-tribos-does"><b>Features</b></a> &nbsp;·&nbsp;
-  <a href="#built-on-meta-muse-spark"><b>Meta models</b></a> &nbsp;·&nbsp;
+  <a href="#the-model-behind-tribos"><b>Model</b></a> &nbsp;·&nbsp;
   <a href="#how-tribos-keeps-answers-honest"><b>Anti-hallucination</b></a> &nbsp;·&nbsp;
   <a href="#how-it-works"><b>How it works</b></a> &nbsp;·&nbsp;
+  <a href="#tribos-for-windows"><b>Windows app</b></a> &nbsp;·&nbsp;
   <a href="#quick-start"><b>Quick start</b></a> &nbsp;·&nbsp;
   <a href="docs/index.md"><b>Docs</b></a>
 </p>
 
 <p align="center">
-  <img alt="Meta Muse Spark 1.3" src="https://img.shields.io/badge/Meta-Muse%20Spark%201.3-0467DF?logo=meta&logoColor=white">
   <img alt="Python 3.12" src="https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white">
   <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-backend-009688?logo=fastapi&logoColor=white">
   <img alt="Next.js 16" src="https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white">
+  <img alt="Windows app built with Tauri 2" src="https://img.shields.io/badge/Windows%20app-Tauri%202-24C8DB?logo=tauri&logoColor=white">
   <img alt="Lean 4" src="https://img.shields.io/badge/Lean-4-3949AB">
   <img alt="SymPy and SciPy" src="https://img.shields.io/badge/SymPy%20%C2%B7%20SciPy-exact%20%2B%20numeric-8CAAE6?logo=scipy&logoColor=white">
 </p>
@@ -31,7 +32,8 @@ checker), writes the answer with every formula on the page, and tells you **whic
 For questions that need more than one answer, Tribos runs a **research project**: round after round of computations,
 simulations and proofs until it reaches a conclusion, then writes the result up as a **thesis** you can export.
 
-> Built on **Meta Muse Spark** through the Meta Model API, for the **Meta AI Global Hackathon 2026**.
+Use it as a [**Windows app**](#tribos-for-windows) that needs no Python, Node.js or Docker, or run it as a
+[web app](#quick-start) on your own machine or server.
 
 ## See it work
 
@@ -170,7 +172,7 @@ Matplotlib) and brings back the plot. The code behind every chart is one click a
   <sub>The findings wall: each result with its checked numbers, charts and verification seal.</sub>
 </p>
 
-## Built on Meta Muse Spark
+## The model behind Tribos
 
 Tribos runs on **`muse-spark-1.3`** through the **Meta Model API** (`https://api.meta.ai/v1`). It is the default
 model for every role, and with the default settings only Meta models are offered. The model does the
@@ -281,7 +283,37 @@ flowchart LR
     J -- "concluded, stalled or ceiling" --> TH["Thesis<br/>PDF · Word · Markdown · bundle"]
 ```
 
+## Tribos for Windows
+
+The desktop app is the whole of Tribos in one installer: the interface, the Python engine and its scientific libraries.
+Your chats, files and research stay on your PC; questions go to the model provider whose key you enter, and literature
+searches to the sources they use.
+
+- **Nothing else to install.** The app brings its own Python and never touches one you already have. It installs for the
+  current user, without administrator rights.
+- **Quick to open.** The window appears first and the engine starts behind it; heavy libraries load on first use.
+- **Keys kept by Windows.** API keys are stored in the Windows Credential Manager, never in a file, and a saved key is
+  never shown again.
+- **Simulations run fenced in.** Code written by the model runs in a Windows AppContainer, without network access or
+  access to your files.
+- **Safe to upgrade.** A new version replaces the program and leaves your work alone. Removing the app keeps your work
+  too, unless you tick the box that deletes it.
+
+There is no published download yet, so build the installer from a checkout with PowerShell 7:
+
+```powershell
+desktop/build.ps1
+```
+
+The installer, about 210 MB, is written to `.desktop-build/target/release/bundle/nsis/`. Run it, open **Settings** in
+Tribos and add your Meta Model API key. It is not signed yet, so Windows SmartScreen warns before the first start. The
+first start also downloads the text-recognition models for photos, about 96 MB.
+
+What the build needs, its stages and where the app keeps its data are in [desktop/README.md](desktop/README.md).
+
 ## Quick start
+
+These steps run Tribos as a web app. For the desktop app, see [Tribos for Windows](#tribos-for-windows).
 
 **You need:** Python 3.12+, [uv](https://docs.astral.sh/uv/), Node.js 22+, and a Meta Model API key. Optional: Lean 4
 (formal proofs), Tesseract (image reading), Docker.
@@ -333,18 +365,21 @@ commented template.
 | [`tribos/verify/`](tribos/verify) | Claim, equation, unit and citation checks; the Lean runner |
 | [`tribos/writer/`](tribos/writer) · [`tribos/export/`](tribos/export) | Answer writing; PDF, Word, notebook and thesis exports |
 | [`web/`](web) | Next.js 16 and React 19 app with KaTeX |
+| [`desktop/`](desktop) | The Windows app: a Tauri 2 shell in Rust, and the installer build |
 | [`tests/`](tests) · [`docs/`](docs) | Test suite and documentation |
 
 ## Quality
 
-- **2,800+ automated tests**, run offline with fakes (no network, no model calls): `uv run pytest -q`.
+- **2,900+ automated tests**, run offline with fakes (no network, no model calls): `uv run pytest -q`.
 - Blocking CI gates: `ruff`, `bandit`, `mypy` on the typed core, generated-config drift check, and for the web app
-  `typecheck`, `eslint`, unit tests and a production build.
-- A hardened sandbox: model-written code runs in a container when Docker or Podman is available
-  (`TRIBOS_SANDBOX_BACKEND=auto`), otherwise in a guarded subprocess (banned modules, no subprocesses, filesystem guards,
-  resource limits), which is defence in depth rather than an OS isolation boundary: for multi-user deployments set
-  `TRIBOS_SANDBOX_BACKEND=container`. Untrusted maths is only
-  ever parsed with a safe expression parser, never `eval`.
+  `typecheck`, `eslint`, unit tests and a production build. The Windows shell has its own format, lint and test checks.
+- A hardened sandbox. With `TRIBOS_SANDBOX_BACKEND=auto`, model-written code runs in the first of these that is
+  available:
+  1. a container, with Docker or Podman;
+  2. on Windows, an AppContainer without network access or access to your files;
+  3. a guarded subprocess (banned modules, no subprocesses, filesystem guards, resource limits). This is defence in
+     depth, not an OS isolation boundary, so set `TRIBOS_SANDBOX_BACKEND=container` for multi-user deployments.
+- Untrusted maths is only ever parsed with a safe expression parser, never `eval`.
 
 ## Documentation
 
@@ -355,13 +390,14 @@ commented template.
 | Context gate and admission scoring | [docs/agentic/context-gate.md](docs/agentic/context-gate.md) |
 | Auto routing | [docs/agentic/auto-routing.md](docs/agentic/auto-routing.md) |
 | Developer guide | [docs/developer/README.md](docs/developer/README.md) · [AGENTS.md](AGENTS.md) |
+| The Windows app: building, installing, data folders | [desktop/README.md](desktop/README.md) |
 | Configuration reference | [docs/configuration.md](docs/configuration.md) |
 | Roadmap | [docs/FEATURE_ROADMAP.md](docs/FEATURE_ROADMAP.md) |
 | Contributing | [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) |
 
 ## Credits
 
-Made by **ChronoStrider Engineering**. Built on Meta Muse Spark for the Meta AI Global Hackathon 2026.
+Made by **ChronoStrider Engineering**.
 
-Tribos stands on SymPy, SciPy, mpmath, Pint, Lean 4, Tesseract, KaTeX, FastAPI and Next.js. Demo video: music by
+Tribos stands on SymPy, SciPy, mpmath, Pint, Lean 4, Tesseract, KaTeX, FastAPI, Next.js and Tauri. Demo video: music by
 Sascha Ende ([ende.app](https://ende.app), CC BY 4.0); voiceover by [ElevenLabs](https://elevenlabs.io).
