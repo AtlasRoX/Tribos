@@ -4,6 +4,7 @@
 
 import React, { useState } from "react";
 import { errorMessage } from "@/services/apiClient";
+import type { AiProvider } from "@/services/providerService";
 import { soundHarmonic } from "./PluckedString";
 import styles from "./Home.module.css";
 
@@ -53,8 +54,17 @@ export function HomeExamples({ onPick, onPhoto }: { onPick: (question: string) =
   );
 }
 
-/** Windows app without a key: the one thing to do before the first question, done here instead of in the settings. */
-export function ConnectModel({ provider, onSave }: { provider: string; onSave: (key: string) => Promise<void> }) {
+/** No provider is set up yet: the one thing to do before the first question, done here instead of in the settings. */
+export function ConnectModel({ providers, desktop, onSave, onMore }: {
+  /** Providers that need only a key. */
+  providers: AiProvider[];
+  desktop: boolean;
+  onSave: (provider: AiProvider, key: string) => Promise<void>;
+  /** Opens the settings, for local models and providers that are not listed. */
+  onMore: () => void;
+}) {
+  const [chosen, setChosen] = useState("");
+  const provider = providers.find((p) => p.id === chosen) ?? providers[0];
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -63,11 +73,11 @@ export function ConnectModel({ provider, onSave }: { provider: string; onSave: (
       className={styles.connect}
       onSubmit={async (e) => {
         e.preventDefault();
-        if (!key.trim()) return;
+        if (!key.trim() || !provider) return;
         setBusy(true);
         setProblem(null);
         try {
-          await onSave(key.trim());
+          await onSave(provider, key.trim());
           setKey("");
         } catch (err) {
           setProblem(errorMessage(err, "The key could not be saved"));
@@ -76,24 +86,31 @@ export function ConnectModel({ provider, onSave }: { provider: string; onSave: (
         }
       }}
     >
-      <label htmlFor="connect-model-key" className={styles.connectTitle}>Add your {provider} API key to start</label>
+      <h2 className={styles.connectTitle}>Connect an AI provider to start</h2>
       <p id="connect-model-note" className={styles.connectNote}>
-        Tribos sends your questions to {provider}&apos;s model with it. Windows keeps the key encrypted on this PC.
+        Tribos sends your questions to the provider you choose.{" "}
+        {desktop ? "Windows keeps the key encrypted on this PC." : "The key is used until this page closes."}
       </p>
       <div className={styles.connectRow}>
+        <select className={`field ${styles.connectProvider}`} aria-label="AI provider" value={provider?.id ?? ""}
+          onChange={(e) => setChosen(e.target.value)}>
+          {providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>
         <input
           id="connect-model-key"
           className="field"
           type="password"
           autoComplete="off"
           spellCheck={false}
-          placeholder="Paste the key"
+          placeholder="Paste the API key"
+          aria-label={`${provider?.name ?? "Provider"} API key`}
           value={key}
           onChange={(e) => setKey(e.target.value)}
           aria-describedby="connect-model-note"
         />
         <button type="submit" className="btn btn-primary" disabled={busy || !key.trim()}>{busy ? "Saving…" : "Save key"}</button>
       </div>
+      <button type="button" className={styles.connectMore} onClick={onMore}>Use a local model or another provider</button>
       {problem && <div className="settings-field-error" role="alert">{problem}</div>}
     </form>
   );

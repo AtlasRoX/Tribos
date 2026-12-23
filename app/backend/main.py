@@ -40,11 +40,12 @@ from tribos.agentic import config as agent_config
 from tribos.config import get_bool, validate_environment
 from tribos.config.settings import get_float, get_int
 from tribos.utils.llm.llm_factory import (
-    DEFAULT_ORCHESTRATOR_MODEL,
+    default_model,
     get_supported_models,
     is_allowed_model,
     usable_key,
 )
+from tribos.utils.llm.providers import all_providers, available, bind_key
 from tribos.utils.memory import get_research_memory_engine
 
 logging.basicConfig(level=logging.INFO)
@@ -205,6 +206,7 @@ for _router_module in (
     "app.backend.routers.vision",
     "app.backend.routers.simulate",
     "app.backend.routers.harness",
+    "app.backend.routers.providers",
 ):
     try:
         app.include_router(importlib.import_module(_router_module).router)
@@ -291,9 +293,9 @@ class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=MAX_MESSAGE_CHARS, description="User query or prompt")
     thread_id: str | None = Field(None, max_length=MAX_THREAD_ID_CHARS, description="Session thread identifier")
     model: str | None = Field(
-        DEFAULT_ORCHESTRATOR_MODEL,
+        None,
         max_length=200,
-        description="Model identifier, e.g. 'muse-spark-1.3' or 'gpt-4o'",
+        description="One of /api/models, or `provider:model` such as 'anthropic:claude-opus-5-6'; the server's default when left out",
     )
     enable_web_search: bool | None = Field(
         True,
@@ -363,6 +365,7 @@ class ChatRequest(BaseModel):
             raise ValueError(
                 f"Unsupported model {self.model[:80]!r}: choose one listed by /api/models or supply your own API key."
             )
+        self.api_key = bind_key(self.api_key, self.model)
         return self
 
 
@@ -486,6 +489,7 @@ class TitleRequest(BaseModel):
             raise ValueError(
                 f"Unsupported model {self.model[:80]!r}: choose one listed by /api/models or supply your own API key."
             )
+        self.api_key = bind_key(self.api_key, self.model)
         return self
 
 
@@ -572,11 +576,8 @@ def _detailed_readiness(readiness: dict[str, Any]) -> dict[str, Any]:
 
 
 def _provider_flags() -> dict[str, dict[str, bool]]:
-    return {
-        "nvidia_nim": {"available": usable_key(os.getenv("NVIDIA_API_KEY")) is not None or usable_key(os.getenv("NVIDIA_NIM_API_KEY")) is not None},
-        "meta": {"available": usable_key(os.getenv("META_API_KEY")) is not None},
-        "openai": {"available": usable_key(os.getenv("OPENAI_API_KEY")) is not None},
-    }
+    """Which AI providers can be used without a key from the caller."""
+    return {p.id: {"available": available(p)} for p in all_providers()}
 
 
 _ROOT_PAGE = """<!doctype html>
@@ -648,7 +649,7 @@ async def health_details(user_id: str = Depends(get_current_user)) -> dict[str, 
         "service": "Tribos Engineering R&D API",
         "llm_providers": {
             **{k: {**v} for k, v in _provider_flags().items()},
-            "default_orchestrator": DEFAULT_ORCHESTRATOR_MODEL,
+            "default_orchestrator": default_model(),
         },
         "service_readiness": _detailed_readiness(observed_readiness),
         "disabled_routers": dict(DISABLED_ROUTERS),
@@ -666,8 +667,8 @@ def _sandbox_isolation() -> dict[str, Any]:
 
 @app.get("/api/models")
 async def list_models() -> dict[str, Any]:
-    """Return supported models catalog for selection in Next.js UI."""
-    return {"models": get_supported_models()}
+    """The models on offer, of every provider. `available` is false while a model's provider has no key here."""
+    return {"models": get_supported_models(), "default": default_model()}
 
 
 def _request_framework(req: "ChatRequest") -> str:
@@ -917,7 +918,7 @@ async def _ai_or_heuristic_title(req: TitleRequest, query: str) -> TitleResponse
         from tribos.agentic.llm import agent_model_kwargs
         from tribos.utils.llm.llm_factory import get_llm
 
-        model_id = req.model or DEFAULT_ORCHESTRATOR_MODEL
+        model_id = req.model or default_model()
         # Reasoning tokens count against max_tokens: without minimal reasoning a reasoning model spends the 30 tokens
         # thinking and the title comes back empty (the heuristic, a copy of the question, was used every time).
         llm = get_llm(model_name=model_id, api_key=req.api_key, temperature=0.0, max_tokens=30,
@@ -959,7 +960,7 @@ async def chat_endpoint(req: ChatRequest, user_id: str = Depends(get_current_use
     transparent thoughts, and synthesized response.
     """
     thread_id = req.thread_id or str(uuid.uuid4())
-    model_id = req.model or DEFAULT_ORCHESTRATOR_MODEL
+    model_id = req.model or default_model()
 
     release = _acquire_chat(user_id, req.client_request_id)
     try:
@@ -1057,7 +1058,7 @@ async def chat_stream_endpoint(req: ChatRequest, user_id: str = Depends(get_curr
     (drop streamed answer text before a revision), and finally done or error.
     """
     thread_id = req.thread_id or str(uuid.uuid4())
-    model_id = req.model or DEFAULT_ORCHESTRATOR_MODEL
+    model_id = req.model or default_model()
     framework_id = _request_framework(req)
 
     release = _acquire_chat(user_id, req.client_request_id)

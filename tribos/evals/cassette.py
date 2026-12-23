@@ -618,10 +618,11 @@ def _resolve_model(args: tuple[Any, ...], kwargs: dict[str, Any]) -> str:
     if model:
         return str(model)
     try:
-        from ..utils.llm.llm_factory import DEFAULT_ORCHESTRATOR_MODEL
+        from ..utils.llm.llm_factory import default_model
+
+        return default_model()
     except Exception:  # noqa: BLE001
-        DEFAULT_ORCHESTRATOR_MODEL = "default"
-    return os.getenv("TRIBOS_LLM_MODEL") or DEFAULT_ORCHESTRATOR_MODEL
+        return os.getenv("TRIBOS_LLM_MODEL") or "default"
 
 
 class CassetteLLM:

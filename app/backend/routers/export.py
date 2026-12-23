@@ -24,7 +24,7 @@ from tribos.agentic import config as agent_config
 from tribos.export import ExportRequest, build_report_model
 from tribos.provenance.run_manifest import RunManifest, client_view, utc_now
 from tribos.provenance.run_store import get_run_store, valid_run_id
-from tribos.utils.llm.llm_factory import is_allowed_model
+from tribos.utils.llm.providers import bind_key, is_allowed_model
 
 logger = logging.getLogger("tribos.backend.export")
 
@@ -280,7 +280,7 @@ async def rerun_stored(run_id: str, req: RerunRequest, user_id: str = Depends(ge
             thread_id=f"rerun:{run_id}:{uuid.uuid4().hex[:8]}",
             **({"model_name": model_id} if model_id else {}),
             enable_web_search=bool(original.get("enable_web_search", True)),
-            api_key=req.api_key,
+            api_key=bind_key(req.api_key, model_id),
             user_id=user_id,
             dataset_ids=dataset_ids or None,
             persist_memory=False,

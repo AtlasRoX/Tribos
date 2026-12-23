@@ -16,12 +16,17 @@ export interface ModelInfo {
   id: string;
   name?: string;
   provider?: string;
+  provider_name?: string;
   description?: string;
+  /** False while its provider has no key on the server. */
+  available?: boolean;
 }
 
 /** GET /api/models */
 export interface ModelsResponse {
   models?: unknown[];
+  /** The model the server uses when a question names none. */
+  default?: string;
 }
 
 /** GET /api/memory/stats (research_memory.get_memory_stats). Legacy fields are optional and no longer sent. */

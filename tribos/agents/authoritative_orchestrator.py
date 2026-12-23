@@ -57,8 +57,8 @@ from ..sources.names import INTERNAL_ONLY_KEYS
 from ..sources.names import public_name as source_public_name
 from ..tools.registry import ErrorType, ToolRegistry, ToolResult, get_tool_registry
 from ..utils.llm.llm_factory import (  # noqa: F401
-    DEFAULT_ORCHESTRATOR_MODEL,
     astream_with_reasoning,
+    default_model,
     get_llm,
     stream_timeout,
 )
@@ -132,7 +132,7 @@ class AuthoritativeOrchestrationResult(BaseModel):
     steps: list[dict[str, Any]] = Field(default_factory=list)
     selected_agents: list[str] = Field(default_factory=list)
     duration_seconds: float = 0.0
-    model_used: str = DEFAULT_ORCHESTRATOR_MODEL
+    model_used: str = ""
     framework_used: str = "authoritative-react-compiler"
     verification_report: dict[str, Any] | None = None
     execution_artifacts: dict[str, Any] = Field(default_factory=dict)
@@ -1032,7 +1032,7 @@ class AuthoritativeOrchestrator:
         self,
         query: str,
         thread_id: str,
-        model_name: str = DEFAULT_ORCHESTRATOR_MODEL,
+        model_name: str | None = None,
         enable_web_search: bool = True,
         api_key: str | None = None,
         event_callback: Callable[[dict[str, Any]], Coroutine[Any, Any, None]] | None = None,
@@ -1074,6 +1074,7 @@ class AuthoritativeOrchestrator:
         """
         from ..tools.policy import extract_tool_policy
 
+        model_name = model_name or default_model()
         policy = extract_tool_policy(query=query, enable_web_search=enable_web_search)
         if policy.prohibit_search:
             enable_web_search = False

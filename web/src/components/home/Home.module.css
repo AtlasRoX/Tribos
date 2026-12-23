@@ -76,6 +76,7 @@
 }
 
 .connectTitle {
+  margin: 0;
   font-size: var(--text-base);
   font-weight: 600;
   color: var(--text-heading);
@@ -91,6 +92,25 @@
 .connectRow {
   display: flex;
   gap: 8px;
+}
+
+.connectProvider {
+  flex: 0 0 190px;
+}
+
+.connectMore {
+  margin-top: 10px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.connectMore:hover {
+  text-decoration: underline;
 }
 
 .working {
@@ -125,6 +145,10 @@
 
   .connectRow {
     flex-direction: column;
+  }
+
+  .connectProvider {
+    flex: none;
   }
 }
 

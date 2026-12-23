@@ -382,13 +382,13 @@ async def orchestrator_runner(
 ) -> dict[str, Any]:
     """Run one stored ChatRequest-shaped request through the authoritative orchestrator."""
     from ..agents.authoritative_orchestrator import get_authoritative_orchestrator
-    from ..utils.llm.llm_factory import DEFAULT_ORCHESTRATOR_MODEL
+    from ..utils.llm.llm_factory import default_model
 
     orch = get_authoritative_orchestrator()
     res = await orch.execute_inquiry(
         query=str(request["message"]),
         thread_id=str(request.get("thread_id") or uuid.uuid4()),
-        model_name=request.get("model") or DEFAULT_ORCHESTRATOR_MODEL,
+        model_name=request.get("model") or default_model(),
         enable_web_search=bool(request.get("enable_web_search", True)),
         api_key=api_key,
         event_callback=event_callback,

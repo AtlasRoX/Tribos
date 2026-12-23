@@ -99,8 +99,9 @@ test("LOG-31: saved messages keep their answer text when read back", () => {
 
 // LOG-33 ------------------------------------------------------------------------------------------------------
 
-test("LOG-33: only retired model ids are migrated; the default is kept", () => {
-  // The NVIDIA and OpenAI GPT models were retired (muse-spark-1.3 is the only model): saved choices move to it.
+test("LOG-33: only retired model ids are migrated, to the server's default", () => {
+  assert.equal(DEFAULT_MODEL_ID, ""); // no provider is assumed: the server names a model of one that is set up
+  assert.equal(migrateSavedModel("claude-opus-5-6"), "claude-opus-5-6");
   assert.equal(migrateSavedModel("nvidia/nemotron-3-ultra-550b-a55b"), DEFAULT_MODEL_ID);
   assert.equal(migrateSavedModel(DEFAULT_MODEL_ID), DEFAULT_MODEL_ID);
   assert.equal(migrateSavedModel("gpt-4o"), DEFAULT_MODEL_ID);

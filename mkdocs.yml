@@ -69,11 +69,13 @@ extra_javascript:
 
 nav:
   - Overview: index.md
+  - AI Providers: ai-providers.md
   - Architecture & Reasoning:
       - Engineering Harness Gap Analysis: AGENTIC_ENGINEERING_HARNESS_GAP_ANALYSIS.md
       - Agentic System Architecture: agentic/README.md
       - Auto-Routing: agentic/auto-routing.md
       - Self-Improving Outer Loop: agentic/self-improving-outer-loop.md
+      - Ablation Suite: agentic/ablation-suite.md
       - Procedural Memory: agentic/procedural-memory.md
       - Research Loop State: agentic/markovian-research-loop.md
       - Continuum Solvers: agentic/continuum-solvers.md

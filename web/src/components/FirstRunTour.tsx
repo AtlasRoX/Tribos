@@ -46,8 +46,13 @@ export function FirstRunTour() {
       // storage blocked: no tour rather than one on every visit
     }
     if (seen) return;
-    const t = window.setTimeout(() => setStep(0), 1500);
-    return () => window.clearTimeout(t);
+    // Someone may be setting up a provider already: wait until no dialog is open instead of covering it.
+    const t = window.setInterval(() => {
+      if (document.querySelector('[aria-modal="true"]')) return;
+      window.clearInterval(t);
+      setStep(0);
+    }, 1500);
+    return () => window.clearInterval(t);
   }, []);
 
   useEffect(() => {

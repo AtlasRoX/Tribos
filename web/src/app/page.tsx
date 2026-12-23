@@ -79,6 +79,7 @@ import { FilesStrip, type AnswerFile } from "@/components/FilesStrip";
 import { parseRoute, showRoute, type AppRoute } from "@/lib/appRoute";
 import { DESKTOP_HISTORY_KEY, desktopBackend, isDesktop, setDesktopKey } from "@/lib/desktop";
 import { DesktopEngine, DesktopKeys } from "@/components/DesktopSettings";
+import { ProviderSettings } from "@/components/providers/ProviderSettings";
 import { ConnectModel, HomeExamples } from "@/components/home/HomeStart";
 import { PluckedString } from "@/components/home/PluckedString";
 import { MemoryDialog } from "@/components/settings/MemoryDialog";
@@ -110,6 +111,8 @@ import { useFocusTrap } from "@/lib/useFocusTrap";
 import { generateDynamicTitle, plainMath } from "@/lib/dynamicTitle";
 import { normalizeLegacyAgentName, normalizeThoughtAgents } from "@/lib/legacyNames";
 import { DEFAULT_MODEL_ID, migrateSavedModel } from "@/lib/modelMigration";
+import { activeModel, isUsable, keyFor, modelAfterSetup, modelGroups, NO_KEYS, providerOf, type SessionKeys } from "@/lib/models";
+import { fetchProviders, type AiProvider, type ProviderList } from "@/services/providerService";
 import { finalizeThoughts, mergeThought } from "@/components/agentic/thoughts";
 import { renderableAnswer, resolveAnswer } from "@/lib/assistantAnswer";
 import { parseAnswerUi, type AnswerUi } from "@/lib/genui";
@@ -225,6 +228,16 @@ function backendPort(url: string): string {
 }
 const DEFAULT_MODEL = process.env.NEXT_PUBLIC_DEFAULT_MODEL || DEFAULT_MODEL_ID;
 
+/** The models on offer and the one the server uses by default. */
+async function readModels(backendUrl: string, signal?: AbortSignal): Promise<{ models: ModelInfo[]; fallback: string }> {
+  const data = await requestJson<ModelsResponse | null>(`${backendUrl}/api/models`, { signal });
+  const models = Array.isArray(data?.models) ? data.models : [];
+  return {
+    models: models.filter((m): m is ModelInfo => !!m && typeof m === "object" && typeof (m as { id?: unknown }).id === "string"),
+    fallback: typeof data?.default === "string" ? data.default : "",
+  };
+}
+
 /** A backend base URL the user typed, normalized, or null when it is not an http(s) URL. */
 function parseBackendUrl(value: string): string | null {
   try {
@@ -273,6 +286,9 @@ export default function TribosAssistant() {
   const [isWebSearchEnabled, setIsWebSearchEnabled] = useState(true);
   const [selectedModel, setSelectedModel] = useState(DEFAULT_MODEL);
   const [availableModels, setAvailableModels] = useState<ModelInfo[]>([]);
+  const [serverDefaultModel, setServerDefaultModel] = useState("");
+  const [providerList, setProviderList] = useState<ProviderList | null>(null);
+  const modelInUse = activeModel(selectedModel, serverDefaultModel);
   const [selectedFramework, setSelectedFramework] = useState<string>(FALLBACK_DEFAULT_FRAMEWORK);
   // True once the user (or their saved settings) picked a framework; until then the backend default applies.
   const frameworkChosenRef = useRef(false);
@@ -332,7 +348,8 @@ export default function TribosAssistant() {
     setSettingsSection(section);
     setShowSettings(true);
   };
-  const [apiKey, setApiKey] = useState("");
+  // Provider keys typed on this page: in memory only, each sent only with a model of its own provider.
+  const [sessionKeys, setSessionKeys] = useState<SessionKeys>(NO_KEYS);
   const [authToken, setAuthToken] = useState("");
   const [authTokenDraft, setAuthTokenDraft] = useState("");
   // The token is kept for this browser session only, unless the user chose "Remember on this device".
@@ -446,18 +463,27 @@ export default function TribosAssistant() {
       .catch(() => {
         // Optional: the static list and the documented default keep working.
       });
-    requestJson<ModelsResponse | null>(`${backendUrl}/api/models`, { signal: controller.signal })
-      .then((data) => {
-        const models = Array.isArray(data?.models) ? data.models : [];
-        setAvailableModels(
-          models.filter((m): m is ModelInfo => !!m && typeof m === "object" && typeof (m as { id?: unknown }).id === "string")
-        );
+    readModels(backendUrl, controller.signal)
+      .then(({ models, fallback }) => {
+        setAvailableModels(models);
+        setServerDefaultModel(fallback);
       })
       .catch(() => {
         // The model list is optional; the default model keeps working.
       });
     return () => controller.abort();
   }, [backendUrl, credentialsLoaded, healthRefresh]);
+
+  useEffect(() => {
+    if (!credentialsLoaded || !backendUrl) return;
+    const controller = new AbortController();
+    fetchProviders(backendUrl, (extra = {}) => (authToken ? { ...extra, Authorization: `Bearer ${authToken}` } : extra), controller.signal)
+      .then((list) => setProviderList(Array.isArray(list?.providers) ? list : null))
+      .catch(() => {
+        if (!controller.signal.aborted) setProviderList(null); // an older server, or no access yet
+      });
+    return () => controller.abort();
+  }, [backendUrl, credentialsLoaded, authToken, healthRefresh]);
 
   /** Stores the token in sessionStorage, or in localStorage when it should be remembered on this device. */
   const updateAuthToken = (value: string, remember: boolean = rememberAuthToken) => {
@@ -501,10 +527,45 @@ export default function TribosAssistant() {
     else if (status >= 200 && status < 300) setAuthProblem(null);
   };
 
-  // The Windows app starts without any key: say so before the first question fails.
-  const modelProvider = availableModels.find((m) => m.id === selectedModel)?.provider;
-  const providerStatus = modelProvider ? backendHealth?.llm_providers?.[modelProvider] : undefined;
-  const keyMissing = desktop && !apiKey && providerStatus?.available === false;
+  // A new installation has no key at all: say so before the first question fails.
+  const modelInfo = availableModels.find((m) => m.id === modelInUse);
+  const keyMissing = modelInfo !== undefined && !isUsable(modelInfo, sessionKeys);
+  // The server names some model even when no provider is set up: that is not the user's choice, so it is not shown.
+  const noModel = keyMissing && !selectedModel;
+
+  /** A provider was set up or changed: read the models again, and move to one that works when the one in use does not. */
+  const providerChanged = async (providerId: string, keys: SessionKeys = sessionKeys) => {
+    const { models, fallback } = await readModels(backendUrl);
+    setAvailableModels(models);
+    setServerDefaultModel(fallback);
+    const next = modelAfterSetup(models, keys, activeModel(selectedModel, fallback), providerId);
+    if (next !== activeModel(selectedModel, fallback)) chooseModel(next);
+    setHealthRefresh((n) => n + 1);
+  };
+
+  const chooseModel = (model: string) => {
+    setSelectedModel(model);
+    localStorageService.saveSettings({ selectedModel: model });
+  };
+
+  const saveProviderKey = async (provider: AiProvider, key: string) => {
+    if (!desktop) {
+      const { [provider.id]: _old, ...others } = sessionKeys;
+      const keys = key ? { ...others, [provider.id]: key } : others;
+      setSessionKeys(keys);
+      await providerChanged(provider.id, keys);
+      return;
+    }
+    await setDesktopKey(provider.key_env, key);
+    // The shell hands the key to the engine on another channel: wait until it has arrived.
+    for (let tries = 0; tries < 10; tries += 1) {
+      const list = await fetchProviders(backendUrl, authHeaders);
+      const now = list.providers.find((p) => p.id === provider.id);
+      if (!now?.needs_key || now.available === (key !== "")) break;
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    await providerChanged(provider.id);
+  };
   // Page calls note auth problems and keep the browser's own network error text ("Failed to fetch").
   const pageApi: RequestOptions = { onStatus: noteAuthStatus, wrapNetworkErrors: false };
   const cardApi = { backendUrl, authHeaders, options: pageApi };
@@ -962,7 +1023,7 @@ export default function TribosAssistant() {
   /** Refines the conversation title via background AI endpoint without blocking user interaction */
   const refineConversationTitleAsync = (targetThreadId: string, queryText: string, modelToUse?: string) => {
     if (!queryText.trim() || !targetThreadId) return;
-    void fetchConversationTitle(backendUrl, authHeaders, queryText, modelToUse, apiKey)
+    void fetchConversationTitle(backendUrl, authHeaders, queryText, modelToUse || undefined, keyFor(availableModels, modelToUse ?? "", sessionKeys))
       .then((res) => {
         if (res?.title) {
           const updated = localStorageService.updateInvestigationTitle(targetThreadId, plainMath(res.title).trim(), false);
@@ -1182,9 +1243,9 @@ export default function TribosAssistant() {
     const body: Record<string, unknown> = {
       message: text,
       thread_id: sendThreadId,
-      model: sendModel,
+      model: sendModel || undefined,
       enable_web_search: isWebSearchEnabled,
-      api_key: apiKey || undefined,
+      api_key: keyFor(availableModels, sendModel, sessionKeys),
       dataset_ids: attachedDatasets.length ? attachedDatasets.map((d) => d.id) : undefined,
       image_context: imageContext(composerImages),
       framework: selectedFramework,
@@ -1210,7 +1271,7 @@ export default function TribosAssistant() {
       return;
     }
     const sendThreadId = threadId;
-    const sendModel = selectedModel;
+    const sendModel = modelInUse;
 
     const userMessage: Message = {
       id: `usr_${Date.now()}`,
@@ -1382,7 +1443,7 @@ export default function TribosAssistant() {
   /** Queues the question as a background job (POST /api/jobs); the answer is read later from the Jobs panel. */
   const handleSubmitJob = async (text: string) => {
     const sendThreadId = threadId;
-    const sendModel = selectedModel;
+    const sendModel = modelInUse;
     const withImages = imageContext(composerImages) !== undefined;
     const userMessage: Message = {
       id: `usr_${Date.now()}`,
@@ -1450,7 +1511,7 @@ export default function TribosAssistant() {
     // whatever investigation is on screen. Switch to it, creating its record if this browser no longer has it.
     const jobThreadId = typeof job.request?.thread_id === "string" && job.request.thread_id ? job.request.thread_id : threadId;
     const sendThreadId = jobThreadId;
-    const sendModel = (typeof job.request?.model === "string" && job.request.model) || selectedModel;
+    const sendModel = (typeof job.request?.model === "string" && job.request.model) || modelInUse;
     // The typed text without image transcriptions (LOG-37); older servers only store `message`.
     const question = jobQuestion(job);
     let baseMessages = sendThreadId === threadId ? [...messages] : localStorageService.getMessages(sendThreadId);
@@ -1589,7 +1650,7 @@ export default function TribosAssistant() {
     const newInv = localStorageService.createNewThread(
       "New chat",
       selectedFramework,
-      selectedModel,
+      modelInUse,
       typeof projectForChat === "string" ? projectForChat : null
     );
     setProjectViewId(null);
@@ -1898,11 +1959,11 @@ export default function TribosAssistant() {
     };
   }, []);
 
-  const providerName = modelProvider === "meta" ? "Meta" : modelProvider === "openai" ? "OpenAI" : modelProvider === "nvidia" ? "NVIDIA" : modelProvider;
+  const readyProviders = providerList?.providers.filter((p) => p.available || sessionKeys[p.id]) ?? [];
   // The start page: nothing asked yet in this chat.
   const isHome = messages.length === 0 && !(isProcessing && streamingThreadId === activeThreadId);
   const bannerText =
-    engineProblem ?? authProblem ?? (keyMissing && !isHome ? `The selected model needs a ${providerName} API key.` : null);
+    engineProblem ?? authProblem ?? (keyMissing && !isHome ? (providerList && readyProviders.length === 0 ? "No AI provider is set up yet." : `The selected model needs a key for ${modelInfo.provider_name || modelInfo.provider}.`) : null);
 
   const connectionStatus = (
     <SettingRow
@@ -1918,9 +1979,7 @@ export default function TribosAssistant() {
                 : [
                     desktop ? "The engine is running." : "Connected.",
                     !desktop && (backendHealth.auth?.mode === "disabled" ? "No token is needed (local development)." : "An access token is needed."),
-                    `Meta key ${backendHealth.llm_providers?.meta?.available ? "set" : "not set"}, OpenAI key ${
-                      backendHealth.llm_providers?.openai?.available ? "set" : "not set"
-                    }.`,
+                    providerList && (readyProviders.length ? `AI providers ready: ${readyProviders.map((p) => p.name).join(", ")}.` : "No AI provider is set up."),
                   ]
                     .filter(Boolean)
                     .join(" ")}
@@ -1987,38 +2046,27 @@ export default function TribosAssistant() {
     },
     {
       id: "model",
-      label: "Model and keys",
+      label: "AI model",
       content: (
         <>
-          <SettingRow label="Model" hint={availableModels.find((m) => m.id === selectedModel)?.description} stacked>
+          <SettingRow label="Model" hint={noModel ? undefined : modelInfo?.description} stacked>
             {({ id }) => (
-              <select id={id} className="field" value={selectedModel}
-                onChange={(e) => {
-                  setSelectedModel(e.target.value);
-                  localStorageService.saveSettings({ selectedModel: e.target.value });
-                }}
-              >
-                {!availableModels.some((m) => m.id === selectedModel) && <option value={selectedModel}>{selectedModel}</option>}
-                {availableModels.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name || m.id}
-                    {m.provider ? ` (${m.provider})` : ""}
-                  </option>
+              <select id={id} className="field" value={noModel ? "" : modelInUse} onChange={(e) => chooseModel(e.target.value)}>
+                {noModel && <option value="">None yet: set up a provider below</option>}
+                {!modelInfo && <option value={modelInUse}>{modelInUse || "The server's default"}</option>}
+                {modelGroups(availableModels, sessionKeys, noModel ? "" : modelInUse).map((g) => (
+                  <optgroup key={g.provider} label={g.label}>
+                    {g.models.map((m) => (
+                      <option key={m.id} value={m.id}>{m.name || m.id}{isUsable(m, sessionKeys) ? "" : " (needs a key)"}</option>
+                    ))}
+                  </optgroup>
                 ))}
               </select>
             )}
           </SettingRow>
+          <ProviderSettings list={providerList} backendUrl={backendUrl} authHeaders={authHeaders} desktop={desktop} sessionKeys={sessionKeys}
+            onKey={saveProviderKey} onChanged={providerChanged} />
           {desktop && <DesktopKeys onKeysChanged={() => setHealthRefresh((n) => n + 1)} />}
-          <SettingRow
-            label={desktop ? "Another key, for now only" : "Your own API key"}
-            hint={desktop ? "Used instead of the saved key until Tribos closes." : "Optional. Used instead of the server's key until this page is closed."}
-            stacked
-          >
-            {({ id, hintId }) => (
-              <input id={id} type="password" className="field" autoComplete="off" spellCheck={false} value={apiKey} aria-describedby={hintId}
-                onChange={(e) => setApiKey(e.target.value)} />
-            )}
-          </SettingRow>
         </>
       ),
     },
@@ -2632,14 +2680,9 @@ export default function TribosAssistant() {
 
           {/* Composer */}
           <div className="composer-dock">
-            {isHome && keyMissing && modelProvider && (
-              <ConnectModel
-                provider={providerName || modelProvider}
-                onSave={async (key) => {
-                  await setDesktopKey(`${modelProvider.toUpperCase()}_API_KEY`, key);
-                  setHealthRefresh((n) => n + 1);
-                }}
-              />
+            {isHome && keyMissing && providerList && (
+              <ConnectModel providers={providerList.providers.filter((p) => p.needs_key && p.models.length > 0)} desktop={desktop}
+                onSave={saveProviderKey} onMore={() => openSettings("model")} />
             )}
             <form
               className="composer"
@@ -2937,7 +2980,7 @@ export default function TribosAssistant() {
             <ResearchProjects
               backendUrl={backendUrl}
               authHeaders={authHeaders}
-              model={selectedModel}
+              model={modelInUse}
               projectId={research.id}
               onOpenProject={(id) => openResearch(id)}
               onOpenRoute={(route) => openRoute(route, true)}

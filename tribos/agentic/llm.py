@@ -180,11 +180,10 @@ def agent_model_kwargs(model_name: str) -> dict:
     name = (model_name or "").lower()
     if "nemotron" in name:
         return {"extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
-    if "muse" in name:
-        # Meta's models reason by default and their reasoning counts against max_tokens: a math-agent JSON call came
-        # back empty (0 chars, the allocation spent thinking), so the agent fell back to a wrong tool.
-        return {"reasoning_effort": "minimal"}
-    return {}
+    # Most current models reason by default and their reasoning counts against max_tokens: a math-agent JSON call came
+    # back empty (0 chars, the allocation spent thinking), so the agent fell back to a wrong tool. get_llm translates
+    # the word for each provider, and leaves it out for models that do not reason.
+    return {"reasoning_effort": "minimal"}
 
 
 # A max_tokens at or above this is not sent: providers reject values above the model's output limit.

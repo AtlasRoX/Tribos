@@ -72,8 +72,8 @@ Ti-6Al-4V" (medium): 196 s → 104 s, 394 → 267 words, no rewrite round needed
 
 ## 6. Prompt caching
 
-The answer instructions (about 2,270 tokens) are a fixed prefix of every answer call, so Meta's API caches them
-(measured: 2,161 of 2,271 prompt tokens cached on a repeat). Keep anything that varies per question after the fixed
+The answer instructions (about 2,270 tokens) are a fixed prefix of every answer call, so a provider with automatic
+prompt caching reuses them (measured with muse-spark-1.3: 2,161 of 2,271 prompt tokens cached on a repeat). Keep anything that varies per question after the fixed
 instructions, never before them.
 
 ## Measured (medium effort, muse-spark-1.3, `scripts/measure_tokens.py`)

@@ -399,9 +399,9 @@ async def write_with_model(system: str, user: str, model: str | None) -> str:
     """One model call (the synthesis model unless the project chose one) for the report stage."""
     from langchain_core.messages import HumanMessage, SystemMessage
 
-    from ..utils.llm.llm_factory import DEFAULT_ORCHESTRATOR_MODEL, get_llm
+    from ..utils.llm.llm_factory import default_model, get_llm
 
-    name = model or os.getenv("TRIBOS_SYNTHESIS_MODEL", "").strip() or DEFAULT_ORCHESTRATOR_MODEL
+    name = model or os.getenv("TRIBOS_SYNTHESIS_MODEL", "").strip() or default_model()
     llm = get_llm(model_name=name)
     reply = await llm.ainvoke([SystemMessage(content=system), HumanMessage(content=user)])
     content = getattr(reply, "content", reply)
