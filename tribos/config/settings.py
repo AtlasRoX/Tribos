@@ -301,8 +301,9 @@ _SETTINGS: Sequence[Setting] = (
     Setting("TRIBOS_NATIVE_WORKERS", "int", 4, "Thread pool size for CPU-bound native tools.", _REL, min=1),
     Setting("TRIBOS_NETWORK_WORKERS", "int", 16, "Thread pool size for synchronous networked tools.", _REL, min=1),
     # --- Web search ------------------------------------------------------------------------------------------------
-    Setting("TAVILY_API_KEY", "str", None, "Tavily web search (first provider when set).", _WEB, secret=True),
+    Setting("TAVILY_API_KEY", "str", None, "Tavily web search (first provider when set); its free plan has 1,000 credits a month.", _WEB, secret=True),
     Setting("TRIBOS_SEARXNG_URL", "str", None, "Base URL of a SearXNG instance with the JSON format enabled (used after Tavily).", _WEB),
+    Setting("TRIBOS_BROWSER", "str", "auto", "Installed browser that reads web pages needing JavaScript, without a window: auto finds Chrome, Edge, Brave or Chromium; off disables it; or the path of one.", _WEB),
     # --- Data sources ----------------------------------------------------------------------------------------------
     Setting("TRIBOS_S2_API_KEY", "str", None, "Optional Semantic Scholar API key for higher rate limits in Archivon.", _SRC, secret=True),
     Setting("TRIBOS_OPENALEX_API_KEY", "str", None, "Optional OpenAlex API key for polite/premium pool requests in Archivon.", _SRC, secret=True),

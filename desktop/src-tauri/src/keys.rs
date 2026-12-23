@@ -28,7 +28,7 @@ const ADDED_PREFIX: &str = "TRIBOS_PROVIDER_KEY_";
 
 /// The other keys the settings page offers: environment variable name, label, what it is for.
 const KEYS: &[(&str, &str, &str)] = &[
-    ("TAVILY_API_KEY", "Tavily", "Web search"),
+    ("TAVILY_API_KEY", "Tavily", "Full web search; the free plan is enough"),
     ("TRIBOS_S2_API_KEY", "Semantic Scholar", "Higher literature search limits"),
     ("TRIBOS_MP_API_KEY", "Materials Project", "Crystal and electronic material data"),
 ];

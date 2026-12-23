@@ -17,7 +17,7 @@ Precedence for state directories: a specific variable (`TRIBOS_MEMORY_DIR`, `TRI
 `TRIBOS_UPLOAD_ROOT`, `TRIBOS_JOBS_DIR`, `TRIBOS_TOOL_CACHE_DIR`) wins over `TRIBOS_DATA_DIR`; with
 neither set, every store keeps its historical location under the workspace.
 
-264 variables.
+265 variables.
 
 ## State directories
 
@@ -246,7 +246,8 @@ neither set, every store keeps its historical location under the workspace.
 
 | Variable | Type | Default | Read at | Description |
 | --- | --- | --- | --- | --- |
-| `TAVILY_API_KEY` | str | (secret, unset) | `tribos/tools/web_search.py` | Tavily web search (first provider when set). |
+| `TAVILY_API_KEY` | str | (secret, unset) | `tribos/tools/web_search.py` | Tavily web search (first provider when set); its free plan has 1,000 credits a month. |
+| `TRIBOS_BROWSER` | str | `auto` | `tribos/tools/browser.py` | Installed browser that reads web pages needing JavaScript, without a window: auto finds Chrome, Edge, Brave or Chromium; off disables it; or the path of one. |
 | `TRIBOS_SEARXNG_URL` | str | unset | `tribos/tools/web_search.py` | Base URL of a SearXNG instance with the JSON format enabled (used after Tavily). |
 
 ## Data sources
@@ -257,7 +258,7 @@ neither set, every store keeps its historical location under the workspace.
 | `TRIBOS_ADS_API_TOKEN` | str | (secret, unset) | `tribos/archivon/clients.py` | Optional NASA ADS Bearer API token for astrophysics literature search in Archivon. |
 | `TRIBOS_ARCHIVON_FULLTEXT` | bool | `true` | `tribos/archivon/engine.py` | Archivon: add body paragraphs of the top arXiv papers (arxiv.org/html) so claims are checked against full text, not abstracts only. |
 | `TRIBOS_ARCHIVON_PDF_FULLTEXT` | bool | `true` | `tribos/archivon/engine.py` | Archivon: for top papers without arXiv HTML, read open-access PDFs (size-capped) for full-text passages. |
-| `TRIBOS_CONTACT_EMAIL` | str | `contact@tribos.science` | `tribos/archivon/clients.py`<br>`tribos/archivon/integrity.py`<br>`tribos/physis/clients.py` | Polite-pool contact e-mail sent in User-Agent headers for arXiv, Crossref, OpenAlex, and Wikipedia. |
+| `TRIBOS_CONTACT_EMAIL` | str | `contact@tribos.science` | `tribos/archivon/clients.py`<br>`tribos/archivon/integrity.py`<br>`tribos/physis/clients.py` (+1) | Polite-pool contact e-mail sent in User-Agent headers for arXiv, Crossref, OpenAlex, and Wikipedia. |
 | `TRIBOS_CROSSREF_MAILTO` | str | unset | `tribos/archivon/clients.py`<br>`tribos/archivon/integrity.py` | Contact e-mail for the Crossref polite pool (citation integrity checks). |
 | `TRIBOS_MP_API_KEY` | str | (secret, unset) | `tribos/physis/clients.py` | Optional Materials Project API v2 key for live crystalline/electronic material queries in Physis. |
 | `TRIBOS_OPENALEX_API_KEY` | str | (secret, unset) | `tribos/archivon/clients.py` | Optional OpenAlex API key for polite/premium pool requests in Archivon. |

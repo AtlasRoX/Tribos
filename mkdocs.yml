@@ -70,6 +70,7 @@ extra_javascript:
 nav:
   - Overview: index.md
   - AI Providers: ai-providers.md
+  - Web Search and Pages: web-search.md
   - Architecture & Reasoning:
       - Engineering Harness Gap Analysis: AGENTIC_ENGINEERING_HARNESS_GAP_ANALYSIS.md
       - Agentic System Architecture: agentic/README.md

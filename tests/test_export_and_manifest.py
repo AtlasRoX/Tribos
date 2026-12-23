@@ -177,7 +177,7 @@ async def test_concurrent_runs_isolated(offline):
 async def test_registry_records_failures(runs_dir):
     reg, _ = build_recording_registry()
 
-    async def slow(query: str, max_results: int = 3):
+    async def slow(query: str, max_results: int = 3, open_urls: list[str] | None = None):
         await asyncio.sleep(1.0)
         return {"results": []}
 

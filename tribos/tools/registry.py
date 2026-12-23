@@ -467,8 +467,9 @@ class LiteratureSynthesisInput(BaseModel):
 
 
 class WebSurferSearchInput(BaseModel):
-    query: str
+    query: str = Field(default="", description="What to search for; empty when only open_urls are to be read")
     max_results: int = Field(default=3, ge=1, le=20)
+    open_urls: list[str] = Field(default_factory=list, max_length=3, description="Web pages or PDFs to open and read, by address")
 
 
 class SubstrateMaterialInput(BaseModel):
@@ -601,7 +602,7 @@ def register_default_tools(registry: ToolRegistry) -> None:
     registry.register(
         ToolUniverseEntry(
             name="websurfer_search",
-            description="Perform live asynchronous web search and article retrieval.",
+            description="Search the web, or open and read web pages and PDFs by address.",
             domain="websurfer",
             adapter_type=AdapterType.DIRECT_REST,
             input_schema=WebSurferSearchInput,
@@ -610,7 +611,8 @@ def register_default_tools(registry: ToolRegistry) -> None:
             tags=["web", "search", "live_verification"],
             is_async=True,
         ),
-        executor=lambda query, max_results=3: web_search.search_and_surf(query, max_results=max_results),
+        executor=lambda query="", max_results=3, open_urls=None: web_search.search_and_surf(
+            query, max_results=max_results, open_urls=open_urls),
     )
 
     # Feature extensions register their own tools (Archivon, Axiom, Dynamis, Physis, Calcula, etc.)

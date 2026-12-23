@@ -349,6 +349,8 @@ commented template.
 
 - **Six orchestration modes**: Auto routing, Plan-and-Execute, ReAct compiler, supervisor, specialist swarm and
   multi-agent debate, selectable per request.
+- **Free web search and page reading**: no key needed; put a link to a page or PDF in the question and it is read as a
+  source.
 - **Uploaded papers**: equations, parameters and stated results are extracted with page references, then reproduced.
 - **Projects**: shared chats and files, project instructions and reviewed memory, with owner, editor and viewer roles.
 - **Exports for every answer**: Markdown, Word with native equations, PDF, and a Jupyter notebook that re-runs the
@@ -364,8 +366,7 @@ commented template.
 | [`app/backend/`](app/backend) | FastAPI app, routers, auth and per-user limits |
 | [`tribos/agentic/`](tribos/agentic) | Router, frameworks, sandbox, formal proofs and the research loop (`research/`) |
 | [`tribos/axiom/`](tribos/axiom) · [`dynamis/`](tribos/dynamis) · [`physis/`](tribos/physis) · [`archivon/`](tribos/archivon) | The specialist engines |
-| [`tribos/vision/`](tribos/vision) | AI providers: keys, models, adding your own | [docs/ai-providers.md](docs/ai-providers.md) |
-| Image reading: OCR, vision readings, consensus and repair |
+| [`tribos/vision/`](tribos/vision) | Image reading: OCR, vision readings, consensus and repair |
 | [`tribos/verify/`](tribos/verify) | Claim, equation, unit and citation checks; the Lean runner |
 | [`tribos/writer/`](tribos/writer) · [`tribos/export/`](tribos/export) | Answer writing; PDF, Word, notebook and thesis exports |
 | [`web/`](web) | Next.js 16 and React 19 app with KaTeX |
@@ -393,6 +394,7 @@ commented template.
 | What travels between research rounds, and how repeated runs are stopped | [docs/agentic/markovian-research-loop.md](docs/agentic/markovian-research-loop.md) |
 | 3D geometry, stress, flow and circuit solvers (optional container image) | [docs/agentic/continuum-solvers.md](docs/agentic/continuum-solvers.md) |
 | AI providers: keys, models, adding your own | [docs/ai-providers.md](docs/ai-providers.md) |
+| Web search and reading pages, free and without a key | [docs/web-search.md](docs/web-search.md) |
 | Image reading: OCR, vision readings and consensus | [docs/agentic/image-reading.md](docs/agentic/image-reading.md) |
 | Context gate and admission scoring | [docs/agentic/context-gate.md](docs/agentic/context-gate.md) |
 | Auto routing | [docs/agentic/auto-routing.md](docs/agentic/auto-routing.md) |

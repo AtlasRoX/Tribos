@@ -32,6 +32,7 @@ from typing import Any, cast
 
 from pydantic import BaseModel
 
+from ..tools.web_search import find_urls
 from .entity_lexicon import (
     ENGLISH_WORD_SYMBOLS,
     NON_GENE_ACRONYMS,
@@ -1405,7 +1406,9 @@ def decide_builtin_sources(ctx: QueryContext) -> None:
         ctx.decisions["websurfer"] = SourceDecision(run=False, reason=s_reason)
     elif need is not None and need.skip_retrieval:
         ctx.decisions["archivon"] = SourceDecision(run=False, reason=need.reason)
-        ctx.decisions["websurfer"] = SourceDecision(run=False, reason=need.reason)
+        # A page the question links to is part of the question.
+        linked = ctx.enable_web_search and bool(find_urls(ctx.raw_query or ctx.clean_query))
+        ctx.decisions["websurfer"] = SourceDecision(run=linked, reason="The question links to a page" if linked else need.reason)
     elif not ctx.enable_web_search:
         # Search off covers every external retrieval: the scholarly literature APIs as well as web search.
         ctx.decisions["archivon"] = SourceDecision(run=False, reason="Search is off: no literature search")
