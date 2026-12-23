@@ -1,0 +1,12 @@
+{
+  "name": "tribos-desktop",
+  "version": "1.4.0",
+  "private": true,
+  "description": "Tauri shell and build tooling of the Tribos Windows app",
+  "scripts": {
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}
