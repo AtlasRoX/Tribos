@@ -99,6 +99,8 @@ function Build-Ui {
     $env:TRIBOS_DESKTOP = '1'
     try {
         if (-not (Test-Path (Join-Path $repo 'web/node_modules'))) { Invoke-Native npm @('ci') "$repo/web" }
+        # From a clean cache: a kept one has put an outdated stylesheet into the export after an interrupted build.
+        Remove-Tree "$repo/web/.next/cache"
         # The build sometimes fails without a reason that lasts: the next attempt succeeds.
         $attempts = 3
         for ($attempt = 1; ; $attempt++) {
