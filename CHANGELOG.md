@@ -2,6 +2,41 @@
 
 <!-- version list -->
 
+## v1.5.0 (2026-12-23)
+
+### Bug Fixes
+
+- **agents**: Textbook exercises need no search; the aromatic blocking-group strategy
+
+- **evals**: Set aside three items whose key is wrong or cannot be graded fairly
+
+- **physis**: Bounded symmetry search and embedding; chemistry checks off the event loop
+
+- **verify): letter products and the question's own equation; fix(agents**: Mixing from separate
+  compartments
+
+- **website**: 67 tools and twelve independent checks
+
+### Documentation
+
+- Describe the Windows application in the README
+
+
+### Features
+
+- **backend**: Run as a desktop engine, with an AppContainer sandbox on Windows
+
+- **desktop**: Tribos as a Windows application
+
+- **physis**: Fused ring names with hydro prefixes and bridges
+
+- **physis): bridged bicycles in plain words; fix(agents**: Binary storage units
+
+- **web**: A curve for every chat, a larger composer and a string with harmonics
+
+- **web**: New interface, desktop mode and one shared right-hand panel
+
+
 ## v1.4.0 (2026-11-07)
 
 ### Bug Fixes
