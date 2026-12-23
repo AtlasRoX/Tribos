@@ -232,7 +232,8 @@ def main() -> int:
                  f"processes={inside.get('processes')}")
 
     # --- the memory cap ------------------------------------------------------------------------------
-    result = _run("x = bytearray(2000 * 1024 * 1024)\nresult = len(x)\n", timeout_s=90)
+    # The default limit is 2048 MB.
+    result = _run("x = bytearray(3000 * 1024 * 1024)\nresult = len(x)\n", timeout_s=90)
     report.check(
         "the memory cap is enforced",
         result.get("status") != "ok",
