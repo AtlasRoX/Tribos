@@ -69,6 +69,7 @@ CI `sandbox-boundary` job does exactly this on every change under `docker/**`.
 | Value | Use when | Fails when |
 |---|---|---|
 | `container` | Production. The code must not share a trust domain with the host. | The runtime or the image is missing: the run is refused. |
+| `appcontainer` | The Windows app, and Windows machines without a container runtime. No administrator rights needed. | Windows cannot isolate the child (checked by a real probe): the run is refused. |
 | `subprocess` | Local development on a machine without a container runtime. | Never fails, but **is not a boundary**. |
 | `auto` | The default. Container when usable, otherwise the subprocess backend. | Falls back silently to the subprocess backend. |
 

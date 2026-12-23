@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
-  Brain,
   Check,
   Clock,
   Copy,
@@ -15,7 +14,6 @@ import {
   MessagesSquare,
   Network,
   Workflow,
-  PanelLeft,
   RefreshCw,
   Search,
   Navigation,
@@ -26,14 +24,13 @@ import {
   SquarePen,
   Sun,
   Moon,
-  X,
   ImagePlus,
   SkipForward,
 } from "lucide-react";
 import { MarkdownRenderer } from "@/components/MarkdownRenderer";
 import { SmoothMarkdown } from "@/components/SmoothMarkdown";
 import { ThinkingProcess } from "@/components/ThinkingProcess";
-import { TaskStatusNotice, VerificationNotice, stripVerificationBanner } from "@/components/VerificationNotice";
+import { AnswerTrust, TaskStatusNotice, VerificationNotice, stripVerificationBanner } from "@/components/VerificationNotice";
 import { MessageArtifacts } from "@/components/MessageArtifacts";
 import { AnswerActions, PromptActions, PromptEditor, UnansweredNotice } from "@/components/MessageActions";
 import { FrameworkGuide } from "@/components/FrameworkMenu";
@@ -74,17 +71,25 @@ import {
   type ComposerImage,
 } from "@/services/visionService";
 import { AgentOptionsSettings } from "@/components/agentic/AgentOptionsSettings";
-import { JobsPanel, jobTitle } from "@/components/agentic/JobsPanel";
+import { JobsPanel } from "@/components/agentic/JobsPanel";
+import { jobTitle } from "@/lib/jobList";
 import { CodePanel } from "@/components/CodePanel";
 import { ResearchProjects } from "@/components/campaigns/ResearchProjects";
-import { IdChip } from "@/components/IdChip";
 import { FilesStrip, type AnswerFile } from "@/components/FilesStrip";
 import { parseRoute, showRoute, type AppRoute } from "@/lib/appRoute";
+import { DESKTOP_HISTORY_KEY, desktopBackend, isDesktop, setDesktopKey } from "@/lib/desktop";
+import { DesktopEngine, DesktopKeys } from "@/components/DesktopSettings";
+import { ConnectModel, HomeExamples } from "@/components/home/HomeStart";
+import { PluckedString } from "@/components/home/PluckedString";
+import { MemoryDialog } from "@/components/settings/MemoryDialog";
+import { Segmented, SettingRow, SettingsDialog, SwitchRow, type SettingsSection } from "@/components/settings/SettingsDialog";
+import settingsStyles from "@/components/settings/Settings.module.css";
 import { jobQuestion } from "@/lib/jobs";
 import { ApprovalCard, ClarificationChips, SteeringNotes, type SteerNote } from "@/components/agentic/LiveRunControls";
 import { ProjectDialog } from "@/components/projects/ProjectDialog";
 import { ProjectView } from "@/components/projects/ProjectView";
 import { Sidebar } from "@/components/sidebar/Sidebar";
+import { OpenSidebarButton } from "@/components/sidebar/OpenSidebarButton";
 import { useProjects } from "@/hooks/useProjects";
 import { useSidebarState } from "@/hooks/useSidebarState";
 import { usePanelWidth } from "@/hooks/usePanelWidth";
@@ -109,7 +114,7 @@ import { finalizeThoughts, mergeThought } from "@/components/agentic/thoughts";
 import { renderableAnswer, resolveAnswer } from "@/lib/assistantAnswer";
 import { parseAnswerUi, type AnswerUi } from "@/lib/genui";
 import { AnswerUiPanel } from "@/components/genui/GenUI";
-import { entitySummary, memoryBadgeCount, memoryStatTiles, memoryTypeLabel, verificationStatusLabel } from "@/lib/memoryVault";
+import { memoryBadgeCount } from "@/lib/memoryVault";
 import { Message, ThoughtStep, FrameworkOption } from "@/types/chat";
 import type { MessageAttachment } from "@/types/datasets";
 import type { AgentOptionsSettings as AgentOptionsState, FrameworkInfo, JobSummary, PendingApproval, Project } from "@/types/agentic";
@@ -311,14 +316,22 @@ export default function TribosAssistant() {
 
   const [isProcessing, setIsProcessing] = useState(false);
   const [threadId, setThreadId] = useState("session_default");
-  const [backendUrl, setBackendUrl] = useState(
-    process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000"
+  // "" in the Windows app until the shell names the engine's port: apiFetch then sends nothing, rather than asking
+  // whatever else listens on the default port. Every request that depends on the address repeats once it is known.
+  const [backendUrl, setBackendUrl] = useState(() =>
+    isDesktop() ? "" : process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000"
   );
   // The URL field edits a draft; requests use backendUrl only after the draft is committed and valid,
   // so a half-typed host never receives the bearer token.
   const [backendUrlDraft, setBackendUrlDraft] = useState(backendUrl);
   const [backendUrlError, setBackendUrlError] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  const [settingsSection, setSettingsSection] = useState("general");
+  const openSettings = (section = "general") => {
+    setShowMemoryVault(false);
+    setSettingsSection(section);
+    setShowSettings(true);
+  };
   const [apiKey, setApiKey] = useState("");
   const [authToken, setAuthToken] = useState("");
   const [authTokenDraft, setAuthTokenDraft] = useState("");
@@ -353,7 +366,29 @@ export default function TribosAssistant() {
   useEffect(() => setNotifyOnFinish(finishNoticeEnabled()), []);
   const [storageNotice, setStorageNotice] = useState<StorageNotice | null>(null);
 
+  // True in the Windows app; set after mount, so the prerendered page and the first client render agree.
+  const [desktop, setDesktop] = useState(false);
+  const [engineProblem, setEngineProblem] = useState<string | null>(null);
+  /** Windows app: takes the engine's address and token from the shell. They change whenever the engine starts. */
+  const connectDesktop = useCallback(async () => {
+    try {
+      const { url, token } = await desktopBackend();
+      setEngineProblem(null);
+      setBackendUrl(url);
+      setBackendUrlDraft(url);
+      setAuthToken(token);
+      setAuthTokenDraft(token);
+    } catch (err) {
+      setEngineProblem(errorMessage(err, "The Tribos engine did not start."));
+    }
+  }, []);
+
   useEffect(() => {
+    if (isDesktop()) {
+      setDesktop(true);
+      void connectDesktop().finally(() => setCredentialsLoaded(true));
+      return;
+    }
     try {
       const remembered = localStorage.getItem(AUTH_TOKEN_STORAGE_KEY) || "";
       const token = sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY) || remembered;
@@ -369,7 +404,7 @@ export default function TribosAssistant() {
       // storage unavailable
     }
     setCredentialsLoaded(true);
-  }, []);
+  }, [connectDesktop]);
 
   const commitBackendUrl = () => {
     const parsed = parseBackendUrl(backendUrlDraft);
@@ -389,7 +424,9 @@ export default function TribosAssistant() {
   };
 
   // Health is public (no token sent); it reports the auth mode and which providers are configured.
+  const [healthRefresh, setHealthRefresh] = useState(0);
   useEffect(() => {
+    if (!credentialsLoaded || !backendUrl) return; // the address is not known yet
     const controller = new AbortController();
     setBackendHealthError(null);
     requestJson<BackendHealth | null>(`${backendUrl}/api/health`, { signal: controller.signal }, { wrapNetworkErrors: false })
@@ -420,7 +457,7 @@ export default function TribosAssistant() {
         // The model list is optional; the default model keeps working.
       });
     return () => controller.abort();
-  }, [backendUrl]);
+  }, [backendUrl, credentialsLoaded, healthRefresh]);
 
   /** Stores the token in sessionStorage, or in localStorage when it should be remembered on this device. */
   const updateAuthToken = (value: string, remember: boolean = rememberAuthToken) => {
@@ -460,10 +497,14 @@ export default function TribosAssistant() {
   /** Records an auth problem from any API response status so the banner can explain it. */
   const noteAuthStatus = (status: number) => {
     if (status === 503) setAuthProblem("The API reports that authentication is not configured on the server.");
-    else if (status === 401 || status === 403) setAuthProblem("The API rejected the access token. Set it under Settings → Tribos Access Token.");
+    else if (status === 401 || status === 403) setAuthProblem("The API rejected the access token. Set it in Settings, under Connection.");
     else if (status >= 200 && status < 300) setAuthProblem(null);
   };
 
+  // The Windows app starts without any key: say so before the first question fails.
+  const modelProvider = availableModels.find((m) => m.id === selectedModel)?.provider;
+  const providerStatus = modelProvider ? backendHealth?.llm_providers?.[modelProvider] : undefined;
+  const keyMissing = desktop && !apiKey && providerStatus?.available === false;
   // Page calls note auth problems and keep the browser's own network error text ("Failed to fetch").
   const pageApi: RequestOptions = { onStatus: noteAuthStatus, wrapNetworkErrors: false };
   const cardApi = { backendUrl, authHeaders, options: pageApi };
@@ -518,7 +559,7 @@ export default function TribosAssistant() {
       await apiFetch(`${backendUrl}/api/memory/thread/${encodeURIComponent(id)}`, { method: "DELETE", headers: authHeaders() }, pageApi);
       return true;
     } catch (err: unknown) {
-      setMemoryError(describeFailure("Server memory for this investigation was not cleared", err));
+      setMemoryError(describeFailure("This chat was not forgotten", err));
       return false;
     }
   };
@@ -529,7 +570,7 @@ export default function TribosAssistant() {
   };
 
   const handleClearAllMemory = async () => {
-    if (!window.confirm("Are you sure you want to clear all of your stored memories?")) return;
+    if (!window.confirm("Forget everything Tribos remembers? This cannot be undone. Your chats stay.")) return;
     try {
       await apiFetch(`${backendUrl}/api/memory/clear`, { method: "DELETE", headers: authHeaders() }, pageApi);
       setMemorySearchResults([]);
@@ -720,10 +761,10 @@ export default function TribosAssistant() {
 
   const handleDeleteInvestigation = (id: string) => {
     if (streamingThreadId === id) {
-      window.alert("This investigation is still running. Stop it before deleting it.");
+      window.alert("This chat is still running. Stop it before you delete it.");
       return;
     }
-    if (!window.confirm("Delete this investigation? Its saved messages and the server's memory of it are removed.")) return;
+    if (!window.confirm("Delete this chat? Its messages and what Tribos remembers from it are removed.")) return;
     // Server memory is scoped to the thread; without this it outlives the conversation (orphaned).
     void deleteServerThreadMemory(id).then(() => fetchMemoryVault());
     localStorageService.deleteInvestigation(id);
@@ -752,7 +793,7 @@ export default function TribosAssistant() {
   const handleClearAllLocalHistory = () => {
     if (
       !window.confirm(
-        "Are you sure you want to clear all locally saved investigations and chat history from browser storage?"
+        "Delete all chats saved on this device? This cannot be undone."
       )
     )
       return;
@@ -777,7 +818,7 @@ export default function TribosAssistant() {
       textareaRef.current.style.height = "auto";
       // An empty box stays one line tall; measuring would count the wrapped placeholder.
       const scrollHeight = inputMessage ? textareaRef.current.scrollHeight : 0;
-      const targetHeight = Math.min(Math.max(scrollHeight, 28), 200);
+      const targetHeight = Math.min(Math.max(scrollHeight, 28), 240);
       textareaRef.current.style.height = `${targetHeight}px`;
     }
   }, [inputMessage]);
@@ -798,7 +839,8 @@ export default function TribosAssistant() {
 
   useEffect(() => {
     if (!credentialsLoaded || !historyReady) return;
-    localStorageService.configure(backendUrl, authToken);
+    if (desktop) localStorageService.configure(DESKTOP_HISTORY_KEY, "");
+    else localStorageService.configure(backendUrl, authToken);
     setHistoryPrefs(localStorageService.getHistoryPrefs());
     // The address decides where the app opens: /c/<id> opens that conversation, /research[/<id>] the research view.
     const route = parseRoute(window.location.pathname);
@@ -817,7 +859,7 @@ export default function TribosAssistant() {
     setThreadId(initialActiveId);
     setMessages(localStorageService.getMessages(initialActiveId));
     refreshLocalStorageStats();
-  }, [credentialsLoaded, historyReady, backendUrl, authToken]);
+  }, [credentialsLoaded, historyReady, backendUrl, authToken, desktop]);
 
   // UI-008: slimming, pruning and expiry of saved history are announced, never silent.
   useEffect(() => localStorageService.subscribe((notice) => setStorageNotice(notice)), []);
@@ -1281,10 +1323,14 @@ export default function TribosAssistant() {
             // Honest error handling without fabricating simulated outputs
             appendAssistantMessage(
               systemMessage(
-                `> ⚠️ **Tribos backend unreachable** at \`${backendUrl}\`.\n>\n` +
+                (desktop
+                  ? "> ⚠️ **The Tribos engine is not answering.**\n>\n"
+                  : `> ⚠️ **Tribos backend unreachable** at \`${backendUrl}\`.\n>\n`) +
                   `> ${errorMessage(jsonErr) || errorMessage(err) || "The server is offline, unreachable, or timed out"}.\n>\n` +
-                  `> Start it with \`uvicorn app.backend.main:app --port ${backendPort(backendUrl)}\`, or change the ` +
-                  "backend URL in Settings, then send your question again."
+                  (desktop
+                    ? "> Choose **Restart engine** in Settings, then send your question again."
+                    : `> Start it with \`uvicorn app.backend.main:app --port ${backendPort(backendUrl)}\`, or change the ` +
+                      "backend URL in Settings, then send your question again.")
               ),
               currentMessages,
               sendThreadId
@@ -1373,7 +1419,7 @@ export default function TribosAssistant() {
       setJobsRefreshKey((k) => k + 1);
     } catch (err: unknown) {
       const status = errorStatus(err);
-      if (status === 401 || status === 403) setAuthProblem("The API rejected the access token. Set it under Settings → Tribos Access Token.");
+      if (status === 401 || status === 403) setAuthProblem("The API rejected the access token. Set it in Settings, under Connection.");
       content =
         status === 409
           ? "> ⚠️ **Background job not started again.** The server is still storing the first submission of this question; open it from **Jobs** in a moment."
@@ -1541,7 +1587,7 @@ export default function TribosAssistant() {
       }
     }
     const newInv = localStorageService.createNewThread(
-      "New Investigation",
+      "New chat",
       selectedFramework,
       selectedModel,
       typeof projectForChat === "string" ? projectForChat : null
@@ -1761,7 +1807,7 @@ export default function TribosAssistant() {
   };
 
   const paletteActions: PaletteAction[] = [
-    { id: "new", label: "New investigation", keywords: "chat conversation start", shortcut: "Ctrl N", run: () => handleResetSession() },
+    { id: "new", label: "New chat", keywords: "chat conversation start", shortcut: "Ctrl N", run: () => handleResetSession() },
     { id: "theme", label: theme === "dark" ? "Switch to light theme" : "Switch to dark theme", keywords: "dark light mode appearance", run: () => toggleTheme() },
     {
       id: "web",
@@ -1769,7 +1815,7 @@ export default function TribosAssistant() {
       keywords: "internet search literature",
       run: () => setIsWebSearchEnabled((v) => !v),
     },
-    { id: "auto", label: "Approach: Auto", hint: "cheapest adequate approach per question", keywords: "route framework", run: () => chooseFramework("auto") },
+    { id: "auto", label: "Approach: Auto", hint: "chooses for each question", keywords: "route framework", run: () => chooseFramework("auto") },
     { id: "plan", label: "Approach: Plan & execute", keywords: "route framework planner", run: () => chooseFramework("agentic-plan-execute") },
     { id: "supervisor", label: "Approach: Supervisor", keywords: "route framework specialists", run: () => chooseFramework("multi-agent-supervisor") },
     { id: "debate", label: "Approach: Debate", keywords: "route framework critics", run: () => chooseFramework("multi-agent-debate") },
@@ -1777,7 +1823,8 @@ export default function TribosAssistant() {
     { id: "formula", label: "Insert a formula", keywords: "latex equation math", shortcut: "Ctrl M", run: () => setLatexOpen(true) },
     { id: "expand", label: "Expand all result cards", keywords: "open show", shortcut: "]", run: () => emitUi("tribos:cards", { open: true }) },
     { id: "collapse", label: "Collapse all result cards", keywords: "close hide", shortcut: "[", run: () => emitUi("tribos:cards", { open: false }) },
-    { id: "settings", label: "Open settings", keywords: "preferences history storage", run: () => setShowSettings(true) },
+    { id: "settings", label: "Open settings", keywords: "preferences history storage", run: () => openSettings() },
+    { id: "memory", label: "Open memory", keywords: "remember forget topics", run: () => setShowMemoryVault(true) },
     { id: "tour", label: "Show the tour", keywords: "help introduction tips", run: () => window.dispatchEvent(new Event("tribos:tour")) },
   ];
 
@@ -1851,6 +1898,214 @@ export default function TribosAssistant() {
     };
   }, []);
 
+  const providerName = modelProvider === "meta" ? "Meta" : modelProvider === "openai" ? "OpenAI" : modelProvider === "nvidia" ? "NVIDIA" : modelProvider;
+  // The start page: nothing asked yet in this chat.
+  const isHome = messages.length === 0 && !(isProcessing && streamingThreadId === activeThreadId);
+  const bannerText =
+    engineProblem ?? authProblem ?? (keyMissing && !isHome ? `The selected model needs a ${providerName} API key.` : null);
+
+  const connectionStatus = (
+    <SettingRow
+      label="Status"
+      hint={
+        <span aria-live="polite">
+          {backendHealthError
+            ? `${desktop ? "The engine" : "The server"} does not answer (${backendHealthError}).`
+            : !backendHealth
+              ? "Checking…"
+              : authProblem
+                ? authProblem
+                : [
+                    desktop ? "The engine is running." : "Connected.",
+                    !desktop && (backendHealth.auth?.mode === "disabled" ? "No token is needed (local development)." : "An access token is needed."),
+                    `Meta key ${backendHealth.llm_providers?.meta?.available ? "set" : "not set"}, OpenAI key ${
+                      backendHealth.llm_providers?.openai?.available ? "set" : "not set"
+                    }.`,
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+        </span>
+      }
+    >
+      {() => null}
+    </SettingRow>
+  );
+  const settingsSections: SettingsSection[] = [
+    {
+      id: "general",
+      label: "General",
+      content: (
+        <>
+          <SettingRow label="Appearance">
+            {() => (
+              <Segmented label="Appearance" value={theme} options={[{ value: "light", label: "Light" }, { value: "dark", label: "Dark" }]}
+                onChange={(next) => next !== theme && toggleTheme()} />
+            )}
+          </SettingRow>
+          <SwitchRow label="Tell me when an answer is ready" hint="A sound and a notification, when Tribos is in the background."
+            checked={notifyOnFinish}
+            onChange={(on) => {
+              setNotifyOnFinish(on);
+              void setFinishNotice(on);
+            }}
+          />
+          <SwitchRow label="Show research details" hint="Under every answer: the evidence, each check, the solver results and the steps taken."
+            checked={showDetails} onChange={toggleShowDetails} />
+          <h4 className={settingsStyles.group}>Chats</h4>
+          <p className={settingsStyles.note}>
+            {localStorageStats.threadCount} {localStorageStats.threadCount === 1 ? "chat" : "chats"} saved on this device,{" "}
+            {localStorageStats.usedKb} KB, not encrypted.
+            {!localStorageStats.isQuotaHealthy && " Storage is almost full: delete old chats or keep them for a shorter time."}
+          </p>
+          <SettingRow label="Keep chats">
+            {({ id }) => (
+              <select id={id} className="field" value={historyPrefs.mode}
+                onChange={(e) => changeHistoryPrefs({ mode: e.target.value as HistoryMode })}>
+                <option value="device">On this device</option>
+                <option value="session">{desktop ? "Until Tribos closes" : "Until the browser closes"}</option>
+                <option value="off">Don&apos;t keep them</option>
+              </select>
+            )}
+          </SettingRow>
+          <SettingRow label="Delete a chat after">
+            {({ id }) => (
+              <select id={id} className="field" value={String(historyPrefs.retentionDays)} disabled={historyPrefs.mode === "off"}
+                onChange={(e) => changeHistoryPrefs({ retentionDays: Number(e.target.value) })}>
+                <option value="1">1 day without use</option>
+                <option value="7">7 days without use</option>
+                <option value="30">30 days without use</option>
+                <option value="90">90 days without use</option>
+                <option value="0">Never</option>
+              </select>
+            )}
+          </SettingRow>
+          <SettingRow label="Delete all chats" hint="Removes every chat from this device. What Tribos remembers is kept in Memory.">
+            {({ id }) => <button id={id} type="button" className="btn btn-danger" onClick={handleClearAllLocalHistory}>Delete all chats</button>}
+          </SettingRow>
+        </>
+      ),
+    },
+    {
+      id: "model",
+      label: "Model and keys",
+      content: (
+        <>
+          <SettingRow label="Model" hint={availableModels.find((m) => m.id === selectedModel)?.description} stacked>
+            {({ id }) => (
+              <select id={id} className="field" value={selectedModel}
+                onChange={(e) => {
+                  setSelectedModel(e.target.value);
+                  localStorageService.saveSettings({ selectedModel: e.target.value });
+                }}
+              >
+                {!availableModels.some((m) => m.id === selectedModel) && <option value={selectedModel}>{selectedModel}</option>}
+                {availableModels.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name || m.id}
+                    {m.provider ? ` (${m.provider})` : ""}
+                  </option>
+                ))}
+              </select>
+            )}
+          </SettingRow>
+          {desktop && <DesktopKeys onKeysChanged={() => setHealthRefresh((n) => n + 1)} />}
+          <SettingRow
+            label={desktop ? "Another key, for now only" : "Your own API key"}
+            hint={desktop ? "Used instead of the saved key until Tribos closes." : "Optional. Used instead of the server's key until this page is closed."}
+            stacked
+          >
+            {({ id, hintId }) => (
+              <input id={id} type="password" className="field" autoComplete="off" spellCheck={false} value={apiKey} aria-describedby={hintId}
+                onChange={(e) => setApiKey(e.target.value)} />
+            )}
+          </SettingRow>
+        </>
+      ),
+    },
+    {
+      id: "answers",
+      label: "Answers",
+      content: <AgentOptionsSettings value={agentOptions} onChange={updateAgentOptions} agentic={isAgenticFramework} />,
+    },
+    desktop
+      ? {
+          id: "app",
+          label: "This app",
+          content: (
+            <>
+              <DesktopEngine onRestarted={connectDesktop} />
+              {connectionStatus}
+            </>
+          ),
+        }
+      : {
+          id: "connection",
+          label: "Connection",
+          content: (
+            <>
+              <SettingRow label="Server address" stacked>
+                {({ id }) => (
+                  <>
+                    <input
+                      id={id}
+                      type="url"
+                      inputMode="url"
+                      className="field"
+                      value={backendUrlDraft}
+                      onChange={(e) => {
+                        setBackendUrlDraft(e.target.value);
+                        setBackendUrlError(null);
+                      }}
+                      onBlur={commitBackendUrl}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") commitBackendUrl();
+                      }}
+                      aria-invalid={backendUrlError ? true : undefined}
+                      aria-describedby={backendUrlError ? "settings-backend-url-error" : undefined}
+                    />
+                    {backendUrlError && (
+                      <div id="settings-backend-url-error" className="settings-field-error" role="alert">{backendUrlError}</div>
+                    )}
+                  </>
+                )}
+              </SettingRow>
+              <SettingRow label="Access token" stacked
+                hint={
+                  rememberAuthToken
+                    ? "Issued by whoever runs your Tribos server. Kept in this browser until you clear it, so use only a device you trust."
+                    : "Issued by whoever runs your Tribos server. Forgotten when this tab is closed."
+                }
+              >
+                {({ id, hintId }) => (
+                  <>
+                    <input
+                      id={id}
+                      type="password"
+                      autoComplete="off"
+                      className="field"
+                      value={authTokenDraft}
+                      onChange={(e) => setAuthTokenDraft(e.target.value.trim())}
+                      onBlur={() => {
+                        if (authTokenDraft !== authToken) updateAuthToken(authTokenDraft);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && authTokenDraft !== authToken) updateAuthToken(authTokenDraft);
+                      }}
+                      aria-describedby={hintId}
+                    />
+                    <label className={settingsStyles.checkLine}>
+                      <input type="checkbox" checked={rememberAuthToken} onChange={(e) => updateRememberAuthToken(e.target.checked)} />
+                      Remember on this device
+                    </label>
+                  </>
+                )}
+              </SettingRow>
+              {connectionStatus}
+            </>
+          ),
+        },
+  ];
+
   return (
     <div
       style={{
@@ -1870,7 +2125,7 @@ export default function TribosAssistant() {
         onToggle={sidebar.toggle}
         onCloseDrawer={sidebar.closeDrawer}
         threads={investigations}
-        activeThreadId={projectViewId ? "" : activeThreadId}
+        activeThreadId={projectViewId || research ? "" : activeThreadId}
         streamingThreadId={streamingThreadId}
         projects={projectsApi.projects}
         projectsAvailable={!projectsApi.unavailable}
@@ -1880,11 +2135,12 @@ export default function TribosAssistant() {
         onNewProject={() => setProjectDialog({ project: null })}
         onOpenProject={(id) => setProjectViewId(id)}
         onNewChatInProject={(id) => handleResetSession(id)}
-        onOpenSettings={() => setShowSettings(true)}
+        onOpenSettings={() => openSettings()}
         onOpenMemory={() => setShowMemoryVault(true)}
+        memoryCount={memoryBadgeCount(memoryStats)}
         onOpenResearch={() => openResearch(null)}
+        researchActive={research !== null}
         panel={sidebarPanel}
-        onToggleTheme={toggleTheme}
         onSelect={(inv) => {
           setProjectViewId(null);
           handleSelectInvestigation(inv);
@@ -1910,11 +2166,12 @@ export default function TribosAssistant() {
       >
         {/* Main Stage Top Header (Floating, transparent, 52px) */}
         <header
+          className="app-topbar"
+          data-tauri-drag-region="deep"
           style={{
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
-            padding: "0 18px",
             height: "52px",
             minHeight: "52px",
             backgroundColor: "transparent",
@@ -1922,104 +2179,27 @@ export default function TribosAssistant() {
             flexShrink: 0,
           }}
         >
-          {/* Left: Active Investigation Title (Clean & Subtle) */}
-          <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+          {/* Left: the open chat */}
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
             {sidebar.narrow && (
-              <button type="button" onClick={sidebar.toggle} aria-label="Open sidebar" title="Open sidebar"
-                style={{ width: 32, height: 32, border: "none", background: "transparent", color: "var(--text-muted)", cursor: "pointer" }}>
-                <PanelLeft style={{ width: 18, height: 18 }} />
-              </button>
+              <OpenSidebarButton label="Open sidebar" onClick={sidebar.toggle} />
             )}
             {activeProject && !projectViewId && (
-              <button type="button" onClick={() => setProjectViewId(activeProject.id)} title="Open the project"
-                style={{ border: "none", background: "transparent", color: "var(--text-faint)", cursor: "pointer", fontSize: "13px" }}>
-                {activeProject.icon || "📁"} {activeProject.name} /
+              <button type="button" className="topbar-project" onClick={() => setProjectViewId(activeProject.id)} title="Open the project">
+                {activeProject.icon ? `${activeProject.icon} ` : ""}{activeProject.name}
               </button>
             )}
-            <span
-              style={{
-                fontSize: "13.5px",
-                fontWeight: 500,
-                color: "var(--text-muted)",
-                maxWidth: "360px",
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-              }}
-            >
-              {investigations.find((i) => i.id === activeThreadId)?.title || "Investigation"}
-            </span>
-            {messages.length > 0 && !projectViewId && (
-              <IdChip label="Conversation ID" id={activeThreadId} />
+            {!isHome && (
+              <h1 className="topbar-title">{investigations.find((i) => i.id === activeThreadId)?.title || "New chat"}</h1>
             )}
           </div>
 
-          {/* Right Header Controls (Clean icons) */}
-          <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
-            {/* Theme Toggle Button */}
-            <button
-              onClick={toggleTheme}
-              id="theme-toggle-btn"
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                width: "32px",
-                height: "32px",
-                borderRadius: "8px",
-                backgroundColor: "transparent",
-                border: "none",
-                color: "var(--text-muted)",
-                cursor: "pointer",
-                transition: "all 0.15s ease",
-                padding: 0,
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.color = "var(--text-heading)";
-                e.currentTarget.style.backgroundColor = "var(--bg-surface-hover)";
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.color = "var(--text-muted)";
-                e.currentTarget.style.backgroundColor = "transparent";
-              }}
-              title="Toggle theme (Light / Dark)"
-            >
-              <Sun className="theme-icon-sun" style={{ width: 18, height: 18, color: "#fbbf24" }} />
-              <Moon className="theme-icon-moon" style={{ width: 18, height: 18, color: "var(--domain-sky)" }} />
-            </button>
-
-            {/* New Investigation Button (when sidebar is closed, quick access) */}
-            {!sidebar.expanded && (
-              <button
-                onClick={() => handleResetSession()}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  width: "32px",
-                  height: "32px",
-                  borderRadius: "8px",
-                  backgroundColor: "transparent",
-                  border: "none",
-                  color: "var(--text-muted)",
-                  cursor: "pointer",
-                  transition: "all 0.15s ease",
-                  padding: 0,
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.color = "var(--text-heading)";
-                  e.currentTarget.style.backgroundColor = "var(--bg-surface-hover)";
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.color = "var(--text-muted)";
-                  e.currentTarget.style.backgroundColor = "transparent";
-                }}
-                title="New Investigation"
-              >
-                <SquarePen style={{ width: 17, height: 17 }} />
+          <div style={{ display: "flex", alignItems: "center", gap: "2px" }}>
+            {sidebar.narrow && !isHome && (
+              <button type="button" className="icon-btn" onClick={() => handleResetSession()} aria-label="New chat" title="New chat">
+                <SquarePen style={{ width: 18, height: 18 }} />
               </button>
             )}
-
             <JobsPanel
               backendUrl={backendUrl}
               authHeaders={authHeaders}
@@ -2027,791 +2207,52 @@ export default function TribosAssistant() {
               onOpen={(job) => void handleOpenJob(job)}
               openDisabled={isProcessing}
             />
-
-            {/* Memory Vault Toggle Button */}
-            <button
-              onClick={() => {
-                setShowMemoryVault(!showMemoryVault);
-                if (showSettings) setShowSettings(false);
-              }}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: "5px",
-                padding: "4px 9px",
-                borderRadius: "8px",
-                backgroundColor: showMemoryVault ? "var(--bg-surface-active)" : "transparent",
-                border: `1px solid ${showMemoryVault ? "var(--domain-sky)" : "transparent"}`,
-                color: showMemoryVault ? "var(--domain-sky)" : "var(--text-muted)",
-                cursor: "pointer",
-                transition: "all 0.15s ease",
-                fontSize: "12px",
-                fontWeight: 600,
-              }}
-              title="Memory Vault (Working Memory, Episodic History & Entity Knowledge)"
-            >
-              <Brain style={{ width: 15, height: 15, color: "var(--domain-sky)" }} />
-              <span className="hidden sm:inline">Memory</span>
-              {memoryBadgeCount(memoryStats) > 0 && (
-                <span
-                  style={{
-                    backgroundColor: "color-mix(in srgb, var(--domain-sky) 12%, transparent)",
-                    color: "var(--domain-sky)",
-                    fontSize: "10px",
-                    fontWeight: 700,
-                    borderRadius: "6px",
-                    padding: "1px 6px",
-                  }}
-                >
-                  {memoryBadgeCount(memoryStats)}
-                </span>
-              )}
-            </button>
-
-            {/* Settings Button */}
-            <button
-              onClick={() => {
-                setShowSettings(!showSettings);
-                if (showMemoryVault) setShowMemoryVault(false);
-              }}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                width: "32px",
-                height: "32px",
-                borderRadius: "8px",
-                backgroundColor: "transparent",
-                border: "none",
-                color: showSettings ? "var(--domain-sky)" : "var(--text-muted)",
-                cursor: "pointer",
-                transition: "all 0.15s ease",
-                padding: 0,
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.color = "var(--text-heading)";
-                e.currentTarget.style.backgroundColor = "var(--bg-surface-hover)";
-              }}
-              onMouseLeave={(e) => {
-                if (!showSettings) {
-                  e.currentTarget.style.color = "var(--text-muted)";
-                  e.currentTarget.style.backgroundColor = "transparent";
-                }
-              }}
-              title="Settings"
-            >
-              <Settings style={{ width: 18, height: 18 }} />
+            <button type="button" id="theme-toggle-btn" className="icon-btn" onClick={toggleTheme} aria-label="Switch between light and dark"
+              title="Switch between light and dark">
+              <Sun className="theme-icon-sun" style={{ width: 18, height: 18 }} />
+              <Moon className="theme-icon-moon" style={{ width: 18, height: 18 }} />
             </button>
           </div>
         </header>
 
-        {/* Settings Modal Dialog */}
         {showSettings && (
-          <div
-            ref={settingsDialogRef}
-            className="modal-overlay"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="settings-modal-title"
-            onMouseDown={(e) => {
-              if (e.target === e.currentTarget) setShowSettings(false);
-            }}
-          >
-            <div
-              className="modal-dialog-container"
-              style={{ maxWidth: "640px" }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              {/* Modal Header */}
-              <div className="modal-header">
-                <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                  <div
-                    style={{
-                      width: "32px",
-                      height: "32px",
-                      borderRadius: "8px",
-                      backgroundColor: "rgba(167, 179, 255, 0.1)",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      color: "var(--domain-sky)",
-                      flexShrink: 0,
-                    }}
-                  >
-                    <Settings style={{ width: 17, height: 17 }} aria-hidden="true" />
-                  </div>
-                  <div>
-                    <h2
-                      id="settings-modal-title"
-                      style={{ margin: 0, fontWeight: 600, fontSize: "15px", color: "var(--text-heading)" }}
-                    >
-                      Assistant Settings
-                    </h2>
-                    <p style={{ margin: "2px 0 0", fontSize: "12px", color: "var(--text-faint)" }}>
-                      Backend API, models, authentication, and runtime agent parameters
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="modal-close-btn"
-                  onClick={() => setShowSettings(false)}
-                  aria-label="Close settings"
-                >
-                  <X style={{ width: 15, height: 15 }} aria-hidden="true" />
-                </button>
-              </div>
-
-              {/* Modal Body */}
-              <div className="modal-body">
-                <div>
-                  <label htmlFor="settings-backend-url" style={{ fontSize: "12px", color: "var(--text-muted)", display: "block", marginBottom: "4px" }}>
-                    Backend FastAPI URL
-                  </label>
-                  <input
-                    id="settings-backend-url"
-                    type="url"
-                    inputMode="url"
-                    value={backendUrlDraft}
-                    onChange={(e) => {
-                      setBackendUrlDraft(e.target.value);
-                      setBackendUrlError(null);
-                    }}
-                    onBlur={commitBackendUrl}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") commitBackendUrl();
-                    }}
-                    aria-invalid={backendUrlError ? true : undefined}
-                    aria-describedby={backendUrlError ? "settings-backend-url-error" : undefined}
-                    style={{
-                      width: "100%",
-                      padding: "8px 12px",
-                      borderRadius: "6px",
-                      backgroundColor: "var(--bg-surface)",
-                      border: "1px solid var(--border-subtle)",
-                      color: "var(--text-main)",
-                      fontSize: "13px",
-                    }}
-                  />
-                  {backendUrlError && (
-                    <div id="settings-backend-url-error" className="settings-field-error" role="alert">
-                      {backendUrlError}
-                    </div>
-                  )}
-                </div>
-                <div className="settings-status" aria-live="polite">
-                  {backendHealthError ? (
-                    <span className="settings-status-chip" data-ok="false">
-                      Backend unreachable ({backendHealthError})
-                    </span>
-                  ) : backendHealth ? (
-                    <>
-                      <span className="settings-status-chip" data-ok="true">Backend reachable</span>
-                      <span className="settings-status-chip" data-ok={backendHealth.auth?.mode !== "disabled"}>
-                        Auth: {backendHealth.auth?.mode === "disabled" ? "disabled (local development)" : "bearer token required"}
-                      </span>
-                      <span className="settings-status-chip" data-ok={!!backendHealth.llm_providers?.meta?.available}>
-                        Meta key {backendHealth.llm_providers?.meta?.available ? "configured" : "missing"}
-                      </span>
-                      <span className="settings-status-chip" data-ok={!!backendHealth.llm_providers?.meta?.available}>
-                        Meta key {backendHealth.llm_providers?.meta?.available ? "configured" : "missing"}
-                      </span>
-                      <span className="settings-status-chip" data-ok={!!backendHealth.llm_providers?.openai?.available}>
-                        OpenAI key {backendHealth.llm_providers?.openai?.available ? "configured" : "missing"}
-                      </span>
-                      {authProblem && (
-                        <span className="settings-status-chip" data-ok="false">
-                          {authProblem}
-                        </span>
-                      )}
-                    </>
-                  ) : (
-                    <span className="settings-status-chip">Checking backend…</span>
-                  )}
-                </div>
-                <div>
-                  <label htmlFor="settings-auth-token" style={{ fontSize: "12px", color: "var(--text-muted)", display: "block", marginBottom: "4px" }}>
-                    Tribos Access Token (Bearer)
-                  </label>
-                  <input
-                    id="settings-auth-token"
-                    type="password"
-                    autoComplete="off"
-                    placeholder="token issued by your Tribos administrator"
-                    value={authTokenDraft}
-                    onChange={(e) => setAuthTokenDraft(e.target.value.trim())}
-                    onBlur={() => {
-                      if (authTokenDraft !== authToken) updateAuthToken(authTokenDraft);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && authTokenDraft !== authToken) updateAuthToken(authTokenDraft);
-                    }}
-                    aria-describedby="settings-auth-token-storage"
-                    style={{
-                      width: "100%",
-                      padding: "8px 12px",
-                      borderRadius: "6px",
-                      backgroundColor: "var(--bg-surface)",
-                      border: "1px solid var(--border-subtle)",
-                      color: "var(--text-main)",
-                      fontSize: "13px",
-                    }}
-                  />
-                  <label
-                    style={{ display: "flex", alignItems: "center", gap: "6px", marginTop: "6px", fontSize: "12px", color: "var(--text-muted)", cursor: "pointer" }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={rememberAuthToken}
-                      onChange={(e) => updateRememberAuthToken(e.target.checked)}
-                    />
-                    Remember on this device
-                  </label>
-                  <div id="settings-auth-token-storage" style={{ marginTop: "2px", fontSize: "11.5px", color: "var(--text-faint)" }}>
-                    {rememberAuthToken
-                      ? "Kept in this browser's local storage until you clear it. Use only on a device you trust."
-                      : "Kept for this browser tab session only; it is forgotten when the tab is closed."}
-                  </div>
-                </div>
-                <div>
-                  <label htmlFor="settings-model" style={{ fontSize: "12px", color: "var(--text-muted)", display: "block", marginBottom: "4px" }}>
-                    Model
-                  </label>
-                  <select
-                    id="settings-model"
-                    value={selectedModel}
-                    onChange={(e) => {
-                      setSelectedModel(e.target.value);
-                      localStorageService.saveSettings({ selectedModel: e.target.value });
-                    }}
-                    style={{
-                      width: "100%",
-                      padding: "8px 12px",
-                      borderRadius: "6px",
-                      backgroundColor: "var(--bg-surface)",
-                      border: "1px solid var(--border-subtle)",
-                      color: "var(--text-main)",
-                      fontSize: "13px",
-                    }}
-                  >
-                    {!availableModels.some((m) => m.id === selectedModel) && <option value={selectedModel}>{selectedModel}</option>}
-                    {availableModels.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name || m.id}
-                        {m.provider ? ` (${m.provider})` : ""}
-                      </option>
-                    ))}
-                  </select>
-                  {availableModels.find((m) => m.id === selectedModel)?.description && (
-                    <div style={{ marginTop: "4px", fontSize: "12px", color: "var(--text-faint)" }}>
-                      {availableModels.find((m) => m.id === selectedModel)?.description}
-                    </div>
-                  )}
-                </div>
-                <div>
-                  <label htmlFor="settings-api-key" style={{ fontSize: "12px", color: "var(--text-muted)", display: "block", marginBottom: "4px" }}>
-                    LLM Provider API Key (Optional Override)
-                  </label>
-                  <input
-                    id="settings-api-key"
-                    type="password"
-                    autoComplete="off"
-                    placeholder="api-key-..."
-                    value={apiKey}
-                    onChange={(e) => setApiKey(e.target.value)}
-                    style={{
-                      width: "100%",
-                      padding: "8px 12px",
-                      borderRadius: "6px",
-                      backgroundColor: "var(--bg-surface)",
-                      border: "1px solid var(--border-subtle)",
-                      color: "var(--text-main)",
-                      fontSize: "13px",
-                    }}
-                  />
-                </div>
-                <AgentOptionsSettings value={agentOptions} onChange={updateAgentOptions} agentic={isAgenticFramework} />
-              </div>
-
-              {/* Modal Footer */}
-              <div className="modal-footer">
-                <button
-                  type="button"
-                  onClick={() => setShowSettings(false)}
-                  style={{
-                    padding: "7px 18px",
-                    borderRadius: "6px",
-                    background: "var(--accent-gradient)",
-                    color: "var(--accent-ink)",
-                    fontSize: "12.5px",
-                    fontWeight: 600,
-                    border: "none",
-                    cursor: "pointer",
-                  }}
-                >
-                  Done
-                </button>
-              </div>
-            </div>
-          </div>
+          <SettingsDialog
+            dialogRef={settingsDialogRef}
+            sections={settingsSections}
+            current={settingsSection}
+            onSection={setSettingsSection}
+            onClose={() => setShowSettings(false)}
+          />
         )}
 
-        {/* Memory Vault Modal Dialog */}
         {showMemoryVault && (
-          <div
-            ref={memoryDialogRef}
-            className="modal-overlay"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="memory-vault-modal-title"
-            onMouseDown={(e) => {
-              if (e.target === e.currentTarget) setShowMemoryVault(false);
-            }}
-          >
-            <div
-              className="modal-dialog-container"
-              style={{ maxWidth: "800px" }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              {/* Modal Header */}
-              <div className="modal-header">
-                <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                  <div
-                    style={{
-                      width: "32px",
-                      height: "32px",
-                      borderRadius: "8px",
-                      backgroundColor: "rgba(167, 179, 255, 0.1)",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      color: "var(--domain-sky)",
-                      flexShrink: 0,
-                    }}
-                  >
-                    <Brain style={{ width: 17, height: 17 }} aria-hidden="true" />
-                  </div>
-                  <div>
-                    <h2
-                      id="memory-vault-modal-title"
-                      style={{ margin: 0, fontWeight: 700, fontSize: "16px", color: "var(--text-heading)" }}
-                    >
-                      Tribos Memory Vault
-                    </h2>
-                    <p style={{ margin: "2px 0 0", fontSize: "11px", color: "var(--text-muted)" }}>
-                      Durable multi-tier memory: working dialogue, episodic history, entity knowledge & semantic search
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="modal-close-btn"
-                  onClick={() => setShowMemoryVault(false)}
-                  aria-label="Close memory vault"
-                >
-                  <X style={{ width: 15, height: 15 }} aria-hidden="true" />
-                </button>
-              </div>
-
-              {/* Modal Body */}
-              <div className="modal-body">
-
-                {/* Stats from /api/memory/stats, with the field names the API actually returns (UI-005). */}
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
-                    gap: "10px",
-                  }}
-                >
-                  {memoryStatTiles(memoryStats).map((tile) => (
-                    <div
-                      key={tile.label}
-                      style={{
-                        padding: "10px 14px",
-                        borderRadius: "10px",
-                        backgroundColor: "var(--bg-surface)",
-                        border: "1px solid var(--border-subtle)",
-                      }}
-                    >
-                      <div style={{ fontSize: "11px", color: "var(--text-muted)", marginBottom: "2px" }}>{tile.label}</div>
-                      <div style={{ fontSize: "20px", fontWeight: 700, color: "var(--domain-sky)" }}>{tile.value}</div>
-                      <div style={{ fontSize: "10px", color: "var(--text-faint)" }}>{tile.sub}</div>
-                    </div>
-                  ))}
-                </div>
-
-                {memoryError && (
-                  <div className="memory-error" role="alert">
-                    {memoryError}
-                  </div>
-                )}
-
-                {/* Hybrid Search Input */}
-                <form onSubmit={handleSearchMemory} style={{ display: "flex", gap: "8px" }} role="search">
-                  <label htmlFor="memory-search" className="sr-only">
-                    Search memory
-                  </label>
-                  <div style={{ position: "relative", flex: 1 }}>
-                    <Search
-                      style={{
-                        position: "absolute",
-                        left: "12px",
-                        top: "50%",
-                        transform: "translateY(-50%)",
-                        width: 14,
-                        height: 14,
-                        color: "var(--text-muted)",
-                      }}
-                    />
-                    <input
-                      id="memory-search"
-                      type="text"
-                      placeholder="Search memory across past equations, literature citations, constants, or models..."
-                      value={memorySearchQuery}
-                      onChange={(e) => setMemorySearchQuery(e.target.value)}
-                      style={{
-                        width: "100%",
-                        padding: "8px 12px 8px 36px",
-                        borderRadius: "8px",
-                        backgroundColor: "var(--bg-surface)",
-                        border: "1px solid var(--border-subtle)",
-                        color: "var(--text-main)",
-                        fontSize: "13px",
-                        outline: "none",
-                      }}
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={isSearchingMemory || !memorySearchQuery.trim()}
-                    style={{
-                      padding: "8px 16px",
-                      borderRadius: "8px",
-                      background: "var(--accent-gradient)",
-                      color: "var(--accent-ink)",
-                      fontWeight: 600,
-                      fontSize: "12px",
-                      border: "none",
-                      cursor: "pointer",
-                    }}
-                  >
-                    {isSearchingMemory ? "Searching..." : "Search Vault"}
-                  </button>
-                </form>
-
-                {/* Search Results Display if active */}
-                {memorySearchResults.length > 0 && (
-                  <div
-                    style={{
-                      padding: "12px",
-                      borderRadius: "8px",
-                      backgroundColor: "var(--bg-surface)",
-                      border: "1px solid var(--domain-sky)",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: "8px",
-                    }}
-                  >
-                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: "11px", fontWeight: 600, color: "var(--domain-sky)" }}>
-                      <span>Matched {memorySearchResults.length} Memory Chunks for &quot;{memorySearchQuery}&quot;</span>
-                      <button
-                        onClick={() => setMemorySearchResults([])}
-                        style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: "11px" }}
-                      >
-                        Clear Results
-                      </button>
-                    </div>
-                    {memorySearchResults.map((res, i) => (
-                      <div
-                        key={res.node_id || i}
-                        style={{
-                          padding: "8px",
-                          borderRadius: "6px",
-                          backgroundColor: "rgba(255, 255, 255, 0.02)",
-                          border: "1px solid var(--border-subtle)",
-                          fontSize: "12px",
-                          lineHeight: 1.4,
-                        }}
-                      >
-                        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "4px" }}>
-                          <span style={{ fontWeight: 600, color: "var(--domain-green)", fontSize: "11px" }}>
-                            {memoryTypeLabel(res.memory_type)}
-                            <span style={{ fontWeight: 400, color: "var(--text-muted)" }}>
-                              {" · "}
-                              {verificationStatusLabel(res.verification_status).text}
-                            </span>
-                          </span>
-                          <span style={{ fontSize: "10px", color: "var(--text-faint)" }}>Match score: {res.score}</span>
-                        </div>
-                        <div style={{ whiteSpace: "pre-wrap", color: "var(--text-body)" }}>{res.content}</div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {/* Discovered Entities Vault */}
-                <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                  <span style={{ fontSize: "12px", fontWeight: 600, color: "var(--text-heading)" }}>
-                    Entities mentioned in your memories ({memoryEntities.length})
-                  </span>
-                  {memoryEntities.length === 0 ? (
-                    <div style={{ fontSize: "12px", color: "var(--text-muted)", padding: "12px", textAlign: "center" }}>
-                      No research entities indexed yet. Run your first investigation to populate the memory vault!
-                    </div>
-                  ) : (
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", maxHeight: "180px", overflowY: "auto" }}>
-                      {memoryEntities.map((ent, i) => (
-                        <div
-                          key={ent.entity || i}
-                          style={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: "6px",
-                            padding: "2px 8px",
-                            borderRadius: "6px",
-                            backgroundColor: "color-mix(in srgb, var(--domain-sky) 12%, transparent)",
-                            fontSize: "11.5px",
-                          }}
-                        >
-                          <span style={{ fontWeight: 700, color: "var(--domain-sky)" }}>{ent.entity}</span>
-                          <span
-                            style={{
-                              fontSize: "10px",
-                              color: "var(--text-muted)",
-                              padding: "0 2px",
-                              fontWeight: 600,
-                            }}
-                          >
-                            {entitySummary(ent)}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Local Browser Storage Service Tier */}
-                <div
-                  style={{
-                    padding: "12px",
-                    borderRadius: "8px",
-                    backgroundColor: "rgba(255, 255, 255, 0.02)",
-                    border: "1px solid var(--border-subtle)",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: "8px",
-                  }}
-                >
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                      <span style={{ fontSize: "12px", fontWeight: 600, color: "var(--text-heading)" }}>
-                        Local Browser Storage Service
-                      </span>
-                      <span
-                        style={{
-                          fontSize: "10px",
-                          padding: "2px 6px",
-                          borderRadius: "4px",
-                          backgroundColor: localStorageStats.isQuotaHealthy
-                            ? "var(--nvidia-glow)"
-                            : "rgba(239, 68, 68, 0.15)",
-                          color: localStorageStats.isQuotaHealthy ? "var(--nvidia-green)" : "#ef4444",
-                          fontWeight: 600,
-                        }}
-                      >
-                        {localStorageStats.isQuotaHealthy ? "Optimal Persistence" : "Storage High"}
-                      </span>
-                    </div>
-                    <button
-                      onClick={handleClearAllLocalHistory}
-                      style={{
-                        fontSize: "11px",
-                        color: "var(--text-muted)",
-                        background: "none",
-                        border: "none",
-                        cursor: "pointer",
-                        textDecoration: "underline",
-                      }}
-                    >
-                      Clear Local Browser Cache
-                    </button>
-                  </div>
-
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "8px" }}>
-                    <div
-                      style={{
-                        padding: "6px 8px",
-                        borderRadius: "6px",
-                        backgroundColor: "var(--bg-surface)",
-                        border: "1px solid var(--border-subtle)",
-                      }}
-                    >
-                      <div style={{ fontSize: "10px", color: "var(--text-faint)" }}>Saved Investigations</div>
-                      <div style={{ fontSize: "13px", fontWeight: 700, color: "var(--text-main)" }}>
-                        {localStorageStats.threadCount}
-                      </div>
-                    </div>
-                    <div
-                      style={{
-                        padding: "6px 8px",
-                        borderRadius: "6px",
-                        backgroundColor: "var(--bg-surface)",
-                        border: "1px solid var(--border-subtle)",
-                      }}
-                    >
-                      <div style={{ fontSize: "10px", color: "var(--text-faint)" }}>Cached Messages</div>
-                      <div style={{ fontSize: "13px", fontWeight: 700, color: "var(--text-main)" }}>
-                        {localStorageStats.messageCount}
-                      </div>
-                    </div>
-                    <div
-                      style={{
-                        padding: "6px 8px",
-                        borderRadius: "6px",
-                        backgroundColor: "var(--bg-surface)",
-                        border: "1px solid var(--border-subtle)",
-                      }}
-                    >
-                      <div style={{ fontSize: "10px", color: "var(--text-faint)" }}>Local Footprint</div>
-                      <div style={{ fontSize: "13px", fontWeight: 700, color: "var(--domain-green)" }}>
-                        {localStorageStats.usedKb} KB
-                      </div>
-                    </div>
-                  </div>
-
-                  <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "12px" }}>
-                    <input
-                      type="checkbox"
-                      checked={notifyOnFinish}
-                      onChange={(e) => {
-                        setNotifyOnFinish(e.target.checked);
-                        void setFinishNotice(e.target.checked);
-                      }}
-                    />
-                    Chime and notify me when an answer finishes in a background tab
-                  </label>
-
-                  <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "12px" }}>
-                    <input type="checkbox" checked={showDetails} onChange={(e) => toggleShowDetails(e.target.checked)} />
-                    Show research details under answers (evidence, verification, result cards, trace)
-                  </label>
-
-                  {/* UI-007: where conversation history is kept, and for how long. */}
-                  <fieldset style={{ border: "none", margin: 0, padding: 0, display: "grid", gap: "6px" }}>
-                    <legend style={{ fontSize: "11px", color: "var(--text-muted)", marginBottom: "4px" }}>
-                      Conversations can contain research details. History is kept per backend and access token, unencrypted
-                      in this browser.
-                    </legend>
-                    <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "12px" }}>
-                      <span style={{ minWidth: 110 }}>Keep history</span>
-                      <select
-                        value={historyPrefs.mode}
-                        onChange={(e) => changeHistoryPrefs({ mode: e.target.value as HistoryMode })}
-                        style={{ fontSize: "12px" }}
-                      >
-                        <option value="device">on this device</option>
-                        <option value="session">for this browser session only</option>
-                        <option value="off">don&apos;t keep (this tab only)</option>
-                      </select>
-                    </label>
-                    <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "12px" }}>
-                      <span style={{ minWidth: 110 }}>Delete after</span>
-                      <select
-                        value={String(historyPrefs.retentionDays)}
-                        onChange={(e) => changeHistoryPrefs({ retentionDays: Number(e.target.value) })}
-                        style={{ fontSize: "12px" }}
-                        disabled={historyPrefs.mode === "off"}
-                      >
-                        <option value="1">1 day without activity</option>
-                        <option value="7">7 days without activity</option>
-                        <option value="30">30 days without activity</option>
-                        <option value="90">90 days without activity</option>
-                        <option value="0">never (until cleared)</option>
-                      </select>
-                    </label>
-                  </fieldset>
-                </div>
-
-                {/* Vault Management Actions */}
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    paddingTop: "10px",
-                    borderTop: "1px solid var(--border-subtle)",
-                  }}
-                >
-                  <button
-                    onClick={handleClearCurrentThreadMemory}
-                    style={{
-                      fontSize: "11.5px",
-                      color: "var(--text-muted)",
-                      backgroundColor: "transparent",
-                      border: "1px solid var(--border-subtle)",
-                      borderRadius: "6px",
-                      padding: "5px 12px",
-                      cursor: "pointer",
-                    }}
-                  >
-                    Clear Current Thread Memory
-                  </button>
-                  <button
-                    onClick={handleClearAllMemory}
-                    style={{
-                      fontSize: "11.5px",
-                      color: "#ef4444",
-                      backgroundColor: "rgba(239, 68, 68, 0.1)",
-                      border: "1px solid rgba(239, 68, 68, 0.25)",
-                      borderRadius: "6px",
-                      padding: "5px 12px",
-                      cursor: "pointer",
-                      fontWeight: 600,
-                    }}
-                  >
-                    Clear All Vault Memory
-                  </button>
-                </div>
-              </div>
-
-              {/* Modal Footer */}
-              <div className="modal-footer">
-                <button
-                  type="button"
-                  onClick={() => setShowMemoryVault(false)}
-                  style={{
-                    padding: "7px 18px",
-                    borderRadius: "6px",
-                    background: "var(--accent-gradient)",
-                    color: "var(--accent-ink)",
-                    fontSize: "12.5px",
-                    fontWeight: 600,
-                    border: "none",
-                    cursor: "pointer",
-                  }}
-                >
-                  Done
-                </button>
-              </div>
-            </div>
-          </div>
+          <MemoryDialog
+            dialogRef={memoryDialogRef}
+            stats={memoryStats}
+            entities={memoryEntities}
+            error={memoryError}
+            query={memorySearchQuery}
+            results={memorySearchResults}
+            searching={isSearchingMemory}
+            onQuery={setMemorySearchQuery}
+            onSearch={handleSearchMemory}
+            onClearResults={() => setMemorySearchResults([])}
+            onForgetChat={handleClearCurrentThreadMemory}
+            onForgetAll={handleClearAllMemory}
+            onClose={() => setShowMemoryVault(false)}
+          />
         )}
 
-          {authProblem && (
+          {bannerText && (
             <div className="backend-banner" role="alert">
-              {authProblem}{" "}
-              <button
-                type="button"
-                onClick={() => setShowSettings(true)}
-                style={{ background: "none", border: "none", padding: 0, color: "inherit", textDecoration: "underline", cursor: "pointer", font: "inherit" }}
-              >
+              {bannerText}{" "}
+              <button type="button" className="link-btn" onClick={() => openSettings(engineProblem ? "app" : keyMissing ? "model" : "connection")}>
                 Open settings
               </button>
             </div>
           )}
 
-          {/* Messages Scroll Area */}
+          <div className="stage" data-home={isHome}>
           {/* A log: finished messages are announced politely; the live turn is silent until it completes (aria-busy). */}
           <div
             ref={messagesContainerRef}
@@ -2821,28 +2262,13 @@ export default function TribosAssistant() {
             aria-relevant="additions"
             aria-label="Conversation"
             aria-busy={isProcessing && streamingThreadId === activeThreadId ? true : undefined}
-            style={{
-              flex: 1,
-              minHeight: 0,
-              overflowY: "auto",
-              padding: "28px max(20px, calc((100% - 768px) / 2)) 24px",
-              display: "flex",
-              flexDirection: "column",
-              gap: "30px",
-            }}
+            className="stage-log"
           >
-            {messages.length === 0 ? (
-              <div className="hero">
-                <div className="hero-emblem">
-                  <img src="/tribos/icon.png" alt="" className="welcome-emblem" style={{ width: "100%", height: "100%", objectFit: "contain" }} />
-                </div>
-                <h1 className="hero-title">What shall we investigate today?</h1>
-                <p className="hero-subtitle">
-                  Tribos coordinates symbolic mathematics, numerical simulation, scientific computing, physical reference data, and the
-                  literature, then checks the answer&apos;s claims against the retrieved evidence and shows what was
-                  and was not checked.
-                </p>
-              </div>
+            {isHome ? (
+              <>
+                <h1 className="home-title">What do you want to work out?</h1>
+                <PluckedString typed={inputMessage.length} />
+              </>
             ) : (
               messages.map((msg, idx) => {
               const isAssistant = msg.sender === "assistant";
@@ -2860,48 +2286,33 @@ export default function TribosAssistant() {
                     width: "100%",
                   }}
                 >
-                  {/* Sender meta */}
-                  <div className="msg-meta">
-                    {isAssistant ? (
-                      <>
-                        <span className="msg-avatar" aria-hidden="true">
-                          <img
-                            src="/tribos/icon.png"
-                            alt=""
-                            className="tribos-icon"
-                            style={{ width: "13px", height: "13px", objectFit: "contain" }}
-                          />
+                  {/* Who is speaking: the logo for Tribos; the user's bubble needs no name, only one for screen readers. */}
+                  {isAssistant ? (
+                    <div className="msg-meta" title={msg.timestamp}>
+                      <span className="msg-avatar" aria-hidden="true">
+                        <img src="/tribos/icon.png" alt="" className="tribos-icon" style={{ width: "13px", height: "13px", objectFit: "contain" }} />
+                      </span>
+                      <span className="msg-author">Tribos</span>
+                      {showDetails && msg.framework_used ? (
+                        <span
+                          title={
+                            msg.execution_artifacts?.framework_routing?.reason
+                              ? `Auto chose ${msg.execution_artifacts.framework_routing.label || FRAMEWORK_LABEL[msg.framework_used] || msg.framework_used}: ${msg.execution_artifacts.framework_routing.reason}`
+                              : `Ran: ${FRAMEWORK_LABEL[msg.framework_used] || msg.framework_used}`
+                          }
+                        >
+                          {(msg.execution_artifacts?.framework_routing?.requested === "auto" &&
+                            msg.execution_artifacts.framework_routing.label) ||
+                            FRAMEWORK_LABEL[msg.framework_used] ||
+                            msg.framework_used}
+                          {msg.execution_artifacts?.framework_routing?.requested === "auto" ? ", chosen by Auto" : ""}
                         </span>
-                        <span style={{ fontWeight: 600, color: "var(--text-main)" }}>{normalizeLegacyAgentName(msg.agent || "Tribos Orchestrator")}</span>
-                        {showDetails && msg.framework_used ? (
-                          <span
-                            style={{ color: "var(--text-faint)" }}
-                            title={
-                              msg.execution_artifacts?.framework_routing?.reason
-                                ? `Auto chose ${msg.execution_artifacts.framework_routing.label || FRAMEWORK_LABEL[msg.framework_used] || msg.framework_used}: ${msg.execution_artifacts.framework_routing.reason}`
-                                : `Ran: ${FRAMEWORK_LABEL[msg.framework_used] || msg.framework_used}`
-                            }
-                          >
-                            {msg.execution_artifacts?.framework_routing?.requested === "auto" ? "Auto · " : ""}
-                            {(msg.execution_artifacts?.framework_routing?.requested === "auto" &&
-                              msg.execution_artifacts.framework_routing.label) ||
-                              FRAMEWORK_LABEL[msg.framework_used] ||
-                              msg.framework_used}
-                          </span>
-                        ) : null}
-                        {msg.duration_seconds && !hasThoughts ? (
-                          <span className="tabular" style={{ color: "var(--text-faint)", display: "flex", alignItems: "center", gap: "4px" }}>
-                            <Clock style={{ width: 11, height: 11 }} />
-                            {msg.duration_seconds < 10 ? msg.duration_seconds.toFixed(1) : Math.round(msg.duration_seconds)}s
-                          </span>
-                        ) : null}
-                      </>
-                    ) : (
-                      <span style={{ fontWeight: 600, color: "var(--text-muted)" }}>You</span>
-                    )}
-                    <span aria-hidden="true">&middot;</span>
-                    <span>{msg.timestamp}</span>
-                  </div>
+                      ) : null}
+                      {showDetails && <span>{msg.timestamp}</span>}
+                    </div>
+                  ) : (
+                    <span className="sr-only">You, {msg.timestamp}</span>
+                  )}
 
                   {/* Message Bubble Container */}
                   <div
@@ -3068,6 +2479,9 @@ export default function TribosAssistant() {
                       />
                     )}
 
+                    {isAssistant && !showDetails && hasThoughts && msg.agent !== "System" && msg.task_status?.task_status !== "failed" &&
+                      msg.task_status?.task_status !== "needs_input" && <AnswerTrust report={msg.verification_report} />}
+
                     {isAssistant && (
                       <AnswerActions
                         message={msg}
@@ -3110,7 +2524,7 @@ export default function TribosAssistant() {
                       style={{ width: "13px", height: "13px", objectFit: "contain" }}
                     />
                   </span>
-                  <span style={{ fontWeight: 600, color: "var(--text-main)" }}>Tribos Orchestrator</span>
+                  <span className="msg-author">Tribos</span>
                 </div>
 
                 <div
@@ -3186,7 +2600,7 @@ export default function TribosAssistant() {
                       {/* UI-003: the live text has not been checked yet; the verifier may still remove or revise claims. */}
                       <div className="verify-draft-label" role="status">
                         <Hourglass style={{ width: 12, height: 12 }} aria-hidden="true" />
-                        Draft — verification pending; claims may still be revised or removed
+                        Not checked yet. Parts may still change.
                       </div>
                       {liveRevised && (
                         <div className="answer-revised-note" role="status">
@@ -3212,12 +2626,21 @@ export default function TribosAssistant() {
             )}
 
             {/* Bottom spacer for clean scroll padding */}
-            <div style={{ minHeight: "32px", height: "32px" }} />
+            {!isHome && <div style={{ minHeight: "24px", height: "24px" }} />}
             <div ref={chatEndRef} />
           </div>
 
           {/* Composer */}
           <div className="composer-dock">
+            {isHome && keyMissing && modelProvider && (
+              <ConnectModel
+                provider={providerName || modelProvider}
+                onSave={async (key) => {
+                  await setDesktopKey(`${modelProvider.toUpperCase()}_API_KEY`, key);
+                  setHealthRefresh((n) => n + 1);
+                }}
+              />
+            )}
             <form
               className="composer"
               data-steering={canSteer || undefined}
@@ -3314,18 +2737,18 @@ export default function TribosAssistant() {
                 aria-label={canSteer ? "Guidance for the running agent" : "Research question"}
                 placeholder={
                   canSteer
-                    ? "Guide this run, e.g. “focus on boundary conditions and derivation steps”…"
+                    ? "Guide this answer, for example: use the exact solution, not the approximation"
                     : liveHere
                       ? stoppingRun
                         ? "Stopping the run…"
-                        : "Draft your next question while this answer finishes…"
-                      : "Ask an engineering, physics, or mathematics question, derive an equation, or explore literature…"
+                        : "Write your next question while this one finishes"
+                      : "Ask a question, paste a photo of a problem, or type / for commands"
                 }
                 rows={1}
                 style={{
                   width: "100%",
-                  minHeight: "28px",
-                  maxHeight: "200px",
+                  minHeight: "var(--composer-min)",
+                  maxHeight: "240px",
                   backgroundColor: "transparent",
                   border: "none",
                   outline: "none",
@@ -3379,7 +2802,7 @@ export default function TribosAssistant() {
                     aria-label="Add an image of the question"
                     style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}
                   >
-                    <ImagePlus style={{ width: 13, height: 13, flexShrink: 0 }} />
+                    <ImagePlus style={{ width: 16, height: 16, flexShrink: 0 }} />
                     <span className="composer-pill-label">Image</span>
                   </button>
                   <input
@@ -3400,13 +2823,13 @@ export default function TribosAssistant() {
                     data-active={isWebSearchEnabled}
                     aria-pressed={isWebSearchEnabled}
                     onClick={() => setIsWebSearchEnabled((prev) => !prev)}
-                    title={`Web Search: ${isWebSearchEnabled ? "Enabled (live scientific literature & web)" : "Disabled"}`}
+                    title={isWebSearchEnabled ? "Papers and the web are searched. Click to turn off" : "Search papers and the web for this question"}
                     aria-label={`Toggle web search, currently ${isWebSearchEnabled ? "enabled" : "disabled"}`}
                     style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}
                   >
-                    <Globe style={{ width: 13, height: 13, flexShrink: 0 }} />
+                    <Globe style={{ width: 16, height: 16, flexShrink: 0 }} />
                     <span className="composer-pill-label">Search</span>
-                    {isWebSearchEnabled && <span className="composer-pill-dot" />}
+                    
                   </button>
 
                   <button
@@ -3415,13 +2838,13 @@ export default function TribosAssistant() {
                     data-active={runInBackground}
                     aria-pressed={runInBackground}
                     onClick={() => setRunInBackground((prev) => !prev)}
-                    title={`Background Job: ${runInBackground ? "Enabled (runs asynchronously in server job queue)" : "Disabled (streams in active session)"}`}
+                    title={runInBackground ? "The next question runs in the background. Click to turn off" : "Run the next question in the background and keep working"}
                     aria-label={`Toggle background execution, currently ${runInBackground ? "enabled" : "disabled"}`}
                     style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}
                   >
-                    <Clock style={{ width: 13, height: 13, flexShrink: 0 }} />
+                    <Clock style={{ width: 16, height: 16, flexShrink: 0 }} />
                     <span className="composer-pill-label">Background</span>
-                    {runInBackground && <span className="composer-pill-dot" />}
+                    
                   </button>
                 </div>
 
@@ -3437,7 +2860,7 @@ export default function TribosAssistant() {
 
                   {canSteer && inputMessage.trim() && (
                     <button type="submit" className="send-btn" aria-label="Send guidance to the running agent" title="Steer the run">
-                      <Navigation style={{ width: 14, height: 14 }} />
+                      <Navigation style={{ width: 17, height: 17 }} />
                     </button>
                   )}
                   {isProcessing ? (
@@ -3472,7 +2895,7 @@ export default function TribosAssistant() {
                       aria-label="Send question"
                       title={composerImages.some((i) => i.status === "reading") ? "Reading the image…" : "Send"}
                     >
-                      <Send style={{ width: 15, height: 15 }} />
+                      <Send style={{ width: 18, height: 18 }} />
                     </button>
                   )}
                 </div>
@@ -3488,20 +2911,23 @@ export default function TribosAssistant() {
             )}
             {canSteer && (
               <p className="composer-footnote" role="status">
-                Messages sent now steer the running agent: it reads them before writing and after each draft. Stop keeps the partial answer.
+                What you send now guides this answer. Stop keeps the part already written.
               </p>
             )}
             {isProcessing && streamingThreadId !== activeThreadId && (
               <p className="composer-footnote" role="status">
-                A question is still running in another investigation; its answer is saved there when it finishes.
+                A question is still running in another chat. Its answer is saved there.
               </p>
             )}
-            {!canSteer && (
-              <p className="composer-footnote">
-                Each answer says whether its claims were checked against the retrieved evidence; check primary sources
-                before acting on them.
-              </p>
+            {!canSteer && !isHome && (
+              <p className="composer-footnote">Each answer says what was checked. Check the sources yourself before you act on it.</p>
             )}
+          </div>
+          {isHome && (
+            <div className="home-below">
+              <HomeExamples onPick={(q) => setComposerText(q)} onPhoto={() => imageInputRef.current?.click()} />
+            </div>
+          )}
           </div>
         </main>
         <CodePanel />
@@ -3520,8 +2946,8 @@ export default function TribosAssistant() {
           </div>
         )}
         {projectView && (
-          <div style={{ position: "fixed", inset: 0, left: sidebar.narrow ? 0 : sidebar.expanded ? sidebarPanel.width : 60, top: 0,
-            background: "var(--bg-main)", zIndex: 35, overflowY: "auto", display: "flex" }}>
+          <div data-tauri-drag-region style={{ position: "fixed", inset: 0, left: sidebar.narrow ? 0 : sidebar.expanded ? sidebarPanel.width : 60, top: 0,
+            paddingTop: "var(--window-bar, 0px)", background: "var(--bg-primary)", zIndex: 35, overflowY: "auto", display: "flex" }}>
             <ProjectView
               project={projectView}
               backendUrl={backendUrl}

@@ -234,6 +234,48 @@ export function VerificationNotice({ report }: VerificationNoticeProps) {
   );
 }
 
+/**
+ * The clean view's one line under an answer: whether it was checked, with the claims a click away. It says exactly what
+ * verificationState found, so an answer without a check says so instead of looking like a checked one.
+ */
+export function AnswerTrust({ report }: VerificationNoticeProps) {
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  const state = verificationState(report);
+  const claims: ClaimCheck[] = (Array.isArray(report?.claims) ? report.claims : []).filter((c) => c.claim_type !== "operational");
+  const problems = state.kind === "problems";
+  const text = !problems
+    ? state.text
+    : claims.length
+      ? claimSummary(claimCounts(claims), claims.length, 0).summary
+      : "Parts of this answer could not be checked";
+  const Icon = problems ? AlertTriangle : state.kind === "verified" || state.kind === "checked" ? CircleCheck : CircleDashed;
+  const expandable = problems || claims.length > 0;
+  return (
+    <div className="answer-trust" data-verification={state.kind}>
+      <button type="button" className="answer-trust-line" aria-expanded={expandable ? open : undefined}
+        aria-controls={expandable ? panelId : undefined} disabled={!expandable} onClick={() => setOpen((o) => !o)}>
+        <Icon style={{ width: 15, height: 15, flexShrink: 0 }} aria-hidden="true" />
+        <span>{text}</span>
+        {expandable && <ChevronRight className="verify-chevron" style={{ width: 14, height: 14, flexShrink: 0 }} aria-hidden="true" />}
+      </button>
+      {open && (
+        <div id={panelId} className="answer-trust-panel">
+          {problems ? (
+            <VerificationNotice report={report} />
+          ) : (
+            <ul className="verify-claims" aria-label="Checked claims">
+              {claims.map((c) => (
+                <ClaimItem key={c.claim_id} c={c} />
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 const TASK_LABEL: Record<TaskStatus, string> = {
   completed: "Requested operation completed",
   completed_fallback: "Completed with fallback",

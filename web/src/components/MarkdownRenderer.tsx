@@ -7,7 +7,7 @@ import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import { Check, Copy, ExternalLink, PanelRightOpen, Terminal } from "lucide-react";
 import { CitationRef } from "@/components/CitationRef";
-import { extensionFor, openCode } from "@/lib/codePanel";
+import { extensionFor, languageName, openCode } from "@/lib/codePanel";
 import { InlineUiBlock } from "@/components/genui/GenUI";
 import { parseUiFence } from "@/lib/genui";
 import { rehypeCitations, rehypeIdentifierLinkGuard } from "@/lib/citations";
@@ -534,12 +534,12 @@ function CodeBlock({ language, code }: CodeBlockProps) {
     <div className="code-block-wrapper">
       <div className="code-block-header">
         <div className="code-block-lang">
-          <Terminal style={{ width: 12, height: 12, color: "var(--domain-sky)" }} />
+          <Terminal style={{ width: 14, height: 14 }} />
           <span>{language}</span>
         </div>
         <div style={{ display: "flex", gap: 4 }}>
         <button
-          onClick={() => openCode(`${language} code`, [{ name: `snippet.${extensionFor(language)}`, language, code }])}
+          onClick={() => openCode(`${languageName(language)} code`, [{ name: `snippet.${extensionFor(language)}`, language, code }])}
           className="code-copy-btn"
           title="Open in the side panel"
         >

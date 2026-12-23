@@ -3,6 +3,7 @@ import { Google_Sans, Google_Sans_Code } from "next/font/google";
 import "katex/dist/katex.min.css";
 import "./globals.css";
 import { AgentationProvider } from "@/components/AgentationProvider";
+import { WindowControls } from "@/components/WindowControls";
 
 // Self-hosted by next/font (no runtime request to Google, no layout shift).
 const googleSans = Google_Sans({
@@ -74,6 +75,7 @@ export default function RootLayout({
       </head>
       <body suppressHydrationWarning>
         {children}
+        <WindowControls />
         {/* Dev-only feedback toolbar: it posts to a local agentation server and must not ship to users. */}
         {process.env.NODE_ENV === "development" && <AgentationProvider />}
       </body>

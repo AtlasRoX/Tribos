@@ -1,0 +1,206 @@
+.dialog {
+  max-width: 820px;
+  height: min(620px, 88vh); /* the same for every section, so the window does not jump between them */
+  flex-direction: row;
+}
+
+.side {
+  flex: 0 0 196px;
+  padding: 20px 10px;
+  background: var(--bg-sidebar);
+  overflow-y: auto;
+}
+
+.dialogTitle {
+  margin: 0 0 14px;
+  padding: 0 10px;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text-heading);
+}
+
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.navItem {
+  min-height: 36px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.navItem:hover {
+  background: var(--bg-surface-hover);
+  color: var(--text-main);
+}
+
+.navItem[aria-current="true"] {
+  background: var(--bg-surface-active);
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.mainHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 16px 8px 28px;
+}
+
+.sectionTitle {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text-heading);
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 28px 28px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 14px 0;
+}
+
+.body .row + .row {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.stacked {
+  display: block;
+}
+
+.rowText {
+  min-width: 0;
+}
+
+.rowLabel {
+  display: block;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-main);
+}
+
+.rowHint {
+  margin-top: 2px;
+  max-width: 60ch;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.rowControl {
+  flex-shrink: 0;
+  max-width: 260px;
+}
+
+.stacked .rowControl {
+  max-width: none;
+  margin-top: 8px;
+}
+
+.group {
+  margin: 26px 0 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-heading);
+}
+
+.group + .note {
+  margin-top: 2px;
+}
+
+.note {
+  margin: 0;
+  max-width: 66ch;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.checkLine {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--text-main);
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (max-width: 680px) {
+  .dialog {
+    flex-direction: column;
+    height: 88vh;
+  }
+
+  .side {
+    flex: none;
+    padding: 14px 10px 8px;
+    overflow: visible;
+  }
+
+  .dialogTitle {
+    margin-bottom: 8px;
+  }
+
+  .nav {
+    flex-direction: row;
+    overflow-x: auto;
+  }
+
+  .mainHead {
+    padding: 0;
+  }
+
+  .mainHead h3 {
+    display: none;
+  }
+
+  .mainHead button {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+  }
+
+  .dialog {
+    position: relative;
+  }
+
+  .body {
+    padding: 4px 18px 20px;
+  }
+
+  .row {
+    gap: 14px;
+  }
+}

@@ -5,6 +5,7 @@ import { AlertCircle, Check, ChevronRight, CircleDashed, Loader2, MinusCircle } 
 import { ThoughtStep } from "@/types/chat";
 import type { QueryPlanExtra } from "@/types/queryPlan";
 import { QueryPlanChips } from "@/components/QueryPlanChips";
+import { WorkingWave } from "@/components/home/WorkingWave";
 import { displayStatus, stepLiveness } from "@/components/agentic/thoughts";
 import { formatSeconds } from "@/lib/duration";
 import { cleanStepText } from "@/lib/entities";
@@ -132,6 +133,7 @@ export function ThinkingProcess({
         aria-controls={panelId}
         onClick={() => setUserExpanded(!expanded)}
       >
+        {isStreaming && <WorkingWave />}
         <ChevronRight className="thinking-chevron" style={{ width: 14, height: 14 }} aria-hidden="true" />
         <span className={`thinking-label${isStreaming ? " thinking-label-live" : ""}`} aria-live="polite">
           {label}
@@ -139,16 +141,14 @@ export function ThinkingProcess({
         {isStreaming ? (
           <span className="thinking-meta">
             {formatSeconds(elapsedSeconds)}
-            {remaining && <> &middot; {remaining}</>}
-            {expanded && steps.length > 1 && <> &middot; {steps.length} steps</>}
+            {remaining && <>, {remaining}</>}
           </span>
         ) : (
           <span className="thinking-meta" hidden={compact}>
-            {steps.length > 0 && <>&middot; {steps.length} step{steps.length === 1 ? "" : "s"}</>}
+            {steps.length > 0 && <>{steps.length} step{steps.length === 1 ? "" : "s"}</>}
             {issues > 0 && (
               <span className="thinking-meta-warn">
-                {" "}
-                &middot; {issues} issue{issues === 1 ? "" : "s"}
+                , {issues} issue{issues === 1 ? "" : "s"}
               </span>
             )}
           </span>

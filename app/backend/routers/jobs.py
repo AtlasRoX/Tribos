@@ -27,6 +27,7 @@ from fastapi import APIRouter, Body, Depends, Header, HTTPException, Path, Query
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
 
+from app.backend import warmup
 from app.backend.auth import get_current_user
 from app.backend.limits import RecentRequestIds
 from tribos.agentic.jobs import JOB_ID_RE, STATUSES, JobError, get_job_manager, public_job
@@ -83,7 +84,7 @@ def request_from_body(body: dict[str, Any]) -> tuple[dict[str, Any], str | None]
     return {k: v for k, v in request.items() if v is not None}, req.api_key
 
 
-@router.post("", status_code=201)
+@router.post("", status_code=201, dependencies=[Depends(warmup.finished)])
 async def create_job(body: dict[str, Any] = Body(...), user_id: str = Depends(get_current_user)) -> dict[str, Any]:
     request, api_key = request_from_body(body)
     client_request_id = body.get("client_request_id") if isinstance(body.get("client_request_id"), str) else None
@@ -178,7 +179,7 @@ async def cancel_job(job_id: str = JobIdPath, user_id: str = Depends(get_current
     return public_job(job, include_result=False)
 
 
-@router.post("/{job_id}/resume")
+@router.post("/{job_id}/resume", dependencies=[Depends(warmup.finished)])
 async def resume_job(job_id: str = JobIdPath, user_id: str = Depends(get_current_user)) -> dict[str, Any]:
     _check_id(job_id)
     try:

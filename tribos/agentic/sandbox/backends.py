@@ -5,11 +5,12 @@ A backend owns *how* model-written code runs; it does not decide *whether* it ma
 gateway (gateway.py), so every execution path — the analyst phase, the planner's plan DAG, a direct registry tool
 call, SageMath — passes through the same enable/disable check, the same policy check and the same limits.
 
-Three backends exist:
+Four backends exist:
 
 - SubprocessBackend: the current runner.py child process. Strong defence in depth, but it shares the server's
   trust domain: native code inside an allowed package can bypass the Python-level guards.
-- ContainerBackend: the same bootstrap inside a hardened container. This is the actual security boundary.
+- ContainerBackend: the same bootstrap inside a hardened container. An OS-level security boundary.
+- AppContainerBackend: the same child process inside a Windows AppContainer. An OS-level boundary without Docker.
 - SageBackend: the SageMath interpreter, which needs its own command discovery and figure harvesting but the same
   policy, limits and permission checks.
 
@@ -55,6 +56,7 @@ class ExecutionBackend(Protocol):
     """What every backend must offer the gateway."""
 
     name: str
+    os_isolated: bool  # whether the operating system, not the interpreter, confines the code
 
     def supports(self, engine: str) -> bool:
         """True when this backend can run the given engine."""
@@ -83,35 +85,43 @@ def empty_report(status: str, error: str | None, **extra: Any) -> dict[str, Any]
     return out
 
 
+def run_python(request: ExecutionRequest, **spawn: Any) -> dict[str, Any]:
+    """Run the request in a runner.py child process, started by `spawn` when a backend brings its own."""
+    from .runner import run_code
+
+    return run_code(
+        request.code,
+        input_files=dict(request.input_files),
+        timeout_s=float(request.timeout_s or 60),
+        max_output_kb=int(request.max_output_kb or 256),
+        memory_mb=int(request.memory_mb or 2048),
+        max_figures=int(request.max_figures if request.max_figures is not None else 6),
+        data=request.data,
+        on_spawn=request.on_spawn,
+        max_disk_mb=int(request.max_disk_mb or 256),
+        max_processes=int(request.max_processes or 64),
+        **spawn,
+    )
+
+
 class SubprocessBackend:
     """Runs model-written Python in the current runner.py child process."""
 
     name = "subprocess"
+    os_isolated = False
 
     def supports(self, engine: str) -> bool:
         return engine == ENGINE_PYTHON
 
     def run(self, request: ExecutionRequest) -> dict[str, Any]:
-        from .runner import run_code
-
-        return run_code(
-            request.code,
-            input_files=dict(request.input_files),
-            timeout_s=float(request.timeout_s or 60),
-            max_output_kb=int(request.max_output_kb or 256),
-            memory_mb=int(request.memory_mb or 2048),
-            max_figures=int(request.max_figures if request.max_figures is not None else 6),
-            data=request.data,
-            on_spawn=request.on_spawn,
-            max_disk_mb=int(request.max_disk_mb or 256),
-            max_processes=int(request.max_processes or 64),
-        )
+        return run_python(request)
 
 
 class SageBackend:
     """Runs model-written SageMath in the hardened SageMath runner."""
 
     name = "sage"
+    os_isolated = False
 
     def supports(self, engine: str) -> bool:
         return engine == ENGINE_SAGE
@@ -152,4 +162,5 @@ __all__ = [
     "SageBackend",
     "SubprocessBackend",
     "empty_report",
+    "run_python",
 ]

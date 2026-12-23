@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import importlib
 import logging
+import threading
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -37,10 +38,18 @@ EXTENSION_MODULES: tuple[str, ...] = (
 
 _LOADED: list[Any] = []
 _DID_LOAD = False
+# The desktop app loads the extensions in a thread while it already answers requests. Reentrant: an extension may ask
+# for the others while it registers.
+_LOAD_LOCK = threading.RLock()
 
 
 def load_extensions(*, force: bool = False) -> list[Any]:
     """Import every present extension module once and return the loaded module objects."""
+    with _LOAD_LOCK:
+        return _load_extensions(force)
+
+
+def _load_extensions(force: bool) -> list[Any]:
     global _DID_LOAD
     if _DID_LOAD and not force:
         return list(_LOADED)

@@ -498,7 +498,7 @@ export class LocalStorageService {
     const ids = expired.map((i) => i.id);
     this.notify({
       kind: "expired",
-      message: `${ids.length} investigation${ids.length === 1 ? "" : "s"} older than ${retentionDays} days ${ids.length === 1 ? "was" : "were"} removed from this browser.`,
+      message: `${ids.length} chat${ids.length === 1 ? "" : "s"} older than ${retentionDays} days ${ids.length === 1 ? "was" : "were"} removed from this browser.`,
       threadIds: ids,
     });
     return ids;
@@ -545,7 +545,7 @@ export class LocalStorageService {
       if (this.trySetItem(key, list)) return;
     }
     if (!this.trySetItem(key, list)) {
-      this.notify({ kind: "not_saved", message: "The investigation list could not be saved in this browser.", threadIds: [] });
+      this.notify({ kind: "not_saved", message: "The chat list could not be saved in this browser.", threadIds: [] });
     }
   }
 
@@ -703,7 +703,7 @@ export class LocalStorageService {
   }
 
   public createNewThread(
-    title: string = "New Investigation",
+    title: string = "New chat",
     framework?: string,
     model?: string,
     projectId?: string | null
@@ -718,7 +718,7 @@ export class LocalStorageService {
       framework,
       model,
       messageCount: 0,
-      preview: "New investigation session",
+      preview: "",
       ...(projectId ? { projectId } : {}),
     };
 
@@ -804,7 +804,7 @@ export class LocalStorageService {
     if (level === "none") {
       this.notify({
         kind: "not_saved",
-        message: "This investigation could not be saved in this browser (storage is full). It stays on screen until you reload.",
+        message: "This chat could not be saved (storage is full). It stays on screen until you reload.",
         threadIds: [threadId],
       });
       return result;
@@ -812,7 +812,7 @@ export class LocalStorageService {
     if (level === "no_plots") {
       this.notify({
         kind: "slimmed",
-        message: "Browser storage is nearly full: plots and citation passages of this investigation were not saved, so they will be missing after a reload.",
+        message: "Storage is nearly full: plots and source passages of this chat were not saved, so they will be missing after a reload.",
         threadIds: [threadId],
       });
     }
@@ -831,6 +831,7 @@ export class LocalStorageService {
       const isGenericTitle = (t: string) => {
         const lower = t.toLowerCase().trim();
         return (
+          lower === "new chat" ||
           lower === "new investigation" ||
           lower.startsWith("new investigation") ||
           lower === "investigation" ||
@@ -860,7 +861,7 @@ export class LocalStorageService {
           autoGenerateTitle ||
           (messages[0]?.content
             ? messages[0].content.slice(0, 42).replace(/\n/g, " ")
-            : "Investigation");
+            : "New chat");
 
         const newItem: InvestigationItem = {
           id: threadId,

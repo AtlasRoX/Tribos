@@ -58,7 +58,7 @@
 }
 
 .bad {
-  color: var(--error, #d14343);
+  color: var(--danger);
 }
 
 .muted {

@@ -13,12 +13,6 @@ const PRESERVED_ACRONYMS = new Set([
   "1D", "2D", "3D", "4D",
 ]);
 
-// Minor words that stay lowercase in titles (unless first word)
-const MINOR_WORDS = new Set([
-  "a", "an", "the", "and", "but", "or", "for", "nor", "on", "at", "to", "from",
-  "by", "with", "in", "of", "vs", "versus"
-]);
-
 // Patterns of conversational preamble to strip
 const PREAMBLE_PATTERNS = [
   /^(?:hello|hi|hey|good\s+(?:morning|afternoon|evening))\b[,\s.:!]*/i,
@@ -52,51 +46,24 @@ export function plainMath(text: string): string {
     .replace(/[{}]/g, "");
 }
 
-/**
- * Format a single word for title casing, keeping the casing of known acronyms.
- */
-function formatTitleWord(word: string, isFirst: boolean): string {
-  // Check exact acronym match or uppercase match
+/** One word of a title: known acronyms get their casing, everything else stays as it was typed (names, units, variables). */
+function formatTitleWord(word: string): string {
   const upper = word.toUpperCase();
-  for (const acr of PRESERVED_ACRONYMS) {
-    if (upper === acr.toUpperCase()) {
-      return acr;
-    }
-  }
+  for (const acr of PRESERVED_ACRONYMS) if (upper === acr.toUpperCase()) return acr;
+  return word.includes("-") ? word.split("-").map(formatTitleWord).join("-") : word;
+}
 
-  // Variables and expressions keep their case: "x = 2", "x^2", "(x^4+2y^2)/6".
-  if ((word.length === 1 && /[A-Za-z]/.test(word) && !/^[aAiI]$/.test(word)) || /[\^_=+*/()\d]/.test(word)) {
-    return word;
-  }
-
-  // Format each part of a hyphenated name (e.g. FFT-based, Runge-Kutta)
-  if (word.includes("-")) {
-    return word
-      .split("-")
-      .map((part, i) => formatTitleWord(part, isFirst && i === 0))
-      .join("-");
-  }
-
-  const lower = word.toLowerCase();
-  if (!isFirst && MINOR_WORDS.has(lower)) {
-    return lower;
-  }
-
-  // If word is already mixed case like SymPy or LaTeX, keep it
-  if (/[a-z]/.test(word) && /[A-Z]/.test(word) && word.length > 2) {
-    return word;
-  }
-
-  // Otherwise standard capitalize
-  return lower.charAt(0).toUpperCase() + lower.slice(1);
+/** Sentence case: the first word gets a capital, unless it is a variable, a number with a unit or already mixed case. */
+function capitalizeFirst(word: string): string {
+  return /^[a-z]{2,}(?:-|$)/.test(word) || /^[ai]$/.test(word) ? word.charAt(0).toUpperCase() + word.slice(1) : word;
 }
 
 /**
  * Generates an elegant, high-signal, professional title from a user inquiry.
- * Trims conversational filler, formats into Title Case, and keeps clean lengths.
+ * Trims conversational filler, writes it in sentence case, and keeps clean lengths.
  */
 export function generateDynamicTitle(prompt: string, maxChars = 52): string {
-  if (!prompt || typeof prompt !== "string") return "Investigation";
+  if (!prompt || typeof prompt !== "string") return "New chat";
 
   const clean = plainMath(prompt)
     .replace(/```[\s\S]*?```/g, " ") // remove code blocks
@@ -104,7 +71,7 @@ export function generateDynamicTitle(prompt: string, maxChars = 52): string {
     .replace(/\s+/g, " ")
     .trim();
 
-  if (!clean) return "Investigation";
+  if (!clean) return "New chat";
 
   // Iteratively strip conversational preambles
   let stripped = clean;
@@ -135,14 +102,14 @@ export function generateDynamicTitle(prompt: string, maxChars = 52): string {
     .replace(/[?!:;.,'"'`\s\-_=]+$/, "")
     .trim();
 
-  if (!normalized) return "Investigation";
+  if (!normalized) return "New chat";
 
   // Split into words and format
   const words = normalized.split(/\s+/).filter(Boolean);
-  if (words.length === 0) return "Investigation";
+  if (words.length === 0) return "New chat";
 
   // Format words with domain awareness
-  const formattedWords = words.map((w, idx) => formatTitleWord(w, idx === 0));
+  const formattedWords = words.map((w, idx) => (idx === 0 ? capitalizeFirst(formatTitleWord(w)) : formatTitleWord(w)));
 
   // Build title up to maxChars
   let result = "";
@@ -165,5 +132,5 @@ export function generateDynamicTitle(prompt: string, maxChars = 52): string {
     .trim();
   const finalTitle = trailingCleaned || result;
 
-  return finalTitle || "Investigation";
+  return finalTitle || "New chat";
 }

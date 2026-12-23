@@ -8,11 +8,10 @@ Features:
 
 from __future__ import annotations
 
+import functools
 import math
 from dataclasses import dataclass
 from typing import Any
-
-import scipy.constants as _sc
 
 # Catalogue values are typical room-temperature handbook values, not certified design allowables.
 REFERENCE_TEMP_RANGE_C = (15.0, 25.0)
@@ -277,18 +276,29 @@ STANDARDS_CATALOG: dict[str, StandardClause] = {
     ),
 }
 
-# CODATA fundamental physical constants, read from scipy.constants (the same source as tribos.physis) so the two
-# never diverge; standard gravity is a defined conventional value.
-CODATA_CONSTANTS: dict[str, tuple[float, str]] = {
-    "speed_of_light": (_sc.c, "m/s"),
-    "planck_constant": (_sc.h, "J*s"),
-    "gravitational_constant": (_sc.G, "m^3/(kg*s^2)"),
-    "standard_gravity": (_sc.g, "m/s^2"),
-    "boltzmann_constant": (_sc.k, "J/K"),
-    "elementary_charge": (_sc.e, "C"),
-    "avogadro_constant": (_sc.N_A, "1/mol"),
-    "gas_constant": (_sc.R, "J/(mol*K)"),
-}
+
+@functools.cache
+def _codata_constants() -> dict[str, tuple[float, str]]:
+    """CODATA fundamental physical constants, read from scipy.constants (the same source as tribos.physis) so the two
+    never diverge; standard gravity is a defined conventional value. Read on first use: SciPy is slow to import."""
+    import scipy.constants as _sc
+
+    return {
+        "speed_of_light": (_sc.c, "m/s"),
+        "planck_constant": (_sc.h, "J*s"),
+        "gravitational_constant": (_sc.G, "m^3/(kg*s^2)"),
+        "standard_gravity": (_sc.g, "m/s^2"),
+        "boltzmann_constant": (_sc.k, "J/K"),
+        "elementary_charge": (_sc.e, "C"),
+        "avogadro_constant": (_sc.N_A, "1/mol"),
+        "gas_constant": (_sc.R, "J/(mol*K)"),
+    }
+
+
+def __getattr__(name: str) -> Any:
+    if name == "CODATA_CONSTANTS":
+        return _codata_constants()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _norm_material(text: str) -> str:
@@ -319,4 +329,4 @@ class SemanticMemory:
         return STANDARDS_CATALOG.get(standard_id)
 
     def get_constant(self, name: str) -> tuple[float, str] | None:
-        return CODATA_CONSTANTS.get(name.lower().strip().replace(" ", "_"))
+        return _codata_constants().get(name.lower().strip().replace(" ", "_"))

@@ -14,7 +14,8 @@ Code:
 | `tribos/agentic/sandbox/policy.py` | The AST policy, with the `analysis` and `sage` profiles. |
 | `tribos/agentic/sandbox/runner.py` | The subprocess backend: bootstrap, runtime guards, resource limits. |
 | `tribos/agentic/sandbox/process.py` | Shared primitives: process-tree kill, environment allowlist, capped reads. |
-| `tribos/agentic/sandbox/container.py` | The container backend (Docker / Podman): the OS-level boundary. |
+| `tribos/agentic/sandbox/container.py` | The container backend (Docker / Podman): an OS-level boundary. |
+| `tribos/agentic/sandbox/appcontainer.py` | The AppContainer backend (Windows, no Docker): an OS-level boundary. |
 | `tribos/agentic/sandbox/__init__.py` | Settings accessors, the request-permission context variable, dataset scoping. |
 | `tribos/axiom/sagemath.py` | The SageMath runner, contained by the same policy and limits. |
 | `tribos/agentic/analyst.py` | The CodeAct phase, now routed through the gateway. |
@@ -55,7 +56,7 @@ The gateway decides, in this order:
 2. **Policy.** The AST policy (`policy.py`) rejects the code before anything runs, against the engine's profile.
 3. **Limits.** The effective timeout, memory, output, disk and process caps are resolved from the caller's request
    and the server's settings. **A caller may only lower a limit, never raise it.**
-4. **Backend selection.** `auto`, `subprocess` or `container` (see *Backend modes*).
+4. **Backend selection.** `auto`, `subprocess`, `container` or `appcontainer` (see *Backend modes*).
 5. **Audit.** One structured log line per execution: engine, backend, status, duration and the effective limits.
    Never the code, never a secret.
 
@@ -68,7 +69,8 @@ authoritative for direct tool calls that never went through the planner.
 
 Inside the child, the layers below still apply. **None of them is a security boundary on its own.** A Python
 process with numpy, pandas and scipy loaded has a very large attack surface, and pure-Python sandboxes have a
-long history of escapes. They are defence in depth *underneath* the container boundary, not a substitute for it.
+long history of escapes. They are defence in depth *underneath* the container or AppContainer boundary, not a
+substitute for it.
 
 1. **Spotlighting of untrusted text** (Hines et al. 2024, arXiv:2403.14720). The dataset preview, previous
    outputs and the question reach the model inside `<untrusted_data>` blocks, with instruction-like spans
@@ -113,8 +115,8 @@ long history of escapes. They are defence in depth *underneath* the container bo
 6. **No network.** Before user code runs, `socket.socket` is replaced by a subclass whose constructor raises,
    and `create_connection`, `getaddrinfo`, `gethostbyname` and related functions raise `PermissionError`. This is a
    monkeypatch inside the interpreter, and it is the weakest layer. Native extensions that open sockets
-   themselves are not covered. In the container backend the network is also cut at the OS level
-   (`--network none`), which is what actually holds.
+   themselves are not covered. The container (`--network none`) and AppContainer (no network capability) backends
+   also cut the network at the OS level, which is what actually holds.
 7. **Limits.** A wall-clock timeout (default 60 s) kills the whole process tree (`taskkill /T` on Windows, the
    process group on POSIX, `SIGTERM` then `SIGKILL` on POSIX). On POSIX the bootstrap sets RLIMIT_AS
    (default 2048 MB), RLIMIT_CPU, RLIMIT_NOFILE, RLIMIT_FSIZE and RLIMIT_NPROC. On Windows it assigns itself to a
@@ -167,8 +169,9 @@ the rest of the run directory.
 | Mode | What it does | Boundary |
 |---|---|---|
 | `container` | Runs the code in `TRIBOS_SANDBOX_IMAGE` via Docker or Podman. | **OS-level boundary.** Fails closed when no runtime is available. |
+| `appcontainer` | Windows only: runs the hardened child process inside an AppContainer. No Docker, no admin rights. | **OS-level boundary.** Fails closed when the probe does not confirm it. |
 | `subprocess` | Runs the code in a hardened child process on the host. | Defence in depth only. Not a boundary against a determined attacker. |
-| `auto` (default) | Container when a runtime and the image are available, otherwise the subprocess backend. | Depends on the host. |
+| `auto` (default) | Container when a runtime and the image are available, then the AppContainer when its probe confirms it, otherwise the subprocess backend. | Depends on the host. |
 
 The container backend (`tribos/agentic/sandbox/container.py`) starts each run with:
 
@@ -203,9 +206,52 @@ The host-to-container channel is split in three, each with its own trust level:
 Only `/out` is writable by the container's uid, and it is a fresh directory inside the run's own temporary
 tree, removed with the run.
 
-In `auto` mode the runtime probe is cached. When the subprocess backend is used because no container runtime was
-found, the run is still bounded by the in-process limits — but it is **not** an OS-level boundary, and in
+In `auto` mode both probes are cached. When the subprocess backend is used because neither kind of isolation was
+available, the run is still bounded by the in-process limits — but it is **not** an OS-level boundary, and in
 production it should not be relied on.
+
+### The AppContainer backend (Windows)
+
+This is what protects the user's files on a desktop without Docker. `appcontainer.py` starts the same bootstrap and the
+same child as the subprocess backend, but Windows itself confines the process. An access succeeds only when all three of
+these allow it:
+
+| Check | What it lets through |
+|---|---|
+| The user's own rights | As always. |
+| The AppContainer, with **no capabilities** | Objects that name the container's SID: this run's directory and the Python runtime. Objects open to every app container: parts of Windows and Program Files. No network, because that needs a capability. |
+| The restricting SIDs of the token | Objects that also name Everyone, Users, the logon session, the runtime's private SID or this run's random SID. |
+
+The third check is there because an AppContainer alone is not enough. By default Windows lets every app container read
+most of `HKEY_CURRENT_USER`, and `HKCU\Environment` is where `setx OPENAI_API_KEY ...` stores the key. It also keeps
+runs that overlap away from each other's files.
+
+Further:
+
+- **Screen, windows and clipboard.** The child runs on a desktop of its own, in a window station that is not the
+  user's.
+- **Limits.** A job object the parent owns caps memory, CPU time and processes, and ends every process of the run. The
+  bootstrap's own job object nests inside it.
+- **Files of the run.** The code may fill `work/`, `io/` and `tmp/`, but the input files, the bootstrap and the code cell
+  are read-only for it, and it can neither change their permissions nor replace the directories.
+- **The runtime.** The first use grants the container's two SIDs read and execute rights on `sys.base_prefix` and
+  `sys.prefix`, and on nothing else. This takes seconds to a minute, once per machine, and needs no elevation when the
+  user owns those directories. Packages installed later are granted when the next process starts. A runtime in
+  Program Files is readable already.
+- **Nothing is assumed.** The first use starts a real child without the Python-level guards. It must fail to open a file
+  outside its directory, the home directory, the user's registry, the user's window station and a TCP port on this
+  computer, and it must be able to import numpy. Only then is the backend available and reported as `os_isolated`. In
+  addition, every child is created suspended and starts only after its token has been checked.
+
+What it does not do:
+
+- The code can read what Windows opens to every app container and to all users: most of `C:\Windows` and
+  `C:\Program Files`, and machine-wide settings in `HKEY_LOCAL_MACHINE`. It can list the names of open pipes.
+- It shares the kernel with the user. A hole in the Windows kernel is a way out; a virtual machine is stronger.
+- The write budget is not enforced by Windows. Native code can fill the disk until the run ends.
+- The network block is the work of the Windows Filtering Platform. If a machine does not enforce it, the probe finds the
+  network reachable and the backend is unavailable.
+- SageMath does not run in it.
 
 ### Strict mode and degraded mode
 
@@ -255,7 +301,7 @@ The server-wide ceilings (all in the `Code sandbox` group of the settings regist
 | `TRIBOS_SANDBOX_MAX_CONCURRENCY` | 2 | How many sandboxed executions may run at once (1–32). |
 | `TRIBOS_SANDBOX_MAX_RESULT_BYTES` | 3000000 | Aggregate cap on one run's result payload (result, tables, figures), bytes. |
 | `TRIBOS_SANDBOX_MAX_FIGURES` | 6 | Maximum number of Matplotlib figures captured from one run. |
-| `TRIBOS_SANDBOX_BACKEND` | `auto` | `auto`, `subprocess` or `container`. |
+| `TRIBOS_SANDBOX_BACKEND` | `auto` | `auto`, `subprocess`, `container` or `appcontainer`. |
 | `TRIBOS_SANDBOX_IMAGE` | `tribos-sandbox:local` | The container image to run code in. Pin by digest in production. |
 | `TRIBOS_SANDBOX_STRICT_LIMITS` | `false` | Fail a run whose limits could not be applied. |
 | `TRIBOS_SANDBOX_ALLOW_UNISOLATED` | `false` | Allow the subprocess backend in strict mode. Development only. |
@@ -280,7 +326,7 @@ passes the same policy.
 
 ## Verification
 
-Two gates prove the boundary from the outside, the way an attacker would try it:
+Two gates prove the container boundary from the outside, the way an attacker would try it:
 
 ```bash
 docker build -f docker/sandbox.Dockerfile -t tribos-sandbox:local .
@@ -293,7 +339,10 @@ environment, a non-root uid, the process cap, the memory cap, the timeout, no le
 process. Exit code 0 means the boundary held, 1 means it did not, and **2 means it could not be verified** (no
 container runtime) — so a CI job that requires the gate fails rather than passing silently.
 
-`tests/test_feat_sandbox_container.py` covers the same boundary in the test suite, and
+`tests/test_feat_sandbox_appcontainer.py` proves the AppContainer boundary on Windows. Its scripts run without the
+Python-level guards. The file, registry, TCP and UDP attempts first run as an ordinary process, where they succeed.
+
+`tests/test_feat_sandbox_container.py` covers the container boundary in the test suite, and
 `tests/test_feat_sandbox_limits.py`, `tests/test_feat_sandbox_runtime.py`,
 `tests/test_feat_sagemath_sandbox.py`, `tests/test_feat_execution_gateway.py` and
 `tests/test_feat_sandbox_toggle.py` cover the gateway, the runtime hardening, the Sage path, the request toggle
@@ -304,7 +353,7 @@ and the limits. `tests/test_fix_sec.py` carries the `SEC-8` … `SEC-15` regress
 - Native code in allowed packages (numpy, scipy, h5py, numba) can do anything the OS lets the process do. In
   the subprocess backend that is still the host's OS.
 - A library function that writes files internally, or that evaluates strings, is outside what the AST can see.
-- The SageMath backend runs in the subprocess backend; the container image does not yet carry SageMath.
+- SageMath runs without an OS-level boundary; neither the container image nor the AppContainer backend carries it.
 - Memory and CPU limits are best effort on Windows when the Job Object cannot be assigned. The run reports
   `degraded` in that case; strict mode turns it into a failure.
 

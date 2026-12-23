@@ -1,0 +1,54 @@
+# Windows app: static UI export, then the Tauri shell's format check, lints and tests.
+# The installer itself is built with desktop/build.ps1; it is not built here.
+name: TESTS Desktop
+
+on:
+  pull_request:
+    branches: [main, master]
+    paths:
+      - "desktop/**"
+      - "web/**"
+      - "app/backend/desktop.py"
+      - ".github/workflows/tests_desktop.yml"
+  push:
+    branches: [main, master]
+    paths:
+      - "desktop/**"
+      - "web/**"
+      - "app/backend/desktop.py"
+      - ".github/workflows/tests_desktop.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  shell:
+    name: Desktop shell
+    runs-on: windows-latest
+    env:
+      TRIBOS_DESKTOP: "1"
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Static UI export
+        working-directory: web
+        run: |
+          npm ci
+          npx next build
+
+      - name: Shell format, lints and tests
+        working-directory: desktop/src-tauri
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked

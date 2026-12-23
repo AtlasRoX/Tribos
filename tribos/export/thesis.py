@@ -4,8 +4,8 @@ Thesis exports for research projects: typeset HTML, PDF, DOCX, Markdown and a re
 - HTML: the thesis Markdown rendered with KaTeX math, numbered figures (sandbox plots and SVG charts embedded as
   data URIs, so the file stands alone), tables, theorem/proof styling, code listings, a title page and a table of
   contents. Print CSS sets A4 pages.
-- PDF: that HTML printed by headless Chromium (Playwright), with running header and page numbers; KaTeX renders
-  from the vendored copy in assets/katex, so no network is needed. When Chromium is unavailable
+- PDF: that HTML printed by headless Chromium (Playwright's, else the installed Edge or Chrome), with running header and
+  page numbers; KaTeX renders from the vendored copy in assets/katex, so no network is needed. When none is there
   (TRIBOS_THESIS_PDF_ENGINE=fpdf, or no browser), fpdf2 writes a plainer PDF and says so on its first page.
 - DOCX: python-docx through the report renderer's Markdown writer, with PNG figures inserted.
 - bundle: a zip with thesis.md, the figures, every finding's code (.py) and Lean proofs (.lean), and ledger.json.
@@ -367,6 +367,19 @@ computed, sourced or argued.</p></nav>
 </div></body></html>"""
 
 
+def _launch_browser(chromium: Any) -> Any:
+    """Playwright's own Chromium, else the installed Microsoft Edge or Google Chrome: the desktop app bundles no
+    browser, and Windows comes with Edge."""
+    from playwright.sync_api import Error
+
+    for channel in (None, "msedge"):
+        try:
+            return chromium.launch(channel=channel)
+        except Error as exc:
+            logger.info("%s cannot print the thesis: %s", channel or "Playwright's Chromium", str(exc).split("\n", 1)[0])
+    return chromium.launch(channel="chrome")
+
+
 def _chromium_pdf(html_text: str, title: str, rid: str = "") -> bytes:
     """The cover is printed without the running header and footer; the body with them; then the two are joined."""
     """Print the HTML with headless Chromium (sync Playwright; call from a worker thread)."""
@@ -376,7 +389,7 @@ def _chromium_pdf(html_text: str, title: str, rid: str = "") -> bytes:
         path = Path(tmp) / "thesis.html"
         path.write_text(html_text, encoding="utf-8")
         with sync_playwright() as p:
-            browser = p.chromium.launch()
+            browser = _launch_browser(p.chromium)
             try:
                 page = browser.new_page()
                 page.goto(path.as_uri(), wait_until="load")

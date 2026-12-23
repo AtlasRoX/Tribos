@@ -64,7 +64,7 @@ def sandbox_memory_mb() -> int:
 
 
 def sandbox_backend() -> str:
-    """Which isolation backend runs model-written code: auto, subprocess or container."""
+    """Which isolation backend runs model-written code: auto, subprocess, container or appcontainer."""
     return (get_str("TRIBOS_SANDBOX_BACKEND") or "auto").strip().lower()
 
 

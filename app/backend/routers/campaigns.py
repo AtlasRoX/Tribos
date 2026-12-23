@@ -26,6 +26,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
+from app.backend import warmup
 from app.backend.auth import get_current_user
 from tribos.agentic.campaign import (
     CAMPAIGN_ID_RE,
@@ -73,7 +74,7 @@ def _found(campaign: dict[str, Any] | None) -> dict[str, Any]:
     return public_campaign(campaign)
 
 
-@router.post("", status_code=201)
+@router.post("", status_code=201, dependencies=[Depends(warmup.finished)])
 async def create_campaign(req: CampaignCreate, user_id: str = Depends(get_current_user)) -> dict[str, Any]:
     try:
         campaign = await get_campaign_manager().submit(
@@ -192,7 +193,7 @@ async def cancel_campaign(campaign_id: str = CampaignIdPath, user_id: str = Depe
     return _found(await get_campaign_manager().cancel(campaign_id, user_id))
 
 
-@router.post("/{campaign_id}/resume")
+@router.post("/{campaign_id}/resume", dependencies=[Depends(warmup.finished)])
 async def resume_campaign(campaign_id: str = CampaignIdPath, user_id: str = Depends(get_current_user)) -> dict[str, Any]:
     _check_id(campaign_id)
     try:
@@ -201,7 +202,7 @@ async def resume_campaign(campaign_id: str = CampaignIdPath, user_id: str = Depe
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
 
-@router.post("/{campaign_id}/continue")
+@router.post("/{campaign_id}/continue", dependencies=[Depends(warmup.finished)])
 async def continue_campaign(req: CampaignContinue, campaign_id: str = CampaignIdPath,
                             user_id: str = Depends(get_current_user)) -> dict[str, Any]:
     """Another round (default experiments -> analysis -> report) with a follow-up instruction."""

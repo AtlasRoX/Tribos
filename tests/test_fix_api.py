@@ -305,8 +305,9 @@ def test_health_cache_expires(api, monkeypatch):
 def test_heuristic_titles_keep_stem_acronyms():
     from app.backend.main import _heuristic_title
 
-    assert _heuristic_title("explain cfd meshing for a pde on a fem grid") == "CFD Meshing for a PDE on a FEM Grid"
-    assert _heuristic_title("what is the codata value in si units") == "CODATA Value in SI Units"
+    assert _heuristic_title("explain cfd meshing for a pde on a fem grid") == "CFD meshing for a PDE on a FEM grid"
+    assert _heuristic_title("what is the codata value in si units") == "CODATA value in SI units"
+    assert _heuristic_title("a 2 kg mass on a 100 N/m spring") == "2 kg mass on a 100 N/m spring"
 
 
 def test_image_reads_take_the_users_slot_before_parsing(api, monkeypatch):

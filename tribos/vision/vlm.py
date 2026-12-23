@@ -17,8 +17,6 @@ import logging
 import re
 from typing import Any
 
-import httpx
-
 from ..config.settings import get_int, get_str
 
 logger = logging.getLogger(__name__)
@@ -89,6 +87,8 @@ def _ollama_url() -> str:
 def ollama_models(timeout: float = 2.0) -> list[str]:
     """Names of the models the local Ollama server has; [] when it is not running."""
     try:
+        import httpx  # here and below: loaded with the first image, not when the server starts
+
         res = httpx.get(f"{_ollama_url()}/api/tags", timeout=timeout)
         res.raise_for_status()
         return [str(m.get("name") or m.get("model") or "") for m in res.json().get("models") or []]
@@ -114,6 +114,8 @@ def _prompt(draft: str) -> str:
 
 
 async def transcribe_local(image_png: bytes, draft: str, model: str) -> str:
+    import httpx
+
     payload = {
         "model": model,
         "stream": False,

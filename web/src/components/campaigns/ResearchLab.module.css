@@ -79,8 +79,7 @@
 }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .heroText { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
-.kicker { margin: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; letter-spacing: 0.08em;
-  text-transform: uppercase; color: var(--lab-accent); font-weight: 500; }
+.kicker { margin: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--lab-accent); font-weight: 500; }
 .kicker code { font-family: var(--font-mono, monospace); text-transform: none; letter-spacing: 0; color: var(--lab-muted); font-size: 12px; }
 .linkBtn { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--lab-rule-strong); background: transparent;
   color: var(--lab-muted); border-radius: 99px; padding: 2px 9px; font-size: 11px; cursor: pointer; text-transform: none; letter-spacing: 0; }
@@ -132,14 +131,14 @@
 .ringConcluded { stroke: var(--ok); stroke-width: 2.4; }
 .ringLive { stroke: var(--live); stroke-dasharray: 5 6; animation: dash 3s linear infinite; }
 @keyframes dash { to { stroke-dashoffset: -44; } }
-.planet { stroke: var(--surface-base, #fff); stroke-width: 2; fill: var(--idle); transition: fill 0.3s; }
+.planet { stroke: var(--bg-primary); stroke-width: 2; fill: var(--idle); transition: fill 0.3s; }
 .p_passed { fill: var(--ok); }
 .p_running { fill: var(--live); animation: blink 1.2s ease-in-out infinite; }
 .p_disputed { fill: var(--warn); }
 .p_blocked, .p_failed { fill: var(--bad); }
 @keyframes blink { 50% { opacity: 0.35; } }
 .orbitBig { font-size: 30px; font-weight: 500; fill: var(--lab-ink); font-variant-numeric: tabular-nums; }
-.orbitSmall { font-size: 11px; fill: var(--lab-muted); letter-spacing: 0.12em; text-transform: uppercase; }
+.orbitSmall { font-size: 11px; fill: var(--lab-muted); }
 .orbit figcaption { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--lab-muted); text-align: center; max-width: 240px; }
 
 /* Tabs ------------------------------------------------------------------------------------------------------------- */
@@ -155,16 +154,16 @@
 .overview { display: flex; flex-direction: column; gap: 22px; }
 .headline { margin: 0; padding: 14px 18px; border-left: 3px solid var(--lab-accent); background: var(--lab-paper); border-radius: 0 12px 12px 0;
   font-size: 16px; line-height: 1.5; }
-.headline span { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--lab-accent); margin-bottom: 4px; }
+.headline span { display: block; font-size: 11px; color: var(--lab-accent); margin-bottom: 4px; }
 .summary { margin: 0; color: var(--lab-muted); line-height: 1.6; max-width: 90ch; }
-.sectionTitle { margin: 0 0 10px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.14em; color: var(--lab-accent); font-weight: 500;
+.sectionTitle { margin: 0 0 10px; font-size: 12px; color: var(--lab-accent); font-weight: 500;
   display: flex; align-items: center; gap: 8px; }
 .count { font-size: 11px; color: var(--lab-muted); letter-spacing: 0; }
 .deliverables { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .deliverable { position: relative; display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 14px; padding: 14px 16px;
   border: 1px solid var(--lab-rule); border-radius: 14px; background: var(--lab-paper); }
 .stamp { align-self: start; justify-self: start; transform: rotate(-6deg); border: 2px solid currentColor; border-radius: 6px; padding: 2px 8px;
-  font-size: 11.5px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--idle); opacity: 0.9; margin-top: 2px; }
+  font-size: 11.5px; font-weight: 700; color: var(--idle); opacity: 0.9; margin-top: 2px; }
 .d_done .stamp { color: var(--ok); }
 .d_partial .stamp { color: var(--warn); }
 .d_infeasible .stamp { color: var(--bad); }
@@ -179,7 +178,7 @@
 .hyp { padding: 14px 16px; border-radius: 14px; border: 1px solid var(--lab-rule); background: var(--lab-paper); }
 .hyp header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
 .hyp p { margin: 0 0 4px; line-height: 1.5; }
-.verdict { font-size: 11px; text-transform: uppercase; letter-spacing: 0.1em; font-weight: 700; color: var(--idle); }
+.verdict { font-size: 11px; font-weight: 700; color: var(--idle); }
 .v_supported .verdict { color: var(--ok); }
 .v_refuted .verdict { color: var(--bad); }
 .v_undecided .verdict { color: var(--warn); }
@@ -194,7 +193,7 @@
 .t_disputed .tStatus { color: var(--warn); }
 .dotSm { width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid currentColor; }
 .tId { font-family: var(--font-mono, monospace); color: var(--lab-muted); }
-.tKind { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--lab-muted); }
+.tKind { font-size: 11px; color: var(--lab-muted); }
 .tTitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tServes { font-family: var(--font-mono, monospace); font-size: 11px; color: var(--lab-faint); }
 .roundsList { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
@@ -216,7 +215,7 @@
 .fid { font-family: var(--font-mono, monospace); font-size: 12px; padding: 2px 7px; border-radius: 6px; background: var(--lab-paper-2); }
 .cardTitle { flex: 1; font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cardMeta { margin: 4px 0 10px; font-size: 12px; color: var(--lab-faint); }
-.seal { flex: none; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; padding: 3px 9px; border-radius: 99px;
+.seal { flex: none; font-size: 10.5px; font-weight: 700; padding: 3px 9px; border-radius: 99px;
   color: #fff; background: var(--t-reasoned); }
 .tier_formal { background: var(--t-formal); }
 .tier_certified { background: var(--t-certified); }
@@ -252,7 +251,7 @@
 /* Thesis reader -------------------------------------------------------------------------------------------------------- */
 .thesis { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 22px; align-items: start; }
 .toc { position: sticky; top: 12px; display: flex; flex-direction: column; gap: 10px; }
-.tocTitle { margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: 0.14em; color: var(--lab-accent); font-weight: 500; }
+.tocTitle { margin: 0; font-size: 11px; color: var(--lab-accent); font-weight: 500; }
 .toc ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .toc a { display: block; padding: 5px 8px; border-radius: 8px; color: var(--lab-muted); text-decoration: none; font-size: 13px; }
 .toc a:hover { background: var(--lab-paper-2); color: var(--lab-ink); }

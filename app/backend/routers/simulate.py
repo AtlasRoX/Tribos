@@ -17,9 +17,10 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import importlib
 import logging
 import time
-from collections.abc import Callable
+from types import ModuleType
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -28,8 +29,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.backend.auth import get_current_user
 from app.backend.limits import UserConcurrencyLimiter, UserRateLimiter
 from tribos.config.settings import get_float, get_int
-from tribos.dynamis import interactive
-from tribos.dynamis.interactive import DeadlineExceeded, SpecError
+from tribos.dynamis import limits
+from tribos.dynamis.limits import DeadlineExceeded, SpecError
 
 logger = logging.getLogger("tribos.backend.simulate")
 router = APIRouter(prefix="/api/simulate", tags=["simulate"])
@@ -48,7 +49,7 @@ class SimulateRequest(BaseModel):
     parameters: Numbers | None = None
     initial_state: Numbers | None = None
     t_span: list[float] | None = Field(default=None, min_length=2, max_length=2)
-    num_points: int = Field(default=400, ge=2, le=interactive.MAX_NUM_POINTS)
+    num_points: int = Field(default=400, ge=2, le=limits.MAX_NUM_POINTS)
     method: str | None = Field(default=None, max_length=16)
     step_size: float | None = Field(default=None, gt=0)
     num_steps: int | None = Field(default=None, ge=1, le=9999)
@@ -74,7 +75,7 @@ class BifurcationRequest(BaseModel):
     parameter: str = Field(..., min_length=1, max_length=64)
     start: float
     stop: float
-    steps: int = Field(default=100, ge=2, le=interactive.MAX_BIFURCATION_STEPS)
+    steps: int = Field(default=100, ge=2, le=limits.MAX_BIFURCATION_STEPS)
     observable: str | None = Field(default=None, max_length=64)
     transient_fraction: float = Field(default=0.5, ge=0.0, le=0.95)
 
@@ -87,7 +88,7 @@ class VectorFieldRequest(BaseModel):
     y_var: str = Field(..., min_length=1, max_length=64)
     x_range: list[float] = Field(..., min_length=2, max_length=2)
     y_range: list[float] = Field(..., min_length=2, max_length=2)
-    n: int = Field(default=15, ge=2, le=interactive.MAX_VECTOR_FIELD_N)
+    n: int = Field(default=15, ge=2, le=limits.MAX_VECTOR_FIELD_N)
     t: float | None = None
     fixed: Numbers | None = None
 
@@ -96,12 +97,23 @@ def _spec(model: BaseModel) -> dict[str, Any]:
     return {k: v for k, v in model.model_dump().items() if v is not None and k != "num_points"}
 
 
-async def _run(user_id: str, work: Callable[..., dict[str, Any]], **kwargs: Any) -> dict[str, Any]:
+async def _interactive() -> ModuleType:
+    """The computations. They load NumPy, SciPy and SymPy, so the import is left out of the server's own startup
+    (app/backend/warmup.py does it) and runs in a worker thread, never on the event loop."""
+    try:
+        return await asyncio.to_thread(importlib.import_module, "tribos.dynamis.interactive")
+    except ImportError as exc:
+        logger.exception("The simulation engine could not be loaded")
+        raise HTTPException(status_code=503, detail="The simulation engine is not available on the server.") from exc
+
+
+async def _run(user_id: str, name: str, **kwargs: Any) -> dict[str, Any]:
     """Run one computation in a worker thread under the time limit, holding one of the user's slots until it ends.
 
     The computation also gets the deadline itself, so a sweep stops cooperatively; a call that cannot stop (one ODE
     integration) keeps its slot until it finishes, so timed-out calls cannot pile up threads.
     """
+    work = getattr(await _interactive(), name)
     _rate.acquire_or_429(user_id, "Too many simulation requests; wait a moment before trying again.")
     _slots.acquire_or_429(user_id, "Another simulation of yours is still running; wait for it to finish.")
     timeout = float(get_float("TRIBOS_SIMULATE_TIMEOUT_S"))
@@ -127,13 +139,13 @@ async def _run(user_id: str, work: Callable[..., dict[str, Any]], **kwargs: Any)
 
 @router.post("")
 async def simulate(req: SimulateRequest, user_id: str = Depends(get_current_user)) -> dict[str, Any]:
-    return await _run(user_id, interactive.simulate, spec=_spec(req), num_points=req.num_points)
+    return await _run(user_id, "simulate", spec=_spec(req), num_points=req.num_points)
 
 
 @router.post("/bifurcation")
 async def bifurcation(req: BifurcationRequest, user_id: str = Depends(get_current_user)) -> dict[str, Any]:
     return await _run(
-        user_id, interactive.bifurcation, spec=_spec(req.spec), parameter=req.parameter, start=req.start,
+        user_id, "bifurcation", spec=_spec(req.spec), parameter=req.parameter, start=req.start,
         stop=req.stop, steps=req.steps, observable=req.observable, transient_fraction=req.transient_fraction,
     )
 
@@ -141,6 +153,6 @@ async def bifurcation(req: BifurcationRequest, user_id: str = Depends(get_curren
 @router.post("/vector_field")
 async def vector_field(req: VectorFieldRequest, user_id: str = Depends(get_current_user)) -> dict[str, Any]:
     return await _run(
-        user_id, interactive.vector_field, spec=_spec(req.spec), x_var=req.x_var, y_var=req.y_var,
+        user_id, "vector_field", spec=_spec(req.spec), x_var=req.x_var, y_var=req.y_var,
         x_range=req.x_range, y_range=req.y_range, n=req.n, t=req.t, fixed=req.fixed,
     )

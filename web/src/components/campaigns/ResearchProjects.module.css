@@ -17,7 +17,7 @@
   gap: 10px;
   height: 52px;
   min-height: 52px;
-  padding: 0 18px;
+  padding: 0 calc(18px + var(--window-controls, 0px)) 0 18px;
   border-bottom: 1px solid var(--border-subtle);
   background: transparent;
 }

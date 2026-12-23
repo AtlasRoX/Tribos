@@ -365,7 +365,7 @@ _SETTINGS: Sequence[Setting] = (
     Setting("TRIBOS_PYTHON_WORKER_MEMORY_MB", "int", 2048, "Memory limit for scientific Python worker in MB.", _SBX, min=256, max=16384),
     Setting("TRIBOS_PYTHON_WORKER_CONTAINER_ENGINE", "str", "auto", "Execution isolation engine for Python worker: auto, subprocess, docker, podman.", _SBX, choices=("auto", "subprocess", "docker", "podman")),
     # --- Sandbox isolation and limits ---------------------------------------------------------------------------
-    Setting("TRIBOS_SANDBOX_BACKEND", "str", "auto", "Isolation backend for model-written code: auto (container when available, else subprocess), subprocess (defence in depth only), container (OS-level boundary).", _SBX, choices=("auto", "subprocess", "container")),
+    Setting("TRIBOS_SANDBOX_BACKEND", "str", "auto", "Isolation of model-written code: auto (first that works of container, appcontainer, subprocess), container or appcontainer (Windows, no Docker) for an OS-level boundary, subprocess for none.", _SBX, choices=("auto", "subprocess", "container", "appcontainer")),
     Setting("TRIBOS_SANDBOX_IMAGE", "str", "tribos-sandbox:local", "Container image the container backend runs model-written code in; pin it by digest in production.", _SBX),
     Setting("TRIBOS_SANDBOX_CONTAINER_ENGINE", "str", "auto", "Container CLI the sandbox backend uses: auto (docker or podman, whichever is on PATH), docker, podman.", _SBX, choices=("auto", "docker", "podman")),
     Setting("TRIBOS_SANDBOX_MAX_CONCURRENCY", "int", 2, "How many sandboxed executions may run at the same time.", _SBX, min=1, max=32),
@@ -374,7 +374,7 @@ _SETTINGS: Sequence[Setting] = (
     Setting("TRIBOS_SANDBOX_MAX_PROCESSES", "int", 64, "Process-count cap of one sandboxed execution.", _SBX, min=1, max=512),
     Setting("TRIBOS_SANDBOX_MAX_RESULT_BYTES", "int", 3000000, "Aggregate cap of one execution's result payload (result, tables and figures together), in bytes.", _SBX, min=100000, max=50000000),
     Setting("TRIBOS_SANDBOX_STRICT_LIMITS", "bool", False, "Fail a sandboxed execution whose resource limits could not be applied instead of running it degraded.", _SBX),
-    Setting("TRIBOS_SANDBOX_ALLOW_UNISOLATED", "bool", False, "In strict mode, still allow the subprocess backend (no OS-level isolation boundary). Development only. Without strict mode, auto mode falls back to it whenever no container runtime is available.", _SBX),
+    Setting("TRIBOS_SANDBOX_ALLOW_UNISOLATED", "bool", False, "In strict mode, still allow the subprocess backend (no OS-level isolation). Development only. Without strict mode, auto falls back to it when neither a container nor an AppContainer works.", _SBX),
     Setting("TRIBOS_SANDBOX_SAGE_ENABLED", "bool", True, "Offer the SageMath tools. TRIBOS_SANDBOX=off overrides this.", _SBX),
     Setting("TRIBOS_SANDBOX_SAGE_TIMEOUT_S", "int", 120, "Wall-clock limit of one SageMath execution, in seconds.", _SBX, min=10, max=600),
     Setting("TRIBOS_SANDBOX_SAGE_ALLOW_WSL", "bool", False, "Allow SageMath to run inside WSL, where the Python-level sandbox guards do not apply.", _SBX),

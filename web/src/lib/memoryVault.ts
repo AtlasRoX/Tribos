@@ -1,4 +1,4 @@
-// Memory Vault display helpers (UI-005), aligned with the real API contract:
+// Memory display helpers (UI-005), aligned with the real API contract:
 //   GET  /api/memory/stats    -> {status, db_size_kb, total_nodes, total_threads, total_verified_empirical,
 //                                 total_contradictions_resolved}   (tribos/utils/memory/research_memory.py)
 //   GET  /api/memory/entities -> {entities: [{entity, mention_count, first_seen, last_seen}], count}
@@ -9,32 +9,18 @@ function n(v: unknown): number | null {
   return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 
-export interface StatTile {
-  label: string;
-  value: string;
-  sub: string;
+/** What is remembered, in one sentence: only counts the server sent. "" when it sent none. */
+export function memorySentence(stats: Record<string, unknown> | null | undefined): string {
+  const nodes = n(stats?.total_nodes);
+  if (!stats || !nodes) return "";
+  const chats = n(stats.total_threads);
+  const grounded = n(stats.total_verified_empirical);
+  const from = chats ? ` from ${chats} chat${chats === 1 ? "" : "s"}` : "";
+  const tools = grounded !== null ? ` ${grounded} of them came from a calculation or a source.` : "";
+  return `Tribos remembers ${nodes} things${from}.${tools}`;
 }
 
-/** Tiles for the vault header; a field the server did not send is not shown as 0. */
-export function memoryStatTiles(stats: Record<string, unknown> | null | undefined): StatTile[] {
-  if (!stats) return [];
-  const tiles: StatTile[] = [];
-  const nodes = n(stats.total_nodes);
-  if (nodes !== null) tiles.push({ label: "Stored memories", value: String(nodes), sub: "questions, answers, findings" });
-  const threads = n(stats.total_threads);
-  if (threads !== null) tiles.push({ label: "Investigations", value: String(threads), sub: "threads with server memory" });
-  const verified = n(stats.total_verified_empirical);
-  if (verified !== null) {
-    tiles.push({ label: "Tool-grounded", value: String(verified), sub: "marked empirical by the system" });
-  }
-  const contradictions = n(stats.total_contradictions_resolved);
-  if (contradictions !== null) tiles.push({ label: "Contradictions", value: String(contradictions), sub: "flagged between memories" });
-  const kb = n(stats.db_size_kb);
-  if (kb !== null) tiles.push({ label: "Database size", value: `${kb} KB`, sub: "server memory store (all users)" });
-  return tiles;
-}
-
-/** Count for the header badge: stored memories (older servers: messages). */
+/** Count beside Memory in the sidebar: stored memories (older servers: messages). */
 export function memoryBadgeCount(stats: Record<string, unknown> | null | undefined): number {
   if (!stats) return 0;
   return n(stats.total_nodes) ?? n(stats.total_messages) ?? 0;
@@ -68,10 +54,10 @@ export function verificationStatusLabel(status: unknown): { text: string; tone: 
   return STATUS_LABELS[s] || { text: s ? s.replace(/_/g, " ").toLowerCase() : "status not reported", tone: "neutral" };
 }
 
-/** "3 mentions · last 2026-10-17" for an entity of the vault. */
+/** "3 mentions, last on 2026-10-17" for a topic. */
 export function entitySummary(ent: Record<string, unknown> | null | undefined): string {
   if (!ent) return "";
   const count = n(ent.mention_count);
   const last = typeof ent.last_seen === "string" ? ent.last_seen.slice(0, 10) : "";
-  return [count !== null ? `${count} mention${count === 1 ? "" : "s"}` : "", last ? `last ${last}` : ""].filter(Boolean).join(" · ");
+  return [count !== null ? `${count} mention${count === 1 ? "" : "s"}` : "", last ? `last on ${last}` : ""].filter(Boolean).join(", ");
 }

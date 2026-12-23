@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { Check, Copy, Database, LoaderCircle, Pencil, Trash2, X } from "lucide-react";
-import styles from "./Datasets.module.css";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Check, Copy, Pencil, Trash2 } from "lucide-react";
 import type { DatasetLimits, DatasetRecord, UploadKind } from "@/types/datasets";
-import { KindIcon, ProvenanceForm, useFocusTrap } from "@/components/ProvenanceForm";
+import { KindIcon, ProvenanceForm } from "@/components/ProvenanceForm";
+import { WorkingWave } from "@/components/home/WorkingWave";
+import { PanelEmpty, PanelError, SidePanel, panelStyles } from "@/components/panel/SidePanel";
+import { timeWords } from "@/lib/jobList";
 import {
   DEFAULT_DATASET_LIMITS,
   KIND_NAMES,
@@ -32,7 +33,7 @@ export interface DatasetLibraryProps {
   limits?: DatasetLimits;
 }
 
-const KIND_SHORT: Record<string, string> = { table: "table", hdf5: "HDF5", mat: ".mat", paper: "paper", legacy: "legacy" };
+const KIND_SHORT: Record<string, string> = { table: "Table", hdf5: "HDF5", mat: "MATLAB", paper: "Paper", legacy: "Older upload" };
 
 /** "CSV, TSV and XLSX tables (up to 100 MB), …" from the server's limits. */
 function acceptedSummary(limits: DatasetLimits): string {
@@ -59,8 +60,6 @@ export function DatasetLibrary({
   const [confirming, setConfirming] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
-  const drawerRef = useRef<HTMLDivElement>(null);
-  const titleId = useId();
   const headersRef = useRef(authHeaders);
   useEffect(() => {
     headersRef.current = authHeaders;
@@ -79,8 +78,6 @@ export function DatasetLibrary({
   useEffect(() => {
     void load();
   }, [load]);
-
-  useFocusTrap(drawerRef, !editing, onClose);
 
   const copy = async (sha: string) => {
     try {
@@ -107,149 +104,77 @@ export function DatasetLibrary({
     }
   };
 
-  if (typeof document === "undefined") return null;
-  return createPortal(
-    <>
-      <div className={styles.drawerOverlay} onMouseDown={onClose} />
-      <div ref={drawerRef} className={styles.drawer} role="dialog" aria-modal="true" aria-labelledby={titleId}>
-        <div className={styles.dialogHead}>
-          <div style={{ minWidth: 0 }}>
-            <h2 id={titleId} className={styles.dialogTitle}>
-              <Database style={{ width: 16, height: 16, marginRight: 8, verticalAlign: "-2px" }} aria-hidden="true" />
-              Your datasets
-            </h2>
-            <p className={styles.dialogSub}>Visible only to you. Files are validated on upload and never served back.</p>
+  const row = (r: DatasetRecord) => {
+    const attached = attachedIds.includes(r.id);
+    const analysable = isAnalysable(r);
+    const warnings = [...(r.validation?.warnings || []), ...(analysable ? [] : [r.unsupported_reason || "Tribos no longer analyses this kind of file. Delete it to free the space."])];
+    const source = r.provenance?.source ? sourceLabel(r.provenance.source) : "";
+    const busy = deleting === r.id;
+    return (
+      <li key={r.id} className={panelStyles.row}>
+        <span className={panelStyles.mark} aria-hidden="true"><KindIcon kind={r.kind} size={16} /></span>
+        <div className={panelStyles.main}>
+          <p className={panelStyles.name} title={r.display_name}>{r.display_name}</p>
+          <p className={panelStyles.meta}>
+            {[KIND_SHORT[r.kind] ?? r.legacy_kind ?? r.kind, dimsOf(r), formatBytes(r.size_bytes)].filter(Boolean).join(", ")}
+          </p>
+          <p className={panelStyles.meta}>
+            {[`Added ${timeWords(new Date(r.uploaded_at))}`, source].filter(Boolean).join(", ")}
+          </p>
+          {warnings.map((w) => <p key={w} className={panelStyles.warning}>{w}</p>)}
+          {confirming === r.id && (
+            <div className={panelStyles.confirm}>
+              <span>Delete this file from Tribos?</span>
+              <button type="button" className={`${panelStyles.small} ${panelStyles.danger}`} onClick={() => remove(r.id)} disabled={busy}>
+                {busy ? "Deleting…" : "Delete"}
+              </button>
+              <button type="button" className={panelStyles.small} onClick={() => setConfirming(null)}>Keep</button>
+            </div>
+          )}
+        </div>
+        {confirming !== r.id && (
+          <div className={panelStyles.actions}>
+            <button type="button" className="icon-btn" onClick={() => copy(r.sha256)} aria-label={`Copy the SHA-256 checksum of ${r.display_name}`}
+              title={copied === r.sha256 ? "Copied" : `Copy checksum (SHA-256 ${r.sha256.slice(0, 12)}…)`}>
+              {copied === r.sha256 ? <Check style={{ width: 15, height: 15 }} /> : <Copy style={{ width: 15, height: 15 }} />}
+            </button>
+            <button type="button" className="icon-btn" onClick={() => setEditing(r)} aria-label={`Edit the source of ${r.display_name}`} title="Edit source">
+              <Pencil style={{ width: 15, height: 15 }} />
+            </button>
+            <button type="button" className="icon-btn" onClick={() => setConfirming(r.id)} aria-label={`Delete ${r.display_name}`} title="Delete">
+              <Trash2 style={{ width: 15, height: 15 }} />
+            </button>
+            {attached ? (
+              <span className={panelStyles.done}><Check style={{ width: 14, height: 14 }} aria-hidden="true" /> Attached</span>
+            ) : (
+              <button type="button" className={panelStyles.small} style={{ marginLeft: 6 }} onClick={() => onAttach(r)} disabled={attachDisabled || !analysable}
+                title={!analysable ? "This file cannot be analysed" : attachDisabled ? "A question can use up to 5 datasets" : `Attach ${r.display_name} to your question`}>
+                Attach
+              </button>
+            )}
           </div>
-          <button type="button" className={styles.iconButton} onClick={onClose} aria-label="Close dataset library">
-            <X style={{ width: 16, height: 16 }} />
-          </button>
-        </div>
+        )}
+      </li>
+    );
+  };
 
-        <div className={styles.drawerBody}>
-          {error && (
-            <div className={styles.error} role="alert" style={{ marginBottom: 12 }}>
-              {error}
-            </div>
-          )}
-          {records === null ? (
-            <div className={styles.status} role="status">
-              <LoaderCircle className={styles.spin} style={{ width: 14, height: 14 }} aria-hidden="true" />
-              Loading…
-            </div>
-          ) : records.length === 0 ? (
-            <div className={styles.empty}>
-              No uploads yet. Attach a numeric dataset or a paper from the paperclip in the composer: {acceptedSummary(limits)}.
-            </div>
-          ) : (
-            <table className={styles.table}>
-              <thead>
-                <tr>
-                  <th scope="col">Name</th>
-                  <th scope="col">Kind</th>
-                  <th scope="col">Dims</th>
-                  <th scope="col">Size</th>
-                  <th scope="col">sha256</th>
-                  <th scope="col">Uploaded</th>
-                  <th scope="col">Source</th>
-                  <th scope="col">
-                    <span className="sr-only">Actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {records.map((r) => {
-                  const attached = attachedIds.includes(r.id);
-                  const analysable = isAnalysable(r);
-                  const warnings = [...(r.validation?.warnings || []), ...(analysable ? [] : [r.unsupported_reason || "This upload is no longer analysed."])];
-                  return (
-                    <tr key={r.id}>
-                      <td className={styles.nameCell} title={`${r.display_name} (${r.id})${warnings.length ? `\n${warnings.join("\n")}` : ""}`}>
-                        <span className={styles[`kind_${r.kind}`] || styles.kind_legacy} style={{ marginRight: 6, verticalAlign: "-2px" }}>
-                          <KindIcon kind={r.kind} size={13} />
-                        </span>
-                        {r.display_name}
-                      </td>
-                      <td data-label="Kind">{KIND_SHORT[r.kind] ?? r.legacy_kind ?? r.kind}</td>
-                      <td data-label="Dims">{dimsOf(r) || "–"}</td>
-                      <td data-label="Size">{formatBytes(r.size_bytes)}</td>
-                      <td data-label="sha256">
-                        <span className={styles.mono}>{r.sha256.slice(0, 12)}</span>{" "}
-                        <button
-                          type="button"
-                          className={styles.iconButton}
-                          style={{ width: 22, height: 22, verticalAlign: "middle" }}
-                          onClick={() => copy(r.sha256)}
-                          aria-label={`Copy full sha256 of ${r.display_name}`}
-                          title="Copy full sha256"
-                        >
-                          {copied === r.sha256 ? <Check style={{ width: 12, height: 12 }} /> : <Copy style={{ width: 12, height: 12 }} />}
-                        </button>
-                      </td>
-                      <td data-label="Uploaded">{new Date(r.uploaded_at).toLocaleString()}</td>
-                      <td data-label="Source">{sourceLabel(r.provenance?.source)}</td>
-                      <td>
-                        <div className={styles.rowActions}>
-                          {confirming === r.id ? (
-                            <>
-                              <button
-                                type="button"
-                                className={`${styles.buttonDanger} ${styles.small}`}
-                                onClick={() => remove(r.id)}
-                                disabled={deleting === r.id}
-                              >
-                                {deleting === r.id ? "Deleting…" : "Delete"}
-                              </button>
-                              <button type="button" className={`${styles.button} ${styles.small}`} onClick={() => setConfirming(null)}>
-                                Keep
-                              </button>
-                            </>
-                          ) : (
-                            <>
-                              <button
-                                type="button"
-                                className={`${styles.buttonPrimary} ${styles.small}`}
-                                onClick={() => onAttach(r)}
-                                disabled={attached || attachDisabled || !analysable}
-                                title={
-                                  !analysable
-                                    ? r.unsupported_reason || "This upload is no longer analysed; delete it to free the space."
-                                    : attachDisabled && !attached
-                                      ? "Up to 5 datasets per question"
-                                      : undefined
-                                }
-                              >
-                                {attached ? "Attached" : "Attach"}
-                              </button>
-                              <button
-                                type="button"
-                                className={`${styles.button} ${styles.small}`}
-                                onClick={() => setEditing(r)}
-                                aria-label={`Edit provenance of ${r.display_name}`}
-                                title="Edit provenance"
-                              >
-                                <Pencil style={{ width: 12, height: 12 }} />
-                              </button>
-                              <button
-                                type="button"
-                                className={`${styles.button} ${styles.small}`}
-                                onClick={() => setConfirming(r.id)}
-                                aria-label={`Delete ${r.display_name}`}
-                                title="Delete"
-                              >
-                                <Trash2 style={{ width: 12, height: 12 }} />
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          )}
-        </div>
-      </div>
+  return (
+    <>
+      <SidePanel id="datasets-drawer" title="Your datasets" initial={540} paused={editing !== null} onClose={onClose}>
+        {error && <PanelError onRetry={() => void load()}>{error}</PanelError>}
+        {records === null ? (
+          <p className={panelStyles.loading} role="status"><WorkingWave /> Loading your datasets</p>
+        ) : records.length > 0 ? (
+          <>
+            <p className={panelStyles.lead}>Only you can see these files. Attach one to ask a question about it.</p>
+            <ul className={panelStyles.list}>{records.map(row)}</ul>
+          </>
+        ) : error ? null : (
+          <PanelEmpty title="No datasets yet">
+            Choose Attach under the question box to add a file. Tribos reads {acceptedSummary(limits)}.
+          </PanelEmpty>
+        )}
+      </SidePanel>
       {editing && (
         <ProvenanceForm
           mode="edit"
@@ -265,7 +190,6 @@ export function DatasetLibrary({
           }}
         />
       )}
-    </>,
-    document.body,
+    </>
   );
 }

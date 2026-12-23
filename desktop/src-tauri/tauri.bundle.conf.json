@@ -1,0 +1,14 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "resources": {
+      "../../.desktop-build/stage/runtime": "runtime",
+      "../../.desktop-build/stage/backend": "backend"
+    },
+    "windows": {
+      "nsis": {
+        "installerHooks": "./installer/hooks.nsh"
+      }
+    }
+  }
+}

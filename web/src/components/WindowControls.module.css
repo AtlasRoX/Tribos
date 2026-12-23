@@ -1,0 +1,32 @@
+.controls {
+  position: fixed;
+  top: 0;
+  right: 0;
+  z-index: 1300; /* above every dialog and the tour (1200) */
+  display: flex;
+  height: 52px; /* the header's height: the glyphs line up with its buttons */
+}
+
+/* The buttons reach the window's corner, so a maximized window closes with the pointer thrown there. */
+.button {
+  width: 44px;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.button:hover {
+  background: var(--bg-surface-hover);
+  color: var(--text-heading);
+}
+
+.close:hover {
+  background: #c42b1c;
+  color: #fff;
+}

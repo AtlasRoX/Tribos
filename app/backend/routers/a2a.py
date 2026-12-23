@@ -27,6 +27,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response
 
+from app.backend import warmup
 from app.backend.auth import get_current_user
 from app.backend.routers.mcp import (
     INTERNAL_ERROR,
@@ -256,7 +257,7 @@ async def _handle(user_id: str, method: str, params: dict[str, Any]) -> Any:
     raise RpcError(METHOD_NOT_FOUND, f"Method not found: {method[:80]}")
 
 
-@router.post("/a2a")
+@router.post("/a2a", dependencies=[Depends(warmup.finished)])
 async def a2a_endpoint(request: Request, user_id: str = Depends(get_current_user)) -> Response:
     payload, error = await parse_body(request)
     if error is not None:

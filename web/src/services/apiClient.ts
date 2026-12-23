@@ -126,6 +126,8 @@ export interface RequestOptions {
 
 /** fetch() that resolves only for a 2xx response and throws a readable error otherwise. */
 export async function apiFetch(url: string, init: RequestInit = {}, options: RequestOptions = {}): Promise<Response> {
+  // Services build `${backendUrl}/api/...`: a relative address means the Windows app's engine has no port yet.
+  if (url.startsWith("/")) throw new ApiError(0, "The Tribos engine is still starting.");
   let res: Response;
   try {
     res = await fetch(url, init);
