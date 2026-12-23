@@ -232,20 +232,6 @@
   padding: 5px 0;
 }
 
-.drawer {
-  position: fixed;
-  right: 0;
-  top: 0;
-  bottom: 0;
-  width: min(360px, 92vw);
-  background: var(--bg-surface);
-  border-left: 1px solid var(--border-subtle);
-  box-shadow: var(--card-shadow);
-  padding: 14px;
-  overflow-y: auto;
-  z-index: 220;
-}
-
 .notice,
 .hint {
   font-size: 12.5px;

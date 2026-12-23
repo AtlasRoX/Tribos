@@ -1,31 +1,34 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ExternalLink, Inbox, RefreshCw, RotateCcw, Square, Trash2, X } from "lucide-react";
+import { Check, CircleAlert, CircleStop, Clock, Inbox, Pause, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
 import type { AuthHeaders } from "@/services/datasetService";
 import { cancelJob, deleteJob, listJobs, resumeJob } from "@/services/agentService";
 import type { JobSummary } from "@/types/agentic";
+import { groupJobs, jobDate, jobState, jobTitle, timeWords, type JobTone } from "@/lib/jobList";
+import { WorkingWave } from "@/components/home/WorkingWave";
+import { PanelEmpty, PanelError, SidePanel, panelStyles } from "@/components/panel/SidePanel";
 import { FRAMEWORK_NAMES } from "./AgentRunPanel";
-import { Pill, statusTone, str, styles } from "./ui";
-import { ResizeHandle } from "@/components/ResizeHandle";
-import { usePanelWidth } from "@/hooks/usePanelWidth";
+import { str, styles } from "./ui";
 
-const ACTIVE = new Set(["queued", "running", "waiting_approval"]);
 const POLL_MS = 5000;
 
-function when(v: unknown): string {
-  if (v == null || v === "") return "";
-  const d = typeof v === "number" ? new Date(v < 1e12 ? v * 1000 : v) : new Date(String(v));
-  if (Number.isNaN(d.getTime())) return str(v);
-  return d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const icon = { width: 16, height: 16 } as const;
+
+function JobMark({ tone }: { tone: JobTone }) {
+  const color = tone === "ok" ? "ok" : tone === "bad" ? "bad" : tone === "working" ? "info" : undefined;
+  return (
+    <span className={panelStyles.mark} data-tone={color} aria-hidden="true">
+      {tone === "working" ? <WorkingWave />
+        : tone === "waiting" ? <Clock style={icon} />
+        : tone === "ok" ? <Check style={icon} />
+        : tone === "bad" ? <CircleAlert style={icon} />
+        : <Pause style={icon} />}
+    </span>
+  );
 }
 
-export function jobTitle(j: JobSummary): string {
-  const text = str(j.title || j.request?.message || j.message).replace(/\s+/g, " ").trim();
-  return text ? (text.length > 90 ? `${text.slice(0, 89)}…` : text) : j.job_id;
-}
-
-/** Background jobs (F13): list, status, open (reattach to the event stream), cancel, resume, delete. */
+/** Background jobs (F13): list, state, open (reattach to the event stream), stop, resume, delete. */
 export function JobsPanel({
   backendUrl,
   authHeaders,
@@ -41,25 +44,26 @@ export function JobsPanel({
   /** True while another answer is streaming; opening a job waits until it finishes. */
   openDisabled: boolean;
 }) {
-  const panelWidth = usePanelWidth("jobs-drawer", { initial: 460, min: 340, max: 900 });
   const [open, setOpen] = useState(false);
-  const [jobs, setJobs] = useState<JobSummary[]>([]);
+  const [jobs, setJobs] = useState<JobSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<string | null>(null);
   const authRef = useRef(authHeaders);
-  authRef.current = authHeaders;
+  useEffect(() => {
+    authRef.current = authHeaders;
+  });
 
   const load = useCallback(async () => {
     try {
-      const list = await listJobs(backendUrl, authRef.current);
-      list.sort((a, b) => String(b.created ?? b.created_at ?? "").localeCompare(String(a.created ?? a.created_at ?? "")));
-      setJobs(list);
+      setJobs(await listJobs(backendUrl, (extra) => authRef.current(extra)));
       setError(null);
       setUnavailable(false);
-    } catch (err: any) {
-      if (err?.status === 404) setUnavailable(true);
-      else setError(err?.message || "Jobs could not be loaded.");
+    } catch (err) {
+      const e = err as { status?: number; message?: string };
+      if (e?.status === 404) setUnavailable(true);
+      else setError(e?.message || "Your jobs could not be loaded.");
     }
   }, [backendUrl]);
 
@@ -67,7 +71,8 @@ export function JobsPanel({
     void load();
   }, [load, refreshKey]);
 
-  const activeCount = jobs.filter((j) => ACTIVE.has(str(j.status))).length;
+  const { active, ended } = groupJobs(jobs ?? []);
+  const activeCount = active.length;
 
   // Poll while the panel is open, or slowly while a job is still running (keeps the badge honest).
   useEffect(() => {
@@ -77,28 +82,87 @@ export function JobsPanel({
   }, [open, activeCount, load]);
 
   useEffect(() => {
-    if (!open) return;
-    void load();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
+    if (open) void load();
   }, [open, load]);
 
-  const act = async (j: JobSummary, fn: typeof cancelJob, label: string) => {
+  const close = () => {
+    setOpen(false);
+    setConfirming(null);
+  };
+
+  const act = async (j: JobSummary, fn: typeof cancelJob, failed: string) => {
     setBusyId(j.job_id);
     try {
       await fn(backendUrl, authHeaders, j.job_id);
+      setConfirming(null);
       await load();
-    } catch (err: any) {
-      setError(`${label} failed: ${err?.message || "unknown error"}`);
+    } catch (err) {
+      setError(`${failed} ${(err as Error)?.message || ""}`.trim());
     } finally {
       setBusyId(null);
     }
   };
 
   if (unavailable) return null;
+
+  const row = (j: JobSummary) => {
+    const state = jobState(j.status);
+    const title = jobTitle(j);
+    const approach = str(j.request?.framework);
+    const asked = timeWords(jobDate(j));
+    const busy = busyId === j.job_id;
+    return (
+      <li key={j.job_id} className={panelStyles.row} data-open={!openDisabled || undefined}>
+        <JobMark tone={state.tone} />
+        <div className={panelStyles.main}>
+          <button
+            type="button"
+            className={panelStyles.name}
+            disabled={openDisabled}
+            title={openDisabled ? "Wait for the running answer to finish" : state.active ? "Follow it in the chat it was asked in" : "Show it in the chat it was asked in"}
+            onClick={() => {
+              onOpen(j);
+              close();
+            }}
+          >
+            {title}
+          </button>
+          <p className={panelStyles.meta}>
+            {[state.word, asked && `asked ${asked}`, approach ? FRAMEWORK_NAMES[approach] || approach : ""].filter(Boolean).join(", ")}
+          </p>
+          {j.error ? <p className={panelStyles.problem}>{str(j.error)}</p> : null}
+          {confirming === j.job_id && (
+            <div className={panelStyles.confirm}>
+              <span>Delete this job and its saved result?</span>
+              <button type="button" className={`${panelStyles.small} ${panelStyles.danger}`} disabled={busy} onClick={() => void act(j, deleteJob, "The job was not deleted.")}>
+                Delete
+              </button>
+              <button type="button" className={panelStyles.small} onClick={() => setConfirming(null)}>Keep</button>
+            </div>
+          )}
+        </div>
+        {confirming !== j.job_id && (
+          <div className={panelStyles.actions}>
+            {state.active && (
+              <button type="button" className="icon-btn" disabled={busy} onClick={() => void act(j, cancelJob, "The job was not stopped.")} aria-label={`Stop: ${title}`} title="Stop">
+                <CircleStop style={{ width: 16, height: 16 }} aria-hidden="true" />
+              </button>
+            )}
+            {state.resumable && (
+              <button type="button" className="icon-btn" disabled={busy} onClick={() => void act(j, resumeJob, "The job was not resumed.")} aria-label={`Resume: ${title}`} title="Resume">
+                <RotateCcw style={{ width: 15, height: 15 }} aria-hidden="true" />
+              </button>
+            )}
+            {!state.active && (
+              <button type="button" className="icon-btn" disabled={busy} onClick={() => setConfirming(j.job_id)} aria-label={`Delete: ${title}`} title="Delete">
+                <Trash2 style={{ width: 15, height: 15 }} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        )}
+      </li>
+    );
+  };
 
   return (
     <>
@@ -120,106 +184,29 @@ export function JobsPanel({
       </button>
 
       {open && (
-        <>
-          <div
-            style={{
-              position: "fixed",
-              inset: 0,
-              zIndex: 79,
-              backgroundColor: "rgba(3, 4, 12, 0.65)",
-              backdropFilter: "blur(6px)",
-              WebkitBackdropFilter: "blur(6px)",
-              animation: "modalFadeIn 0.15s ease-out forwards",
-            }}
-            onClick={() => setOpen(false)}
-            aria-hidden="true"
-          />
-          <div className={styles.drawer} role="dialog" aria-modal="true" aria-label="Background jobs" style={{ width: panelWidth.width }}>
-          <ResizeHandle edge="left" panel={panelWidth} label="Background jobs width" />
-          <div className={styles.drawerHead}>
-            <div>
-              <div className={styles.title}>Background jobs</div>
-              <div className={styles.meta}>Runs keep going on the server when you close the tab.</div>
-            </div>
-            <div className={styles.row}>
-              <button type="button" className={styles.btn} onClick={() => void load()} aria-label="Refresh jobs">
-                <RefreshCw style={{ width: 12, height: 12 }} aria-hidden="true" />
-              </button>
-              <button type="button" className={styles.btn} onClick={() => setOpen(false)} aria-label="Close jobs">
-                <X style={{ width: 13, height: 13 }} aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-          <div className={styles.drawerBody}>
-            {error && (
-              <p className={styles.errorText} role="alert">
-                {error}
-              </p>
-            )}
-            {jobs.length === 0 ? (
-              <p className={styles.muted}>No background jobs yet. Switch on &quot;Background&quot; in the composer to queue a question.</p>
-            ) : (
-              jobs.map((j) => {
-                const status = str(j.status) || "unknown";
-                const active = ACTIVE.has(status);
-                const fw = str(j.request?.framework);
-                return (
-                  <div key={j.job_id} className={styles.itemBox}>
-                    <div className={styles.row} style={{ alignItems: "flex-start" }}>
-                      <span className={styles.rowGrow} style={{ color: "var(--text-heading)", overflowWrap: "anywhere" }}>
-                        {jobTitle(j)}
-                      </span>
-                      <Pill tone={statusTone(status)}>{status.replace(/_/g, " ")}</Pill>
-                    </div>
-                    <div className={styles.meta} style={{ marginTop: 3 }}>
-                      {[fw ? FRAMEWORK_NAMES[fw] || fw : "", when(j.created ?? j.created_at), j.job_id].filter(Boolean).join(" · ")}
-                    </div>
-                    {j.error && <p className={styles.errorText}>{str(j.error)}</p>}
-                    <div className={styles.btnRow} style={{ marginTop: 6 }}>
-                      <button
-                        type="button"
-                        className={styles.btn}
-                        disabled={openDisabled}
-                        title={openDisabled ? "Wait for the running answer to finish" : active ? "Follow the live run in the investigation it was asked in" : "Show the result in the investigation it was asked in"}
-                        onClick={() => {
-                          onOpen(j);
-                          setOpen(false);
-                        }}
-                      >
-                        <ExternalLink style={{ width: 12, height: 12 }} aria-hidden="true" /> Open
-                      </button>
-                      {active && (
-                        <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={busyId === j.job_id} onClick={() => act(j, cancelJob, "Cancel")}>
-                          <Square style={{ width: 11, height: 11 }} aria-hidden="true" /> Cancel
-                        </button>
-                      )}
-                      {(status === "interrupted" || status === "failed" || status === "cancelled") && (
-                        <button type="button" className={styles.btn} disabled={busyId === j.job_id} onClick={() => act(j, resumeJob, "Resume")}>
-                          <RotateCcw style={{ width: 12, height: 12 }} aria-hidden="true" /> Resume
-                        </button>
-                      )}
-                      {!active && (
-                        <button
-                          type="button"
-                          className={`${styles.btn} ${styles.btnDanger}`}
-                          disabled={busyId === j.job_id}
-                          onClick={() => {
-                            if (window.confirm("Delete this job and its saved events?")) void act(j, deleteJob, "Delete");
-                          }}
-                          aria-label="Delete job"
-                        >
-                          <Trash2 style={{ width: 12, height: 12 }} aria-hidden="true" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
-      </>
-    )}
+        <SidePanel
+          id="jobs-drawer"
+          title="Background jobs"
+          onClose={close}
+          actions={
+            <button type="button" className="icon-btn" onClick={() => void load()} aria-label="Refresh jobs" title="Refresh">
+              <RefreshCw style={{ width: 15, height: 15 }} aria-hidden="true" />
+            </button>
+          }
+        >
+          {error && <PanelError onRetry={() => void load()}>{error}</PanelError>}
+          {active.length > 0 && <h3 className={panelStyles.group}>In progress</h3>}
+          {active.length > 0 && <ul className={panelStyles.list}>{active.map(row)}</ul>}
+          {ended.length > 0 && <h3 className={panelStyles.group}>Earlier</h3>}
+          {ended.length > 0 && <ul className={panelStyles.list}>{ended.map(row)}</ul>}
+          {jobs?.length === 0 && !error && (
+            <PanelEmpty title="No background jobs">
+              Turn on Background under the question box before you ask. The question then runs here while you work on something else.
+            </PanelEmpty>
+          )}
+          {jobs === null && !error && <p className={panelStyles.loading} role="status"><WorkingWave /> Loading your jobs</p>}
+        </SidePanel>
+      )}
     </>
   );
 }

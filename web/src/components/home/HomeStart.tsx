@@ -1,0 +1,91 @@
+"use client";
+
+// What the start page shows around the composer: the key field when no model is connected yet, and example questions.
+
+import React, { useState } from "react";
+import { errorMessage } from "@/services/apiClient";
+import styles from "./Home.module.css";
+
+const EXAMPLES: { kind: string; question: string }[] = [
+  {
+    kind: "Calculate",
+    question: "A 3 m steel cantilever carries 5 kN at its tip. With E = 200 GPa and I = 8×10⁻⁶ m⁴, how far does the tip deflect?",
+  },
+  {
+    kind: "Simulate",
+    question: "Simulate a mass of 2 kg on a 100 N/m spring with 2.4 N·s/m damping, released from 5 cm. When does it settle?",
+  },
+  { kind: "Prove", question: "Prove that the square root of 2 is irrational." },
+  { kind: "Look up", question: "What is the fine-structure constant, with its CODATA 2022 uncertainty?" },
+];
+
+/** Example questions by kind. Choosing one fills the composer, so it can be changed before it is sent. */
+export function HomeExamples({ onPick, onPhoto }: { onPick: (question: string) => void; onPhoto: () => void }) {
+  return (
+    <section className={styles.examples} aria-label="Example questions">
+      <h2 className={styles.examplesTitle}>Try one of these</h2>
+      <ul className={styles.exampleList}>
+        {EXAMPLES.map((e) => (
+          <li key={e.kind}>
+            <button type="button" className={styles.example} onClick={() => onPick(e.question)}>
+              <span className={styles.exampleKind}>{e.kind}</span>
+              <span>{e.question}</span>
+            </button>
+          </li>
+        ))}
+        <li>
+          <button type="button" className={styles.example} onClick={onPhoto}>
+            <span className={styles.exampleKind}>Read a photo</span>
+            <span>Choose a picture of a problem. You check what was read before it is sent.</span>
+          </button>
+        </li>
+      </ul>
+    </section>
+  );
+}
+
+/** Windows app without a key: the one thing to do before the first question, done here instead of in the settings. */
+export function ConnectModel({ provider, onSave }: { provider: string; onSave: (key: string) => Promise<void> }) {
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  return (
+    <form
+      className={styles.connect}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (!key.trim()) return;
+        setBusy(true);
+        setProblem(null);
+        try {
+          await onSave(key.trim());
+          setKey("");
+        } catch (err) {
+          setProblem(errorMessage(err, "The key could not be saved"));
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <label htmlFor="connect-model-key" className={styles.connectTitle}>Add your {provider} API key to start</label>
+      <p id="connect-model-note" className={styles.connectNote}>
+        Tribos sends your questions to {provider}&apos;s model with it. Windows keeps the key encrypted on this PC.
+      </p>
+      <div className={styles.connectRow}>
+        <input
+          id="connect-model-key"
+          className="field"
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="Paste the key"
+          value={key}
+          onChange={(e) => setKey(e.target.value)}
+          aria-describedby="connect-model-note"
+        />
+        <button type="submit" className="btn btn-primary" disabled={busy || !key.trim()}>{busy ? "Saving…" : "Save key"}</button>
+      </div>
+      {problem && <div className="settings-field-error" role="alert">{problem}</div>}
+    </form>
+  );
+}

@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { Check, Copy, Link2, Pencil, RefreshCw, Square, ThumbsDown, ThumbsUp, Volume2 } from "lucide-react";
 
+import { copyText } from "@/lib/clipboard";
 import { ExportMenu } from "@/components/ExportMenu";
 import { MessageActionsExtra } from "@/components/MessageActionsExtra";
 import type { Message } from "@/types/chat";
@@ -87,15 +88,6 @@ function useFlash(): [string | null, (key: string) => void] {
     return () => clearTimeout(t);
   }, [flash]);
   return [flash, setFlash];
-}
-
-async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 export interface AnswerActionsProps {

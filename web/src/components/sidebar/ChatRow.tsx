@@ -4,9 +4,11 @@
 // export it or delete it (after a confirmation). The menu closes on Esc or an outside click.
 
 import React, { useEffect, useRef, useState } from "react";
-import { Download, Edit2, FolderInput, FolderMinus, MoreHorizontal, Pin, PinOff, Trash2 } from "lucide-react";
+import { Download, Edit2, Hash, FolderInput, FolderMinus, MoreHorizontal, Pin, PinOff, Trash2 } from "lucide-react";
+import { copyText } from "@/lib/clipboard";
 import type { InvestigationItem } from "@/services/localStorageService";
 import type { Project } from "@/types/agentic";
+import { WorkingWave } from "@/components/home/WorkingWave";
 import styles from "./Sidebar.module.css";
 
 export interface ChatRowHandlers {
@@ -80,14 +82,15 @@ export function ChatRow({ inv, active, running, projects, indent, handlers }: {
         <button type="button" className={styles.rowMain} onClick={() => handlers.onSelect(inv)} title={inv.title}
           aria-current={active ? "page" : undefined}>
           {inv.pinned && <Pin style={{ width: 11, height: 11, opacity: 0.7, flexShrink: 0 }} aria-label="Pinned" />}
-          <span className={styles.rowTitle}>{inv.title}{running ? " · running" : ""}</span>
+          <span className={styles.rowTitle}>{inv.title}</span>
+          {running && <span className={styles.runningMark}><WorkingWave /><span className="sr-only">Running</span></span>}
         </button>
       )}
       {!editing && (
         <button type="button" className={`${styles.iconBtn} ${styles.rowMenuBtn} ${menu ? styles.rowMenuBtnOpen : ""}`}
           style={{ width: 26, height: 26 }} onClick={() => setMenu((m) => !m)} aria-label={`Options for ${inv.title}`}
           aria-haspopup="menu" aria-expanded={menu}>
-          <MoreHorizontal style={{ width: 14, height: 14 }} />
+          <MoreHorizontal style={{ width: 16, height: 16 }} />
         </button>
       )}
       {menu && (
@@ -105,7 +108,7 @@ export function ChatRow({ inv, active, running, projects, indent, handlers }: {
               {inv.projectId && (
                 <button type="button" role="menuitem" className={styles.menuItem}
                   onClick={() => { handlers.onMove(inv.id, null); close(); }}>
-                  <FolderMinus style={{ width: 12, height: 12 }} /> Remove from project
+                  <FolderMinus style={{ width: 14, height: 14 }} /> Remove from project
                 </button>
               )}
             </>
@@ -113,25 +116,29 @@ export function ChatRow({ inv, active, running, projects, indent, handlers }: {
             <>
               <button type="button" role="menuitem" className={styles.menuItem}
                 onClick={() => { setTitle(inv.title); setEditing(true); close(); }}>
-                <Edit2 style={{ width: 12, height: 12 }} /> Rename
+                <Edit2 style={{ width: 14, height: 14 }} /> Rename
               </button>
               <button type="button" role="menuitem" className={styles.menuItem}
                 onClick={() => { handlers.onTogglePin(inv); close(); }}>
-                {inv.pinned ? <PinOff style={{ width: 12, height: 12 }} /> : <Pin style={{ width: 12, height: 12 }} />}
+                {inv.pinned ? <PinOff style={{ width: 14, height: 14 }} /> : <Pin style={{ width: 14, height: 14 }} />}
                 {inv.pinned ? "Unpin" : "Pin"}
               </button>
               {projects.length > 0 && (
                 <button type="button" role="menuitem" className={styles.menuItem} onClick={() => setMoving(true)}>
-                  <FolderInput style={{ width: 12, height: 12 }} /> Move to project
+                  <FolderInput style={{ width: 14, height: 14 }} /> Move to project
                 </button>
               )}
               <button type="button" role="menuitem" className={styles.menuItem}
                 onClick={() => { handlers.onExport(inv); close(); }}>
-                <Download style={{ width: 12, height: 12 }} /> Export
+                <Download style={{ width: 14, height: 14 }} /> Export
+              </button>
+              <button type="button" role="menuitem" className={styles.menuItem}
+                onClick={() => { void copyText(inv.id); close(); }}>
+                <Hash style={{ width: 14, height: 14 }} /> Copy chat ID
               </button>
               <button type="button" role="menuitem" className={`${styles.menuItem} ${styles.menuDanger}`}
                 onClick={() => { close(); handlers.onDelete(inv.id); }}>
-                <Trash2 style={{ width: 12, height: 12 }} /> Delete
+                <Trash2 style={{ width: 14, height: 14 }} /> Delete
               </button>
             </>
           )}

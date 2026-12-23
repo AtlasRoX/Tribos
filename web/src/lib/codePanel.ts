@@ -60,3 +60,9 @@ const EXTENSIONS: Record<string, string> = {
 export function extensionFor(language: string): string {
   return EXTENSIONS[language.toLowerCase()] ?? "txt";
 }
+
+const LANGUAGES: Record<string, string> = { python: "Python", py: "Python", lean: "Lean", lean4: "Lean", latex: "LaTeX", tex: "LaTeX", json: "JSON", csv: "CSV",
+  javascript: "JavaScript", js: "JavaScript", typescript: "TypeScript", ts: "TypeScript", bash: "Shell", sh: "Shell", cpp: "C++", c: "C", rust: "Rust", sql: "SQL" };
+
+/** "Python" for "python" or "py"; an unlisted name is kept as it is. */
+export const languageName = (id: string): string => LANGUAGES[id.toLowerCase()] ?? id;

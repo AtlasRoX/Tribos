@@ -10,8 +10,8 @@ import { addFact, deleteFact, getFactHistory, getProjectMemory, patchFact, revie
 import { type AuthHeaders, errorMessage } from "@/services/apiClient";
 import type { FactReviewStatus, MemoryFact } from "@/types/agentic";
 import styles from "./Projects.module.css";
-import { ResizeHandle } from "@/components/ResizeHandle";
-import { usePanelWidth } from "@/hooks/usePanelWidth";
+import { SidePanel, panelStyles } from "@/components/panel/SidePanel";
+import { timeWords } from "@/lib/jobList";
 
 const FILTERS: (FactReviewStatus | "all")[] = ["all", "pending", "approved", "rejected"];
 
@@ -25,7 +25,6 @@ export function ProjectMemoryTab({ backendUrl, auth, projectId, canWrite }: {
   projectId: string;
   canWrite: boolean;
 }) {
-  const panelWidth = usePanelWidth("fact-history", { initial: 360, min: 280, max: 800 });
   const [query, setQuery] = useState("");
   const [applied, setApplied] = useState("");
   const [filter, setFilter] = useState<FactReviewStatus | "all">("all");
@@ -125,21 +124,20 @@ export function ProjectMemoryTab({ backendUrl, auth, projectId, canWrite }: {
         {facts.data && !facts.data.length && <li className={styles.notice}>No facts{filter !== "all" ? ` ${filter}` : ""} yet.</li>}
       </ul>
       {history && (
-        <aside className={styles.drawer} aria-label="Fact history" style={{ width: panelWidth.width }}>
-          <ResizeHandle edge="left" panel={panelWidth} label="Fact history width" />
-          <div className={styles.itemHead}>
-            <strong>History</strong>
-            <button type="button" className={styles.iconBtn} onClick={() => setHistory(null)} aria-label="Close history"><X style={{ width: 13, height: 13 }} /></button>
-          </div>
-          <ol className={styles.items}>
+        <SidePanel id="fact-history" title="Fact history" initial={400} onClose={() => setHistory(null)}>
+          <p className={panelStyles.lead}>Every version of this fact, oldest first.</p>
+          <ol className={panelStyles.versions}>
             {history.versions.map((v) => (
-              <li key={v.id} className={styles.item}>
-                <span className={v.invalid_at ? styles.struck : undefined}>{factLine(v)}</span>
-                <div className={styles.itemMeta}>{String(v.recorded_at ?? "")}{v.invalidation_reason ? ` · ${v.invalidation_reason}` : ""}</div>
+              <li key={v.id} data-past={v.invalid_at ? true : undefined}>
+                <p className={panelStyles.name}>{factLine(v)}</p>
+                <p className={panelStyles.meta}>
+                  {[v.invalid_at ? "No longer used" : "In use", v.recorded_at ? `recorded ${timeWords(new Date(String(v.recorded_at)))}` : ""].filter(Boolean).join(", ")}
+                </p>
+                {v.invalidation_reason ? <p className={panelStyles.meta}>Reason: {v.invalidation_reason}</p> : null}
               </li>
             ))}
           </ol>
-        </aside>
+        </SidePanel>
       )}
     </div>
   );

@@ -24,9 +24,14 @@ export function SlashMenu({
   onHover: (i: number) => void;
 }) {
   const items = matchingCommands(query);
+  const listRef = useRef<HTMLUListElement>(null);
+  // The arrow keys can move the choice past the visible part of the list.
+  useEffect(() => {
+    listRef.current?.children[active]?.scrollIntoView({ block: "nearest" });
+  }, [active]);
   if (!items.length) return null;
   return (
-    <ul className={styles.menu} role="listbox" aria-label="Commands">
+    <ul ref={listRef} className={styles.menu} role="listbox" aria-label="Commands">
       {items.map((c, i) => (
         <li key={c.name} role="option" aria-selected={i === active}>
           <button

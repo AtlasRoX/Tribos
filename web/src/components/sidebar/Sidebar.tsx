@@ -2,12 +2,12 @@
 
 // The ChatGPT-style sidebar: brand and collapse toggle (an icon rail with tooltips when collapsed), New chat, Search
 // chats (the command palette), the Projects section (each expandable to its chats, shared ones marked), the history
-// grouped by recency with pinned chats on top, and a profile menu that keeps every setting reachable. On a narrow
+// grouped by recency with pinned chats on top, and memory and settings at the foot. On a narrow
 // screen it is a drawer with a focus trap, closed with Esc or the backdrop. Grouping lives in lib/sidebarData.ts.
 
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  Brain, ChevronDown, ChevronRight, FlaskConical, FolderPlus, MessageSquareText, Moon, PanelLeft, PanelLeftClose, Plus,
+  Brain, ChevronDown, ChevronRight, FlaskConical, FolderPlus, Folder, MessageSquareText, PanelLeft, PanelLeftClose, Plus,
   Search, Settings, SquarePen,
 } from "lucide-react";
 import { groupThreads, safeColor, threadsIn } from "@/lib/sidebarData";
@@ -37,9 +37,12 @@ export interface SidebarProps extends ChatRowHandlers {
   onNewChatInProject: (id: string) => void;
   onOpenSettings: () => void;
   onOpenMemory: () => void;
-  onToggleTheme: () => void;
+  /** How many things are remembered; shown beside Memory. */
+  memoryCount: number;
   /** Opens the long-running research projects window; hidden when absent. */
   onOpenResearch?: () => void;
+  /** The research projects are the page now open. */
+  researchActive?: boolean;
   /** The expanded sidebar's resizable width (hooks/usePanelWidth); fixed when absent. */
   panel?: PanelWidth;
 }
@@ -48,7 +51,7 @@ function ProjectBadge({ project }: { project: Project }) {
   const color = safeColor(project.color);
   return (
     <span className={styles.projectIcon} style={{ background: `${color}22`, color }} aria-hidden="true">
-      {project.icon || "📁"}
+      {project.icon || <Folder style={{ width: 14, height: 14 }} />}
     </span>
   );
 }
@@ -56,7 +59,11 @@ function ProjectBadge({ project }: { project: Project }) {
 export function Sidebar(props: SidebarProps) {
   const { expanded, narrow, threads, projects, activeThreadId, streamingThreadId } = props;
   const [openProjects, setOpenProjects] = useState<Record<string, boolean>>({});
-  const [profileOpen, setProfileOpen] = useState(false);
+  // Decided after mount: the prerendered page cannot know the platform.
+  const [mod, setMod] = useState("Ctrl+");
+  useEffect(() => {
+    if (/Mac|iPhone|iPad/.test(navigator.platform)) setMod("⌘");
+  }, []);
   const trapRef = useFocusTrap<HTMLElement>(narrow && expanded);
   // "Today" is decided on the client after mount (the threads load from browser storage then, and a clock read during
   // prerendering would freeze the build time into the page).
@@ -95,7 +102,7 @@ export function Sidebar(props: SidebarProps) {
     <aside ref={trapRef} className={`${styles.sidebar} ${rail ? styles.rail : ""} ${narrow ? styles.drawer : ""}`}
       style={props.panel && !rail && !narrow ? { width: props.panel.width, minWidth: props.panel.width } : undefined}
       aria-label="Conversations and projects" role={narrow ? "dialog" : undefined} aria-modal={narrow || undefined}>
-      <div className={styles.head}>
+      <div className={styles.head} data-tauri-drag-region="deep">
         {rail ? (
           <button type="button" className={styles.iconBtn} onClick={props.onToggle} title="Expand sidebar" aria-label="Expand sidebar">
             <PanelLeft style={{ width: 18, height: 18 }} />
@@ -113,23 +120,23 @@ export function Sidebar(props: SidebarProps) {
 
       <div className={styles.actions}>
         <button type="button" className={styles.action} onClick={select(props.onNewChat)} title="New chat (Ctrl+N)" aria-label="New chat">
-          <SquarePen style={{ width: 15, height: 15 }} />
-          {!rail && <>New chat <span className={styles.kbd}>⌘N</span></>}
+          <SquarePen style={{ width: 17, height: 17 }} />
+          {!rail && <>New chat <span className={styles.kbd}>{mod}N</span></>}
         </button>
         <button type="button" className={styles.action} onClick={select(props.onSearch)} title="Search chats (Ctrl+K)" aria-label="Search chats">
-          <Search style={{ width: 15, height: 15 }} />
-          {!rail && <>Search chats <span className={styles.kbd}>⌘K</span></>}
+          <Search style={{ width: 17, height: 17 }} />
+          {!rail && <>Search chats <span className={styles.kbd}>{mod}K</span></>}
         </button>
         {props.onOpenResearch && (
-          <button type="button" className={styles.action} onClick={select(props.onOpenResearch)}
-            title="Research projects: long runs from review to report" aria-label="Research projects">
-            <FlaskConical style={{ width: 15, height: 15 }} />
+          <button type="button" className={styles.action} onClick={select(props.onOpenResearch)} aria-current={props.researchActive ? "page" : undefined}
+            title="Research projects: long investigations that end in a report" aria-label="Research projects">
+            <FlaskConical style={{ width: 17, height: 17 }} />
             {!rail && <>Research projects</>}
           </button>
         )}
         {rail && props.projectsAvailable && (
           <button type="button" className={styles.action} onClick={props.onNewProject} title="New project" aria-label="New project">
-            <FolderPlus style={{ width: 15, height: 15 }} />
+            <FolderPlus style={{ width: 17, height: 17 }} />
           </button>
         )}
       </div>
@@ -150,7 +157,7 @@ export function Sidebar(props: SidebarProps) {
                 title={`${inv.title}${inv.pinned ? " (Pinned)" : ""}`}
                 aria-label={inv.title}
                 aria-current={activeThreadId === inv.id ? "page" : undefined}>
-                <MessageSquareText style={{ width: 15, height: 15 }} />
+                <MessageSquareText style={{ width: 17, height: 17 }} />
               </button>
             ))}
             {threadsIn(threads, null).length > railThreads.length && (
@@ -223,24 +230,14 @@ export function Sidebar(props: SidebarProps) {
       </nav>
 
       <div className={styles.foot}>
-        <button type="button" className={rail ? styles.avatar : styles.action} onClick={() => setProfileOpen((o) => !o)}
-          aria-haspopup="menu" aria-expanded={profileOpen} aria-label="Profile and settings" title={rail ? "Profile and settings" : undefined}
-          style={rail ? { border: "none", cursor: "pointer" } : undefined}>
-          {rail ? "TR" : (<><span className={styles.avatar}>TR</span> Tribos R&amp;D <Settings style={{ width: 15, height: 15, marginLeft: "auto", opacity: 0.7 }} /></>)}
+        <button type="button" className={styles.action} onClick={select(props.onOpenMemory)} title="Memory: what Tribos remembers" aria-label="Memory">
+          <Brain style={{ width: 17, height: 17 }} />
+          {!rail && <>Memory {props.memoryCount > 0 && <span className={styles.kbd}>{props.memoryCount}</span>}</>}
         </button>
-        {profileOpen && (
-          <div className={`${styles.menu} ${styles.menuUp}`} role="menu" style={rail ? { left: 6, right: "auto", minWidth: 190 } : undefined}>
-            <button type="button" role="menuitem" className={styles.menuItem} onClick={() => { setProfileOpen(false); props.onOpenSettings(); }}>
-              <Settings style={{ width: 13, height: 13 }} /> Settings
-            </button>
-            <button type="button" role="menuitem" className={styles.menuItem} onClick={() => { setProfileOpen(false); props.onOpenMemory(); }}>
-              <Brain style={{ width: 13, height: 13 }} /> Memory vault
-            </button>
-            <button type="button" role="menuitem" className={styles.menuItem} onClick={() => { setProfileOpen(false); props.onToggleTheme(); }}>
-              <Moon style={{ width: 13, height: 13 }} /> Toggle light / dark
-            </button>
-          </div>
-        )}
+        <button type="button" className={styles.action} onClick={select(props.onOpenSettings)} title="Settings" aria-label="Settings">
+          <Settings style={{ width: 17, height: 17 }} />
+          {!rail && <>Settings</>}
+        </button>
       </div>
     </aside>
   );

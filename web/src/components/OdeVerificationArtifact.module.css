@@ -25,7 +25,7 @@
 
 .checkIcon {
   flex-shrink: 0;
-  color: var(--status-warn, #d29922);
+  color: var(--warning);
 }
 
 .check[data-ok] .checkIcon {
@@ -151,7 +151,7 @@
 }
 
 .rerunField input[aria-invalid="true"] {
-  border-color: var(--status-bad, #d1242f);
+  border-color: var(--danger);
 }
 
 .rerunActions {

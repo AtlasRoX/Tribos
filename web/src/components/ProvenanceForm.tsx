@@ -188,7 +188,7 @@ export function ProvenanceForm({ mode, file, record, backendUrl, authHeaders, li
         <div className={styles.dialogHead}>
           <div style={{ minWidth: 0 }}>
             <h2 id={`${ids}-title`} className={styles.dialogTitle}>
-              {mode === "edit" ? "Edit provenance" : "Dataset provenance"}
+              {mode === "edit" ? "Edit source" : "Where this file comes from"}
             </h2>
             <p className={styles.dialogSub}>
               Provenance is declared by you and shown to the model as uploader-declared; it is not verified.
@@ -299,7 +299,7 @@ export function ProvenanceForm({ mode, file, record, backendUrl, authHeaders, li
                   Cancel
                 </button>
                 <button type="submit" className={styles.buttonPrimary} disabled={!canSubmit}>
-                  {mode === "edit" ? "Save provenance" : "Upload"}
+                  {mode === "edit" ? "Save source" : "Upload"}
                 </button>
               </>
             )}

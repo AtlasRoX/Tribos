@@ -305,7 +305,7 @@ export function ResearchProjects(props: ResearchViewProps) {
 
   return (
     <div className={styles.view}>
-      <header className={styles.topbar}>
+      <header className={styles.topbar} data-tauri-drag-region="deep">
         <button type="button" className={styles.back} onClick={onClose} title="Back to chat">
           <ArrowLeft style={{ width: 16, height: 16 }} />
         </button>

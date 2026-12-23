@@ -569,7 +569,7 @@ export function AnswerUiPanel({ ui, animate = true }: { ui: AnswerUi; animate?: 
       <header className={styles.panelHead}>
         <button type="button" className={styles.panelToggle} aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen((o) => !o)}>
           <span className={styles.panelTitle}>{ui.title}</span>
-          {ui.source === "computed" && <span className={styles.panelSource}>computed by code · checked</span>}
+          {ui.source === "computed" && <span className={styles.panelSource}>Computed and checked</span>}
           <span className={styles.chevron} aria-hidden="true" data-open={open} />
         </button>
       </header>

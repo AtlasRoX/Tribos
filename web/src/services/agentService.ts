@@ -58,51 +58,11 @@ export function fetchEffortLevels(backendUrl: string, authHeaders: AuthHeaders, 
   return request<import("@/types/agentic").EffortLevelsResponse>(`${backendUrl}/api/effort-levels`, { headers: authHeaders(), signal });
 }
 
-export const EFFORT_LEVELS: {
-  id: import("@/types/agentic").EffortLevel;
-  name: string;
-  tagline: string;
-  description: string;
-  icon: string;
-  badge: string;
-  color: string;
-}[] = [
-  {
-    id: "low",
-    name: "Fast",
-    tagline: "Fast & Focused",
-    description: "Minimal thinking overhead, 2 subqueries, 4 literature articles, 1 draft round. Best for quick lookups and fast facts.",
-    icon: "Zap",
-    badge: "⚡ Fast",
-    color: "#10b981",
-  },
-  {
-    id: "medium",
-    name: "Balanced",
-    tagline: "Standard Deliberation",
-    description: "Balanced reasoning, 3 subqueries, 8 literature articles, 2 draft rounds. Recommended default for thorough scientific and engineering research.",
-    icon: "Scale",
-    badge: "⚖️ Balanced",
-    color: "#06b6d4",
-  },
-  {
-    id: "high",
-    name: "Deep",
-    tagline: "Deep Deliberation",
-    description: "Multi-angle deliberation, 5 subqueries, 14 literature articles, 3 draft rounds. Recommended for complex multi-domain analysis.",
-    icon: "Brain",
-    badge: "🧠 Deep",
-    color: "#8b5cf6",
-  },
-  {
-    id: "ultra",
-    name: "Ultra",
-    tagline: "Exhaustive Frontier",
-    description: "Exhaustive stress-testing, 8 subqueries, 25 literature articles, 5 draft rounds. Maximum rigor for deep derivations, simulations, and discovery hypotheses.",
-    icon: "Rocket",
-    badge: "🚀 Ultra",
-    color: "#f59e0b",
-  },
+export const EFFORT_LEVELS: { id: import("@/types/agentic").EffortLevel; name: string; description: string }[] = [
+  { id: "low", name: "Low", description: "Quick lookups and short calculations. Up to 4 papers, one draft." },
+  { id: "medium", name: "Medium", description: "Right for most questions. Up to 8 papers, two drafts." },
+  { id: "high", name: "High", description: "Hard problems with several parts. Up to 14 papers, three drafts." },
+  { id: "ultra", name: "Ultra", description: "The most thorough, and the slowest. Up to 25 papers, five drafts." },
 ];
 
 export const DEFAULT_AGENT_OPTIONS: AgentOptionsSettings = {

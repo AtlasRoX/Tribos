@@ -1,29 +1,23 @@
 "use client";
 
 import React from "react";
+import { SettingRow, Segmented, SwitchRow } from "@/components/settings/SettingsDialog";
+import settings from "@/components/settings/Settings.module.css";
 import { BUDGET_LIMITS, EFFORT_LEVELS } from "@/services/agentService";
-import type { AgentOptionsSettings as Settings, EffortLevel } from "@/types/agentic";
-import { Brain, Rocket, Scale, Zap } from "lucide-react";
+import type { AgentOptionsSettings as Settings } from "@/types/agentic";
 import { styles } from "./ui";
 
-const ICONS: Record<string, React.ComponentType<{ style?: React.CSSProperties }>> = {
-  Zap,
-  Scale,
-  Brain,
-  Rocket,
-};
-
 const TOGGLES: { key: keyof Omit<Settings, "budget" | "budgetEnabled" | "effort_level">; label: string; hint: string }[] = [
-  { key: "require_plan_approval", label: "Ask me to approve the plan", hint: "Pause before sources and expensive tool steps run (auto-continues after 5 minutes)." },
-  { key: "allow_clarification", label: "Allow clarifying questions", hint: "Ask once when the question is ambiguous instead of guessing." },
-  { key: "enable_counter_evidence", label: "Search for counter-evidence", hint: "Look for passages that contradict the main claims." },
-  { key: "enable_hypotheses", label: "Generate and test hypotheses", hint: "When the question asks for them (what if, hypotheses, perturbations): rank hypotheses and, with a model, test them in silico." },
-  { key: "enable_code_analysis", label: "Allow code analysis on datasets", hint: "Run sandboxed Python on attached tables. When off, no server-side Python or SageMath runs for this request (also needs TRIBOS_SANDBOX=on on the server)." },
+  { key: "require_plan_approval", label: "Show me the plan first", hint: "Waits for your approval before searching or running long steps. Without a reply it goes on after 5 minutes." },
+  { key: "allow_clarification", label: "Ask when a question is unclear", hint: "Asks once instead of guessing what you meant." },
+  { key: "enable_counter_evidence", label: "Look for evidence against the answer", hint: "Searches for sources that contradict the main claims." },
+  { key: "enable_hypotheses", label: "Test hypotheses", hint: "For what-if questions: ranks possible explanations and tests them by simulation." },
+  { key: "enable_code_analysis", label: "Run Python on your data", hint: "Analyses attached tables in the sandbox. When off, no Python runs for your questions." },
 ];
 
 const BUDGET_KEYS = Object.keys(BUDGET_LIMITS) as (keyof typeof BUDGET_LIMITS)[];
 
-/** Agentic settings for every request: HITL, optional phases, effort level and budget limits. */
+/** How answers are worked out: effort, optional phases and run limits, sent with every request. */
 export function AgentOptionsSettings({
   value,
   onChange,
@@ -34,120 +28,31 @@ export function AgentOptionsSettings({
   /** False when the classic framework is selected: the options are kept but not sent. */
   agentic: boolean;
 }) {
-  const currentEffort = value.effort_level || "medium";
+  const effort = EFFORT_LEVELS.find((l) => l.id === (value.effort_level || "medium")) ?? EFFORT_LEVELS[1];
 
   return (
-    <fieldset style={{ border: "1px solid var(--border-subtle)", borderRadius: 8, padding: "12px 14px", margin: 0 }}>
-      <legend style={{ fontSize: 12, color: "var(--text-muted)", padding: "0 4px" }}>Agent options</legend>
-      {!agentic && <p className={styles.note} style={{ marginTop: 0 }}>The classic pipeline ignores these; they apply to the agentic frameworks.</p>}
-
-      {/* Effort Level & Thinking Engine */}
-      <div style={{ marginBottom: "14px" }}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "8px" }}>
-          <span style={{ fontSize: "12px", fontWeight: 600, color: "var(--text-main)" }}>
-            Thinking & Deliberation Effort
-          </span>
-          <span style={{ fontSize: "11px", color: "var(--text-muted)" }}>
-            Governs reasoning budget, retrieval depth & revision rounds
-          </span>
-        </div>
-
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))",
-            gap: "8px",
-          }}
-        >
-          {EFFORT_LEVELS.map((lvl) => {
-            const isSelected = currentEffort === lvl.id;
-            const Icon = ICONS[lvl.icon] || Brain;
-            return (
-              <button
-                key={lvl.id}
-                type="button"
-                onClick={() => onChange({ ...value, effort_level: lvl.id as EffortLevel })}
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  alignItems: "flex-start",
-                  gap: "6px",
-                  padding: "8px 10px",
-                  border: isSelected
-                    ? `1.5px solid ${lvl.color}`
-                    : "1px solid var(--border-subtle)",
-                  borderRadius: "8px",
-                  background: isSelected
-                    ? `color-mix(in srgb, ${lvl.color} 10%, var(--bg-surface))`
-                    : "var(--bg-surface)",
-                  cursor: "pointer",
-                  textAlign: "left",
-                  transition: "all 0.15s ease",
-                  boxShadow: isSelected ? `0 2px 8px color-mix(in srgb, ${lvl.color} 20%, transparent)` : "none",
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%" }}>
-                  <div
-                    style={{
-                      width: "22px",
-                      height: "22px",
-                      borderRadius: "6px",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      background: `color-mix(in srgb, ${lvl.color} 18%, transparent)`,
-                      color: lvl.color,
-                    }}
-                  >
-                    <Icon style={{ width: 13, height: 13 }} />
-                  </div>
-                  <span
-                    style={{
-                      fontSize: "10px",
-                      fontWeight: 600,
-                      padding: "1px 5px",
-                      borderRadius: "6px",
-                      background: `color-mix(in srgb, ${lvl.color} 15%, transparent)`,
-                      color: lvl.color,
-                    }}
-                  >
-                    {lvl.badge}
-                  </span>
-                </div>
-                <div>
-                  <div style={{ fontSize: "12px", fontWeight: 600, color: "var(--text-main)" }}>
-                    {lvl.name}
-                  </div>
-                  <div style={{ fontSize: "10px", color: "var(--text-muted)", lineHeight: 1.25, marginTop: "2px" }}>
-                    {lvl.tagline}
-                  </div>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: "10px" }}>
-        {TOGGLES.map((t) => (
-          <label key={t.key} className={styles.toggleRow}>
-            <input type="checkbox" checked={value[t.key]} onChange={(e) => onChange({ ...value, [t.key]: e.target.checked })} />
-            <span>
-              {t.label}
-              <span className={styles.toggleHint}>{t.hint}</span>
-            </span>
-          </label>
-        ))}
-      </div>
-      <label className={styles.toggleRow} style={{ marginTop: 6 }}>
-        <input type="checkbox" checked={value.budgetEnabled} onChange={(e) => onChange({ ...value, budgetEnabled: e.target.checked })} />
-        <span>
-          Limit the run budget
-          <span className={styles.toggleHint}>Off uses the server&apos;s limits. Your limits can only make a run smaller.</span>
-        </span>
-      </label>
+    <>
+      {!agentic && (
+        <p className={settings.note}>You chose the Classic approach, which does not use these settings. They are kept for the others.</p>
+      )}
+      <SettingRow label="Effort" hint={effort.description} stacked>
+        {() => (
+          <Segmented
+            label="Effort"
+            value={effort.id}
+            options={EFFORT_LEVELS.map((l) => ({ value: l.id, label: l.name }))}
+            onChange={(id) => onChange({ ...value, effort_level: id })}
+          />
+        )}
+      </SettingRow>
+      {TOGGLES.map((t) => (
+        <SwitchRow key={t.key} label={t.label} hint={t.hint} checked={value[t.key]}
+          onChange={(on) => onChange({ ...value, [t.key]: on })} />
+      ))}
+      <SwitchRow label="Limit each run" hint="Stops a run earlier than the built-in limits would." checked={value.budgetEnabled}
+        onChange={(on) => onChange({ ...value, budgetEnabled: on })} />
       {value.budgetEnabled && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 4, paddingLeft: 22 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           {BUDGET_KEYS.map((k) => {
             const lim = BUDGET_LIMITS[k];
             const id = `agent-budget-${k}`;
@@ -171,6 +76,6 @@ export function AgentOptionsSettings({
           })}
         </div>
       )}
-    </fieldset>
+    </>
   );
 }
