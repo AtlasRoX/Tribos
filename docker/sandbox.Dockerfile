@@ -35,14 +35,14 @@ COPY --from=uv /uv /usr/local/bin/uv
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
     UV_PYTHON_DOWNLOADS=never \
-    UV_PROJECT_ENVIRONMENT=/opt/sandbox/venv \
-    UV_NO_DEV=1
+    VIRTUAL_ENV=/opt/sandbox/venv
 
 WORKDIR /build
 
 COPY docker/sandbox-requirements.txt ./
 RUN --mount=type=cache,target=/root/.cache/uv \
-  uv pip install --python /usr/local/bin/python3 --requirement sandbox-requirements.txt
+  uv venv --python /usr/local/bin/python3 "${VIRTUAL_ENV}" \
+  && uv pip install --requirement sandbox-requirements.txt
 
 # ---------------------------------------------------------------------------------------------------------
 # Runtime: the interpreter, the scientific stack and nothing else.

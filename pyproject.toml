@@ -116,7 +116,8 @@ constraint-dependencies = [
   "authlib>=1.9.1",
   "certifi>=2026.10.19",
   "cryptography>=50.0.0",
-  "filelock>=4.2.1",
+  "docutils>=0.23.1",
+  "filelock>=4.3.0",
   "fonttools>=4.60.2",
   "fsspec>=2026.6.0",
   "gitpython>=3.2.1",
@@ -127,12 +128,14 @@ constraint-dependencies = [
   "marshmallow>=3.26.2,<4",
   "msgpack>=1.2.3",
   "nltk>=3.10.3",
+  "opentelemetry-api>=1.45.2",
   "orjson>=3.11.5",
   "pillow>=13.0.0",
   "pip>=26.2",
   "pygments>=2.20.0",
   "pymdown-extensions>=11.0.1,<12",
-  "soupsieve>=2.9.0",
+  "soupsieve>=4.0.0",
+  "tornado>=6.6.1",
   "tornado>=6.6",
   "urllib3>=2.8.0",
   "virtualenv>=20.36.1",
@@ -162,7 +165,9 @@ parse_squash_commits = true
 ignore_merge_commits = true
 
 
+# Newer hatchling writes metadata 2.5, which the pinned twine (and PyPI's checks through it) does not know yet.
 [tool.hatch.build.targets.wheel]
+core-metadata-version = "2.4"
 packages = ["tribos"]
 exclude = [
   "tribos/targetgraph/tests/files",
@@ -175,6 +180,7 @@ exclude = [
 
 
 [tool.hatch.build.targets.sdist]
+core-metadata-version = "2.4"
 exclude = [
   "tribos/targetgraph/tests/files",
   "tribos/targetgraph/tests/files/**/*",

@@ -98,7 +98,11 @@ import traceback as _traceback
 
 with open(_sys.argv[1], encoding="utf-8") as _fh:
     _CFG = _json.load(_fh)
-_os.remove(_sys.argv[1])
+try:
+    _os.remove(_sys.argv[1])
+except OSError as _exc:
+    if _exc.errno != 30:  # EROFS: the container's input mount is read-only, and nothing there is secret
+        raise
 _WORK = _os.path.realpath(_CFG["work_dir"])
 # Where the uploaded files live. In the subprocess backend they are copied into the work dir, so the two
 # are the same. In the container backend the inputs are a separate read-only mount, so the code can read

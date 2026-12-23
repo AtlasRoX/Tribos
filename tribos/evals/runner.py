@@ -398,7 +398,13 @@ class Evaluator:
 
     def _cassette_identity(self, case: EvalCase) -> dict[str, Any]:
         """What a recording must have been made with for its replay to stand for the case."""
-        return {"query": case.query, "setup": list(case.setup), "run_options": self._run_options(case)}
+        options = self._run_options(case)
+        if not self.cfg.procedural_memory:
+            # Switched off is how every recording made before the option existed ran, so it is not a difference.
+            agent = {k: v for k, v in options.pop("agent_options").items() if k != "procedural_memory"}
+            if agent:
+                options["agent_options"] = agent
+        return {"query": case.query, "setup": list(case.setup), "run_options": options}
 
     def _open_cassette(self, case: EvalCase) -> tuple[Any, str | None, str | None]:
         """(cassette, skip reason, stale reason) for an answer case in record or replay mode."""
