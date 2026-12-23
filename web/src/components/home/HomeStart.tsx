@@ -4,6 +4,7 @@
 
 import React, { useState } from "react";
 import { errorMessage } from "@/services/apiClient";
+import { soundHarmonic } from "./PluckedString";
 import styles from "./Home.module.css";
 
 const EXAMPLES: { kind: string; question: string }[] = [
@@ -19,22 +20,30 @@ const EXAMPLES: { kind: string; question: string }[] = [
   { kind: "Look up", question: "What is the fine-structure constant, with its CODATA 2022 uncertainty?" },
 ];
 
+/** Pointing at the n-th example lets the string above swing in n loops. */
+const harmonic = (n: number) => ({
+  onPointerEnter: () => soundHarmonic(n),
+  onPointerLeave: () => soundHarmonic(null),
+  onFocus: () => soundHarmonic(n),
+  onBlur: () => soundHarmonic(null),
+});
+
 /** Example questions by kind. Choosing one fills the composer, so it can be changed before it is sent. */
 export function HomeExamples({ onPick, onPhoto }: { onPick: (question: string) => void; onPhoto: () => void }) {
   return (
     <section className={styles.examples} aria-label="Example questions">
       <h2 className={styles.examplesTitle}>Try one of these</h2>
       <ul className={styles.exampleList}>
-        {EXAMPLES.map((e) => (
+        {EXAMPLES.map((e, i) => (
           <li key={e.kind}>
-            <button type="button" className={styles.example} onClick={() => onPick(e.question)}>
+            <button type="button" className={styles.example} onClick={() => onPick(e.question)} {...harmonic(i + 1)}>
               <span className={styles.exampleKind}>{e.kind}</span>
               <span>{e.question}</span>
             </button>
           </li>
         ))}
         <li>
-          <button type="button" className={styles.example} onClick={onPhoto}>
+          <button type="button" className={styles.example} onClick={onPhoto} {...harmonic(EXAMPLES.length + 1)}>
             <span className={styles.exampleKind}>Read a photo</span>
             <span>Choose a picture of a problem. You check what was read before it is sent.</span>
           </button>

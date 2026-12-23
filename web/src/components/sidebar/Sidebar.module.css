@@ -184,7 +184,7 @@
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 11px;
   height: 100%;
   padding: 0 30px 0 10px;
   border: none;
@@ -320,11 +320,6 @@
   padding: 8px 0;
 }
 
-.runningMark {
-  display: inline-flex;
-  margin-left: auto;
-}
-
 /* Holds the sidebar and its resize handle (the aside clips its own overflow). */
 .frame {
   position: relative;
@@ -336,4 +331,37 @@
 /* Above the aside (z-index 40), which would otherwise cover the handle's inner half. */
 .frameHandle {
   z-index: 45;
+}
+
+/* A chat's own curve. While its answer is written, a gap runs along it, as the beam of an oscilloscope would. */
+.figure {
+  flex-shrink: 0;
+  overflow: visible;
+}
+
+.row .figure {
+  color: var(--text-muted);
+}
+
+.row.rowActive .figure,
+.rail .actionActive .figure,
+.figure[data-running] {
+  color: var(--accent);
+}
+
+.figure[data-running] path {
+  stroke-dasharray: 0.72 0.28;
+  animation: beam 1.6s linear infinite;
+}
+
+@keyframes beam {
+  to {
+    stroke-dashoffset: -1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .figure[data-running] path {
+    animation: none;
+  }
 }

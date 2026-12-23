@@ -8,7 +8,7 @@ import { Download, Edit2, Hash, FolderInput, FolderMinus, MoreHorizontal, Pin, P
 import { copyText } from "@/lib/clipboard";
 import type { InvestigationItem } from "@/services/localStorageService";
 import type { Project } from "@/types/agentic";
-import { WorkingWave } from "@/components/home/WorkingWave";
+import { ChatFigure } from "./ChatFigure";
 import styles from "./Sidebar.module.css";
 
 export interface ChatRowHandlers {
@@ -20,8 +20,10 @@ export interface ChatRowHandlers {
   onDelete: (id: string) => void;
 }
 
-export function ChatRow({ inv, active, running, projects, indent, handlers }: {
+export function ChatRow({ inv, figure, active, running, projects, indent, handlers }: {
   inv: InvestigationItem;
+  /** The chat's own curve, an index in lib/chatFigure.ts. */
+  figure: number;
   active: boolean;
   running: boolean;
   projects: Project[];
@@ -81,9 +83,10 @@ export function ChatRow({ inv, active, running, projects, indent, handlers }: {
       ) : (
         <button type="button" className={styles.rowMain} onClick={() => handlers.onSelect(inv)} title={inv.title}
           aria-current={active ? "page" : undefined}>
+          <ChatFigure figure={figure} size={18} running={running} />
           {inv.pinned && <Pin style={{ width: 11, height: 11, opacity: 0.7, flexShrink: 0 }} aria-label="Pinned" />}
           <span className={styles.rowTitle}>{inv.title}</span>
-          {running && <span className={styles.runningMark}><WorkingWave /><span className="sr-only">Running</span></span>}
+          {running && <span className="sr-only">Running</span>}
         </button>
       )}
       {!editing && (

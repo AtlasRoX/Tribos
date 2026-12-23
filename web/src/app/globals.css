@@ -1484,11 +1484,13 @@ html.light .welcome-emblem {
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 10px;
   background: var(--bg-input-card);
   border: 1px solid var(--border-strong);
-  border-radius: 16px;
-  padding: 12px 10px 10px 16px;
+  border-radius: 20px;
+  padding: 16px 12px 12px 20px;
+  --composer-min: 32px;
+  --composer-text: 16px;
   box-shadow: var(--card-shadow);
   transition: border-color 0.25s ease, box-shadow 0.35s var(--ease-out);
 }
@@ -1498,8 +1500,16 @@ html.light .welcome-emblem {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent), var(--card-shadow);
 }
 
+/* The start page is about the question: its box is larger. */
+.stage[data-home="true"] .composer {
+  --composer-min: 84px;
+  --composer-text: 18px;
+  padding: 20px 14px 14px 22px;
+  border-radius: 22px;
+}
+
 .composer textarea {
-  font-size: var(--text-base) !important;
+  font-size: var(--composer-text) !important;
 }
 
 .composer textarea::placeholder {
@@ -1519,9 +1529,9 @@ html.light .welcome-emblem {
 }
 
 .send-btn {
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
   border: none;
   display: inline-flex;
   align-items: center;
@@ -1568,13 +1578,13 @@ html.light .welcome-emblem {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  min-height: 32px;
-  padding: 5px 9px;
-  border-radius: 8px;
+  min-height: 36px;
+  padding: 6px 11px;
+  border-radius: 10px;
   border: 0;
   background: transparent;
   color: var(--text-muted);
-  font-size: var(--text-sm);
+  font-size: 14px;
   font-weight: 500;
   transition: background 0.15s ease, color 0.15s ease;
 }

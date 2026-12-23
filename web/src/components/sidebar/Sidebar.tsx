@@ -7,7 +7,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  Brain, ChevronDown, ChevronRight, FlaskConical, FolderPlus, Folder, MessageSquareText, PanelLeft, PanelLeftClose, Plus,
+  Brain, ChevronDown, ChevronRight, FlaskConical, FolderPlus, Folder, PanelLeftClose, Plus,
   Search, Settings, SquarePen,
 } from "lucide-react";
 import { groupThreads, safeColor, threadsIn } from "@/lib/sidebarData";
@@ -15,6 +15,9 @@ import { useFocusTrap } from "@/lib/useFocusTrap";
 import type { InvestigationItem } from "@/services/localStorageService";
 import type { Project } from "@/types/agentic";
 import { ChatRow, type ChatRowHandlers } from "./ChatRow";
+import { ChatFigure } from "./ChatFigure";
+import { OpenSidebarButton } from "./OpenSidebarButton";
+import { chatFigures } from "@/lib/chatFigure";
 import { ResizeHandle } from "@/components/ResizeHandle";
 import type { PanelWidth } from "@/hooks/usePanelWidth";
 import styles from "./Sidebar.module.css";
@@ -86,11 +89,12 @@ export function Sidebar(props: SidebarProps) {
     }
     return items;
   }, [threads, activeThreadId]);
+  const figures = useMemo(() => chatFigures(threads), [threads]);
   const rail = !expanded && !narrow;
   if (narrow && !expanded) return null;
 
   const rowProps = (inv: InvestigationItem, indent = false) => ({
-    inv, indent, projects, active: activeThreadId === inv.id, running: streamingThreadId === inv.id,
+    inv, indent, projects, figure: figures.get(inv.id) ?? 0, active: activeThreadId === inv.id, running: streamingThreadId === inv.id,
   });
   const select = (fn: () => void) => () => {
     fn();
@@ -104,9 +108,7 @@ export function Sidebar(props: SidebarProps) {
       aria-label="Conversations and projects" role={narrow ? "dialog" : undefined} aria-modal={narrow || undefined}>
       <div className={styles.head} data-tauri-drag-region="deep">
         {rail ? (
-          <button type="button" className={styles.iconBtn} onClick={props.onToggle} title="Expand sidebar" aria-label="Expand sidebar">
-            <PanelLeft style={{ width: 18, height: 18 }} />
-          </button>
+          <OpenSidebarButton label="Expand sidebar" onClick={props.onToggle} />
         ) : (
           <>
             <img src="/tribos/logo-wordmark.png" alt="Tribos" className={`${styles.brand} tribos-tight-logo`} />
@@ -157,7 +159,7 @@ export function Sidebar(props: SidebarProps) {
                 title={`${inv.title}${inv.pinned ? " (Pinned)" : ""}`}
                 aria-label={inv.title}
                 aria-current={activeThreadId === inv.id ? "page" : undefined}>
-                <MessageSquareText style={{ width: 17, height: 17 }} />
+                <ChatFigure figure={figures.get(inv.id) ?? 0} size={22} running={streamingThreadId === inv.id} />
               </button>
             ))}
             {threadsIn(threads, null).length > railThreads.length && (

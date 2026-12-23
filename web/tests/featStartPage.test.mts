@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { COURANT, amplitude, createString, holdString, stepString, tapString } from "../src/lib/stringWave.ts";
+import { FIGURES, chatFigures, figurePath } from "../src/lib/chatFigure.ts";
+import { COURANT, amplitude, createString, driveString, holdString, stepString, tapString } from "../src/lib/stringWave.ts";
 
 const N = 201;
 
@@ -63,4 +64,32 @@ test("a chat that was never named takes the title of its first question", async 
   const three = [message, { ...message, id: "2", sender: "assistant" }, { ...message, id: "3" }];
   localStorageService.saveMessages(chat.id, three as never, "Heat in a rod");
   assert.equal(localStorageService.getInvestigations().find((i) => i.id === chat.id)?.title, "Heat in a rod");
+});
+
+test("a driven string builds up its harmonic to the asked height, with still nodes, and then rings down", () => {
+  for (const mode of [1, 3, 5]) {
+    const s = createString(241);
+    let max = 0;
+    let atNode = 0;
+    for (let n = 1; n <= 6000; n++) {
+      stepString(s, 0.0032);
+      driveString(s, mode, 26, 0.0032, n);
+      if (n <= 5000) continue;
+      for (const y of s.u) max = Math.max(max, Math.abs(y));
+      if (mode > 1) atNode = Math.max(atNode, Math.abs(s.u[240 / mode]));
+    }
+    assert.ok(Math.abs(max - 26) < 1.5, `mode ${mode}: ${max}`);
+    assert.ok(atNode < 0.2, `mode ${mode}, node: ${atNode}`);
+    for (let n = 0; n < 3000; n++) stepString(s, 0.0032);
+    assert.ok(amplitude(s) < 0.15, `mode ${mode} at rest: ${amplitude(s)}`);
+  }
+});
+
+test("every chat keeps its figure, and neighbours never share one", () => {
+  const chats = Array.from({ length: 60 }, (_, i) => ({ id: `thread_${i * 7919}`, createdAt: new Date(2026, 0, 1, 0, i).toISOString() }));
+  const all = chatFigures(chats);
+  for (let i = 0; i + 5 <= 60; i++) assert.equal(new Set(chats.slice(i, i + 5).map((c) => all.get(c.id))).size, 5, `from ${i}`);
+  const before = chatFigures(chats.slice(0, 40));
+  for (const c of chats.slice(0, 40)) assert.equal(before.get(c.id), all.get(c.id)); // later chats change nothing
+  for (const f of FIGURES) for (const v of figurePath(f).match(/[\d.]+/g)!.map(Number)) assert.ok(v >= 3.5 && v <= 20.5);
 });

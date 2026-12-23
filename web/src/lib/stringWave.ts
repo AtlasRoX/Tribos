@@ -51,6 +51,18 @@ export function tapString(s: StringWave, at: number, height: number, width: numb
   }
 }
 
+/**
+ * Sounds the string's `mode`-th harmonic: adds one step of a force shaped like that mode, at its own frequency. Resonance
+ * then builds the standing wave up to `height` over about a second, and it rings down when the force stops.
+ */
+export function driveString(s: StringWave, mode: number, height: number, damping: number, step: number): void {
+  const last = s.u.length - 1;
+  const k = (Math.PI * mode) / last;
+  const w = 2 * Math.asin(COURANT * Math.sin(k / 2));
+  const push = 2 * damping * Math.sin(w) * height * Math.cos(w * step);
+  for (let i = 1; i < last; i++) s.u[i] += push * Math.sin(k * i);
+}
+
 /** The largest displacement, to tell when the string has come to rest. */
 export function amplitude(s: StringWave): number {
   let max = 0;

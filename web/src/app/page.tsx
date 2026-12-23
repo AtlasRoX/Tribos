@@ -14,7 +14,6 @@ import {
   MessagesSquare,
   Network,
   Workflow,
-  PanelLeft,
   RefreshCw,
   Search,
   Navigation,
@@ -90,6 +89,7 @@ import { ApprovalCard, ClarificationChips, SteeringNotes, type SteerNote } from 
 import { ProjectDialog } from "@/components/projects/ProjectDialog";
 import { ProjectView } from "@/components/projects/ProjectView";
 import { Sidebar } from "@/components/sidebar/Sidebar";
+import { OpenSidebarButton } from "@/components/sidebar/OpenSidebarButton";
 import { useProjects } from "@/hooks/useProjects";
 import { useSidebarState } from "@/hooks/useSidebarState";
 import { usePanelWidth } from "@/hooks/usePanelWidth";
@@ -818,7 +818,7 @@ export default function TribosAssistant() {
       textareaRef.current.style.height = "auto";
       // An empty box stays one line tall; measuring would count the wrapped placeholder.
       const scrollHeight = inputMessage ? textareaRef.current.scrollHeight : 0;
-      const targetHeight = Math.min(Math.max(scrollHeight, 28), 200);
+      const targetHeight = Math.min(Math.max(scrollHeight, 28), 240);
       textareaRef.current.style.height = `${targetHeight}px`;
     }
   }, [inputMessage]);
@@ -2182,9 +2182,7 @@ export default function TribosAssistant() {
           {/* Left: the open chat */}
           <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
             {sidebar.narrow && (
-              <button type="button" className="icon-btn" onClick={sidebar.toggle} aria-label="Open sidebar" title="Open sidebar">
-                <PanelLeft style={{ width: 18, height: 18 }} />
-              </button>
+              <OpenSidebarButton label="Open sidebar" onClick={sidebar.toggle} />
             )}
             {activeProject && !projectViewId && (
               <button type="button" className="topbar-project" onClick={() => setProjectViewId(activeProject.id)} title="Open the project">
@@ -2749,8 +2747,8 @@ export default function TribosAssistant() {
                 rows={1}
                 style={{
                   width: "100%",
-                  minHeight: "28px",
-                  maxHeight: "200px",
+                  minHeight: "var(--composer-min)",
+                  maxHeight: "240px",
                   backgroundColor: "transparent",
                   border: "none",
                   outline: "none",
@@ -2862,7 +2860,7 @@ export default function TribosAssistant() {
 
                   {canSteer && inputMessage.trim() && (
                     <button type="submit" className="send-btn" aria-label="Send guidance to the running agent" title="Steer the run">
-                      <Navigation style={{ width: 14, height: 14 }} />
+                      <Navigation style={{ width: 17, height: 17 }} />
                     </button>
                   )}
                   {isProcessing ? (
@@ -2897,7 +2895,7 @@ export default function TribosAssistant() {
                       aria-label="Send question"
                       title={composerImages.some((i) => i.status === "reading") ? "Reading the image…" : "Send"}
                     >
-                      <Send style={{ width: 15, height: 15 }} />
+                      <Send style={{ width: 18, height: 18 }} />
                     </button>
                   )}
                 </div>
