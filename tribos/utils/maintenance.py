@@ -30,6 +30,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from tribos.utils.files import replace_file
 from tribos.utils.paths import WORKSPACE_ROOT, data_root
 
 logger = logging.getLogger(__name__)
@@ -84,7 +85,7 @@ def _mark(now: float) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
         tmp.write_text(json.dumps({"last": now}), encoding="utf-8")
-        os.replace(tmp, path)
+        replace_file(tmp, path)
     except OSError:
         logger.debug("Could not write the maintenance timestamp %s", path, exc_info=True)
 

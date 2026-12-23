@@ -116,7 +116,7 @@ _LIMITS = {"memory": "none", "cpu": "none", "processes": "unrestricted", "degrad
 def _posix_limits(memory_mb, cpu_s, max_processes, max_disk_bytes):
     import resource
     mem = int(memory_mb) * 1024 * 1024
-    failures = []
+    failures = {}
     for name, value in (("RLIMIT_AS", mem), ("RLIMIT_CPU", int(cpu_s)), ("RLIMIT_NOFILE", 256),
                         ("RLIMIT_NPROC", int(max_processes)), ("RLIMIT_FSIZE", int(max_disk_bytes))):
         lim = getattr(resource, name, None)
@@ -125,12 +125,18 @@ def _posix_limits(memory_mb, cpu_s, max_processes, max_disk_bytes):
         try:
             resource.setrlimit(lim, (value, value))
         except (ValueError, OSError) as _exc:
-            failures.append(f"{name}: {type(_exc).__name__}")
-    _LIMITS.update(memory=f"RLIMIT_AS {memory_mb} MB", cpu=f"RLIMIT_CPU {int(cpu_s)} s",
-                   processes=f"RLIMIT_NPROC {int(max_processes)}")
+            failures[name] = type(_exc).__name__
+    # A limit the system refused is not in force, so it is not reported as if it were (macOS refuses RLIMIT_AS).
+    if "RLIMIT_AS" not in failures:
+        _LIMITS["memory"] = f"RLIMIT_AS {memory_mb} MB"
+    if "RLIMIT_CPU" not in failures:
+        _LIMITS["cpu"] = f"RLIMIT_CPU {int(cpu_s)} s"
+    if "RLIMIT_NPROC" not in failures:
+        _LIMITS["processes"] = f"RLIMIT_NPROC {int(max_processes)}"
     if failures:
         _LIMITS["degraded"] = True
-        _LIMITS["degraded_reason"] = "some POSIX limits could not be applied: " + ", ".join(failures)
+        _LIMITS["degraded_reason"] = "some POSIX limits could not be applied: " + ", ".join(
+            f"{name}: {error}" for name, error in failures.items())
 
 
 _JOB = None
@@ -260,10 +266,18 @@ class _Capped(_io.TextIOBase):
     def __init__(self, inner, limit):
         self._inner, self._left, self.truncated = inner, int(limit), False
 
+    def _cut(self):
+        # Written past the cap once, so that the file is longer than the cap wherever a newline is one byte. That is
+        # how the parent (read_capped) sees that output is missing; it cuts this and appends the same note.
+        if not self.truncated:
+            self.truncated = True
+            self._inner.write("\n...(truncated)")
+
     def write(self, s):
         s = str(s)
         if self._left <= 0:
-            self.truncated = True
+            if s:
+                self._cut()
             return len(s)
         # The cap is a byte budget (the output file and the server-side cap are measured in bytes), so keep the
         # longest prefix whose UTF-8 encoding fits rather than counting characters.
@@ -280,8 +294,10 @@ class _Capped(_io.TextIOBase):
                 else:
                     hi = mid - 1
             piece = s[:lo]
-            self._left -= len(piece.encode("utf-8", "replace"))
-            self.truncated = True
+            self._left = 0
+            self._inner.write(piece)
+            self._cut()
+            return len(s)
         self._inner.write(piece)
         return len(s)
 

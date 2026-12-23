@@ -17,7 +17,6 @@ written, and a trace is written once: a second write to the same task is an erro
 from __future__ import annotations
 
 import json
-import os
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -25,6 +24,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from ..evals.cassette import redact
+from ..utils.files import replace_file
 
 Split = Literal["train", "regression", "held_out"]
 SPLITS: tuple[Split, ...] = ("train", "regression", "held_out")
@@ -46,7 +46,7 @@ def write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(text, encoding="utf-8", newline="\n", errors="replace")
-    os.replace(tmp, path)
+    replace_file(tmp, path)
 
 
 def write_json(path: Path, value: Any) -> None:

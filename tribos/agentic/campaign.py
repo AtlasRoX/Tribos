@@ -43,6 +43,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
+from ..utils.files import replace_file
 from .jobs import ACTIVE, JobError, JobManager, default_jobs_dir, get_job_manager
 
 logger = logging.getLogger(__name__)
@@ -282,7 +283,8 @@ class CampaignStore:
 
     def get(self, campaign_id: str, user_id: str | None = None) -> dict[str, Any] | None:
         try:
-            with open(self._path(campaign_id), encoding="utf-8") as fh:
+            # Under the lock: on Windows an open file cannot be replaced, so a reader would make save() fail.
+            with self._lock, open(self._path(campaign_id), encoding="utf-8") as fh:
                 data = json.load(fh)
         except (KeyError, OSError, ValueError):
             return None
@@ -297,7 +299,7 @@ class CampaignStore:
         with self._lock:
             with open(tmp, "w", encoding="utf-8") as fh:
                 json.dump(campaign, fh, ensure_ascii=False, default=str)
-            os.replace(tmp, path)
+            replace_file(tmp, path)
 
     def list(self, user_id: str, limit: int = 50) -> list[dict[str, Any]]:
         out = []

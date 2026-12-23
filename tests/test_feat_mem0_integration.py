@@ -269,8 +269,12 @@ def test_durable_memory_queue_and_outage_recovery(fake_mem0_adapter, temp_mem0_d
         operation="add",
         payload={"content": "Third constraint: voltage 24V", "infer": False},
     )
-    time.sleep(0.3)
-    ev3_record = next(e for e in queue.list_events("user_d", "prj_delta") if e["event_id"] == ev_id3)
+    deadline = time.monotonic() + 15
+    while True:
+        ev3_record = next(e for e in queue.list_events("user_d", "prj_delta") if e["event_id"] == ev_id3)
+        if ev3_record["state"] == "delivered" or time.monotonic() > deadline:
+            break
+        time.sleep(0.05)
     assert ev3_record["state"] == "delivered"
     queue.stop_background_dispatcher()
 

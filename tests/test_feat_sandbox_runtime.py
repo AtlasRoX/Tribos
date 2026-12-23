@@ -269,24 +269,36 @@ def test_the_output_is_capped() -> None:
 
 def test_a_timeout_kills_the_whole_tree(monkeypatch: pytest.MonkeyPatch) -> None:
     """The child spawns a grandchild; the tree kill must take both, not just the direct child."""
+    import uuid
+
+    import psutil
+
+    mark = uuid.uuid4().hex
     monkeypatch.setattr(runner_mod, "_under_test", lambda: True)
     report = runner_mod.run_code(
         "import subprocess, sys, time\n"
-        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)', '{mark}'])\n"
+        "print('started', flush=True)\n"
         "time.sleep(60)\n",
-        timeout_s=2,
-        max_processes=16,
+        timeout_s=5,
+        # POSIX counts every process of the user against this limit, not only the run's own, so a low number would
+        # refuse the grandchild on a busy machine.
+        max_processes=4096,
         _unsafe_skip_policy=True,
     )
-    assert report["status"] == "timeout"
+    assert report["status"] == "timeout", report
+    assert "started" in report["stdout"]
     time.sleep(0.5)
+    left = [p.pid for p in psutil.process_iter(["cmdline"]) if mark in (p.info["cmdline"] or [])]
+    assert not left
 
 
 def test_the_process_tree_kill_reaches_a_grandchild(monkeypatch: pytest.MonkeyPatch) -> None:
     """kill_tree terminates the whole group, not only the process it was handed."""
     import subprocess as sp
+    import sys
 
-    child = sp.Popen([os.environ.get("PYTHON", "python"), "-c", "import time; time.sleep(60)"], **proc_mod.process_group_kwargs())
+    child = sp.Popen([sys.executable, "-c", "import time; time.sleep(60)"], **proc_mod.process_group_kwargs())
     try:
         assert child.poll() is None
         proc_mod.kill_tree(child)

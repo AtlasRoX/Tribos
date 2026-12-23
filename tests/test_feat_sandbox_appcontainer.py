@@ -341,8 +341,31 @@ print(json.dumps(outcome))
     assert data.read_text(encoding="utf-8") == "a,b\n1,2\n"
 
 
+@pytest.fixture(params=["own", "logon session"])
+def default_access(request: pytest.FixtureRequest) -> Iterator[None]:
+    """This process's default access list: as it is, and with the logon session in it, as Windows sets it up for most
+    accounts. Every run has the logon session in common, so the runs must not take the entry over."""
+    logon = appcontainer._own_sids()[1]
+    if request.param == "own" or logon is None:
+        yield
+        return
+    import ctypes
+
+    token = appcontainer._open_token(appcontainer._api().GetCurrentProcess(), 0x0008 | 0x0080)
+    try:
+        before = appcontainer._token_info(token, 6)  # TokenDefaultDacl
+        user = appcontainer._own_sids()[0]
+        appcontainer._set_default_dacl(token, f"D:(A;;GA;;;{user})(A;;GA;;;SY)(A;;GXGR;;;{logon})")
+        try:
+            yield
+        finally:
+            assert appcontainer._api().SetTokenInformation(token, 6, before, ctypes.sizeof(ctypes.c_void_p))
+    finally:
+        appcontainer._api().CloseHandle(token)
+
+
 @windows_only
-def test_runs_at_the_same_time_cannot_reach_each_other(raw: RawRun) -> None:
+def test_runs_at_the_same_time_cannot_reach_each_other(raw: RawRun, default_access: None) -> None:
     other = RawRun()
     (other.root / "work" / "data.csv").write_text("other", encoding="utf-8")
     process = other.start("import time\ntime.sleep(60)\n")

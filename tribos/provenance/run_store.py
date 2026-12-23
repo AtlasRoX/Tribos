@@ -23,6 +23,8 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from tribos.utils.files import replace_file
+
 logger = logging.getLogger(__name__)
 
 _RUN_ID_RE = re.compile(r"^[0-9a-f]{32}$")
@@ -108,7 +110,7 @@ class RunStore:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 json.dump(record, fh, ensure_ascii=False, default=str)
-            os.replace(tmp, path)
+            replace_file(tmp, path)
         except BaseException:
             try:
                 os.unlink(tmp)

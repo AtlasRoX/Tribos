@@ -4651,7 +4651,7 @@ wheels = [
 
 [[package]]
 name = "tribos"
-version = "1.4.0"
+version = "1.5.0"
 source = { editable = "." }
 dependencies = [
     { name = "beautifulsoup4" },
@@ -4706,9 +4706,11 @@ dev = [
     { name = "ipykernel" },
     { name = "ipython" },
     { name = "mypy" },
+    { name = "opencv-python-headless" },
     { name = "pip-audit" },
     { name = "pre-commit" },
     { name = "pylint" },
+    { name = "pypdfium2" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "python-semantic-release" },
@@ -4759,6 +4761,7 @@ requires-dist = [
     { name = "networkx", specifier = "==3.7" },
     { name = "numpy", specifier = "==1.26.4" },
     { name = "openai", specifier = "==2.54.0" },
+    { name = "opencv-python-headless", marker = "extra == 'dev'", specifier = "==4.10.0.84" },
     { name = "opencv-python-headless", marker = "extra == 'vision'", specifier = "==4.10.0.84" },
     { name = "openpyxl", specifier = "==3.1.5" },
     { name = "pandas", specifier = "==2.3.3" },
@@ -4771,6 +4774,7 @@ requires-dist = [
     { name = "pyjwt", specifier = "==2.15.0" },
     { name = "pylint", marker = "extra == 'dev'", specifier = "==3.3.8" },
     { name = "pypdf", specifier = "==6.21.4" },
+    { name = "pypdfium2", marker = "extra == 'dev'", specifier = "==5.14.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = "==8.4.2" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = "==1.4.1" },
     { name = "python-docx", specifier = "==1.2.0" },
