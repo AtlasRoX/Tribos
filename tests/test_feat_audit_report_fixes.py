@@ -270,7 +270,7 @@ def test_sandbox_reports_whether_execution_is_os_isolated():
 
     status = isolation_status()
     assert set(status) == {"backend", "os_isolated", "refused_reason"}
-    assert status["os_isolated"] is (status["backend"] == "container")
+    assert status["os_isolated"] is (status["backend"] in ("container", "appcontainer"))
 
 
 def test_sandbox_strict_mode_refuses_the_unisolated_fallback(monkeypatch):
@@ -280,6 +280,7 @@ def test_sandbox_strict_mode_refuses_the_unisolated_fallback(monkeypatch):
     monkeypatch.setenv("TRIBOS_SANDBOX_STRICT_LIMITS", "1")
     monkeypatch.delenv("TRIBOS_SANDBOX_ALLOW_UNISOLATED", raising=False)
     monkeypatch.setattr("tribos.agentic.sandbox.container.container_available", lambda: (False, "no runtime"))
+    monkeypatch.setattr("tribos.agentic.sandbox.appcontainer.appcontainer_available", lambda: (False, "no isolation"))
     backend, reason = gateway._select_backend("python")
     assert backend is None and "strict" in reason
 

@@ -36,6 +36,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from typing import Any
 
 from .policy import (
@@ -1041,6 +1042,15 @@ def _empty(status: str, error: str | None, **extra: Any) -> dict[str, Any]:
     return out
 
 
+def _spawn_subprocess(
+    argv: list[str], *, cwd: str, env: dict[str, str], stdout: Any, stderr: Any, **_isolation: Any
+) -> subprocess.Popen[Any]:
+    """Start the child as an ordinary process of the server's user: no OS-level isolation."""
+    return subprocess.Popen(
+        argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr, **process_group_kwargs()
+    )
+
+
 def run_code(
     code: str,
     input_files: dict[str, str] | None = None,
@@ -1056,6 +1066,7 @@ def run_code(
     max_processes: int = 64,
     strict_limits: bool = False,
     semaphore: Any = None,
+    spawn: Callable[..., Any] = _spawn_subprocess,
 ) -> dict[str, Any]:
     """
     Execute one analysis/computation cell. input_files maps the name the code reads (a plain file name) to a server path
@@ -1066,6 +1077,9 @@ def run_code(
     _unsafe_skip_policy (tests only) disables the AST policy and the runtime import/builtins guards so a test can
     inspect the child's environment; the subprocess, env scrubbing and network stub still apply. It is refused
     outside a test run, and it never disables the network stub.
+
+    `spawn` starts the child and returns an object with Popen's pid, poll, wait, kill and returncode. An isolating one
+    (appcontainer.spawn) also uses the run directory, the files the child may not change, and the resource limits.
     """
     if _unsafe_skip_policy and not _under_test():
         return _empty("failed", "the test-only sandbox escape hatch is not available in a production run")
@@ -1150,19 +1164,22 @@ def run_code(
             json.dump(cfg, fh)
 
         stdout_path, stderr_path = os.path.join(io_dir, "stdout.txt"), os.path.join(io_dir, "stderr.txt")
-        kwargs: dict[str, Any] = dict(process_group_kwargs())
         timed_out = False
-        proc: subprocess.Popen[Any] | None = None
+        proc: Any = None
         try:
             with open(stdout_path, "wb") as out_fh, open(stderr_path, "wb") as err_fh:
-                proc = subprocess.Popen(
+                proc = spawn(
                     [sandbox_python(), "-I", boot_path, cfg_path],
                     cwd=work,
                     env=_child_env(root, tmp),
-                    stdin=subprocess.DEVNULL,
                     stdout=out_fh,
                     stderr=err_fh,
-                    **kwargs,
+                    root=root,
+                    read_only=[p for p in (code_path, boot_path, data_path) if p]
+                    + [os.path.join(work, name) for name in inputs],
+                    memory_mb=cfg["memory_mb"],
+                    cpu_s=cfg["cpu_s"],
+                    max_processes=max_processes,
                 )
                 if on_spawn is not None:
                     try:
@@ -1193,6 +1210,8 @@ def run_code(
                           stdout=stdout, stderr=stderr, seconds=seconds,
                           limits={"disk_bytes": written, "max_disk_bytes": max_disk_bytes})
         try:
+            if os.path.islink(out_path):  # the child owns this path; it must not choose which file the server reads
+                raise OSError("the result file is a link")
             with open(out_path, encoding="utf-8") as fh:
                 payload = json.load(fh)
         except (OSError, ValueError):

@@ -183,17 +183,15 @@ _CASUAL_RES = [
 
 
 _INTRODUCTION = (
-    "Hello! I am **Tribos**, your verified Engineering, Mathematics & Scientific R&D AI assistant.\n\n"
-    "I provide publication-grade scientific research, computer algebra, and simulation capabilities:\n"
-    "- **📚 Archivon**: Grounded literature synthesis across arXiv, Crossref, Semantic Scholar, OpenAlex, and zbMATH Open\n"
-    "- **📐 Axiom**: Computer algebra and symbolic mathematics with SymPy: equation solving, calculus, ODE dsolve, linear algebra, and identity proofs\n"
-    "- **⚙️ Dynamis**: Numerical ODE simulation, parameter scans, fixed-point stability, optimization, and curve fitting with SciPy\n"
-    "- **💻 Calcula**: Sandboxed scientific Python computation and dataset analysis (NumPy, SciPy, SymPy, Pandas, Pint, Matplotlib)\n"
-    "- **🔬 Physis**: Physical constants (CODATA 2022), Pint unit conversions and dimensional checks, OEIS integer sequences, Materials Project, and WolframAlpha\n"
-    "- **🔍 Reflexion Verifier**: Mathematical and citation auditing preventing ungrounded claims\n\n"
-    "Answers carry clickable citations and can be exported as a DOCX or PDF report with a run manifest, "
-    "then re-run to compare.\n\n"
-    "To get started, please ask a question about mathematics, physics, engineering, or scientific computing!"
+    "Hi. I work out engineering, physics and mathematics questions, and I check the result before I give it to you.\n\n"
+    "You can ask me to:\n"
+    "- **calculate**: solve equations, differentiate and integrate, size a beam or a pipe, convert units\n"
+    "- **simulate**: follow a system in time, scan a parameter, fit a model to your data\n"
+    "- **prove**: work through a proof or check one\n"
+    "- **look up**: physical constants, material properties, papers with their references\n\n"
+    "You can also attach a photo of a problem, a dataset or a paper. For example:\n"
+    "- *Solve dy/dx + 2y = exp(-x) with y(0) = 1.*\n"
+    "- *How far does a 3 m steel cantilever deflect under 5 kN at its tip, with I = 8e-6 m^4?*"
 )
 
 _EXAMPLE_QUESTIONS = (

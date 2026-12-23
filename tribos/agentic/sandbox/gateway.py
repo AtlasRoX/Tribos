@@ -15,7 +15,7 @@ The gateway owns, in this order:
 2. **Policy.** The AST policy (policy.py) rejects the code before anything runs.
 3. **Limits.** The effective timeout, memory, output, disk and process caps are resolved from the caller's request
    and the server's settings. A caller may only lower a limit, never raise it.
-4. **Backend selection.** The configured backend (subprocess, container, or auto) runs the code.
+4. **Backend selection.** The configured backend (subprocess, container, appcontainer, or auto) runs the code.
 5. **Audit.** One structured log line per execution: engine, backend, limits, status and duration. Never the code,
    never a secret.
 
@@ -108,7 +108,8 @@ def _select_backend(engine: str) -> tuple[Any | None, str | None]:
         if sandbox_strict_limits() and not sandbox_allow_unisolated():
             return None, (
                 "the sandbox is configured for strict isolation, but the subprocess backend is not an "
-                "OS-level boundary; install a container runtime or set TRIBOS_SANDBOX_ALLOW_UNISOLATED=1"
+                "OS-level boundary; use the container or (on Windows) appcontainer backend, or set "
+                "TRIBOS_SANDBOX_ALLOW_UNISOLATED=1"
             )
         return SubprocessBackend(), None
 
@@ -120,16 +121,27 @@ def _select_backend(engine: str) -> tuple[Any | None, str | None]:
             return None, f"the container backend is not available: {reason}"
         return ContainerBackend(), None
 
-    # auto: container when it is usable, subprocess otherwise.
-    ok, _reason = container_available()
+    from .appcontainer import AppContainerBackend, appcontainer_available
+
+    if backend_name == "appcontainer":
+        ok, reason = appcontainer_available()
+        if not ok:
+            return None, f"the appcontainer backend is not available: {reason}"
+        return AppContainerBackend(), None
+
+    # auto: container when it is usable, then the Windows AppContainer, subprocess otherwise.
+    ok, no_container = container_available()
     if ok:
         return ContainerBackend(), None
+    ok, no_appcontainer = appcontainer_available()
+    if ok:
+        return AppContainerBackend(), None
     if sandbox_strict_limits() and not sandbox_allow_unisolated():
         return None, (
             "no OS-level isolation backend is available and the sandbox is configured for strict isolation; "
             "install a container runtime or set TRIBOS_SANDBOX_ALLOW_UNISOLATED=1"
         )
-    _warn_unisolated(_reason)
+    _warn_unisolated(f"{no_container}; {no_appcontainer}")
     return SubprocessBackend(), None
 
 
@@ -142,8 +154,8 @@ def _warn_unisolated(reason: str | None) -> None:
     if not _UNISOLATED_WARNED:
         _UNISOLATED_WARNED = True
         logger.warning(
-            "Sandbox: no container runtime (%s); model-written code runs in the subprocess backend, which is NOT an "
-            "OS-level isolation boundary. Set TRIBOS_SANDBOX_STRICT_LIMITS=1 to refuse execution instead.", reason
+            "Sandbox: no OS-level isolation is available (%s); model-written code runs in the subprocess backend, "
+            "which is NOT an OS-level isolation boundary. Set TRIBOS_SANDBOX_STRICT_LIMITS=1 to refuse execution instead.", reason
         )
 
 
@@ -151,7 +163,7 @@ def isolation_status() -> dict[str, object]:
     """Which backend auto/explicit selection would use now, and whether it is an OS-level boundary."""
     backend, reason = _select_backend(ENGINE_PYTHON)
     name = getattr(backend, "name", None)
-    return {"backend": name, "os_isolated": name == "container", "refused_reason": reason}
+    return {"backend": name, "os_isolated": getattr(backend, "os_isolated", False), "refused_reason": reason}
 
 
 def _payload_bytes(report: dict[str, Any]) -> int:
@@ -259,7 +271,7 @@ def execute(
     effective.update(
         {
             "backend": backend.name,
-            "os_isolated": backend.name == "container",
+            "os_isolated": getattr(backend, "os_isolated", False),
             "engine": engine,
             "timeout_s": limits["timeout_s"],
             "memory_mb": limits["memory_mb"],

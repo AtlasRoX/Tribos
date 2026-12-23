@@ -23,13 +23,17 @@ from scipy import integrate
 
 from tribos.axiom.engine import safe_parse_expr
 from tribos.dynamis.engine import ODE_PRESETS, dynamis_simulate_ode
+from tribos.dynamis.limits import (
+    MAX_BIFURCATION_STEPS,
+    MAX_NUM_POINTS,
+    MAX_VECTOR_FIELD_N,
+    DeadlineExceeded,
+    SpecError,
+)
 
 MAX_STATES = 12
 MAX_PARAMETERS = 64
 MAX_EXPR_CHARS = 500
-MAX_NUM_POINTS = 2000
-MAX_BIFURCATION_STEPS = 200
-MAX_VECTOR_FIELD_N = 25
 MAX_EXTREMA_PER_VALUE = 64
 MAX_ABS_VALUE = 1e15
 MAX_DURATION = 1e6
@@ -41,14 +45,6 @@ BIFURCATION_SAMPLES = 4000
 _MAX_RHS_EVALS = 400_000  # per batch: an integration that needs more is stopped (stiff or blowing up)
 
 _NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
-
-
-class SpecError(ValueError):
-    """The spec or request is invalid; the message is safe to show to the user."""
-
-
-class DeadlineExceeded(RuntimeError):
-    """The computation passed its deadline."""
 
 
 # ---------------------------------------------------------------------------------------------------------------

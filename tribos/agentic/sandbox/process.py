@@ -6,7 +6,8 @@ apart: the child environment is an allowlist (never API keys), process trees are
 output is capped, and resource limits are applied through the operating system rather than trusted to the code.
 
 Nothing in this module is a security boundary on its own: the subprocess backend runs inside the same trust
-domain as the server. The container backend (container.py) is the boundary; these helpers are the layers inside it.
+domain as the server. The container (container.py) and AppContainer (appcontainer.py) backends are the boundaries; these
+helpers are the layers inside them.
 """
 
 from __future__ import annotations

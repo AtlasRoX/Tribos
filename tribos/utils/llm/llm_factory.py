@@ -4,19 +4,36 @@ Supports NVIDIA NIM (Nemotron 3 120B Super, Nemotron 3 550B Ultra, Nemotron 70B)
 and OpenAI cloud models with unified configuration.
 """
 
+from __future__ import annotations
+
 import asyncio
 import contextlib
 import logging
 import os
 from collections.abc import Awaitable, Callable, Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
-from langchain_openai import ChatOpenAI
 from pydantic import SecretStr
 
+if TYPE_CHECKING:
+    from langchain_core.language_models.chat_models import BaseChatModel
+    from langchain_core.messages import BaseMessage
+
 logger = logging.getLogger(__name__)
+
+
+def __getattr__(name: str) -> Any:
+    """`ChatOpenAI`, imported on first use: with the OpenAI SDK it is about a third of the server's import time."""
+    if name != "ChatOpenAI":
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    from langchain_openai import ChatOpenAI
+
+    return globals().setdefault("ChatOpenAI", ChatOpenAI)
+
+
+def _chat_openai() -> Any:
+    """The client class: a test's replacement (monkeypatched module attribute) or the real one."""
+    return globals().get("ChatOpenAI") or __getattr__("ChatOpenAI")
 
 # Supported model metadata catalog
 NVIDIA_NIM_BASE_URL = "https://integrate.api.nvidia.com/v1"
@@ -207,7 +224,7 @@ def get_llm(
         meta_effort = _META_EFFORT.get(str(reasoning_effort or "").lower())
         if meta_effort:
             kwargs["reasoning_effort"] = meta_effort
-        client = ChatOpenAI(
+        client = _chat_openai()(
             model=selected_model,
             base_url=base_url,
             api_key=SecretStr(resolved_key),
@@ -246,7 +263,7 @@ def get_llm(
                 # The same request bounds as every other client: without them the SDK waits 10 min and retries twice.
                 timeout_sec = float(kwargs.pop("timeout", None) or DEFAULT_LLM_TIMEOUT_S)
                 max_retries = int(kwargs.pop("max_retries", None) or 1)
-                client = ChatOpenAI(
+                client = _chat_openai()(
                     model=FALLBACK_MODEL,
                     api_key=SecretStr(openai_key),
                     temperature=temperature,
@@ -281,7 +298,7 @@ def get_llm(
         from .provider_retry import provider_http_clients
 
         sync_http, async_http = provider_http_clients(timeout_sec)
-        client = ChatOpenAI(
+        client = _chat_openai()(
             model=selected_model,
             base_url=NVIDIA_NIM_BASE_URL,
             api_key=SecretStr(resolved_key),
@@ -308,7 +325,7 @@ def get_llm(
 
     timeout_sec = float(kwargs.pop("timeout", None) or DEFAULT_LLM_TIMEOUT_S)
     max_retries = int(kwargs.pop("max_retries", None) or 1)
-    client = ChatOpenAI(
+    client = _chat_openai()(
         model=selected_model,
         api_key=SecretStr(resolved_key),
         temperature=temperature,
@@ -384,6 +401,8 @@ class _ThinkTagSplitter:
 
 
 def _to_openai_messages(messages: Sequence[BaseMessage]) -> list[dict[str, str]]:
+    from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+
     roles = {SystemMessage: "system", HumanMessage: "user", AIMessage: "assistant"}
     return [
         {"role": next((r for t, r in roles.items() if isinstance(m, t)), "user"), "content": str(m.content)}
@@ -433,7 +452,7 @@ async def astream_with_reasoning(
     try:
         async with asyncio.timeout(limit):
             client = getattr(llm, "root_async_client", None)
-            if isinstance(llm, ChatOpenAI) and client is not None:
+            if isinstance(llm, _chat_openai()) and client is not None:
                 params: dict[str, Any] = {
                     "model": llm.model_name,
                     "messages": _to_openai_messages(messages),

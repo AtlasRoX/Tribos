@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import re
+import sys
 import threading
 import time
 import uuid
@@ -29,15 +30,13 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 from starlette.background import BackgroundTask
 
+from app.backend import warmup
 from app.backend.auth import auth_disabled, get_current_user
 from app.backend.limits import RecentRequestIds, UserConcurrencyLimiter
 from app.backend.routers.datasets import router as datasets_router
 from app.backend.routers.export import router as export_router
 from app.backend.security import SecurityMiddleware, cors_origins, insecure_allowed
 from tribos.agentic import config as agent_config
-from tribos.agents.authoritative_orchestrator import (
-    get_authoritative_orchestrator,
-)
 from tribos.config import get_bool, validate_environment
 from tribos.config.settings import get_float, get_int
 from tribos.utils.llm.llm_factory import (
@@ -50,6 +49,14 @@ from tribos.utils.memory import get_research_memory_engine
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("tribos.backend")
+
+
+def get_authoritative_orchestrator() -> Any:
+    """The research engine, imported on first use: with SymPy and SciPy it is most of the import time
+    (app/backend/warmup.py loads it before a question needs it)."""
+    from tribos.agents import authoritative_orchestrator
+
+    return authoritative_orchestrator.get_authoritative_orchestrator()
 
 
 def _package_version(default: str = "1.0.0") -> str:
@@ -74,6 +81,8 @@ def _check_config() -> list[str]:
 @contextlib.asynccontextmanager
 async def _lifespan(_app: FastAPI):
     _check_config()
+    if not warmup.postponed():
+        warmup.load_deferred(DISABLED_ROUTERS, strict=True)
     job_manager = None
     try:
         from tribos.agentic.jobs import get_job_manager
@@ -88,6 +97,7 @@ async def _lifespan(_app: FastAPI):
             try:
                 from tribos.vision import ocr
 
+                warmup.wait()  # the research engine first
                 if ocr.available():
                     ocr._load()
             except Exception as exc:  # noqa: BLE001 - the first image loads it instead
@@ -95,13 +105,22 @@ async def _lifespan(_app: FastAPI):
 
         threading.Thread(target=_preload_ocr, name="ocr-preload", daemon=True).start()
 
-    try:
-        from tribos.agentic.campaign import get_campaign_manager
+    def _resume_research() -> None:
+        try:
+            from tribos.agentic.campaign import get_campaign_manager
 
-        # Research projects a stopped server interrupted continue on their own (TRIBOS_CAMPAIGN_AUTO_RESUME).
-        get_campaign_manager().autostart()
-    except Exception as exc:  # noqa: BLE001
-        logging.getLogger("tribos.backend").warning("Research projects not resumed: %s", exc)
+            # Research projects a stopped server interrupted continue on their own (TRIBOS_CAMPAIGN_AUTO_RESUME).
+            get_campaign_manager().autostart()
+        except Exception as exc:  # noqa: BLE001
+            logging.getLogger("tribos.backend").warning("Research projects not resumed: %s", exc)
+
+    async def _resume_research_later() -> None:
+        await warmup.finished()
+        _resume_research()
+
+    resume_task = asyncio.create_task(_resume_research_later()) if warmup.postponed() else None
+    if resume_task is None:
+        _resume_research()
 
     try:
         from tribos.agentic.mem0_adapter import get_memory_queue
@@ -113,19 +132,22 @@ async def _lifespan(_app: FastAPI):
 
     yield
 
+    if resume_task is not None:
+        resume_task.cancel()
     try:
         from tribos.agentic.mem0_adapter import get_memory_queue
 
         queue = get_memory_queue()
-        queue.stop_background_dispatcher(timeout_s=3.0)
+        queue.stop_background_dispatcher()
     except Exception:  # noqa: BLE001
         pass
 
     try:
-        from tribos.scientific.worker import get_python_worker
-
-        worker = get_python_worker()
-        worker.shutdown(wait=False, cancel_futures=True)
+        # Only a worker that ran something: creating one just to stop it imports pandas and took seconds.
+        worker_module = sys.modules.get("tribos.scientific.worker")
+        worker = getattr(worker_module, "_WORKER_INSTANCE", None)
+        if worker is not None:
+            worker.shutdown(wait=False, cancel_futures=True)
     except Exception:  # noqa: BLE001
         pass
 
@@ -385,10 +407,15 @@ _ACRONYMS = {
     "NMR", "MRI", "QED", "QCD", "LHC", "CMB", "UV", "IR", "LED", "PV", "MEMS", "CAD", "CAE", "2D", "3D",
 }
 _LOWER_ACRONYMS = {a.lower(): a for a in _ACRONYMS}
-_MINOR_WORDS = {"a", "an", "the", "and", "but", "or", "for", "nor", "on", "at", "to", "from", "by", "with", "in", "of", "vs", "versus"}
 
 
 from tribos.utils.plain_math import plain_math as _plain_math  # noqa: E402
+
+
+def _restore_acronyms(word: str) -> str:
+    if word.lower() in _LOWER_ACRONYMS:
+        return _LOWER_ACRONYMS[word.lower()]
+    return "-".join(_LOWER_ACRONYMS.get(p.lower(), p) for p in word.split("-"))
 
 
 def _heuristic_title(text: str, max_chars: int = 50) -> str:
@@ -396,7 +423,7 @@ def _heuristic_title(text: str, max_chars: int = 50) -> str:
     clean = re.sub(r"https?://\S+", " ", clean)
     clean = re.sub(r"\s+", " ", clean).strip()
     if not clean:
-        return "New investigation"
+        return "New chat"
 
     stripped = clean
     for _ in range(3):
@@ -416,31 +443,15 @@ def _heuristic_title(text: str, max_chars: int = 50) -> str:
     target = re.sub(r"^[\"\'`\s\-_=]+", "", target)
     target = re.sub(r"[?!:;.,\"\'`\s\-_=]+$", "", target).strip()
     if not target:
-        return "New investigation"
+        return "New chat"
 
-    words = target.split()
-    formatted = []
-    for idx, w in enumerate(words):
-        lw = w.lower()
-        if lw in _LOWER_ACRONYMS:
-            formatted.append(_LOWER_ACRONYMS[lw])
-        elif "-" in w:
-            parts = [
-                _LOWER_ACRONYMS.get(p.lower(), p.capitalize()) if p else ""
-                for p in w.split("-")
-            ]
-            formatted.append("-".join(parts))
-        elif idx > 0 and lw in _MINOR_WORDS:
-            formatted.append(lw)
-        elif (len(w) == 1 and w.isalpha() and lw not in ("a", "i")) or re.search(r"[\^_=+*/()\d]", w):
-            formatted.append(w)
-        elif any(c.isupper() for c in w[1:]) and any(c.islower() for c in w):
-            formatted.append(w)
-        else:
-            formatted.append(w.capitalize())
+    # Sentence case: names, units and variables stay as typed; only known acronyms and the first word change.
+    words = [_restore_acronyms(w) for w in target.split()]
+    if re.match(r"[a-z]{2,}(?:-|$)|[ai]$", words[0]):
+        words[0] = words[0][0].upper() + words[0][1:]
 
     res = ""
-    for w in formatted:
+    for w in words:
         cand = f"{res} {w}" if res else w
         if len(cand) > max_chars:
             if len(res.split()) >= 2:
@@ -450,7 +461,7 @@ def _heuristic_title(text: str, max_chars: int = 50) -> str:
         res = cand
 
     res = re.sub(r"\s+(?:in|of|and|for|on|with|to|at|by|a|the|vs)$", "", res, flags=re.I).strip()
-    return res or "Investigation"
+    return res or "New chat"
 
 
 class TitleRequest(BaseModel):
@@ -686,7 +697,7 @@ class RoutePreviewRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=MAX_MESSAGE_CHARS)
 
 
-@app.post("/api/route/preview")
+@app.post("/api/route/preview", dependencies=[Depends(warmup.finished)])
 async def route_preview(req: RoutePreviewRequest, user_id: str = Depends(get_current_user)) -> dict[str, Any]:
     """The approach Auto would choose for a draft question, before it is sent: the router's deterministic path only
     (no model call, no retrieval), so it is fast enough to update while the user types."""
@@ -868,7 +879,7 @@ async def clear_all_memory_endpoint(user_id: str = Depends(get_current_user)) ->
     return {"success": True, "message": "All of your research memory was cleared"}
 
 
-@app.post("/api/chat/title")
+@app.post("/api/chat/title", dependencies=[Depends(warmup.finished)])
 async def generate_chat_title(
     req: TitleRequest,
     user_id: str = Depends(get_current_user),
@@ -879,7 +890,7 @@ async def generate_chat_title(
     """
     query = req.message.strip()
     if not query:
-        return TitleResponse(title="New investigation", method="heuristic")
+        return TitleResponse(title="New chat", method="heuristic")
     # Per-user limit on model calls for titles (same limiter as chat, its own slots): over it, no model call.
     if not _title_slots.try_acquire(user_id):
         logger.info("Title requests over the per-user limit; returning the heuristic title")
@@ -908,7 +919,8 @@ async def _ai_or_heuristic_title(req: TitleRequest, query: str) -> TitleResponse
             "You are an engineering, mathematics, and scientific research assistant. Given the user's prompt, generate an ultra-concise, "
             "professional title of 3 to 6 words capturing the core concept, equation, system, or scientific topic. "
             "Do NOT include conversational filler, quotes, punctuation marks, or prefixes like 'Discussion on' or 'Inquiry about'. "
-            "Preserve standard capitalization for acronyms and variables (e.g. Navier-Stokes, PDE, ODE, FFT, CODATA). "
+            "Use sentence case: capitalize only the first word, names and acronyms (e.g. Navier-Stokes, PDE, FFT, CODATA), "
+            "and keep units and variables as they are written (kg, N/m, x). "
             "Write math as plain text: no LaTeX, no $ signs, no backslash commands. "
             "Return ONLY the plain title text."
         )
@@ -932,7 +944,7 @@ async def _ai_or_heuristic_title(req: TitleRequest, query: str) -> TitleResponse
     return TitleResponse(title=_heuristic_title(query), method="heuristic")
 
 
-@app.post("/api/chat")
+@app.post("/api/chat", dependencies=[Depends(warmup.finished)])
 async def chat_endpoint(req: ChatRequest, user_id: str = Depends(get_current_user)) -> dict[str, Any]:
     """
     Standard JSON chat endpoint returning agent reasoning steps,
@@ -1052,6 +1064,7 @@ async def chat_stream_endpoint(req: ChatRequest, user_id: str = Depends(get_curr
 
         async def worker() -> None:
             try:
+                await warmup.finished()  # here, so the page shows the question as started meanwhile
                 orch = get_authoritative_orchestrator()
                 orch_res = await orch.execute_inquiry(
                     query=req.full_message,

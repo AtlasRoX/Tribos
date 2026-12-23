@@ -211,6 +211,7 @@ class ContainerBackend:
     """Runs the sandbox bootstrap inside a hardened container."""
 
     name = "container"
+    os_isolated = True
 
     def supports(self, engine: str) -> bool:
         return engine == "python"

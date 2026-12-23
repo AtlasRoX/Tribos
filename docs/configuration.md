@@ -25,7 +25,7 @@ neither set, every store keeps its historical location under the workspace.
 | --- | --- | --- | --- | --- |
 | `TRIBOS_CAMPAIGNS_DIR` | path | unset | `tribos/agentic/campaign.py` | Research-project (campaign) store directory (default <jobs dir>/campaigns). |
 | `TRIBOS_DATASET_ROOTS` | list | unset | `tribos/datasets/paths.py` | Directories (os.pathsep-separated) that typed dataset paths may point into; <cwd>/data when unset. |
-| `TRIBOS_DATA_DIR` | path | unset | `tribos/utils/paths.py` | One data root (`~` expanded): memory/, runs/, uploads/, jobs/, tool_cache/ default under it. |
+| `TRIBOS_DATA_DIR` | path | unset | `tribos/utils/paths.py`<br>`app/backend/desktop.py` | One data root (`~` expanded): memory/, runs/, uploads/, jobs/, tool_cache/ default under it. |
 | `TRIBOS_FEEDBACK_DIR` | path | unset | `app/backend/routers/feedback.py` | Where answer ratings (thumbs up/down) are recorded as JSON lines (default <data>/feedback). |
 | `TRIBOS_FILES_DIR` | path | unset | `tribos/files/store.py` | Where files an answer produced on request (Word, PDF, Python, CSV, Excel, ...) are kept (default <data>/files). |
 | `TRIBOS_JOBS_DIR` | path | unset | `tribos/agentic/jobs.py` | Background-job SQLite store directory (wins over TRIBOS_RUNS_DIR/jobs). |
@@ -63,7 +63,7 @@ neither set, every store keeps its historical location under the workspace.
 | Variable | Type | Default | Read at | Description |
 | --- | --- | --- | --- | --- |
 | `TRIBOS_ALLOWED_HOSTS` | list | unset | `app/backend/security.py` | Allowed HTTP Host header values (comma-separated; defaults to loopback when auth is disabled). |
-| `TRIBOS_CORS_ORIGINS` | list | `http://localhost:3000,http://127.0.0.1:3000` | `app/backend/routers/mcp.py`<br>`app/backend/security.py` | Comma-separated browser origins allowed by CORS (also allowed by the MCP endpoint). |
+| `TRIBOS_CORS_ORIGINS` | list | `http://localhost:3000,http://127.0.0.1:3000` | `app/backend/desktop.py`<br>`app/backend/routers/mcp.py`<br>`app/backend/security.py` | Comma-separated browser origins allowed by CORS (also allowed by the MCP endpoint). |
 | `TRIBOS_HEALTH_CACHE_S` | float (>= 0) | `60.0` | `app/backend/main.py` | Seconds the upstream readiness probes of /api/health are cached. |
 | `TRIBOS_MAX_BODY_MB` | float (>= 0.01) | `2.0` | `app/backend/security.py` | Largest request body in MB (larger requests get 413). |
 | `TRIBOS_MAX_CONCURRENT_CHATS_PER_USER` | int (>= 1) | `2` | `app/backend/main.py` | Questions one user may have running at once (over it the request is refused). |
@@ -72,7 +72,7 @@ neither set, every store keeps its historical location under the workspace.
 | `TRIBOS_PUBLIC_URL` | str | unset | `app/backend/routers/a2a.py` | Public base URL of the API (e.g. https://tribos.example.org) used in the A2A Agent Card; default: the request's own base URL. |
 | `TRIBOS_SSE_HEARTBEAT_S` | float (>= 0.05) | `15.0` | `app/backend/main.py`<br>`app/backend/routers/jobs.py` | Seconds between keep-alive comments on chat and job event streams. |
 | `TRIBOS_STRICT_CONFIG` | bool | `false` | `app/backend/main.py` | Fail startup when configuration validation reports a problem instead of only logging it. |
-| `TRIBOS_STRICT_ROUTERS` | bool | `false` | `app/backend/main.py` | Fail startup when an optional API router cannot be imported instead of disabling it. |
+| `TRIBOS_STRICT_ROUTERS` | bool | `false` | `app/backend/main.py`<br>`app/backend/warmup.py` | Fail startup when an optional API router cannot be imported instead of disabling it. |
 | `TRIBOS_WEB_URL` | str | `http://localhost:3000` | `app/backend/main.py` | Address of the web app, linked from the backend's own status page at /. |
 
 ## TRIBOS_MCP_*: MCP and A2A endpoints
@@ -287,8 +287,8 @@ neither set, every store keeps its historical location under the workspace.
 | `TRIBOS_PYTHON_WORKER_MEMORY_MB` | int (256 to 16384) | `2048` | `tribos/scientific/worker.py` | Memory limit for scientific Python worker in MB. |
 | `TRIBOS_PYTHON_WORKER_TIMEOUT_S` | float (5 to 300) | `60.0` | `tribos/scientific/worker.py` | Timeout for scientific Python worker jobs in seconds. |
 | `TRIBOS_SANDBOX` | bool | `true` | `tribos/agentic/sandbox/__init__.py` | Code-execution sandbox tool; on by default, off/0/false/no disables it. |
-| `TRIBOS_SANDBOX_ALLOW_UNISOLATED` | bool | `false` | `tribos/agentic/sandbox/__init__.py` | In strict mode, still allow the subprocess backend (no OS-level isolation boundary). Development only. Without strict mode, auto mode falls back to it whenever no container runtime is available. |
-| `TRIBOS_SANDBOX_BACKEND` | auto \| subprocess \| container | `auto` | `tribos/agentic/sandbox/__init__.py` | Isolation backend for model-written code: auto (container when available, else subprocess), subprocess (defence in depth only), container (OS-level boundary). |
+| `TRIBOS_SANDBOX_ALLOW_UNISOLATED` | bool | `false` | `tribos/agentic/sandbox/__init__.py` | In strict mode, still allow the subprocess backend (no OS-level isolation). Development only. Without strict mode, auto falls back to it when neither a container nor an AppContainer works. |
+| `TRIBOS_SANDBOX_BACKEND` | auto \| subprocess \| container \| appcontainer | `auto` | `tribos/agentic/sandbox/__init__.py`<br>`app/backend/desktop.py` | Isolation of model-written code: auto (first that works of container, appcontainer, subprocess), container or appcontainer (Windows, no Docker) for an OS-level boundary, subprocess for none. |
 | `TRIBOS_SANDBOX_CONTAINER_ENGINE` | auto \| docker \| podman | `auto` | `tribos/agentic/sandbox/__init__.py` | Container CLI the sandbox backend uses: auto (docker or podman, whichever is on PATH), docker, podman. |
 | `TRIBOS_SANDBOX_FIGURE_DPI` | int (72 to 300) | `120` | `tribos/agentic/sandbox/container.py`<br>`tribos/agentic/sandbox/runner.py` | DPI for captured sandbox Matplotlib figures. |
 | `TRIBOS_SANDBOX_IMAGE` | str | `tribos-sandbox:local` | `tribos/agentic/sandbox/__init__.py` | Container image the container backend runs model-written code in; pin it by digest in production. |

@@ -17,6 +17,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field, model_validator
 
+from app.backend import warmup
 from app.backend.auth import get_current_user
 from app.backend.limits import UserSemaphores
 from tribos.agentic import config as agent_config
@@ -180,7 +181,7 @@ async def get_run(run_id: str, user_id: str = Depends(get_current_user)) -> dict
     return client_view(await _load_owned(user_id, run_id))
 
 
-@router.post("/api/runs/rerun")
+@router.post("/api/runs/rerun", dependencies=[Depends(warmup.finished)])
 async def rerun_client_manifest(req: ClientRerunRequest, user_id: str = Depends(get_current_user)) -> dict[str, Any]:
     """Replay a manifest from a downloaded bundle (SEC-001).
 
@@ -241,7 +242,7 @@ def _rerun_framework(original: dict[str, Any]) -> str | None:
     return None
 
 
-@router.post("/api/runs/{run_id}/rerun")
+@router.post("/api/runs/{run_id}/rerun", dependencies=[Depends(warmup.finished)])
 async def rerun_stored(run_id: str, req: RerunRequest, user_id: str = Depends(get_current_user)) -> dict[str, Any]:
     from tribos.provenance.rerun import check_replayable, diff_runs, replay_tools, without_calls
 

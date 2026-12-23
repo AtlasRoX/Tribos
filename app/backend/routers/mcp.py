@@ -43,6 +43,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from app.backend import warmup
 from app.backend.auth import get_current_user
 from app.backend.limits import UserConcurrencyLimiter
 from tribos.agentic import config as agent_config
@@ -467,7 +468,7 @@ async def _handle(user_id: str, method: str, req_id: Any, params: dict[str, Any]
     raise RpcError(METHOD_NOT_FOUND, f"Method not found: {method[:80]}")
 
 
-@router.post("/mcp")
+@router.post("/mcp", dependencies=[Depends(warmup.finished)])
 async def mcp_endpoint(request: Request, user_id: str = Depends(get_current_user)) -> Response:
     bad_origin = check_origin(request)
     if bad_origin is not None:

@@ -12,6 +12,7 @@ import functools
 import inspect
 import logging
 import os
+import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -807,6 +808,7 @@ _GLOBAL_REGISTRY: ToolRegistry | None = None
 _REGISTRY_COMPLETE = False
 _REGISTRY_LAST_ATTEMPT = 0.0
 _REGISTRY_RETRY_SECONDS = 60.0
+_REGISTRY_LOCK = threading.RLock()  # two threads that ask first (the desktop warm-up, a request) build one registry
 
 
 def get_tool_registry() -> ToolRegistry:
@@ -815,6 +817,11 @@ def get_tool_registry() -> ToolRegistry:
     If registration failed part-way (e.g. an optional dependency was briefly unavailable), it is retried on a
     later call, at most once per minute, instead of serving a half-populated registry for the process lifetime.
     """
+    with _REGISTRY_LOCK:
+        return _complete_registry()
+
+
+def _complete_registry() -> ToolRegistry:
     global _GLOBAL_REGISTRY, _REGISTRY_COMPLETE, _REGISTRY_LAST_ATTEMPT
     if _GLOBAL_REGISTRY is not None and (_REGISTRY_COMPLETE or time.monotonic() - _REGISTRY_LAST_ATTEMPT < _REGISTRY_RETRY_SECONDS):
         return _GLOBAL_REGISTRY
