@@ -199,6 +199,7 @@ for _router_module in (
     "app.backend.routers.files",
     "app.backend.routers.feedback",
     "app.backend.routers.projects",
+    "app.backend.routers.skills",
     "app.backend.routers.mcp",
     "app.backend.routers.a2a",
     "app.backend.routers.vision",
@@ -266,6 +267,9 @@ class AgentOptions(BaseModel):
     # None (the default): hypotheses run when the question calls for them; true forces them, false switches them off.
     enable_hypotheses: bool | None = None
     enable_code_analysis: bool = True
+    # None (the default): recalled methods follow the server's setting; false keeps them out of this run. Evaluations
+    # send it explicitly.
+    procedural_memory: bool | None = None
     budget: AgentBudgetOptions | None = None
 
     def to_runtime(self) -> dict[str, Any]:
@@ -876,6 +880,10 @@ async def clear_all_memory_endpoint(user_id: str = Depends(get_current_user)) ->
     """Clear all memories belonging to the authenticated user."""
     engine = get_research_memory_engine()
     await asyncio.to_thread(engine.clear_all_memory, user_id)
+    from tribos.memory.procedural.models import user_scope
+    from tribos.memory.procedural.store import get_skill_store
+
+    await asyncio.to_thread(get_skill_store().erase_scope, user_scope(user_id))
     return {"success": True, "message": "All of your research memory was cleared"}
 
 

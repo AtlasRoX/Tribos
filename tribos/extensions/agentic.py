@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 AGENT_PHASE_MODULES = (
     "tribos.agentic.clarify",  # 15 human in the loop: clarifying questions (before_evidence)
     "tribos.agentic.project_memory",  # 16 project memory recall (before_evidence) and consolidation (finalize)
+    "tribos.agentic.procedural_memory",  # methods from verified findings: outcomes and distillation (finalize)
     "tribos.agentic.decompose",  # 3 question decomposition (before_evidence)
     "tribos.agentic.approval",  # 15 plan approval (approve)
     "tribos.agentic.plan_execute",  # 1 LLM-planned tool DAG (augment; agentic + debate)

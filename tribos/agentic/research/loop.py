@@ -17,6 +17,7 @@ import re
 import time
 from typing import Any, cast
 
+from ..procedural_memory import after_research_test, research_reference
 from .charter import CHARTER_SYSTEM, add_tests, goal_items, validate_charter
 from .dashboard import build_dashboard
 from .estimate import estimate, measured
@@ -345,10 +346,11 @@ class ResearchLoop:
             async def progress(msg: str) -> None:
                 self.activity(msg, t["id"])
 
+            recalled = await asyncio.to_thread(research_reference, self.c, t, fid)
             try:
                 if t["kind"] == "prove":
                     finding = await run_prove(self.model, t, goal=self.c["goal"], context=self.test_context(t),
-                                              finding_id=fid, effort=self.effort["write"], on_progress=progress)
+                                              finding_id=fid, effort=self.effort["write"], on_progress=progress, **recalled)
                 elif t["kind"] == "literature":
                     finding = await run_literature(self.job, t, goal=self.c["goal"], context=self.test_context(t),
                                                    finding_id=fid, request=self.base_request(web=True))
@@ -356,7 +358,7 @@ class ResearchLoop:
                     finding = await run_compute(self.model, t, goal=self.c["goal"], context=self.test_context(t),
                                                 finding_id=fid, files_dir=self.files_dir, steps=self.cfg["steps"],
                                                 effort=self.effort["code"], timeout_s=self.cfg["timeout"],
-                                                cross_check=self.cfg["cross_check"], on_progress=progress)
+                                                cross_check=self.cfg["cross_check"], on_progress=progress, **recalled)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - a crashed test is a failed attempt
@@ -366,6 +368,7 @@ class ResearchLoop:
             finding.update(round=round_no, attempt=attempt + 1, finished_at=time.time())
             placeholder.clear()
             placeholder.update(finding)
+            after_research_test(self.c, finding, self.model)
             t.setdefault("finding_ids", []).append(fid)
             logger.info("research.test %s %s %s tier=%s %.0fs", self.c["campaign_id"], t["id"], finding["status"],
                         finding.get("tier"), finding.get("seconds") or 0)

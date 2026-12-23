@@ -119,18 +119,19 @@ def test_case_run_options_reach_execute_inquiry_and_cli_framework_overrides():
     orch = FakeOrchestrator()
     [res] = run(Evaluator(RunConfig(levels=["answer"]), orchestrator=orch, run_id="t"), [kras_case()])
     _, kw = orch.calls[0]
-    assert kw["framework"] == "agentic-plan-execute" and kw["agent_options"] == {"budget": {"max_llm_calls": 30}}
+    assert kw["framework"] == "agentic-plan-execute" and kw["agent_options"] == {"budget": {"max_llm_calls": 30}, "procedural_memory": False}
     assert kw["dataset_ids"] == ["ds_1"] and kw["project_id"] == "prj_1"
     assert res.observed["framework_requested"] == "agentic-plan-execute"
     orch2 = FakeOrchestrator()
     run(Evaluator(RunConfig(levels=["answer"], framework="multi-agent-debate"), orchestrator=orch2), [kras_case()])
     assert orch2.calls[0][1]["framework"] == "multi-agent-debate"
     # A case without options runs what the app runs (the API's default framework, Auto unless configured), not
-    # execute_inquiry's own classic fallback; nothing else is passed.
+    # execute_inquiry's own classic fallback; the only option passed keeps procedural memory out.
     orch3 = FakeOrchestrator()
     run(Evaluator(RunConfig(levels=["answer"]), orchestrator=orch3), [EvalCase(id="p", suite="s", query="q", answer={"verified": None})])
     assert orch3.calls[0][1]["framework"] == product_default_framework()
-    assert not {"agent_options", "dataset_ids", "project_id"} & set(orch3.calls[0][1])
+    assert orch3.calls[0][1]["agent_options"] == {"procedural_memory": False}
+    assert not {"dataset_ids", "project_id"} & set(orch3.calls[0][1])
 
 
 def test_cli_framework_flag_reaches_run_config(monkeypatch, tmp_path: Path):
@@ -461,7 +462,8 @@ def test_via_http_posts_api_chat_and_scores_the_reply():
     assert [str(r.url) for r in posts] == ["http://api.test:8000/api/chat"] * 2
     body = json.loads(posts[1].content)
     assert body == {"message": case.query, "thread_id": "eval-h-g1", "enable_web_search": True, "framework": "agentic-plan-execute",
-                    "agent_options": {"budget": {"max_llm_calls": 30}}, "dataset_ids": ["ds_1"], "project_id": "prj_1", "model": "m1"}
+                    "agent_options": {"budget": {"max_llm_calls": 30}, "procedural_memory": False},
+                    "dataset_ids": ["ds_1"], "project_id": "prj_1", "model": "m1"}
     assert json.loads(posts[0].content)["message"] == "earlier turn" and posts[0].headers["Authorization"] == "Bearer tok"
     deletes = [r for r in seen if r.method == "DELETE"]
     assert [r.url.path for r in deletes] == ["/api/memory/thread/eval-h-g1"]

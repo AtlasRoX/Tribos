@@ -247,6 +247,7 @@ _SETTINGS: Sequence[Setting] = (
     Setting("TRIBOS_TOOL_EMBEDDINGS", "str", None, "Local sentence-transformers model id for embedding-based tool retrieval (unset = lexical only).", _AGENT),
     # --- Research memory (Mem0) ----------------------------------------------------------------------------------
     Setting("TRIBOS_MEM0_ENABLED", "bool", True, "Enable persistent Mem0 memory integration for factual recall.", _MEM0),
+    Setting("TRIBOS_PROCEDURAL_MEMORY_ENABLED", "bool", False, "Keep methods from findings with a passing verification seal and recall them as reference templates when code or a plan is written. Evaluations and reruns ignore it unless an ablation asks for it.", _MEM0),
     Setting("TRIBOS_MEM0_DIR", "path", None, "Persistent directory for Mem0 Qdrant vector DB and SQLite history.", _MEM0),
     Setting("TRIBOS_MEM0_EMBEDDER_PROVIDER", "str", "mock", "Embedder provider for Mem0 vector store.", _MEM0,
             choices=("mock", "huggingface", "openai", "gemini", "langchain")),

@@ -36,6 +36,8 @@ dependencies = [
   "pint==0.26.2",
   "pydantic==2.14.2",
   "PyJWT==2.15.0",
+  # The harness configuration (tribos/evolve/harness_config.yaml); already installed through langchain-core.
+  "PyYAML==6.0.2",
   "pypdf==6.21.4",
   "python-flint==0.9.0",
   "scikit-fem==10.0.2",
@@ -245,7 +247,8 @@ ignore_missing_imports = true
 # Third-party modules the strictly checked modules import that ship no type information (no py.typed, no stubs in the
 # lock), and the optional `vision` extra (cv2, indra_ocr, pypdfium2), which CI does not install (AUDIT-115).
 [[tool.mypy.overrides]]
-module = ["sympy.*", "mpmath.*", "scipy.*", "psutil.*", "cv2.*", "indra_ocr.*", "pypdfium2.*"]
+module = ["sympy.*", "mpmath.*", "scipy.*", "psutil.*", "cv2.*", "indra_ocr.*", "pypdfium2.*",
+          "yaml.*"]
 ignore_missing_imports = true
 
 [tool.bandit]

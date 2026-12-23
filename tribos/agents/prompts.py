@@ -585,10 +585,13 @@ def _gate_literature(query: str, shown: list[dict[str, Any]], report: dict[str, 
         return None
     from .context_gate import gate
 
+    from ..evolve.config import harness
+
+    default = harness().context_gate.budget_chars
     try:
-        budget = int(os.getenv("TRIBOS_CONTEXT_GATE_CHARS") or 6000)
+        budget = int(os.getenv("TRIBOS_CONTEXT_GATE_CHARS") or default)
     except ValueError:
-        budget = 6000
+        budget = default
     try:
         result = gate(query, shown, budget_chars=max(1000, budget))
     except Exception as exc:  # noqa: BLE001 - the ungated evidence is still a valid answer basis

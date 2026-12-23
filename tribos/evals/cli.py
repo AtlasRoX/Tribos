@@ -31,6 +31,7 @@ import sys
 import time
 from pathlib import Path
 
+from ..config.settings import get_bool
 from . import baseline, datasets, report
 from .runner import Evaluator, RunConfig, load_results
 from .schema import LEVELS, CaseResult
@@ -125,8 +126,13 @@ def cmd_run(args: argparse.Namespace) -> int:
         print(f"--{cassette} cannot be combined with --resume", file=sys.stderr)
         return 2
 
+    procedural = args.procedural_memory == "on"
+    if procedural and not args.via and not get_bool("TRIBOS_PROCEDURAL_MEMORY_ENABLED"):
+        print("--procedural-memory on has no effect unless TRIBOS_PROCEDURAL_MEMORY_ENABLED=1", file=sys.stderr)
+        return 2
+
     config = RunConfig(
-        levels=levels, model_name=args.model, live=args.live,
+        levels=levels, procedural_memory=procedural, model_name=args.model, live=args.live,
         concurrency=args.concurrency, timeout_s=args.timeout, judge=args.judge, judge_model=args.judge_model,
         judge_min=args.judge_min, grade_with_model=not args.no_model_grading,
         web_search=False if args.no_web else None, retries=args.retries, answer_retries=args.answer_retries,
@@ -298,6 +304,8 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--framework", help="orchestration framework for every case (overrides each case's framework)")
     r.add_argument("--system", choices=("tribos", "direct"), default="tribos",
                    help="answer level: tribos (the full pipeline) or direct (the same model alone, no tools: the ablation baseline)")
+    r.add_argument("--procedural-memory", choices=("off", "on"), default="off",
+                   help="ablation: let answers recall stored methods (default off; needs TRIBOS_PROCEDURAL_MEMORY_ENABLED=1)")
     r.add_argument("--via", help="base URL of a running API (http://127.0.0.1:8000): answer cases POST /api/chat; "
                                  "a bearer token is read from TRIBOS_EVAL_TOKEN")
     r.add_argument("--repeat", type=int, default=1, help="runs per case: mean/SD per metric and a flaky flag (default 1)")

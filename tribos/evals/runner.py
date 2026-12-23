@@ -80,6 +80,9 @@ class RunConfig:
     # "tribos": the full pipeline. "direct": the same model answers alone, with no tools, retrieval or verification
     # (the ablation baseline: the difference between the two is what the harness adds). Graded identically.
     system: str = "tribos"
+    # Recalled methods (procedural memory) stay out of an evaluation: a benchmark measures the product, not what it
+    # learned from earlier questions. True is for a controlled ablation and needs TRIBOS_PROCEDURAL_MEMORY_ENABLED too.
+    procedural_memory: bool = False
 
 
 # The standard benchmark prompt for the direct baseline (as used for MATH, GSM8K and GPQA reports).
@@ -304,8 +307,7 @@ class Evaluator:
         framework = self.cfg.framework or case.framework or product_default_framework()
         if framework:
             opts["framework"] = framework
-        if case.agent_options:
-            opts["agent_options"] = dict(case.agent_options)
+        opts["agent_options"] = {**case.agent_options, "procedural_memory": self.cfg.procedural_memory}
         if case.dataset_ids:
             opts["dataset_ids"] = list(case.dataset_ids)
         if case.project_id:

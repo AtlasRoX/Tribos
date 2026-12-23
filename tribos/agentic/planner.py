@@ -25,6 +25,7 @@ from typing import Any
 
 from .guardrails import SPOTLIGHT_RULE, neutralise, spotlight
 from .plan_graph import PlanGraph, policy_violation
+from .procedural_memory import recalled_procedures
 from .specialists import LEGACY_LITERATURE_TOOL, resolve_literature_tool
 from .specialists import LITERATURE_TOOL as LITERATURE_TOOL
 from .tool_retrieval import retrieve_tools, tool_card
@@ -269,6 +270,9 @@ def build_plan_prompt(
         .replace("@SPOTLIGHT_RULE@", SPOTLIGHT_RULE)
     )
     from ..agents.prompts import utc_date_line
+    from ..agents.prompts_tunable import with_hint
+
+    system = with_hint(system, "planner")
 
     cards = [tool_card(e) for e in tools]
     parts = [utc_date_line(), f"<question>{state.clean_query or state.query}</question>"]
@@ -293,6 +297,9 @@ def build_plan_prompt(
     steer = steering_messages(state)
     if steer:
         parts.append("<researcher_instructions>\n" + "\n".join(f"- {m}" for m in steer[-6:]) + "\n</researcher_instructions>")
+    procedures = recalled_procedures(state, tools=[str(getattr(e, "name", "")) for e in tools])
+    if procedures:
+        parts.append(procedures)
     parts.append("<tools>\n" + json.dumps(cards, ensure_ascii=False, default=str) + "\n</tools>")
     parts.append("Write the plan now as JSON.")
     return system, "\n\n".join(parts)

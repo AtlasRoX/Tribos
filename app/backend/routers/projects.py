@@ -152,6 +152,13 @@ async def _call(fn: Callable[..., Any], *args: Any, conflict: int = 422, **kwarg
         raise HTTPException(status_code=conflict, detail=str(exc)) from exc
 
 
+def _erase_project_skills(project_id: str) -> None:
+    from tribos.memory.procedural.models import project_scope
+    from tribos.memory.procedural.store import get_skill_store
+
+    get_skill_store().erase_scope(project_scope(project_id))
+
+
 def _found(value: Any, what: str = "Project") -> Any:
     if value is None or value is False:
         raise HTTPException(status_code=404, detail=f"{what} not found")
@@ -190,6 +197,7 @@ async def patch_project(req: ProjectPatch, project_id: str = ProjectIdPath, user
 async def delete_project(project_id: str = ProjectIdPath, user_id: str = Depends(get_current_user)) -> dict[str, Any]:
     _check_project(project_id)
     _found(await _call(get_project_store().delete_project, project_id, user_id))
+    await asyncio.to_thread(_erase_project_skills, project_id)
     return {"success": True, "project_id": project_id}
 
 

@@ -108,7 +108,9 @@ def replication_model() -> ResearchModel | None:
 
 async def run_compute(model: ResearchModel, test: dict[str, Any], *, goal: str, context: str, finding_id: str,
                       files_dir: str, steps: int, effort: str, timeout_s: int, cross_check: bool,
-                      on_progress: Callable[[str], Awaitable[None]] | None = None) -> dict[str, Any]:
+                      on_progress: Callable[[str], Awaitable[None]] | None = None, reference: str = "") -> dict[str, Any]:
+    """`reference` holds recalled method templates. Only the first run sees them: a replication that starts from the
+    same template would not be independent."""
     from ...axiom.accuracy import compare_results
 
     started = time.time()
@@ -119,7 +121,8 @@ async def run_compute(model: ResearchModel, test: dict[str, Any], *, goal: str, 
             await on_progress(f"{test['id']} cell {n}: {cell['status']}" + (f" — {first[0][:120]}" if first else ""))
 
     prompt = _test_prompt(test, goal, context)
-    data, result, figures = await _codeact(model, prompt, quantities=test.get("quantities") or [], steps=steps,
+    first_prompt = f"{prompt}\n\n{reference}" if reference else prompt
+    data, result, figures = await _codeact(model, first_prompt, quantities=test.get("quantities") or [], steps=steps,
                                            effort=effort, timeout_s=timeout_s, replicate=False, on_cell=on_cell)
     quantities, series = quantities_from_result(result, test.get("quantities"))
     cells = [{"code": c["code"][:20000], "stdout": c["stdout"][:4000], "status": c["status"],
@@ -183,7 +186,8 @@ async def run_compute(model: ResearchModel, test: dict[str, Any], *, goal: str, 
 
 
 async def run_prove(model: ResearchModel, test: dict[str, Any], *, goal: str, context: str, finding_id: str,
-                    effort: str, on_progress: Callable[[str], Awaitable[None]] | None = None) -> dict[str, Any]:
+                    effort: str, on_progress: Callable[[str], Awaitable[None]] | None = None,
+                    reference: str = "") -> dict[str, Any]:
     from ...verify.formal.prove import formalise_and_check
 
     started = time.time()
@@ -194,7 +198,7 @@ async def run_prove(model: ResearchModel, test: dict[str, Any], *, goal: str, co
         effort=effort, max_tokens=32000))
 
     async def complete(system: str, user: str) -> str:
-        return await model.text(system, user, effort=effort, max_tokens=24000)
+        return await model.text(system, f"{user}\n\n{reference}" if reference else user, effort=effort, max_tokens=24000)
 
     async def on_step(msg: str) -> None:
         if on_progress is not None:
@@ -222,6 +226,8 @@ async def run_prove(model: ResearchModel, test: dict[str, Any], *, goal: str, co
                       "lean_statement": str(lean.get("statement") or "")[:4000],
                       "lean_code": str(lean.get("lean_code") or "")[:20000] if verified else "",
                       "lean_error": None if verified else str(lean.get("error") or "")[:800]},
+            "lean_failures": [{"code": str(a.get("code") or "")[:8000], "error": str(a.get("error") or "")[:800]}
+                              for a in lean.get("attempts") or [] if a.get("status") == "failed"][:4] if verified else [],
             "error": None if status == "passed" else (lean.get("error") or "no proof was produced"),
             "seconds": round(time.time() - started, 1)}
 

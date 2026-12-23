@@ -14,12 +14,14 @@ from __future__ import annotations
 
 import logging
 import re
+from dataclasses import replace
 from html import escape
 from typing import Any
 
 from ..agents.evidence_need import is_closed_computation
 from ..axiom.agent import HybridPolicy, MathAgentConfig, MathState, Step, solve_math_problem
-from ..axiom.problem import has_math_intent, parse_problem
+from ..axiom.problem import ProblemSpec, has_math_intent, parse_problem
+from ..evolve.config import harness
 from .runtime import AgentPhase, PhaseOutcome, register_phase
 from .state import AgentState
 
@@ -55,6 +57,34 @@ def _enabled(state: AgentState) -> bool:
     from ..config.settings import get_bool
 
     return bool(get_bool("TRIBOS_MATH_AGENT")) and state.options.get("enable_math_agent", True) is not False
+
+
+def agent_limits() -> MathAgentConfig:
+    """The agent's step, repair and time limits: the settings, with the harness configuration as the default of the
+    tunable ones."""
+    from ..config.settings import get_int
+
+    tuned = harness().tools
+    return replace(
+        MathAgentConfig.from_settings(),
+        max_repairs=int(get_int("TRIBOS_MATH_AGENT_MAX_REPAIRS", tuned.math_max_repairs)),
+        max_strategies=tuned.math_max_strategies, max_llm_steps=tuned.math_max_llm_steps,
+        time_budget_s=tuned.math_time_budget_s,
+    )
+
+
+def _fallback_kind(name: str) -> str:
+    return {"simplify": "simplify first", "expand": "expand first"}.get(name.partition(", then ")[0], name)
+
+
+def ordered_policy(policy: HybridPolicy, spec: ProblemSpec) -> HybridPolicy:
+    """The policy with its deterministic fallbacks in the configured order. The exact method stays first, no strategy is
+    added or dropped, and the default order leaves the ladder as tribos/axiom/agent.py builds it."""
+    order: dict[str, int] = {name: i for i, name in enumerate(harness().tools.math_fallback_order)}
+    ladder = policy.rules._ladder(MathState(spec=spec))
+    rest = sorted(ladder[1:], key=lambda s: order.get(_fallback_kind(s[0]), len(order)))
+    policy.rules._strategies = [*ladder[:1], *rest]
+    return policy
 
 
 def math_agent_available(state: Any) -> bool:
@@ -195,7 +225,7 @@ class MathAgentPhase(AgentPhase):
 
     async def run(self, state: AgentState) -> PhaseOutcome | None:
         spec = state.bag.get("math_problem_spec") or parse_problem(state.clean_query or state.query)
-        cfg = MathAgentConfig.from_settings()
+        cfg = agent_limits()
         cfg.time_budget_s = max(10.0, min(cfg.time_budget_s, state.budget.remaining_seconds())) if state.budget.time_limited else cfg.time_budget_s
         await state.step("agent_math", f"Solving the {spec.kind} problem with verified tools", status="running", agent=AGENT_NAME)
 
@@ -209,7 +239,7 @@ class MathAgentPhase(AgentPhase):
             await state.step(f"agent_math_{step.index}", title, text[:300], status="done" if step.status == "ok" and step.failure.value == "none" else "error", agent=AGENT_NAME)
 
         llm = state.llm if state.llm.available else None
-        run = await solve_math_problem(spec, executor=execute, policy=HybridPolicy(llm, cfg), config=cfg, on_step=on_step)
+        run = await solve_math_problem(spec, executor=execute, policy=ordered_policy(HybridPolicy(llm, cfg), spec), config=cfg, on_step=on_step)
         art = run.to_dict()
 
         # F09: Invalidate stale verification after revisions and contradictory evidence

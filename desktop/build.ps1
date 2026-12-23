@@ -208,8 +208,10 @@ function Build-Backend {
     # Tracked files and new files that git does not ignore: never a local .env, database or cache.
     $files = & git -C $repo -c core.quotePath=false ls-files --cached --others --exclude-standard -- app tribos
     if ($LASTEXITCODE) { throw 'git ls-files failed' }
-    # The benchmark harness is a developer tool; no module of the app imports it.
-    foreach ($file in $files | Where-Object { $_ -notlike 'tribos/evals/*' }) {
+    # The benchmark harness and the outer loop are developer tools. The app reads only the loop's configuration.
+    $config = 'tribos/evolve/__init__.py', 'tribos/evolve/config.py', 'tribos/evolve/harness_config.yaml'
+    $shipped = $files | Where-Object { $_ -notlike 'tribos/evals/*' -and ($_ -notlike 'tribos/evolve/*' -or $_ -in $config) }
+    foreach ($file in $shipped) {
         $source = Join-Path $repo $file
         if (-not (Test-Path -LiteralPath $source)) { continue } # deleted but not yet committed
         $target = Join-Path $backend $file

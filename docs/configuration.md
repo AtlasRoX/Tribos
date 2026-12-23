@@ -17,7 +17,7 @@ Precedence for state directories: a specific variable (`TRIBOS_MEMORY_DIR`, `TRI
 `TRIBOS_UPLOAD_ROOT`, `TRIBOS_JOBS_DIR`, `TRIBOS_TOOL_CACHE_DIR`) wins over `TRIBOS_DATA_DIR`; with
 neither set, every store keeps its historical location under the workspace.
 
-243 variables.
+244 variables.
 
 ## State directories
 
@@ -180,6 +180,7 @@ neither set, every store keeps its historical location under the workspace.
 | `TRIBOS_MEM0_EMBEDDER_PROVIDER` | mock \| huggingface \| openai \| gemini \| langchain | `mock` | `tribos/agentic/mem0_adapter.py` | Embedder provider for Mem0 vector store. |
 | `TRIBOS_MEM0_ENABLED` | bool | `true` | `tribos/agentic/mem0_adapter.py` | Enable persistent Mem0 memory integration for factual recall. |
 | `TRIBOS_MEM0_LLM_PROVIDER` | mock \| openai \| gemini \| anthropic \| langchain | `mock` | `tribos/agentic/mem0_adapter.py` | LLM provider for Mem0 extraction and consolidation. |
+| `TRIBOS_PROCEDURAL_MEMORY_ENABLED` | bool | `false` | `tribos/agentic/procedural_memory.py`<br>`tribos/evals/cli.py` | Keep methods from findings with a passing verification seal and recall them as reference templates when code or a plan is written. Evaluations and reruns ignore it unless an ablation asks for it. |
 
 ## TRIBOS_NLI_*: Claim verification (NLI)
 
@@ -331,7 +332,7 @@ neither set, every store keeps its historical location under the workspace.
 | `TRIBOS_LEAN_PROVER_MODEL` | str | `` | `tribos/agentic/formal_proof.py` | Model for Lean proof attempts (e.g. a served Goedel-Prover); empty means the synthesis model. |
 | `TRIBOS_LEMMA_LIBRARY` | str | `` | `tribos/verify/formal/premises.py` | JSON file of kernel-checked lemmas reused as premises in later proofs; empty means data/lemma_library.json. |
 | `TRIBOS_MATH_AGENT` | bool | `true` | `tribos/agentic/math_agent.py` | Run the verified mathematics agent (bounded ReAct loop over the Axiom tools with an independent verifier) on mathematical questions. |
-| `TRIBOS_MATH_AGENT_MAX_REPAIRS` | int (0 to 10) | `4` | `tribos/axiom/agent.py` | Local repairs of one failed step before the agent switches strategy. |
+| `TRIBOS_MATH_AGENT_MAX_REPAIRS` | int (0 to 10) | `4` | `tribos/agentic/math_agent.py`<br>`tribos/axiom/agent.py` | Local repairs of one failed step before the agent switches strategy. |
 | `TRIBOS_MATH_AGENT_MAX_STEPS` | int (2 to 40) | `12` | `tribos/axiom/agent.py` | Tool calls one mathematics-agent run may make. |
 | `TRIBOS_MATH_TRAJECTORY_DIR` | path | unset | `tribos/axiom/agent.py` | Append every mathematics-agent trajectory here as JSONL (tool calls, observations, verification labels) for evaluation and fine-tuning data. |
 | `TRIBOS_MC_VOTES` | int (1 to 9) | `1` | `tribos/agents/orchestration/mc_vote.py` | Drafts that vote on a choose-one question's option (self-consistency); 1 is off, 3 or 5 multiply the drafting cost and keep the majority option. |

@@ -1090,7 +1090,7 @@ def extract_ids(text: str) -> list[str]:
 
 
 _NON_EVIDENCE_ARTIFACTS = {"claim_confidence", "agent_run", "agent_plan", "agent_dialogue", "hypotheses", "model_calibration",
-                           "plan_approval", "project_memory"}
+                           "plan_approval", "project_memory", "procedural_memory"}
 
 
 def _walk_ids(node: Any, key: str, out: set, depth: int = 0) -> None:
