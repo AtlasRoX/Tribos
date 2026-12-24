@@ -1027,6 +1027,16 @@ def _rounded_decimals(tokens: list[Tok]) -> dict[int, int]:
     return found
 
 
+def _worked_out(left: _Term, right: _Term) -> dict[int, int]:
+    """Position and places of the short decimals in `right` that are results of the calculation on the left, and so
+    rounded: "105 - (0.6093)(105 - 12) = 105 - 56.66". They have three digits or more and are not on the left."""
+    if left.expr is None or left.expr.free_symbols or sum(t.kind == "num" for t in left.source) < 2:
+        return {}
+    before = {t.value for t in left.source}
+    return {i: len(t.value.split(".")[1]) for i, t in enumerate(right.source)
+            if t.kind == "num" and "." in t.value and t.value not in before and _digits(t.value) >= 3}
+
+
 def _digits(number: str) -> int:
     """Significant digits: 1 for "0.003", 2 for "0.090"."""
     return len(number.replace(".", "").lstrip("0"))
@@ -1334,10 +1344,10 @@ class _Auditor:
     def _number_rounding(self, a: _Term, b: _Term, integral: bool) -> tuple[float, float]:
         """`_coefficient_rounding` for two numbers: measured, where the terms can be read again."""
         coef_abs = coef_rel = 0.0
-        for t in (a, b):
+        for t, results in ((a, {}), (b, _worked_out(a, b))):
             if t.ulp is not None:
                 continue
-            moved = None if integral else self._moved_by_decimals(t)
+            moved = None if integral else self._moved_by_decimals(t, results)
             if moved is None:
                 rough_abs, rough_rel = self._coefficient_rounding(t)
                 coef_abs, coef_rel = coef_abs + rough_abs, max(coef_rel, rough_rel)
@@ -1345,10 +1355,12 @@ class _Auditor:
                 coef_abs += moved
         return coef_abs, coef_rel
 
-    def _moved_by_decimals(self, t: _Term) -> float | None:
+    def _moved_by_decimals(self, t: _Term, results: dict[int, int] | None = None) -> float | None:
         """How far the rounding of every decimal in a term (half a unit in its last place) can move its value, or None
-        when that cannot be told: the term is no number, or was not read from the answer."""
+        when that cannot be told: the term is no number, or was not read from the answer. `results`: decimals known to be
+        rounded although they are short."""
         rounded = {i: n for i, n in _rounded_decimals(t.source).items() if _digits(t.source[i].value) > 1}
+        rounded |= results or {}
         if not rounded:
             return None if t.decimals and not t.source else 0.0
         return self._moved_by(t, rounded)

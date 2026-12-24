@@ -237,6 +237,15 @@ def test_a_value_carried_on_unrounded():
     assert statuses_in(r"$x = \frac{0.667}{2}$, $y = 3x = 1$, $z = 3000 x \approx 1000$") == ["passed", "passed"]
 
 
+def test_a_short_decimal_worked_out_in_a_step_is_rounded():
+    # The false alarm of a live run: 0.6093 x 93 is 56.665.
+    assert statuses(r"T = 105-(0.6093)(105-12) = 105-56.66", question=PHYSICAL) == ["passed"]
+    assert statuses(r"T = 105-(0.6093)(105-12) = 105-56.26", question=PHYSICAL) == ["failed"]
+    assert statuses(r"T = 105-(0.6093)(105-12) = 105-62.33", question=PHYSICAL) == ["failed"]
+    # A short decimal that was there before is exact.
+    assert statuses(r"x = 1.25(4)(3) = 1.25(12) = 15.06", question=PHYSICAL) == ["failed"]
+
+
 def test_the_smaller_one_is_the_minimum():
     values = (r"C_a = 5320", r"C_b = 7106")
     assert statuses(*values, r"r = \frac{C_{\min}}{C_{\max}} = \frac{5320}{7106} = 0.7487", question=PHYSICAL) == ["passed"]

@@ -49,9 +49,9 @@ def test_a_temperature_less_a_difference():
 
 
 def test_a_carried_rounding_is_no_error():
-    # 56.66 comes from the unrounded 301431 W; the printed numbers give 56.67.
+    # 56.66 comes from the unrounded 301431 W; the printed numbers give 56.67, within the rounding of 3.015e5.
     line = r"T = 105\ ^\circ\text{C} - \frac{3.015\times10^{5}\ \text{W}}{5320\ \text{W/K}} = 105 - 56.66"
-    assert statuses(line) == ["inconclusive"]
+    assert statuses(line) == ["passed"]
 
 
 def test_the_same_temperature_in_kelvin():
