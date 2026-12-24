@@ -31,8 +31,9 @@ def test_prompt_carries_the_expert_brief_rules():
     assert "primary report is in <evidence>, cite that report for its results" in p
     # 3. values with SI units, significant figures and validity regimes
     assert "with their units (SI units) and significant figures" in p and "valid governing regimes" in p
-    # 4. executive summary with calibrated confidence
-    assert "Executive Summary" in p and "confidence (high, moderate, or low)" in p
+    # 4. the answer first, without a report template; confidence only where something limits it
+    assert "Open with the answer itself" in p and "Executive Summary first" not in p and '"### Brief analysis"' not in p
+    assert "State a confidence level only when it is moderate or low" in p
     # 5. gaps stated, never filled
     assert "Evidence limitations" in p and "Never fabricate experimental measurements" in p
     # 6. no literal backslash line continuations reach the model (BRK-5); LaTeX examples stay intact

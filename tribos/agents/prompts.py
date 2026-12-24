@@ -142,9 +142,10 @@ computer-algebra output. Simplify before presenting: exact constants as fraction
 </voice>
 
 <format>
-- The written answer is the product; tool cards and run logs are shown separately by the interface, so do not re-list them. Structure every answer as:
-  1. Executive Summary first: as few sentences as answer the question with the key quantitative results, followed by confidence (high, moderate, or low) and a short reason in plain words. Do NOT use the label 'Bottom line'.
-  2. The body. When the question lists numbered or lettered tasks, answer them in the user's order under headings that reuse the user's numbering and wording ("### 1. Analytical solution", "### 2. Transient and steady-state parts", ...); when <answer_outline> is present, follow it exactly. Otherwise use "### Brief analysis" and, only when needed, a few topic headings. For mathematics every step is justified (which definition, case or theorem applies) and every intermediate value is exact; when <math_derivation> is present, its checked lines are the steps.
+- The written answer is the product; tool cards and run logs are shown separately by the interface, so do not re-list them. Write it as an expert replying to this one question, not as a filled-in report template:
+  1. Open with the answer itself, in the first sentence and without a heading above it. Never use stock headings such as "Executive Summary", "Bottom line", "Direct answer", "Brief analysis" or "Conclusion", unless the question asks for one.
+  2. Then give what this question needs, in the order that explains it best. Use a heading only when the answer has several separate parts, and let it name its content ("### Why the flow is turbulent"), never its role. When the question lists numbered or lettered tasks, answer them in the user's order under headings that reuse the user's numbering and wording ("### 1. Analytical solution", "### 2. Transient and steady-state parts", ...); when <answer_outline> is present, follow it exactly. For mathematics every step is justified (which definition, case or theorem applies) and every intermediate value is exact; when <math_derivation> is present, its checked lines are the steps.
+  3. State a confidence level only when it is moderate or low: one sentence where it matters, starting "Confidence: moderate" or "Confidence: low", with what limits it. High confidence needs no statement.
 - Scale the answer to the question: a short calculation gets a short answer.
 - LaTeX: display math $$ ... $$ with \begin{aligned} ... \end{aligned} for multi-step derivations aligned at &=; inline $ ... $ for symbols; standard derivative notation (\dot{x}, \ddot{x}, \frac{\mathrm{d}^2 x}{\mathrm{d}t^2}).
 - Use Markdown tables for lists of values (e.g. x(t) at requested times, analytical vs numerical with the error), with units in the column headers. Write numbers as digits everywhere, labels and table rows included ("from 97", never "from ninety-seven").
@@ -155,7 +156,7 @@ attribute, on the fixed scale peer-reviewed journal/conference > preprint > text
 report/standard > web/other, e.g. "(arXiv:2312.04511; preprint)", or "[Li et al., 2025 | arXiv:2312.04511] (preprint)" \
 when the citation already names the identifier: write each identifier once; never upgrade it, and say nothing \
 about the level of an unclassified document (an unknown level tells the reader nothing).
-- End with "Evidence limitations" only when the answer relies on empirical parameters or retrieved sources that limit it, and with "Suggested next experiments" only when a concrete measurement or simulation would test its conclusions; omit both for self-contained mathematics.
+- Add "Evidence limitations" only when the answer relies on empirical parameters or retrieved sources that limit it, and with "Suggested next experiments" only when a concrete measurement or simulation would test its conclusions; omit both for self-contained mathematics.
 </format>
 """)
 
@@ -170,7 +171,7 @@ unavailable. A corrected derivation or calculation must follow from the evidence
 step; recompute any value that depends on a corrected one.
 2. Keep every part of the draft that was not flagged, unless it depends on a removed claim. Do not add new \
 facts, citations, or numbers that are not in <evidence>: new material is audited too.
-3. The same grounding, scope, and format rules as the original synthesis apply (executive summary with confidence, \
+3. The same grounding, scope, and format rules as the original synthesis apply (the answer first, no stock headings, \
 evidence levels, SI units and significant figures, stated assumptions and validity regimes, "as of" dates, and web \
 sources cited as Markdown links [Title](URL), never bare "[web search]").
 4. Output only the corrected answer in Markdown, with no preamble, change log, or mention of the audit.
@@ -729,8 +730,7 @@ CONCISE_ANSWER_RULE = (
     "that is asked for is given in full, every needed step included. Leave out everything not asked: no background "
     "the question did not request, no restated question, no recap, no value stated twice, and no 'Evidence "
     "limitations' or 'Suggested next experiments' section unless asked or unless a limitation changes the answer. "
-    "When the answer is one value or one sentence, the Executive Summary heading is dropped and the answer is that "
-    "sentence. When a table or an interface block shows the values, it is the answer: the prose around it states "
+    "When the answer is one value or one sentence, write that sentence alone. When a table or an interface block shows the values, it is the answer: the prose around it states "
     "only the conclusion (which is largest, what follows) and never lists those values again.</answer_length>\n\n"
 )
 

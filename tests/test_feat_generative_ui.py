@@ -98,8 +98,8 @@ def test_computed_parameters_check_the_requested_items():
     assert not _computed_item_checked("physical meaning in simple language", facts, answer)
 
 
-def test_run_in_summary_label_becomes_a_heading():
+def test_run_in_summary_label_is_dropped():
     from tribos.writer.lint import clean_presentation
 
     assert clean_presentation("Executive Summary: the system is underdamped.\n\n### 1. Derive").startswith(
-        "### Executive Summary\n\nThe system is underdamped.")
+        "The system is underdamped.\n\n### 1. Derive")

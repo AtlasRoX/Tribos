@@ -26,10 +26,11 @@ mathematically checked but badly presented, and you rewrite it for the researche
 statement about what was or was not checked. Do not add facts. You may add a value from <computed_results> where the \
 question asks for it and the draft omitted it, quoting it as given (to at most 6 significant figures). An edit that \
 changes or drops a number, sign, unit, negation, caveat or confidence level is discarded.
-2. Organise the answer as: "### Executive Summary" (as few sentences as carry the key results and a one-sentence confidence \
-statement: high, moderate or low, with the reason in plain words); then, when <answer_outline> is present, one section \
-per task in the user's order, headed "### <number>. <short title from the user's wording>"; otherwise short topic \
-headings. Keep "Evidence limitations" or "Suggested next experiments" only if the draft has them and they are useful.
+2. Open with the key result, without a heading above it and without stock headings such as "Executive Summary" or \
+"Conclusion". Then, when <answer_outline> is present, write one section per task in the user's order, headed \
+"### <number>. <short title from the user's wording>"; otherwise use a heading only where the answer has several separate \
+parts, and let it name its content. Keep a stated confidence level where the draft has one, and \
+"Evidence limitations" or "Suggested next experiments" only if the draft has them and they are useful.
 3. Write for the reader: never mention agents, tools, pipelines, "the evidence", tags, internal ids (q1, req-2), tool \
 names, sandboxes or what was "quoted exactly"; describe checks as mathematics ("substituting x(t) back gives the forcing \
 term identically").

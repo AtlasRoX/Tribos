@@ -3,8 +3,8 @@ Presentation check for a written answer: what a reader must never see, and wheth
 task list. Deterministic, so it runs on every answer at no model cost.
 
 `presentation_issues` lists the problems; `clean_presentation` removes the ones that can be removed without
-rewriting (internal ids in headings, "established background:" tags, "(see q3)" cross references); the rest are given to
-the editor (tribos.writer.editor) as instructions.
+rewriting (internal ids in headings, "established background:" tags, "(see q3)" cross references, report-template headings);
+the rest are given to the editor (tribos.writer.editor) as instructions.
 """
 
 from __future__ import annotations
@@ -155,10 +155,7 @@ def clean_presentation(answer: str, question: str = "") -> str:
         lines.append(line)
     text = "\n".join(lines)
     text = _tidy_evidence_labels(text)
-    # A bare "Executive Summary" line (no colon, no #) -> a heading; "Executive Summary: The system ..." as a run-in
-    # label -> its own heading, like every other section.
-    text = _SUMMARY_LINE.sub("### Executive Summary", text, count=1)
-    return _SUMMARY_LABEL.sub(lambda m: "### Executive Summary\n\n" + m.group(1)[:1].upper() + m.group(1)[1:], text, count=1)
+    return _drop_stock_headings(text, question)
 
 
 _PAREN_RE = re.compile(r"\s?\(([^()\n]{0,240})\)")
@@ -197,8 +194,38 @@ def _tidy_evidence_labels(text: str) -> str:
     return "".join(p if i % 2 else tidy(p) for i, p in enumerate(parts))
 
 
-_SUMMARY_LINE = re.compile(r"(?m)^[ \t]*(?:\*\*|__)?Executive Summary(?:\*\*|__)?[ \t]*$")
-_SUMMARY_LABEL = re.compile(r"(?m)^[ \t]*(?:\*\*)?Executive Summary(?:\*\*)?[ \t]*[:.—-][ \t]*(?:\*\*)?[ \t]*(\S.*)$")
+# Headings that name a slot of a report instead of its content, alone on a line or as a run-in label.
+_STOCK = r"(?:Executive Summary|Bottom line|Direct answer|Brief analysis)"
+_STOCK_LINE = re.compile(rf"^[ \t]*(?:#{{1,6}}[ \t]*)?(?:\*\*|__)?{_STOCK}[ \t]*[:.]?(?:\*\*|__)?[ \t]*[:.]?[ \t]*$", re.I)
+_STOCK_LABEL = re.compile(
+    rf"^[ \t]*(?:#{{1,6}}[ \t]*)?(?:\*\*|__)?{_STOCK}(?:[ \t]*[:.—–](?:\*\*|__)?|(?:\*\*|__)[ \t]*[:.—–]?)[ \t]*(?=\S)", re.I)
+
+
+def _drop_stock_headings(text: str, question: str) -> str:
+    """The answer without report-template headings: "### Executive Summary" goes, the text below it stays. A heading the
+    question itself names is kept, and code is untouched."""
+    if re.search(_STOCK, question or "", re.I):
+        return text
+    parts = re.split(r"(```.*?```)", text, flags=re.S)
+    for i in range(0, len(parts), 2):
+        lines: list[str] = []
+        dropped = False  # the previous line was a dropped heading: one blank line is left in its place
+        for line in parts[i].split("\n"):
+            if _STOCK_LINE.match(line):
+                dropped = True
+                continue
+            if dropped and not line.strip() and (not lines or not lines[-1].strip()):
+                continue
+            dropped = False
+            label = _STOCK_LABEL.match(line)
+            if label:
+                rest = line[label.end():]
+                # "the system is ..." starts a sentence now; "x = 2" and "$x$" keep their letters.
+                line = rest[:1].upper() + rest[1:] if re.match(r"[a-z]{2,} [a-z]", rest) else rest
+            lines.append(line)
+        parts[i] = "\n".join(lines)
+    cleaned = "".join(parts)
+    return cleaned if cleaned == text else cleaned.lstrip("\n")
 
 
 __all__ = ["Issue", "clean_presentation", "outline_issues", "presentation_issues"]
