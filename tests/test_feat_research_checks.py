@@ -497,11 +497,11 @@ def test_citation_labels_say_each_identifier_once_and_drop_unclassified():
     assert out.count("unclassified") == 1
 
 
-def test_a_bare_executive_summary_line_becomes_a_heading():
+def test_a_bare_executive_summary_line_is_dropped():
     from tribos.writer.lint import clean_presentation
 
-    assert clean_presentation("Executive Summary\nThe value is 2.").startswith("### Executive Summary\n")
-    assert clean_presentation("**Executive Summary**\nok").startswith("### Executive Summary\n")
+    assert clean_presentation("Executive Summary\nThe value is 2.") == "The value is 2."
+    assert clean_presentation("**Executive Summary**\nok") == "ok"
 
 
 # Live runs: the three-body figure-eight, Navier-Stokes status, Vieta descent --------------------------------------

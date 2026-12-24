@@ -341,8 +341,8 @@ export function preprocessMarkdown(raw: string, { streaming = false }: { streami
     /\[PREDICTION:\s*PROPOSED HYPOTHESIS\s*-\s*([^\]]+)\]/gi,
     (_m, tier: string) => `Hypothesis (${tier.trim().toLowerCase()})`
   );
-  // Repetitive "Bottom line" headings become one "Executive Summary".
-  processed = processed.replace(/(?:^|\n)(?:#{1,4}\s+|\*\*|\b)Bottom\s+line(?::|\*\*:?|\b)/gi, "\n\n### Executive Summary\n");
+  // "Bottom line" headings are dropped; the sentence below them is the answer.
+  processed = processed.replace(/^(?:#{1,4}\s+)?(?:\*\*)?Bottom\s+line(?::\*\*|\*\*:?|:|(?=\s*$))[ \t]*/gim, "");
 
   // remarkHtmlBreaks turns exactly this tag into a hard break (all other HTML is dropped).
   processed = processed.replace(/<br\s*\/?>/gi, "<br />");

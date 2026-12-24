@@ -411,9 +411,9 @@ CLOSED_COMPUTATION_ANSWER_NOTE = (
     "ANSWER SHAPE: this is a self-contained calculation. No literature or web search was run because none is needed; "
     "do not cite papers or web pages and do not mention that no literature was searched. Write: (1) the result first, "
     "exact and, where useful, as a decimal; (2) the working, one step per line, in the order the question asks for; "
-    "(3) a short Verification section naming the independent checks that agree. Leave out governing regimes, "
+    "(3) one sentence, without a heading, naming the independent checks that agree. Leave out governing regimes, "
     "dimensionless numbers, physical units the question does not use, 'Evidence limitations', hypotheses and "
-    "'Suggested next experiments'. The confidence line rests on the computational verification."
+    "'Suggested next experiments'."
 )
 
 
