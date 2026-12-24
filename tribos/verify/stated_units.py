@@ -6,7 +6,8 @@ statement parser only reads the units it can use inside an expression (m, kg, kW
 statement. So the unit of a value is read here, from the tokens after its number, and only used to compare quantities:
 
 - `same_quantity`: two values in different units of one dimension that are the same quantity;
-- `off_by_conversion`: two numbers whose ratio is a conversion factor of a unit that was stated for one of them.
+- `off_by_conversion`: two numbers whose ratio is a conversion factor of a unit that was stated for one of them;
+- `unit_expr`: a unit as a factor of a term ("(1.7 kg/s)(4180 J/(kg K))"), its size times its base dimensions.
 
 A unit is looked up in Pint by name. Text that does not look like a unit is never handed over.
 """
@@ -19,12 +20,15 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
+import sympy as sp
+
 from .latex_math import Tok
 
 # Conversion factors are printed with three or four digits ("0.746 kW/hp", "6.89 kPa/psi").
 CONVERSION_TOL = 1e-3
+DIMENSION = "_unit_"  # prefix of the symbols of the base dimensions
 _UNIT_NAME = r"[A-Za-zµμΩ]{1,12}(?:\^-?[1-9])?"
-_UNIT_TEXT_RE = re.compile(rf"{_UNIT_NAME}(?:[*/]{_UNIT_NAME}){{0,3}}")
+_UNIT_TEXT_RE = re.compile(rf"{_UNIT_NAME}(?:[*/]{_UNIT_NAME}){{0,3}}(?:/\({_UNIT_NAME}(?:\*{_UNIT_NAME}){{0,3}}\))?")
 _ALIASES = {"gpm": "gallon/minute", "Btu": "BTU", "lbs": "lb", "ohms": "ohm"}
 
 
@@ -37,8 +41,9 @@ class Quantity:
 
 
 @lru_cache(maxsize=512)
-def _parsed(text: str) -> Any:
-    """The Pint unit, or None for text that is no unit, a pure number (rad, %) or a unit with an offset."""
+def _parsed(text: str, ratio: bool = False) -> Any:
+    """The Pint unit, or None for text that is no unit, a pure number (rad, %) or a unit with an offset. `ratio` allows a
+    conversion factor ("kW/hp"), which has no dimension but a size."""
     if not _UNIT_TEXT_RE.fullmatch(text):
         return None
     from ..physis.units import get_unit_registry
@@ -46,7 +51,8 @@ def _parsed(text: str) -> Any:
     registry = get_unit_registry()
     try:
         unit = registry.Unit(re.sub(r"[A-Za-zµμΩ]+", lambda m: _ALIASES.get(m.group(0), m.group(0)), text))
-        if unit.dimensionless or registry.Quantity(0, unit).to_base_units().magnitude != 0:
+        plain_number = unit.dimensionless and not (ratio and "/" in text)
+        if plain_number or registry.Quantity(0, unit).to_base_units().magnitude != 0:
             return None
     except Exception:  # noqa: BLE001 - Pint raises many types for text that is no unit
         return None
@@ -63,6 +69,38 @@ def factor(unit: str) -> float | None:
     return float(get_unit_registry().Quantity(1.0, parsed).to_base_units().magnitude)
 
 
+def _plain(text: str) -> str:
+    """A unit as Pint reads it: "J/(kg·K)" is "J/(kg*K)", "m^{3}/s" is "m^3/s"."""
+    text = re.sub(r"\s*(?:·|⋅|\\cdot|\*|\s)\s*", "*", text.strip())
+    return text.replace("²", "^2").replace("³", "^3").replace("{", "").replace("}", "").replace("Ω", "ohm")
+
+
+@lru_cache(maxsize=512)
+def unit_expr(text: str) -> sp.Expr | None:
+    """The size of a unit in base units times one symbol per base dimension, or None when `text` is no unit."""
+    parsed = _parsed(_plain(text), ratio=True)
+    if parsed is None:
+        return None
+    from ..physis.units import get_unit_registry
+
+    base = get_unit_registry().Quantity(1.0, parsed).to_base_units()
+    out: sp.Expr = sp.Rational(repr(float(base.magnitude)))
+    for name, power in base.unit_items():
+        out = out * sp.Symbol(DIMENSION + name, positive=True) ** sp.Rational(str(power))
+    return out
+
+
+def dimensions(value: sp.Expr) -> tuple[sp.Expr, sp.Expr] | None:
+    """(number, dimensions) of a value read with `unit_expr`; None when it is a sum of unlike terms or has a variable.
+    The dimensions are 1 when the units cancel."""
+    if not value.free_symbols:
+        return (value, sp.Integer(1)) if value.is_number else None
+    if any(not str(s).startswith(DIMENSION) for s in value.free_symbols):
+        return None
+    number, dims = sp.factor_terms(sp.expand(value)).as_independent(*value.free_symbols, as_Add=False)
+    return (number, dims) if number.is_number and not dims.has(sp.Add) else None
+
+
 def read_unit(tokens: list[Tok], start: int) -> str:
     """The unit written from tokens[start] on ("ft", "ft^3/s"), or "" when there is none."""
     if start >= len(tokens) or tokens[start].kind != "word":
@@ -72,7 +110,7 @@ def read_unit(tokens: list[Tok], start: int) -> str:
         if tok.kind == "word":
             if text and text[-1] not in "*/":
                 break
-            text += re.sub(r"\s*(?:·|\\cdot|\*|\s)\s*", "*", tok.value.strip()).replace("²", "^2").replace("³", "^3")
+            text += _plain(tok.value)
         elif tok.kind == "sym" and tok.value in ("^", "/", "-"):
             text += tok.value
         elif tok.kind == "num" and text.endswith(("^", "^-")):
@@ -81,7 +119,7 @@ def read_unit(tokens: list[Tok], start: int) -> str:
             text += "*"
         elif not (tok.kind == "sym" and tok.value in ("{", "}")):
             break
-    text = text.replace("{", "").replace("}", "").rstrip("*/^-")
+    text = text.rstrip("*/^-")
     return text if _parsed(text) is not None else ""
 
 
@@ -129,4 +167,15 @@ def off_by_conversion(left: float, right: float, unit: str) -> bool:
     return False
 
 
-__all__ = ["CONVERSION_TOL", "Quantity", "factor", "off_by_conversion", "read_unit", "same_quantity", "unit_after"]
+__all__ = [
+    "CONVERSION_TOL",
+    "DIMENSION",
+    "Quantity",
+    "dimensions",
+    "factor",
+    "off_by_conversion",
+    "read_unit",
+    "same_quantity",
+    "unit_after",
+    "unit_expr",
+]

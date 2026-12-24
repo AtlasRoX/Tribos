@@ -44,6 +44,7 @@ import sympy as sp
 from sympy.core.function import AppliedUndef
 
 from .latex_math import (
+    FUNCTIONS,
     INEQUALITIES,
     RELATIONS,
     SEPARATORS,
@@ -55,8 +56,9 @@ from .latex_math import (
     split_deriv,
     tokenize,
 )
+from .quantity_names import mark_names, name_tokens, quantity_names
 from .result_record import ResultRecord, canonical_name
-from .stated_units import Quantity, factor, off_by_conversion, same_quantity, unit_after
+from .stated_units import Quantity, dimensions, factor, off_by_conversion, same_quantity, unit_after, unit_expr
 
 logger = logging.getLogger(__name__)
 
@@ -384,13 +386,35 @@ def _is_separator(tok: Tok) -> bool:
     return False
 
 
+def _split_statements(tokens: list[Tok], names: frozenset[str]) -> list[list[Tok]]:
+    """The statements of a segment. Words end one, except where cutting there would change what is stated:
+
+    - a quantity with a name of several letters: "NTU(1 - C_r) = 0.33" does not say that 1 - C_r is 0.33;
+    - any other name right before a bracket: a function, known ("exp(1)") or defined by nobody ("Vc(0) = 5");
+    - a unit inside a term or a chain ("8.28 hp x 0.7457 kW/hp = 6.17 kW")."""
+    kept: set[int] = set()
+    for i, tok in enumerate(tokens):
+        if tok.kind != "word" or not _is_separator(tok):
+            continue
+        after = tokens[i + 1] if i + 1 < len(tokens) else None
+        word = tok.value.strip()
+        bracket = after is not None and after.kind == "sym" and after.value == "("
+        named = tok.bare or word in FUNCTIONS or not word[1:].islower()
+        name = word in names or (bracket and named and re.fullmatch(r"[A-Za-z]\w*", word) is not None)
+        value = i > 0 and (tokens[i - 1].kind == "num" or tokens[i - 1].value in (")", "}"))
+        goes_on = after is not None and (after.value in ("=", "^", "/", "*", "(", ")", "+", "-", "times", "cdot", "approx"))
+        if name or (value and goes_on and unit_expr(word) is not None):
+            kept.add(id(tok))
+    return _depth_split(tokens, lambda tok: id(tok) not in kept and _is_separator(tok))
+
+
 _NOT_PRODUCTS = frozenset({
     "sin", "cos", "tan", "cot", "sec", "csc", "sinh", "cosh", "tanh", "ln", "log", "exp", "max", "min", "det", "gcd",
     "lcm", "mod", "deg", "lim", "sup", "inf", "arg", "erf", "rad", "and", "or", "if", "for", "at", "as", "is", "to",
 })
 
 
-def _split_letter_products(tokens: list[Tok]) -> list[Tok]:
+def _split_letter_products(tokens: list[Tok], names: frozenset[str] = frozenset()) -> list[Tok]:
     """"3ab(a+b)" is 3*a*b*(a+b) when a and b are single-letter symbols of the same statement: the tokenizer reads "ab"
     as a word (a unit or prose), which cut the term short and made a true identity look false. Only words of two or
     three letters, every one of which the statement also uses on its own, are split; function names never are."""
@@ -399,7 +423,7 @@ def _split_letter_products(tokens: list[Tok]) -> list[Tok]:
         return tokens
     out: list[Tok] = []
     for i, t in enumerate(tokens):
-        if (t.kind == "word" and 2 <= len(t.value) <= 3 and t.value.isalpha() and t.value not in _NOT_PRODUCTS
+        if (t.kind == "word" and 2 <= len(t.value) <= 3 and t.value.isalpha() and t.value not in _NOT_PRODUCTS and t.value not in names
                 and all(ch in letters for ch in t.value)
                 and (i > 0 and (tokens[i - 1].kind in ("num", "letter") or tokens[i - 1].value in (")", "}", "*", "+", "-", "=", "(")))):
             out.extend(Tok("letter", ch) for ch in t.value)
@@ -559,7 +583,8 @@ def _strip_unit(term: list[Tok]) -> tuple[list[Tok], str]:
                     break
             k -= 1
         inner = toks[k + 1:-1] if k > 0 else []
-        if inner and inner[0].kind == "num" and any(
+        factor_before = k > 0 and (toks[k - 1].value in (")", "]") or toks[k - 1].kind in ("letter", "cmd")) and toks[k - 1].value != "circ"
+        if not factor_before and inner and inner[0].kind == "num" and any(
                 (t.kind == "cmd" and t.value == "circ") or (t.kind == "word" and is_unit_word(t.value)) for t in inner):
             toks = toks[:k]
     # A braced trailing unit "{\rm m}" ({ word }) is the same unit without its braces.
@@ -1033,6 +1058,8 @@ class _Term:
     integer_literal: bool = False
     log10_expr: sp.Expr | None = None  # the term with a base-less \log read as base 10 (None: no bare \log)
     unit: str = ""
+    size: tuple[sp.Expr, sp.Expr] | None = None  # (number in base units, dimensions) of a numeric term with units
+    converted: bool = False  # `expr` is the number of `size`: the parser cannot read this term without its units
 
 
 class _Auditor:
@@ -1079,6 +1106,8 @@ class _Auditor:
         for sym in (problem.get("assumptions") or ()):
             self.unknowns.add(canonical_name(sym))
         self.functions = functions
+        self.names: frozenset[str] = frozenset()  # quantities with a name of several letters (NTU, Re)
+        self.converted: set[str] = set()  # symbols bound to the number of a value in base units
         self.claims: list[MathClaim] = []
         self.definitions: list[MathClaim] = []
         self.seen_claims: set[tuple[str, str, str, str]] = set()
@@ -1088,6 +1117,37 @@ class _Auditor:
 
     # -- parsing --------------------------------------------------------------------------------------------------------
     def term(self, toks: list[Tok]) -> _Term:
+        """One side of a relation. A numeric term with units is also read as a quantity; where that is the only way to
+        read it ("(1.7 kg/s)(4180 J/(kg K))"), its value is the number in base units."""
+        term = self._written_term(toks)
+        term.size, decimals = self._size(toks)
+        if term.size is not None and (term.expr is None or term.expr.free_symbols):
+            number = term.size[0]
+            at = next((i for i, t in enumerate(toks) if t.kind == "word"), len(toks))
+            ulp = _literal_ulp(toks[:at]) if all(t.kind != "num" or toks[i - 1].value in ("^", "{", "-")
+                                                 for i, t in enumerate(toks) if i > at) else None
+            literal = self._term_in(toks[:at], ParseContext(), "", ulp).expr if ulp else None
+            scaled = ulp * abs(float(number / literal)) if ulp and literal is not None and literal.is_number and literal else None
+            # One number with an SI unit ("6.3617e-3 m^2") is what formulas in SI numbers give: compared like any number.
+            power = math.log10(abs(float(number / literal))) / 3 if scaled and literal is not None else 0.5
+            return replace(term, expr=number, ulp=scaled, decimals=decimals, error="", unit="base units",
+                           converted=term.size[1] != 1 and not math.isclose(power, round(power), abs_tol=1e-9),
+                           log10_expr=None)
+        return term
+
+    def _size(self, toks: list[Tok]) -> tuple[tuple[sp.Expr, sp.Expr] | None, list[str]]:
+        """A numeric term with units as (number in base units, dimensions), and the decimals printed in it."""
+        words = [t.value.strip() for t in toks if t.kind == "word" and t.value.strip() not in self.names]
+        variables = self.unknowns | {canonical_name(str(self.env.var))}
+        if not any(unit_expr(w) is not None and not set(re.findall(r"[A-Za-z]+", w)) & variables for w in words):
+            return None, []
+        ctx = ParseContext(names=self.names, unit=unit_expr)
+        try:
+            return dimensions(parse_tokens(toks, ctx)), ctx.decimals
+        except Exception:  # noqa: BLE001 - not a value with units
+            return None, []
+
+    def _written_term(self, toks: list[Tok]) -> _Term:
         stripped, unit = _strip_unit(toks)
         variables = self.unknowns | {canonical_name(str(self.env.var))}
         if unit and set(re.findall(r"[A-Za-z]+", unit)) & variables:
@@ -1117,7 +1177,8 @@ class _Auditor:
         if is_symbol_i:
             symbols.add("i")
         imaginary_i = not is_symbol_i
-        ctx = ParseContext(functions=set(self.functions), variable=str(self.env.var), symbols=symbols, imaginary_i=imaginary_i)
+        ctx = ParseContext(functions=set(self.functions), variable=str(self.env.var), symbols=symbols, imaginary_i=imaginary_i,
+                           names=self.names)
         text = _tex(toks)
         ulp = _literal_ulp(toks)
         if unit in ("deg", "degree", "degrees", "°"):
@@ -1273,6 +1334,8 @@ class _Auditor:
         log that holds under one convention (natural or base 10) and fails under the other is inconclusive: the base
         was never stated."""
         status, detail = self._compare(a, b, rel)
+        if rel in ("eq", "approx"):
+            status, detail = self._compare_sizes(a, b, status, detail)
         if a.log10_expr is None and b.log10_expr is None:
             return status, detail
         alt_a = replace(a, expr=a.log10_expr) if a.log10_expr is not None else a
@@ -1281,6 +1344,30 @@ class _Auditor:
         if {status, alt_status} == {PASSED, FAILED}:
             holds = "base 10, not base e" if alt_status == PASSED else "base e, not base 10"
             return INCONCLUSIVE, rf"\log without a base: holds for {holds}"
+        return status, detail
+
+    def _compare_sizes(self, a: _Term, b: _Term, status: str, detail: str) -> tuple[str, str]:
+        """A second look at a relation that did not hold, or could not be checked, as plain numbers. Two values with
+        units are compared as quantities. A term that was converted to base units contradicts nothing whose unit is not
+        stated: "(2 ft)(3 ft) = 6" leaves out the unit, it is not wrong."""
+        if a.size is not None and b.size is not None and sp.simplify(a.size[1] / b.size[1]) == 1:
+            left, right = float(a.size[0]), float(b.size[0])
+            largest = max(abs(left), abs(right))
+            printed = max((t.ulp * abs(float(t.size[0] / t.expr))
+                           for t in (a, b) if t.ulp and t.size is not None and t.expr is not None and t.expr.is_number
+                           and t.expr != 0), default=0.0)
+            if status == PASSED or abs(left - right) <= max(printed, 1e-9 * largest):
+                return PASSED, ""
+            if abs(left - right) <= 5e-3 * largest:  # could be the rounding of the numbers it was worked out from
+                return INCONCLUSIVE, "the two quantities differ by less than 0.5%"
+            return FAILED, f"{_short(a.text)} is {_fmt(a.size[0])}, {_short(b.text)} is {_fmt(b.size[0])} in base units"
+        if status == PASSED:
+            unlike = a.size is not None and b.size is not None and "base units" in (a.unit, b.unit)
+            return (INCONCLUSIVE, "the two sides have different units") if unlike else (status, detail)
+        if status == FAILED:
+            used = {canonical_name(s.name) for t in (a, b) if t.expr is not None for s in t.expr.free_symbols}
+            if a.converted or b.converted or used & self.converted:
+                return INCONCLUSIVE, "a unit is not stated on both sides"
         return status, detail
 
     def _rounding_decides(self, terms: list[_Term], rels: list[str], i: int, status: str) -> bool:
@@ -1685,6 +1772,9 @@ class _Auditor:
                     self.statement(sub_st)
                 return
         terms = [self.term(t) for t in term_toks]
+        cut = unit_expr(st.unit) if st.unit and terms[-1].size is None and not terms[-1].unit else None
+        if cut is not None and terms[-1].expr is not None and terms[-1].expr.is_number:
+            terms[-1].size = dimensions(terms[-1].expr * cut)  # "= 148.12 kWh": the unit ended the statement
         if rels and rels[0] in ("eq", "approx") and terms[0].expr is not None and terms[0].expr == self.env.var:
             return  # "t = 0" says where the next statements are evaluated; it is not a claim
         if rels and rels[0] in ("eq", "approx") and isinstance(terms[0].expr, sp.Symbol) and canonical_name(terms[0].expr.name) in self.unknowns:
@@ -2111,6 +2201,7 @@ class _Auditor:
             except Unsupported:
                 return
             self.env.values[c] = expr
+            (self.converted.add if value.converted else self.converted.discard)(c)
             stated = self._as_quantity(expr, unit, bool(value.unit))
             if stated is not None:
                 self.env.quantities[c] = (expr, stated)
@@ -2399,8 +2490,9 @@ def _answer_case_definitions(md: str) -> list[dict[str, Any]]:
     return out
 
 
-def _document_functions(md: str, problem_function: str) -> tuple[set[str], str]:
-    r"""Names used as functions (x(t), x_p(t), E(0), \dot x) and the independent variable."""
+def _document_functions(md: str, problem_function: str, quantities: frozenset[str] = frozenset()) -> tuple[set[str], str]:
+    r"""Names used as functions (x(t), x_p(t), E(0), \dot x) and the independent variable. `quantities` are names of
+    several letters that stand for a number: "NTU(1-C)" is a product."""
     names: set[str] = set()
     var_counts: dict[str, int] = {}
     sources = [raw for _pos, raw, _t in _segments(md)]
@@ -2410,7 +2502,7 @@ def _document_functions(md: str, problem_function: str) -> tuple[set[str], str]:
         body = re.sub(r"\\rm\s+", "", body)
         for m in re.finditer(r"(?<![\\A-Za-z])([A-Za-z]\w*?)(?:_\{?([A-Za-z0-9]+)\}?)?'*\s*\(\s*([A-Za-z]|[-\d.]+|[0-9]+[+-][A-Za-z]|[A-Za-z][+-][0-9A-Za-z]+)\s*\)", body):
             base = m.group(1) + (f"_{m.group(2)}" if m.group(2) else "")
-            if base in ("e", "d", "i") or base in _BUILTIN_FUNCS:
+            if base in ("e", "d", "i") or base in _BUILTIN_FUNCS or base in quantities:
                 continue
             if m.group(3).startswith(m.group(1)) or re.search(
                     rf"(?<![A-Za-z]){re.escape(m.group(1))}(?![A-Za-z])", m.group(3)):
@@ -2552,7 +2644,8 @@ def audit_answer(
             reused=True,
         )
     func = re.sub(r"\(.*$", "", str(problem.get("function") or ""))
-    functions, variable = _document_functions(md, func)
+    names = quantity_names([body for _pos, body, _table in _segments(md)])
+    functions, variable = _document_functions(md, func, names)
     functions |= {str(d["name"]) for d in problem.get("definitions") or [] if d.get("name")}
     if problem.get("variable"):
         variable = str(problem.get("variable"))
@@ -2566,6 +2659,7 @@ def audit_answer(
             auditor.env.defined[c] = defn
             auditor.unknowns.add(canonical_name(defn["parameter"]))
 
+    auditor.names = names
     statements: list[_Statement] = []
     case_marks = _case_marks(md, auditor.cases)
     for pos, body, in_table in sorted(_segments(md) + _plain_segments(md)):
@@ -2594,7 +2688,8 @@ def audit_answer(
         case_id = next((cid for p, cid in reversed(case_marks) if p <= pos), "")
 
         try:
-            tokens = _split_letter_products(_join_continuations(tokenize(body)))
+            tokens = name_tokens(tokenize(mark_names(body, names)), names)
+            tokens = _split_letter_products(_join_continuations(tokens), names)
         except Exception:  # noqa: BLE001
             continue
         if any(t.kind == "cmd" and t.value == "forall" for t in tokens) and any(
@@ -2605,7 +2700,7 @@ def audit_answer(
             for v in re.findall(r"\\(?:forall|exists)\s*([A-Za-z])", q):
                 auditor.unknowns.add(canonical_name(v))
 
-        for piece in _depth_split(clean_tokens, _is_separator):
+        for piece in _split_statements(clean_tokens, names):
             clean_part_tex = re.sub(r"^\s*#{1,6}\s*", "", _tex(piece)).strip()
             lead_num = re.match(r"\d+(?:\.\d+)?", clean_part_tex)
             if lead_num and re.search(
