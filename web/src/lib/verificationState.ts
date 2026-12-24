@@ -182,6 +182,11 @@ export interface TaskOutcomeLike {
   can_retry?: boolean;
 }
 
+/** The writing model failed and the message only lists what was found: there is no answer whose claims could be checked. */
+export function answerMissing(outcome: TaskOutcomeLike | null | undefined): boolean {
+  return outcome?.executed_operation === "result_listing";
+}
+
 export interface TaskHeadline {
   status: string;
   partial: boolean;

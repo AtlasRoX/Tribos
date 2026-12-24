@@ -36,14 +36,17 @@ import logging
 import math
 import random
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
+from decimal import Decimal
 from typing import Any
 
 import sympy as sp
 from sympy.core.function import AppliedUndef
 
+from .given_values import Printed, assignments, printed_numbers, stated_values
 from .latex_math import (
+    FUNCTIONS,
     INEQUALITIES,
     RELATIONS,
     SEPARATORS,
@@ -55,7 +58,20 @@ from .latex_math import (
     split_deriv,
     tokenize,
 )
+from .quantity_names import mark_names, name_tokens, quantity_names
 from .result_record import ResultRecord, canonical_name
+from .stated_units import (
+    CELSIUS,
+    CELSIUS_OFFSET,
+    Quantity,
+    celsius_tokens,
+    dimensions,
+    factor,
+    off_by_conversion,
+    same_quantity,
+    unit_after,
+    unit_expr,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -184,6 +200,7 @@ class _Statement:
     assumptions: list[str] = field(default_factory=list)
     quantifiers: list[str] = field(default_factory=list)
     case_id: str = ""
+    unit: str = ""  # the unit written after the last value ("8.2765 hp"), known to the parser or not
 
 
 def _heading_before(md: str, pos: int) -> str:
@@ -382,13 +399,35 @@ def _is_separator(tok: Tok) -> bool:
     return False
 
 
+def _split_statements(tokens: list[Tok], names: frozenset[str]) -> list[list[Tok]]:
+    """The statements of a segment. Words end one, except where cutting there would change what is stated:
+
+    - a quantity with a name of several letters: "NTU(1 - C_r) = 0.33" does not say that 1 - C_r is 0.33;
+    - any other name right before a bracket: a function, known ("exp(1)") or defined by nobody ("Vc(0) = 5");
+    - a unit inside a term or a chain ("8.28 hp x 0.7457 kW/hp = 6.17 kW")."""
+    kept: set[int] = set()
+    for i, tok in enumerate(tokens):
+        if tok.kind != "word" or not _is_separator(tok):
+            continue
+        after = tokens[i + 1] if i + 1 < len(tokens) else None
+        word = tok.value.strip()
+        bracket = after is not None and after.kind == "sym" and after.value == "("
+        named = tok.bare or word in FUNCTIONS or not word[1:].islower()
+        name = word in names or (bracket and named and re.fullmatch(r"[A-Za-z]\w*", word) is not None)
+        value = i > 0 and (tokens[i - 1].kind == "num" or tokens[i - 1].value in (")", "}"))
+        goes_on = after is not None and (after.value in ("=", "^", "/", "*", "(", ")", "+", "-", "times", "cdot", "approx"))
+        if name or (value and (goes_on or word == CELSIUS) and unit_expr(word) is not None):
+            kept.add(id(tok))
+    return _depth_split(tokens, lambda tok: id(tok) not in kept and _is_separator(tok))
+
+
 _NOT_PRODUCTS = frozenset({
     "sin", "cos", "tan", "cot", "sec", "csc", "sinh", "cosh", "tanh", "ln", "log", "exp", "max", "min", "det", "gcd",
     "lcm", "mod", "deg", "lim", "sup", "inf", "arg", "erf", "rad", "and", "or", "if", "for", "at", "as", "is", "to",
 })
 
 
-def _split_letter_products(tokens: list[Tok]) -> list[Tok]:
+def _split_letter_products(tokens: list[Tok], names: frozenset[str] = frozenset()) -> list[Tok]:
     """"3ab(a+b)" is 3*a*b*(a+b) when a and b are single-letter symbols of the same statement: the tokenizer reads "ab"
     as a word (a unit or prose), which cut the term short and made a true identity look false. Only words of two or
     three letters, every one of which the statement also uses on its own, are split; function names never are."""
@@ -397,7 +436,7 @@ def _split_letter_products(tokens: list[Tok]) -> list[Tok]:
         return tokens
     out: list[Tok] = []
     for i, t in enumerate(tokens):
-        if (t.kind == "word" and 2 <= len(t.value) <= 3 and t.value.isalpha() and t.value not in _NOT_PRODUCTS
+        if (t.kind == "word" and 2 <= len(t.value) <= 3 and t.value.isalpha() and t.value not in _NOT_PRODUCTS and t.value not in names
                 and all(ch in letters for ch in t.value)
                 and (i > 0 and (tokens[i - 1].kind in ("num", "letter") or tokens[i - 1].value in (")", "}", "*", "+", "-", "=", "(")))):
             out.extend(Tok("letter", ch) for ch in t.value)
@@ -557,7 +596,8 @@ def _strip_unit(term: list[Tok]) -> tuple[list[Tok], str]:
                     break
             k -= 1
         inner = toks[k + 1:-1] if k > 0 else []
-        if inner and inner[0].kind == "num" and any(
+        factor_before = k > 0 and (toks[k - 1].value in (")", "]") or toks[k - 1].kind in ("letter", "cmd")) and toks[k - 1].value != "circ"
+        if not factor_before and inner and inner[0].kind == "num" and any(
                 (t.kind == "cmd" and t.value == "circ") or (t.kind == "word" and is_unit_word(t.value)) for t in inner):
             toks = toks[:k]
     # A braced trailing unit "{\rm m}" ({ word }) is the same unit without its braces.
@@ -776,6 +816,8 @@ class _Env:
         self.defined: dict[str, dict[str, Any]] = {}
         self.bounds: dict[str, tuple[float | None, float | None]] = {}
         self.order: list[str] = []  # symbols in the order they were bound (case scopes are cut from this list)
+        # symbol -> (the bound value, that value as a quantity), when the answer stated a unit for it
+        self.quantities: dict[str, tuple[sp.Expr, Quantity]] = {}
 
     def apply_defined(self, e: Any) -> sp.Expr:
         from ..axiom.definitions import DefinitionError, apply_definition
@@ -971,6 +1013,46 @@ _GIVEN_WITH_UNIT_RE = re.compile(
     r"\d\s*(?:\\[,;:!]|~|\\(?:mathrm|text|rm|mbox)\s*\{?\s*~?)*\s*(?:[a-zµμ]?[A-Za-zΩ°]{1,3})\b")
 
 
+def _rounded_decimals(tokens: list[Tok]) -> dict[int, int]:
+    """Position and number of places of the decimals that are read as rounded: three places or more, or two in
+    scientific notation ("2.80 x 10^-7"). Shorter ones (0.5, 0.15) are read as exact."""
+    found: dict[int, int] = {}
+    for i, tok in enumerate(tokens):
+        if tok.kind == "num" and "." in tok.value:
+            places = len(tok.value.split(".")[1])
+            power = [t.value for t in tokens[i + 1:i + 4]]
+            scientific = power[1:] == ["10", "^"] and power[0] in ("times", "cdot", "*", "×", "·")
+            if places >= (2 if scientific else 3):
+                found[i] = places
+    return found
+
+
+def _digits(number: str) -> int:
+    """Significant digits: 1 for "0.003", 2 for "0.090"."""
+    return len(number.replace(".", "").lstrip("0"))
+
+
+def _in_kelvin(tokens: list[Tok]) -> list[Tok]:
+    """Tokens with every single number of degrees Celsius as the temperature in kelvin ("25 °C": 298.15)."""
+    out = list(tokens)
+    for i, tok in enumerate(tokens):
+        if tok.kind == "word" and tok.value == CELSIUS and i and tokens[i - 1].kind == "num":
+            out[i - 1] = replace(tokens[i - 1], value=str(Decimal(tokens[i - 1].value) + Decimal(str(CELSIUS_OFFSET))))
+    return out
+
+
+def _half_a_unit(t: _Term, value: complex) -> float:
+    """Half of the last place of a whole number, in the unit it is converted to ("9 mm": 0.0005)."""
+    number = next((abs(float(tok.value)) for tok in t.source if tok.kind == "num"), 0.0)
+    return 0.5 * abs(value) / number if number and value else 0.5
+
+
+def _first_use(name: str, tokens: list[Tok]) -> int:
+    """Where a formula first writes a symbol (its first letter or Greek name)."""
+    return next((i for i, t in enumerate(tokens)
+                 if t.kind in ("letter", "cmd", "word") and t.value and name.startswith(t.value)), len(tokens))
+
+
 def _prefix_factor(lv: complex, rv: complex, tol: float) -> bool:
     """Whether two real values differ by a factor 10^(3k), k = +-1..+-3 (an SI prefix: milli, kilo, mega ...)."""
     if abs(lv.imag) > 1e-12 or abs(rv.imag) > 1e-12 or lv.real == 0 or rv.real == 0 or (lv.real > 0) != (rv.real > 0):
@@ -978,7 +1060,7 @@ def _prefix_factor(lv: complex, rv: complex, tol: float) -> bool:
     ratio = abs(lv.real / rv.real)
     for k in (3, 6, 9, -3, -6, -9):
         f = 10.0 ** k
-        if abs(lv.real - rv.real * f) <= max(tol * abs(f), 1e-9 * abs(lv.real)) or abs(ratio / f - 1.0) <= 1e-6:
+        if abs(lv.real - rv.real * f) <= max(tol * abs(f), 1e-9 * abs(lv.real)) or abs(ratio / f - 1.0) <= 5e-3:
             return True
     return False
 
@@ -1003,6 +1085,20 @@ def _fmt(v: Any) -> str:
     return f"{r:.6g}"
 
 
+def _order(left: float, right: float, rel: str, slack: float, scale: float) -> str:
+    """The verdict on `left rel right` (lt, le, gt, ge, ne) for the values as printed. `slack`, the rounding of the
+    values they were computed from, never helps the claim: a difference inside it is undecided, and so is one that
+    floating-point noise at `scale`, the size of the numbers added up on either side, could explain."""
+    if abs(left - right) <= 1e-13 * max(abs(left), abs(right)):  # equal
+        if rel in ("le", "ge"):
+            return PASSED
+        return INCONCLUSIVE if slack else FAILED
+    if abs(left - right) <= max(slack, 1e-13 * scale):
+        return INCONCLUSIVE
+    holds = {"lt": left < right, "le": left < right, "gt": left > right, "ge": left > right, "ne": True}[rel]
+    return PASSED if holds else FAILED
+
+
 @dataclass
 class _Term:
     expr: sp.Expr | None
@@ -1015,6 +1111,10 @@ class _Term:
     integer_literal: bool = False
     log10_expr: sp.Expr | None = None  # the term with a base-less \log read as base 10 (None: no bare \log)
     unit: str = ""
+    size: tuple[sp.Expr, sp.Expr] | None = None  # (number in base units, dimensions) of a numeric term with units
+    converted: bool = False  # `expr` is the number of `size`: the parser cannot read this term without its units
+    source: list[Tok] = field(default_factory=list)  # the tokens it was read from
+    celsius: bool = False  # the number is in degrees Celsius, or a value worked out from one that is
 
 
 class _Auditor:
@@ -1061,6 +1161,15 @@ class _Auditor:
         for sym in (problem.get("assumptions") or ()):
             self.unknowns.add(canonical_name(sym))
         self.functions = functions
+        self.names: frozenset[str] = frozenset()  # quantities with a name of several letters (NTU, Re)
+        self.converted: set[str] = set()  # symbols bound to the number of a value in base units
+        # Numbers the question states, and what the answer put in for symbols it never gives a value itself. Kept apart
+        # from the bound values: they can confirm an equation, never contradict one.
+        self.physical = _physical_question(query)
+        self.stated = stated_values(query) if self.physical else ()
+        self.given: dict[str, sp.Expr] = {}
+        self.celsius: set[str] = set()  # symbols bound to a number of degrees Celsius
+        self.reused: set[str] = set()  # differences with several values ("\\Delta T" of each end): no value at all
         self.claims: list[MathClaim] = []
         self.definitions: list[MathClaim] = []
         self.seen_claims: set[tuple[str, str, str, str]] = set()
@@ -1070,6 +1179,47 @@ class _Auditor:
 
     # -- parsing --------------------------------------------------------------------------------------------------------
     def term(self, toks: list[Tok]) -> _Term:
+        """One side of a relation. A numeric term with units is also read as a quantity; where that is the only way to
+        read it ("(1.7 kg/s)(4180 J/(kg K))"), its value is the number in base units."""
+        term = self._written_term(toks)
+        term.source = toks
+        term.celsius = any(t.kind == "word" and t.value == CELSIUS for t in toks)
+        term.size, decimals = self._size(toks)
+        if term.size is not None and (term.expr is None or term.expr.free_symbols):
+            number = term.size[0]
+            at = next((i for i, t in enumerate(toks) if t.kind == "word"), len(toks))
+            ulp = _literal_ulp(toks[:at]) if all(t.kind != "num" or toks[i - 1].value in ("^", "{", "-")
+                                                 for i, t in enumerate(toks) if i > at) else None
+            literal = self._term_in(toks[:at], ParseContext(), "", ulp).expr if ulp else None
+            scaled = ulp * abs(float(number / literal)) if ulp and literal is not None and literal.is_number and literal else None
+            # One number with an SI unit ("6.3617e-3 m^2") is what formulas in SI numbers give: compared like any number.
+            power = math.log10(abs(float(number / literal))) / 3 if scaled and literal is not None else 0.5
+            return replace(term, expr=number, ulp=scaled, decimals=decimals, error="", unit="base units",
+                           converted=(term.size[1] != 1 and not math.isclose(power, round(power), abs_tol=1e-9)
+                                      and not self._in_base_units(toks)),
+                           log10_expr=None)
+        return term
+
+    def _in_base_units(self, toks: list[Tok]) -> bool:
+        """Whether every unit of a term has the size 1 (W, K, m), so that its number is the one without the units."""
+        units = [unit_expr(t.value.strip()) for t in toks if t.kind == "word" and t.value.strip() not in self.names]
+        return all(u is not None and u.xreplace({s: sp.Integer(1) for s in u.free_symbols}) == 1 for u in units)
+
+    def _size(self, toks: list[Tok]) -> tuple[tuple[sp.Expr, sp.Expr] | None, list[str]]:
+        """A numeric term with units as (number in base units, dimensions), and the decimals printed in it."""
+        words = [t.value.strip() for t in toks if t.kind == "word" and t.value.strip() not in self.names]
+        variables = self.unknowns | {canonical_name(str(self.env.var))}
+        # A single letter may be a variable of the problem ("4 s"); "W/K" is a unit whatever K stands for.
+        if not any(unit_expr(w) is not None and ("/" in w or w == CELSIUS or not set(re.findall(r"[A-Za-z]+", w)) & variables)
+                   for w in words):
+            return None, []
+        ctx = ParseContext(names=self.names, unit=unit_expr)
+        try:
+            return dimensions(parse_tokens(toks, ctx)), ctx.decimals
+        except Exception:  # noqa: BLE001 - not a value with units
+            return None, []
+
+    def _written_term(self, toks: list[Tok]) -> _Term:
         stripped, unit = _strip_unit(toks)
         variables = self.unknowns | {canonical_name(str(self.env.var))}
         if unit and set(re.findall(r"[A-Za-z]+", unit)) & variables:
@@ -1099,7 +1249,8 @@ class _Auditor:
         if is_symbol_i:
             symbols.add("i")
         imaginary_i = not is_symbol_i
-        ctx = ParseContext(functions=set(self.functions), variable=str(self.env.var), symbols=symbols, imaginary_i=imaginary_i)
+        ctx = ParseContext(functions=set(self.functions), variable=str(self.env.var), symbols=symbols, imaginary_i=imaginary_i,
+                           names=self.names, deltas=self.physical)
         text = _tex(toks)
         ulp = _literal_ulp(toks)
         if unit in ("deg", "degree", "degrees", "°"):
@@ -1145,7 +1296,7 @@ class _Auditor:
             try:
                 log10_expr = parse_tokens(toks, ParseContext(functions=set(ctx.functions), variable=ctx.variable,
                                                              symbols=set(ctx.symbols), imaginary_i=ctx.imaginary_i,
-                                                             log_base=10))
+                                                             log_base=10, names=ctx.names, deltas=ctx.deltas))
             except Exception:  # noqa: BLE001 - parsed once already; a failure here only drops the second reading
                 log10_expr = None
         return _Term(expr, text, ulp, list(ctx.decimals), refs=ctx.has_function_refs, bare_fn=ctx.bare_function_refs,
@@ -1163,9 +1314,86 @@ class _Auditor:
                 abs_tol = max(abs_tol, t.ulp)
             elif t.integer_literal and rel == "approx":
                 abs_tol = max(abs_tol, 0.5)
-        rel_tol = 1e-9
-        coef_abs = 0.0
+        coef_abs, coef_rel = self._coefficient_rounding(a, b)
+        floor = (1e-6 if numeric_integral else 1e-9) * max(1.0, scale)
+        return max(abs_tol, floor) + coef_abs, max(1e-9, coef_rel)
+
+    def _number_tolerance(self, a: _Term, b: _Term, rel: str, lv: complex, rv: complex, scale: float,
+                          integral: bool) -> tuple[float, float]:
+        """(absolute, relative) tolerance of two numbers. Everything in it is in proportion to the numbers: the last
+        printed place, and what the last place of each decimal in an expression changes in its value. A fixed amount
+        would accept any value of a small quantity ("pi (0.090)^2/4 = 6.9617e-3")."""
+        printed = [t.ulp for t in (a, b) if t.ulp is not None]
+        if rel == "approx":
+            printed += [_half_a_unit(t, v) for t, v in ((a, lv), (b, rv)) if t.ulp is None and t.integer_literal]
+        size = max(1.0, scale) if lv == 0 or rv == 0 else scale  # a result of zero has no size of its own
+        floor = (1e-6 if integral else 1e-9) * size
+        coef_abs, coef_rel = self._number_rounding(a, b, integral)
+        return max([floor, *printed]) + coef_abs, max(1e-9, coef_rel)
+
+    def _number_rounding(self, a: _Term, b: _Term, integral: bool) -> tuple[float, float]:
+        """`_coefficient_rounding` for two numbers: measured, where the terms can be read again."""
+        coef_abs = coef_rel = 0.0
         for t in (a, b):
+            if t.ulp is not None:
+                continue
+            moved = None if integral else self._moved_by_decimals(t)
+            if moved is None:
+                rough_abs, rough_rel = self._coefficient_rounding(t)
+                coef_abs, coef_rel = coef_abs + rough_abs, max(coef_rel, rough_rel)
+            else:
+                coef_abs += moved
+        return coef_abs, coef_rel
+
+    def _moved_by_decimals(self, t: _Term) -> float | None:
+        """How far the rounding of every decimal in a term (half a unit in its last place) can move its value, or None
+        when that cannot be told: the term is no number, or was not read from the answer."""
+        rounded = {i: n for i, n in _rounded_decimals(t.source).items() if _digits(t.source[i].value) > 1}
+        if not rounded:
+            return None if t.decimals and not t.source else 0.0
+        return self._moved_by(t, rounded)
+
+    def _moved_by(self, t: _Term, rounded: dict[int, int], half: int = 5) -> float | None:
+        base = self._number_of(t.source)
+        if base is None:
+            return None
+        total = 0.0
+        for i, n in rounded.items():
+            tok = t.source[i]
+            nudged = replace(tok, value=format(Decimal(tok.value) + Decimal(half).scaleb(-n - 1), "f"))
+            value = self._number_of([*t.source[:i], nudged, *t.source[i + 1:]])
+            if value is None:
+                return None
+            total += abs(value - base)
+        return total
+
+    def _maybe_rounded(self, a: _Term, b: _Term, integral: bool) -> float:
+        """What else rounding could explain, too much to confirm anything with: a decimal of a single digit ("0.003"
+        for 0.0026), and a whole number printed for a value worked out from rounded decimals ("= 245" for 244.8)."""
+        if integral:
+            return 0.0
+        more = 0.0
+        for t, other in ((a, b), (b, a)):
+            single = {i: n for i, n in _rounded_decimals(t.source).items() if _digits(t.source[i].value) <= 1}
+            if t.ulp is None and single:
+                more += self._moved_by(t, single, -5) or 0.0  # down: a divisor moves its result further
+            value = self._number_of(t.source) if t.integer_literal and _rounded_decimals(other.source) else None
+            if value is not None:
+                more += min(_half_a_unit(t, value), 5e-3 * abs(value))
+        return more
+
+    def _number_of(self, toks: list[Tok]) -> complex | None:
+        try:
+            expr = self.term(toks).expr
+            return None if expr is None else _as_complex(self.env.resolve(expr))
+        except Exception:  # noqa: BLE001 - no number: the caller falls back
+            return None
+
+    @staticmethod
+    def _coefficient_rounding(*terms: _Term) -> tuple[float, float]:
+        """(absolute, relative) uncertainty from decimals of three or more places inside an expression."""
+        coef_abs = rel_tol = 0.0
+        for t in terms:
             if t.ulp is not None:
                 continue  # a literal's own precision is its absolute tolerance, never a relative one
             for d in t.decimals:
@@ -1179,8 +1407,16 @@ class _Auditor:
                     # A rounded coefficient moves the value by up to its last place, whatever the value itself is
                     # (terms can cancel to a value far smaller than the coefficients).
                     coef_abs += 10.0 ** (-places)
-        floor = (1e-6 if numeric_integral else 1e-9) * max(1.0, scale)
-        return max(abs_tol, floor) + coef_abs, rel_tol
+        return coef_abs, rel_tol
+
+    def _computed_slack(self, a: _Term, b: _Term, size: float, integral: bool, inherited: float,
+                        inherited_rel: float, numbers: bool = False) -> float:
+        """How far rounding in the values an inequality was *computed from* can move it: symbols bound from printed
+        decimals, rounded coefficients, quadrature. 0.0 when both sides are exact as printed. The last place of a
+        number printed as a side of the inequality is not in it: "1.5 <= 1.4" is false as written."""
+        coef_abs, coef_rel = self._number_rounding(a, b, integral) if numbers else self._coefficient_rounding(a, b)
+        quadrature = 1e-6 * max(1.0, size) if integral else 0.0
+        return coef_abs + inherited + quadrature + max(coef_rel, inherited_rel) * size
 
     @staticmethod
     def _misrounded(a: _Term, b: _Term, lv: complex, rv: complex, tol: float) -> bool:
@@ -1241,6 +1477,10 @@ class _Auditor:
         log that holds under one convention (natural or base 10) and fails under the other is inconclusive: the base
         was never stated."""
         status, detail = self._compare(a, b, rel)
+        if rel in ("eq", "approx"):
+            status, detail = self._compare_sizes(a, b, status, detail)
+        if status == FAILED:
+            status, detail = self._other_scale(a, b, rel, detail)
         if a.log10_expr is None and b.log10_expr is None:
             return status, detail
         alt_a = replace(a, expr=a.log10_expr) if a.log10_expr is not None else a
@@ -1250,6 +1490,207 @@ class _Auditor:
             holds = "base 10, not base e" if alt_status == PASSED else "base e, not base 10"
             return INCONCLUSIVE, rf"\log without a base: holds for {holds}"
         return status, detail
+
+    def _other_scale(self, a: _Term, b: _Term, rel: str, detail: str) -> tuple[str, str]:
+        """A third look at a relation that failed with "°C" read as a kelvin: the same temperature on both scales holds,
+        and what holds with the temperature in kelvin, or depends on a symbol's scale, is left open."""
+        used = {canonical_name(s.name) for t in (a, b) if t.expr is not None for s in t.expr.free_symbols}
+        by_symbol = used & self.celsius
+        if not (a.celsius or b.celsius or by_symbol):
+            return FAILED, detail
+        open_scale = INCONCLUSIVE, "the scale of a temperature is not clear"
+        if by_symbol or rel not in ("eq", "approx"):
+            return open_scale if by_symbol or a.celsius != b.celsius else (FAILED, detail)
+        if a.celsius != b.celsius:
+            c, k = (self._value(t) for t in ((a, b) if a.celsius else (b, a)))
+            # 273 is a common rounding of the offset.
+            if c is not None and k is not None and abs(c + CELSIUS_OFFSET - k) <= 0.16 + (a.ulp or 0.0) + (b.ulp or 0.0):
+                return PASSED, ""
+        absolute = [self.term(_in_kelvin(t.source)) if t.celsius and t.source else t for t in (a, b)]
+        if any(self._compare(x, y, rel)[0] == PASSED for x, y in (absolute, (absolute[0], b), (a, absolute[1]))):
+            return open_scale
+        return FAILED, detail
+
+    def _value(self, t: _Term) -> complex | None:
+        try:
+            return None if t.expr is None else _as_complex(self.env.resolve(t.expr))
+        except Exception:  # noqa: BLE001 - no number
+            return None
+
+    # -- values only the question states ------------------------------------------------------------------------------
+    def _with_given_values(self, a: _Term, b: _Term, rel: str) -> str:
+        """The values with which an undecided relation holds ("D = 0.09"), or "". They come from the question, through
+        the numbers the answer put in for its symbols ("pi D^2/4 = pi (0.090)^2/4")."""
+        if not self.physical or rel not in ("eq", "approx") or a.expr is None or b.expr is None:
+            return ""
+        if any(isinstance(t.expr, AppliedUndef) or (isinstance(t.expr, sp.Symbol) and self._open_names(t))
+               for t in (a, b)):
+            return ""  # "x(0) = 2" states a value; there is no formula to check
+        a, b = self._functions_as_symbols(a), self._functions_as_symbols(b)
+        open_a, open_b = self._open_names(a), self._open_names(b)
+        missing = (open_a | open_b) - self.given.keys()
+        known = {c: v for c, v in self.given.items() if c in open_a | open_b}
+        if not missing:
+            return self._holds_with(a, b, rel, known) if known else ""
+        if open_a and open_b:
+            return ""
+        formula, numeric = (a, b) if open_a else (b, a)
+        numbers = printed_numbers(numeric.source)
+        assert formula.expr is not None
+        names = {canonical_name(s.name): s.name for s in formula.expr.free_symbols}
+        other_prefix = self._other_prefix(formula, numbers)
+        for values in (known, {**known, **other_prefix}) if other_prefix else (known,):
+            order = sorted(missing, key=lambda c: _first_use(c, formula.source))
+            fits = self._fits(formula, numeric, order, values)
+            if fits is None:
+                return ""
+            worked_out = {c: float(v) for c, v in self.env.values.items() if v.is_real and v.is_number}
+            for found in assignments([names[c] for c in order], numbers, self.stated, worked_out, fits):
+                put_in = {c: sp.Rational(repr(v)) for c, v in zip(order, found, strict=True)}
+                known_now = {**self.given, **put_in}
+                if any(c.endswith("min") and v > known_now.get(c[:-3] + "max", v) for c, v in known_now.items()):
+                    continue  # "C_min/C_max = 7106/5320"
+                held = self._holds_with(a, b, rel, {**values, **put_in})
+                if held:
+                    self.given.update(put_in)
+                    return held
+        return ""
+
+    def _functions_as_symbols(self, t: _Term) -> _Term:
+        r""""\dot m" and a symbol taken for a function of the variable, as plain symbols where nothing defines them."""
+        def undefined(e: Any) -> bool:
+            if not isinstance(e, AppliedUndef) or tuple(e.args) != (self.env.var,):
+                return False
+            d = split_deriv(type(e).__name__)
+            return canonical_name(d[0] if d else type(e).__name__) not in {*self.env.funcs, *self.env.defined}
+
+        assert t.expr is not None
+        return replace(t, expr=t.expr.replace(undefined, lambda e: sp.Symbol(type(e).__name__)))
+
+    def _open_names(self, t: _Term) -> set[str]:
+        """The symbols of a term without a value, the independent variable included ("E = P t" with t = 24 h)."""
+        assert t.expr is not None
+        return {canonical_name(s.name) for s in t.expr.free_symbols
+                if s == self.env.var or not self.env.bound(s.name)}
+
+    def _other_prefix(self, formula: _Term, numbers: list[Printed]) -> dict[str, sp.Expr]:
+        """Values of the answer that it puts in with another prefix: "4.4369/0.7189" after "P = 4436.9 W"."""
+        assert formula.expr is not None
+        found: dict[str, sp.Expr] = {}
+        for s in formula.expr.free_symbols:
+            c = canonical_name(s.name)
+            value = _as_complex(self.env.values[c]) if c in self.env.values else None
+            if value is None or not value.real:
+                continue
+            for n in numbers:
+                for k in (3, -3, 6, -6):
+                    if n.value and abs(value.real / 10.0**k - n.value) <= min(1.001 * n.step, 5e-3 * abs(n.value)):
+                        found[c] = sp.Rational(repr(n.value))
+        return found
+
+    def _fits(self, formula: _Term, numeric: _Term, order: list[str],
+              values: dict[str, sp.Expr]) -> Callable[[Sequence[float]], bool] | None:
+        """A quick test of numbers for the symbols in `order`; None when the relation cannot be evaluated."""
+        try:
+            target = _as_complex(self.env.resolve(numeric.expr))
+            expr = formula.expr.xreplace(self._by_symbol(formula, values))  # type: ignore[union-attr]
+            by_name = {canonical_name(s.name): s for s in expr.free_symbols}
+            expr = self.env.resolve(expr)
+            if target is None or not expr.free_symbols <= {by_name[c] for c in order} or _has_undefined(expr):
+                return None
+            function = sp.lambdify([by_name[c] for c in order], expr, modules=["math"])
+        except Exception:  # noqa: BLE001 - not a formula that can be evaluated
+            return None
+
+        tried: set[str] = set()
+
+        def fits(numbers: Sequence[float]) -> bool:
+            try:
+                value = function(*numbers)
+                near = abs(value - target) <= 0.02 * abs(target)
+            except Exception:  # noqa: BLE001 - outside the domain of the formula
+                return False
+            key = f"{value:.12g}"  # the factors of a product in another order: the same value, tested once
+            new = key not in tried
+            tried.add(key)
+            return near and new
+
+        return fits
+
+    @staticmethod
+    def _by_symbol(t: _Term, values: dict[str, sp.Expr]) -> dict[sp.Basic, sp.Expr]:
+        assert t.expr is not None
+        return {s: values[canonical_name(s.name)] for s in t.expr.free_symbols
+                if canonical_name(s.name) in values}
+
+    def _put_in(self, t: _Term, values: dict[str, sp.Expr]) -> _Term:
+        assert t.expr is not None
+        subs = self._by_symbol(t, values)
+        return replace(t, expr=t.expr.xreplace(subs),
+                       log10_expr=None if t.log10_expr is None else t.log10_expr.xreplace(subs))
+
+    def _holds_with(self, a: _Term, b: _Term, rel: str, values: dict[str, sp.Expr]) -> str:
+        """What was put in, when the relation holds with `values` for its symbols."""
+        before = dict(self.env.values)
+        self.env.values.update(values)  # for decimals inside a formula, which are read again with their symbols
+        try:
+            held = self.compare(self._put_in(a, values), self._put_in(b, values), rel)[0] == PASSED
+        except Exception:  # noqa: BLE001 - it stays undecided
+            held = False
+        finally:
+            self.env.values.clear()
+            self.env.values.update(before)
+        return ", ".join(f"{c} = {_fmt(v)}" for c, v in sorted(values.items())) if held else ""
+
+    def settle_with_given_values(self) -> None:
+        """Undecided equations once more, with everything the whole answer put in for its symbols."""
+        for claim, idx, a, b, rel, _heading, _unknown in self.pending:
+            held = self._with_given_values(a, b, rel) if claim.links[idx].status == INCONCLUSIVE else ""
+            if held:
+                claim.links[idx].status, claim.links[idx].detail = PASSED, f"with {held}"
+
+    def _compare_sizes(self, a: _Term, b: _Term, status: str, detail: str) -> tuple[str, str]:
+        """A second look at a relation that did not hold, or could not be checked, as plain numbers. Two values with
+        units are compared as quantities. A term that was converted to base units contradicts nothing whose unit is not
+        stated: "(2 ft)(3 ft) = 6" leaves out the unit, it is not wrong."""
+        if a.size is not None and b.size is not None and sp.simplify(a.size[1] / b.size[1]) == 1:
+            left, right = float(a.size[0]), float(b.size[0])
+            largest = max(abs(left), abs(right))
+            printed = max((t.ulp * abs(float(t.size[0] / t.expr))
+                           for t in (a, b) if t.ulp and t.size is not None and t.expr is not None and t.expr.is_number
+                           and t.expr != 0), default=0.0)
+            if status == PASSED or abs(left - right) <= max(printed, 1e-9 * largest):
+                return PASSED, ""
+            if abs(left - right) <= 5e-3 * largest:  # could be the rounding of the numbers it was worked out from
+                return INCONCLUSIVE, "the two quantities differ by less than 0.5%"
+            return FAILED, f"{_short(a.text)} is {_fmt(a.size[0])}, {_short(b.text)} is {_fmt(b.size[0])} in base units"
+        if status == PASSED:
+            unlike = a.size is not None and b.size is not None and "base units" in (a.unit, b.unit)
+            return (INCONCLUSIVE, "the two sides have different units") if unlike else (status, detail)
+        if status == FAILED:
+            used = {canonical_name(s.name) for t in (a, b) if t.expr is not None for s in t.expr.free_symbols}
+            if a.converted or b.converted or used & self.converted:
+                return INCONCLUSIVE, "a unit is not stated on both sides"
+            left_value, right_value = self._value(a), self._value(b)
+            if ("base units" in (a.unit, b.unit) and left_value is not None and right_value is not None
+                    and abs(left_value - right_value) <= 5e-3 * max(abs(left_value), abs(right_value))):
+                return INCONCLUSIVE, "the two sides differ by less than 0.5%"
+        return status, detail
+
+    def _rounding_decides(self, terms: list[_Term], rels: list[str], i: int, status: str) -> bool:
+        """Whether the inequality rels[i - 1] in a chain holds for a rounded value but not for the expression the chain
+        rounded it from, or the other way round: "290/199 = 1.5 >= 1.5" (the quotient is 1.457)."""
+        if status not in (PASSED, FAILED):
+            return False
+        a, b, rel = terms[i - 1], terms[i], rels[i - 1]
+        exact = []
+        if i >= 2 and a.ulp is not None and rels[i - 2] in ("eq", "approx") and terms[i - 2].ulp is None:
+            exact.append((terms[i - 2], a, terms[i - 2], b))
+        if i < len(rels) and b.ulp is not None and rels[i] in ("eq", "approx") and terms[i + 1].ulp is None:
+            exact.append((terms[i + 1], b, a, terms[i + 1]))
+        return any(self.compare(source, printed, "approx")[0] == PASSED
+                   and {status, self.compare(left, right, rel)[0]} == {PASSED, FAILED}
+                   for source, printed, left, right in exact)
 
     def _compare(self, a: _Term, b: _Term, rel: str) -> tuple[str, str]:
         if a.expr is None or b.expr is None:
@@ -1300,7 +1741,7 @@ class _Auditor:
             if lv is None or rv is None:
                 return INCONCLUSIVE, "could not be evaluated numerically"
             scale = max(abs(lv), abs(rv), _scale(left), _scale(right))
-            abs_tol, rel_tol = self._tolerance(a, b, rel, scale, integral)
+            abs_tol, rel_tol = self._number_tolerance(a, b, rel, lv, rv, scale, integral)
             abs_tol, rel_tol = abs_tol + self._inherited_abs(a, b, lv - rv), max(rel_tol, extra_rel)
             tol = abs_tol + rel_tol * max(abs(lv), abs(rv))
 
@@ -1326,25 +1767,21 @@ class _Auditor:
             if rel in ("lt", "gt", "le", "ge", "ne"):
                 if abs(lv.imag) > 1e-9 or abs(rv.imag) > 1e-9:
                     return INCONCLUSIVE, "inequality on complex values"
-                lr, rr = lv.real, rv.real
-                ok = False
-                if rel == "lt":
-                    ok = (lr < rr + tol) and not (lr >= rr and tol == 0.0)
-                elif rel == "le":
-                    ok = (lr <= rr + tol)
-                elif rel == "gt":
-                    ok = (lr > rr - tol) and not (lr <= rr and tol == 0.0)
-                elif rel == "ge":
-                    ok = (lr >= rr - tol)
-                elif rel == "ne":
-                    ok = abs(lr - rr) > tol
-                if ok:
+                slack = self._computed_slack(a, b, max(abs(lv), abs(rv)), integral, self._inherited_abs(a, b, lv - rv),
+                                             extra_rel, numbers=True)
+                verdict = _order(lv.real, rv.real, rel, slack, scale)
+                if verdict == PASSED:
                     return PASSED, ""
+                if verdict == INCONCLUSIVE:
+                    return INCONCLUSIVE, (f"{_fmt(lv)} and {_fmt(rv)} differ by less than the rounding of the values they "
+                                          "were computed from")
                 op_str = {"lt": "<", "le": "<=", "gt": ">", "ge": ">=", "ne": "!="}.get(rel, rel)
                 return FAILED, f"{_short(a.text)} evaluates to {_fmt(lv)}, which is not {op_str} {_short(b.text)} ({_fmt(rv)})"
 
             if abs(lv - rv) <= tol and not self._misrounded(a, b, lv, rv, tol):
                 return PASSED, ""
+            if tol < abs(lv - rv) <= tol + self._maybe_rounded(a, b, integral):
+                return INCONCLUSIVE, "the two sides differ by less than the rounding of a number they were computed from"
             implied_unit = (bool(a.unit) != bool(b.unit)) or (not a.unit and not b.unit and self._bound_with_units(a, b))
             if implied_unit and _prefix_factor(lv, rv, tol):
                 # "17 x 16 + 8 = 280 ms" (280 ms read as 0.28 s) or "m1 m2/(m1 + m2) = 1/15 kg" with masses given in
@@ -1352,6 +1789,9 @@ class _Auditor:
                 # does not state. Not checkable as written, never a contradiction. Two sides that both state their
                 # units ("1 mm = 1 m") are compared as written.
                 return INCONCLUSIVE, "the two sides differ by a unit-prefix factor (a unit conversion)"
+            unit = self._converted_unit(a, b, lv, rv)
+            if unit:
+                return INCONCLUSIVE, f"the two sides differ by the conversion of a value stated in {unit}"
             case_info = f" (case: {self.current_case})" if self.current_case else ""
             used = {k: v for k, v in self.env.values.items() if (a.expr and sp.Symbol(k) in a.expr.free_symbols) or (b.expr and sp.Symbol(k) in b.expr.free_symbols)}
             substs = used if used else self.env.values
@@ -1391,7 +1831,7 @@ class _Auditor:
         is_int_sym = {s: (s.name in ("n", "k", "m", "i", "j") or "integer" in prob.get("domain", "")) for s in syms}
         t_values = [1.0, 2.0, 3.0, 5.0, 7.0, 11.0] if all(is_int_sym.values()) else [0.37, 1.13, 2.71, 4.4, 6.9, 0.05]
         ok = bad = 0
-        worst = ""
+        worst = undecided = ""
         for k in range(6):
             point = []
             for s in syms:
@@ -1423,17 +1863,12 @@ class _Auditor:
                     sample_ok = (err <= tol)
             elif rel in ("lt", "gt", "le", "ge", "ne"):
                 if abs(lv.imag) < 1e-9 and abs(rv.imag) < 1e-9:
-                    lr, rr = lv.real, rv.real
-                    if rel == "lt":
-                        sample_ok = (lr < rr + tol) and not (lr >= rr and tol == 0.0)
-                    elif rel == "le":
-                        sample_ok = (lr <= rr + tol)
-                    elif rel == "gt":
-                        sample_ok = (lr > rr - tol) and not (lr <= rr and tol == 0.0)
-                    elif rel == "ge":
-                        sample_ok = (lr >= rr - tol)
-                    elif rel == "ne":
-                        sample_ok = abs(lr - rr) > tol
+                    slack = self._computed_slack(a, b, max(abs(lv), abs(rv)), integral, 0.5 * extra_abs, extra_rel)
+                    verdict = _order(lv.real, rv.real, rel, slack, max(1.0, abs(lv), abs(rv)))
+                    if verdict == INCONCLUSIVE:
+                        undecided = undecided or f"{_fmt(lv)} vs {_fmt(rv)}"
+                        continue
+                    sample_ok = verdict == PASSED
             else:
                 sample_ok = abs(lv - rv) <= tol
 
@@ -1468,6 +1903,8 @@ class _Auditor:
                 return PASSED, "restates the equation the question asks to solve"
             op_label = {"lt": "<", "le": "<=", "gt": ">", "ge": ">=", "ne": "!="}.get(rel, rel)
             return FAILED, f"{_short(a.text)} and {_short(b.text)} differ under {op_label} ({worst})"
+        if undecided:
+            return INCONCLUSIVE, f"within the rounding of the computed values at a sample point ({undecided})"
         if ok < 3:
             return INCONCLUSIVE, "too few valid sample points"
         if rel in ("eq", "approx"):
@@ -1644,6 +2081,9 @@ class _Auditor:
                     self.statement(sub_st)
                 return
         terms = [self.term(t) for t in term_toks]
+        cut = unit_expr(st.unit) if st.unit and terms[-1].size is None and not terms[-1].unit else None
+        if cut is not None and terms[-1].expr is not None and terms[-1].expr.is_number:
+            terms[-1].size = dimensions(terms[-1].expr * cut)  # "= 148.12 kWh": the unit ended the statement
         if rels and rels[0] in ("eq", "approx") and terms[0].expr is not None and terms[0].expr == self.env.var:
             return  # "t = 0" says where the next statements are evaluated; it is not a claim
         if rels and rels[0] in ("eq", "approx") and isinstance(terms[0].expr, sp.Symbol) and canonical_name(terms[0].expr.name) in self.unknowns:
@@ -1730,6 +2170,13 @@ class _Auditor:
                 self.env.values.pop(canonical_name(head[1]), None)
                 defined = head
                 continue
+            if (i == 1 and head and head[0] == "symbol" and rel in ("eq", "approx") and re.match(r"Delta.", head[1])
+                    and canonical_name(head[1]) in self.env.values
+                    and self.compare(self._snapshot(head, a), b, rel)[0] != PASSED):
+                # "Delta T = 45" at the hot end, "Delta T = 30" at the cold one: the difference of each step.
+                self.env.values.pop(canonical_name(head[1]))
+                self.reused.add(canonical_name(head[1]))
+                continue
             if (i == 1 and head and head[0] == "symbol" and rel in ("eq", "approx") and self._is_bound(head)
                     and self._new_part(head, st)):
                 # A multi-part answer's numbered parts ("1. Find all critical points", "3. Find the minimum subject to
@@ -1760,6 +2207,14 @@ class _Auditor:
                 f"{_sentence_at(getattr(self, 'document', ''), claim.position)}"))
             quantified = self._quantified_compare(a, b, rel, st)
             status, detail = quantified if quantified is not None else self.compare(a, b, rel)
+            if status == FAILED and i == 1 and defined and defined[0] == "symbol" and rel in ("eq", "approx"):
+                status, detail = self._restated_in_another_unit(defined[1], b, st.unit) or (status, detail)
+            if quantified is None and rel in ("lt", "gt", "le", "ge") and self._rounding_decides(terms, rels, i, status):
+                status, detail = INCONCLUSIVE, "true or false only because a computed value was rounded"
+            if quantified is None and status in ("equation", INCONCLUSIVE):
+                held = self._with_given_values(a, b, rel)
+                if held:
+                    status, detail = PASSED, f"with {held}"
             if status == "equation":
                 claim.links.append(Link(a.text[:120], b.text[:120], rel, INCONCLUSIVE, "pending: " + detail))
                 self.pending.append((claim, len(claim.links) - 1, a, b, rel, _heading_of(claim), self._unknowns(a, b)))
@@ -1782,7 +2237,7 @@ class _Auditor:
             # the exact one (a later "x_p(t) = X cos(4t - phi)" with rounded X and phi, or a contradicted value, must
             # not replace it). An ansatz with unknown constants resolves as soon as the constants are stated.
             if not self._is_bound(defined):
-                self._bind(defined, terms, claim)
+                self._bind(defined, terms, claim, st.unit)
             elif not claim.defines:
                 claim.defines = defined[1]
         if not claim.links:
@@ -1952,6 +2407,60 @@ class _Auditor:
         names = {canonical_name(s.name) for t in (a, b) if t.expr is not None for s in t.expr.free_symbols}
         return bool(names & set(self.env.params)) and bool(_GIVEN_WITH_UNIT_RE.search(self.query or ""))
 
+    def _quantity(self, name: str) -> Quantity | None:
+        """The value bound to a symbol as the quantity the answer stated, while that binding still holds."""
+        c = canonical_name(name)
+        stated = self.env.quantities.get(c)
+        return stated[1] if stated is not None and self.env.values.get(c) == stated[0] else None
+
+    @staticmethod
+    def _as_quantity(expr: sp.Expr | None, unit: str, scaled: bool) -> Quantity | None:
+        """A numeric value with its unit. `scaled`: the parser knew the unit and already converted to base units."""
+        size = factor(unit) if unit else None
+        value = _as_complex(expr) if expr is not None and size is not None and not expr.free_symbols else None
+        if size is None or value is None or abs(value.imag) > 1e-12:
+            return None
+        return Quantity(value.real if scaled else value.real * size, unit)
+
+    def _converted_unit(self, a: _Term, b: _Term, lv: complex, rv: complex) -> str:
+        """The unit whose conversion explains why the two sides differ: "E = P t" with P in hp and E worked out in kW h.
+        Not checkable as written. Two sides that both state their units are compared as written."""
+        if (a.unit and b.unit) or abs(lv.imag) > 1e-12 or abs(rv.imag) > 1e-12:
+            return ""
+        for name in sorted({s.name for t in (a, b) if t.expr is not None for s in t.expr.free_symbols}):
+            stated = self._quantity(name)
+            if stated is not None and off_by_conversion(lv.real, rv.real, stated.unit):
+                return stated.unit
+        return ""
+
+    def _restated_in_another_unit(self, name: str, new: _Term, unit: str) -> tuple[str, str] | None:
+        """The verdict on a symbol restated with another number than before ("P = 8.2765 hp", then "P = 8.2765 x 0.7457
+        = 6.1718 kW"). The same quantity in another unit holds, and the symbol then stands for the new number. Without
+        a unit for the new number a conversion is only a guess. None: units do not explain the difference."""
+        c = canonical_name(name)
+        old = self._quantity(c)
+        if old is None or new.expr is None:
+            return None
+        try:
+            expr = self.env.resolve(new.expr)
+        except Unsupported:
+            return None
+        now = self._as_quantity(expr, unit, bool(new.unit))
+        if now is not None:
+            if not same_quantity(old, now):
+                return None
+            self.env.values[c] = expr
+            self.env.quantities[c] = (expr, now)
+            if new.ulp:
+                self.env.ulps[c] = new.ulp
+            else:
+                self.env.ulps.pop(c, None)
+            return PASSED, ""
+        before, after = _as_complex(self.env.values[c]), _as_complex(expr)
+        if unit or before is None or after is None or not off_by_conversion(before.real, after.real, old.unit):
+            return None
+        return INCONCLUSIVE, f"the two sides differ by the conversion of a value stated in {old.unit}"
+
     def _is_bound(self, head: tuple[str, str, tuple[sp.Symbol, ...]]) -> bool:
         kind, name, _ = head
         c = canonical_name(name)
@@ -1965,7 +2474,7 @@ class _Auditor:
             old = self.env.values.get(c, self.env.params.get(c))
             if old is None:
                 return term
-            return _Term(old, term.text, self.env.ulps.get(c), [], refs=True)
+            return _Term(old, term.text, self.env.ulps.get(c), [], refs=True, celsius=c in self.celsius)
         params, body = self.env.funcs[c]
         args = term.expr.args if term.expr is not None else ()
         if len(args) != len(params):
@@ -1987,10 +2496,13 @@ class _Auditor:
         return {canonical_name(m.group(1)) for m in re.finditer(r"\b([A-Za-z])\s*\(\s*[A-Za-z]\w*(?:\s*,\s*[A-Za-z]\w*)*\s*\)\s*=",
                                                                     self.query or "")}
 
-    def _bind(self, head: tuple[str, str, tuple[sp.Symbol, ...]], terms: list[_Term], claim: MathClaim) -> None:
+    def _bind(self, head: tuple[str, str, tuple[sp.Symbol, ...]], terms: list[_Term], claim: MathClaim,
+              unit: str = "") -> None:
         kind, name, params = head
         if kind == "symbol" and canonical_name(name) in self._point_variables():
             return  # "x = 0.909": one point of several, not a binding (see _point_variables)
+        if canonical_name(name) in self.reused:
+            return
         value = next((t for t in reversed(terms[1:]) if t.expr is not None), None)
         if value is None or value.expr is None:
             return
@@ -1998,7 +2510,7 @@ class _Auditor:
             # Every relation held: bind the exact form ("sqrt(391)/4", "-37/130", the integral itself) rather than the
             # rounded decimal printed after it, so later statements are checked against the exact value.
             exact = next((t for t in reversed(terms[1:]) if t.expr is not None and t.ulp is None and not t.decimals), None)
-            if exact is not None:
+            if exact is not None and not (value.expr.is_number and self._unknowns(exact, exact)):
                 value = exact
         c = canonical_name(name)
         expr = value.expr
@@ -2011,6 +2523,12 @@ class _Auditor:
             except Unsupported:
                 return
             self.env.values[c] = expr
+            (self.converted.add if value.converted else self.converted.discard)(c)
+            in_celsius = value.celsius or (value.size is None and any(t.celsius for t in terms))
+            (self.celsius.add if in_celsius else self.celsius.discard)(c)
+            stated = self._as_quantity(expr, unit, bool(value.unit))
+            if stated is not None:
+                self.env.quantities[c] = (expr, stated)
             if c in self.env.order:
                 self.env.order.remove(c)
             self.env.order.append(c)
@@ -2019,7 +2537,12 @@ class _Auditor:
             ulp = value.ulp
             long_decimals = [d for d in value.decimals if "." in d and len(d.split(".")[1]) >= 3]
             if ulp is None and long_decimals:
-                ulp = max(10.0 ** -len(d.split(".")[1]) for d in long_decimals)
+                numeric = not expr.free_symbols and not expr.has(sp.Integral)
+                moved = self._moved_by_decimals(value) if numeric else None
+                if moved is not None:
+                    ulp = 2 * moved  # `moved` is half a unit
+                else:
+                    ulp = max(10.0 ** -len(d.split(".")[1]) for d in long_decimals)
             if ulp:
                 self.env.ulps[c] = ulp
             else:
@@ -2296,8 +2819,9 @@ def _answer_case_definitions(md: str) -> list[dict[str, Any]]:
     return out
 
 
-def _document_functions(md: str, problem_function: str) -> tuple[set[str], str]:
-    r"""Names used as functions (x(t), x_p(t), E(0), \dot x) and the independent variable."""
+def _document_functions(md: str, problem_function: str, quantities: frozenset[str] = frozenset()) -> tuple[set[str], str]:
+    r"""Names used as functions (x(t), x_p(t), E(0), \dot x) and the independent variable. `quantities` are names of
+    several letters that stand for a number: "NTU(1-C)" is a product."""
     names: set[str] = set()
     var_counts: dict[str, int] = {}
     sources = [raw for _pos, raw, _t in _segments(md)]
@@ -2307,7 +2831,7 @@ def _document_functions(md: str, problem_function: str) -> tuple[set[str], str]:
         body = re.sub(r"\\rm\s+", "", body)
         for m in re.finditer(r"(?<![\\A-Za-z])([A-Za-z]\w*?)(?:_\{?([A-Za-z0-9]+)\}?)?'*\s*\(\s*([A-Za-z]|[-\d.]+|[0-9]+[+-][A-Za-z]|[A-Za-z][+-][0-9A-Za-z]+)\s*\)", body):
             base = m.group(1) + (f"_{m.group(2)}" if m.group(2) else "")
-            if base in ("e", "d", "i") or base in _BUILTIN_FUNCS:
+            if base in ("e", "d", "i") or base in _BUILTIN_FUNCS or base in quantities:
                 continue
             if m.group(3).startswith(m.group(1)) or re.search(
                     rf"(?<![A-Za-z]){re.escape(m.group(1))}(?![A-Za-z])", m.group(3)):
@@ -2449,7 +2973,8 @@ def audit_answer(
             reused=True,
         )
     func = re.sub(r"\(.*$", "", str(problem.get("function") or ""))
-    functions, variable = _document_functions(md, func)
+    names = quantity_names([body for _pos, body, _table in _segments(md)])
+    functions, variable = _document_functions(md, func, names)
     functions |= {str(d["name"]) for d in problem.get("definitions") or [] if d.get("name")}
     if problem.get("variable"):
         variable = str(problem.get("variable"))
@@ -2463,6 +2988,7 @@ def audit_answer(
             auditor.env.defined[c] = defn
             auditor.unknowns.add(canonical_name(defn["parameter"]))
 
+    auditor.names = names
     statements: list[_Statement] = []
     case_marks = _case_marks(md, auditor.cases)
     for pos, body, in_table in sorted(_segments(md) + _plain_segments(md)):
@@ -2491,7 +3017,8 @@ def audit_answer(
         case_id = next((cid for p, cid in reversed(case_marks) if p <= pos), "")
 
         try:
-            tokens = _split_letter_products(_join_continuations(tokenize(body)))
+            tokens = celsius_tokens(name_tokens(tokenize(mark_names(body, names)), names), auditor.physical)
+            tokens = _split_letter_products(_join_continuations(tokens), names)
         except Exception:  # noqa: BLE001
             continue
         if any(t.kind == "cmd" and t.value == "forall" for t in tokens) and any(
@@ -2502,15 +3029,15 @@ def audit_answer(
             for v in re.findall(r"\\(?:forall|exists)\s*([A-Za-z])", q):
                 auditor.unknowns.add(canonical_name(v))
 
-        for part in _depth_split(clean_tokens, _is_separator):
-            clean_part_tex = re.sub(r"^\s*#{1,6}\s*", "", _tex(part)).strip()
+        for piece in _split_statements(clean_tokens, names):
+            clean_part_tex = re.sub(r"^\s*#{1,6}\s*", "", _tex(piece)).strip()
             lead_num = re.match(r"\d+(?:\.\d+)?", clean_part_tex)
             if lead_num and re.search(
                     r"\\(?:text|mathrm|textrm)\s*\{[^{}]*\b(?:of|for|at|in|on|to|with|from|below|above)\s*\}\s*"
                     + re.escape(lead_num.group(0)) + r"(?!\d)", body):
                 continue  # "\text{partitions of }1000 = 28": a function of 1000 described in words, not 1000 = 28
             statements.append(_Statement(
-                part, clean_part_tex, heading, pos,
+                piece, clean_part_tex, heading, pos,
                 kind=kind,
                 source=body,
                 lead=prefix[-160:],
@@ -2520,6 +3047,7 @@ def audit_answer(
                 assumptions=list(assumptions),
                 quantifiers=list(quantifiers),
                 case_id=case_id,
+                unit=unit_after(clean_tokens, piece),
             ))
 
     row_items: list[tuple[int, str, list[tuple[float, float, str]], str, str]] = []
@@ -2539,6 +3067,7 @@ def audit_answer(
             auditor.statement(st)
         except Exception as exc:  # noqa: BLE001 - one unreadable statement never stops the audit
             logger.debug("Math statement skipped (%s): %s", exc, st.text[:120])
+    auditor.settle_with_given_values()
     # Equations whose unknowns were never stated stay inconclusive (already marked).
     for claim in auditor.claims:
         auditor._settle(claim)

@@ -13,6 +13,7 @@ function are placeholders named "<name>__d<order>" that the caller resolves agai
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -75,6 +76,7 @@ SEPARATORS = {"quad", "qquad", "Longrightarrow", "implies", "Rightarrow", "iff",
 class Tok:
     kind: str  # cmd | num | letter | sym | word | unit
     value: str
+    bare: bool = False  # a word written without \text or \mathrm: a run of letters before a bracket
 
 
 def tokenize(src: str) -> list[Tok]:
@@ -201,7 +203,7 @@ def tokenize(src: str) -> list[Tok]:
                        and re.search(rf"(?<![A-Za-z]){re.escape(run[-1])}'*\s*\(", s) is not None)
             # Multi-letter identifier followed by an opening parenthesis or primes (e.g. Vc(0), v0(t))
             if not product and len(run) > 1 and re.match(rf"^{re.escape(run)}'*_*\s*[\(]", s[i:]):
-                out.append(Tok("word", run))
+                out.append(Tok("word", run, bare=True))
                 i += len(run)
                 continue
             out.append(Tok("letter", c))
@@ -227,6 +229,10 @@ class ParseContext:
     # caller can check the claim under both conventions (\ln is always natural, \log_{b} always base b).
     log_base: int | None = None
     bare_log: bool = False
+    names: frozenset[str] = frozenset()  # quantities with a name of several letters (NTU, Re): a factor before "("
+    deltas: bool = False  # "\\Delta P" is one symbol, the difference of P, as in physics; else a product
+    # Reads a word as a unit (its size times its dimensions), or None. Without it a unit inside a term is not read.
+    unit: Callable[[str], sp.Expr | None] | None = None
 
 
 def deriv_name(base: str, order: int) -> str:
@@ -290,6 +296,8 @@ class _Parser:
             return tok.value in ("(", "[", "{", "|")
         if tok.kind == "word":
             w = tok.value.strip()
+            if w in self.ctx.names or (self.ctx.unit is not None and self.ctx.unit(w) is not None):
+                return True
             return (w in _WORD_FUNCS or w in FUNCTIONS or w in TWO_ARG_FUNCTIONS or w in ("e", "d", "i", "pi")
                     or bool(re.fullmatch(r"[A-Za-z]", w)))
         if tok.kind == "cmd":
@@ -583,6 +591,11 @@ class _Parser:
             return self.name_atom(tok.value)
         if tok.kind == "word":
             w = tok.value.strip()
+            if w in self.ctx.names:
+                return sp.Symbol(self.identifier_suffix(w))
+            size = self.ctx.unit(w) if self.ctx.unit is not None else None
+            if size is not None:
+                return size
             if w == "e":
                 return sp.E
             if w == "pi":
@@ -594,6 +607,10 @@ class _Parser:
                 return TWO_ARG_FUNCTIONS[w](*a)
             if w in FUNCTIONS:
                 return self.function_call(FUNCTIONS[w], w)
+            if len(w) > 1 and w not in self.ctx.functions and self.at("sym", "(") and re.fullmatch(r"[A-Za-z]\w*", w):
+                # "Var(X)", "gcd(a, b)": a function nobody defined. It is neither a product nor something to leave out.
+                self.ctx.has_function_refs = True
+                return sp.Function(w)(*self.args())
             if re.fullmatch(r"[A-Za-z]\w*", w):
                 return self.name_atom(w)
             raise Unsupported(f"text {w!r}")
@@ -627,6 +644,10 @@ class _Parser:
                     raise Unsupported("dot over a non-symbol")
                 b = base[0].value if base[0].kind == "letter" else GREEK_ALIASES.get(base[0].value, base[0].value)
                 return self.name_atom(b, order=1 if v == "dot" else 2)
+            of = self.peek()
+            if v == "Delta" and self.ctx.deltas and of is not None and (of.kind == "letter" or of.value in GREEK):
+                self.next()
+                return self.name_atom(v + of.value)
             if v in GREEK or v in GREEK_ALIASES:
                 return self.name_atom(GREEK_ALIASES.get(v, v))
             if v == "int":

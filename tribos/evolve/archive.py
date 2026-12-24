@@ -50,6 +50,7 @@ class Entry(BaseModel):
     train: Metrics | None = None
     regression: Metrics | None = None
     combined: Metrics | None = None  # both splits together: what candidates are ranked by
+    evidence_of_gain: dict[str, Any] | None = None  # the paired statistics against the parent (gate.Evidence)
     pareto: bool = False
     children: int = 0
     created_at: str = Field(default_factory=lambda: datetime.now(UTC).isoformat(timespec="seconds"))

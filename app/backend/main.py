@@ -124,10 +124,10 @@ async def _lifespan(_app: FastAPI):
         _resume_research()
 
     try:
-        from tribos.agentic.mem0_adapter import get_memory_queue
+        from tribos.agentic.mem0_adapter import get_mem0_adapter, get_memory_queue
 
-        queue = get_memory_queue()
-        queue.start_background_dispatcher(interval_s=2.0)
+        if get_bool("TRIBOS_MEM0_ENABLED") and get_mem0_adapter().enabled:
+            get_memory_queue().start_background_dispatcher(interval_s=2.0)
     except Exception as exc:  # noqa: BLE001
         logging.getLogger("tribos.backend").debug("Mem0 queue dispatcher startup skipped: %s", exc)
 
@@ -136,10 +136,11 @@ async def _lifespan(_app: FastAPI):
     if resume_task is not None:
         resume_task.cancel()
     try:
-        from tribos.agentic.mem0_adapter import get_memory_queue
-
-        queue = get_memory_queue()
-        queue.stop_background_dispatcher()
+        # Only a queue that was started: creating one just to stop it would open its database.
+        mem0_module = sys.modules.get("tribos.agentic.mem0_adapter")
+        queue = getattr(mem0_module, "_QUEUE_INSTANCE", None)
+        if queue is not None:
+            queue.stop_background_dispatcher()
     except Exception:  # noqa: BLE001
         pass
 

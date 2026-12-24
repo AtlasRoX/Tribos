@@ -282,7 +282,7 @@ def test_sandbox_strict_mode_refuses_the_unisolated_fallback(monkeypatch):
     monkeypatch.setattr("tribos.agentic.sandbox.container.container_available", lambda: (False, "no runtime"))
     monkeypatch.setattr("tribos.agentic.sandbox.appcontainer.appcontainer_available", lambda: (False, "no isolation"))
     backend, reason = gateway._select_backend("python")
-    assert backend is None and "strict" in reason
+    assert backend is None and "no OS-level isolation is available" in reason
 
 
 # AUDIT-013: calibration is bound to the code it measured -------------------------------------------------------------

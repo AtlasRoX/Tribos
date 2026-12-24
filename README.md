@@ -70,7 +70,8 @@ the arithmetic, so the answer is **derived, not guessed**:
 - unit and dimension checks on the written answer, and every equation in it re-evaluated before you see it;
 - organic-chemistry questions worked by a chemistry agent, with every structure checked by code (formula,
   stereodescriptors, NMR environments) and matched to the answer options;
-- a plan panel that shows each step and how it was checked.
+- a plan panel that shows each step and how it was checked;
+- web search and page reading without a key: put a link to a page or PDF in the question and it is read as a source.
 
 </td>
 </tr>
@@ -107,6 +108,9 @@ Give Tribos an open question and it works like a lab:
 4. **Judge**: decides what is done, refuted or still open, under deterministic evidence rules: nothing is marked
    done without a passing finding behind it.
 5. **Adaptive stopping**: it stops on a conclusion, on stagnation or at a safety ceiling, and says which.
+
+Between rounds only a compact state of fixed maximum size is passed on, so prompts do not grow with the project, and a
+repeat of a finished test reuses the earlier finding.
 
 A live time estimate shows how long the work has left.
 
@@ -155,7 +159,9 @@ Matplotlib) and brings back the plot. The code behind every chart is one click a
 - ODE and PDE solvers with convergence studies and conservation checks;
 - an **Explore** panel: trajectories, phase portraits, bifurcation sweeps and parameter changes, live;
 - fit models to your own CSV, Excel, HDF5 or MAT data;
-- uncertainty propagation (GUM and Monte Carlo) with CODATA constants and units.
+- uncertainty propagation (GUM and Monte Carlo) with CODATA constants and units;
+- optional [3D geometry, stress, flow and circuit studies](docs/agentic/continuum-solvers.md) with CadQuery, CalculiX,
+  OpenFOAM and ngspice, in a container image of their own.
 
 </td>
 <td width="50%" valign="top">
@@ -189,10 +195,11 @@ verified. That holds whichever model you choose.
 | **Vision** | Two separate readings of a photographed problem, then review and repair when they disagree. |
 | **Formal proofs** | Formalises statements in Lean 4 and repairs them from the compiler's errors. |
 | **Research loop** | Writes the charter, analyses each round, judges the evidence and writes the thesis chapter by chapter. |
-| **Writing** | Turns checked results into a derivation-first answer, then a copy edit that may not add numbers. |
+| **Writing** | Turns checked results into a derivation-first answer, and optionally a copy edit that may not add or change a number. |
 
-Tribos maps its effort levels (from *minimal* to *ultra*) onto the levels each provider has, so quick lookups stay fast
-and research work gets deep reasoning. Setup, and how providers differ: [docs/ai-providers.md](docs/ai-providers.md).
+Tribos maps its effort levels (*low*, *medium*, *high* and *ultra*) onto the levels each provider has, so quick lookups
+stay fast and research work gets deep reasoning. Claude decides itself how long to think. A key is sent only to the
+provider it belongs to. Setup, and how providers differ: [docs/ai-providers.md](docs/ai-providers.md).
 
 ## How Tribos keeps answers honest
 
@@ -202,16 +209,15 @@ Model judges may only downgrade a verdict, never upgrade one, and a check that e
 
 ```mermaid
 flowchart LR
-    D["Draft"] --> CA["Claim audit<br/>citations · figures · units"]
+    D["Draft<br/>cleaned up by code"] --> CA["Claim audit<br/>citations · figures · units"]
     D --> MA["Math audit<br/>equations re-evaluated with SymPy"]
     CA --> P{"Passes?"}
     MA --> P
-    P -- "yes" --> E["Guarded copy edit<br/>may not add a number"]
     P -- "no" --> R["One bounded revision<br/>from the defect list, no new facts"]
     R --> RV["Re-verified; kept only if better"]
     RV --> X["Contradicted sentences removed<br/>a failing answer carries a notice"]
-    X --> E
-    E --> A["Answer with its status:<br/>verified · checked · failed · not evaluated"]
+    X --> A
+    P -- "yes" --> A["Answer with its status:<br/>verified · checked · failed · not evaluated"]
 ```
 
 ### Anti-hallucination, layer by layer
@@ -220,13 +226,13 @@ flowchart LR
 | :--- | :--- | :--- |
 | **Grounding rules** | The writer may cite only identifiers that appear in this run's evidence, may describe a check only if it passed, and states plainly what could not be found ("negative knowledge") instead of filling the gap. | `tribos/agents/prompts.py` |
 | **Claim audit** | Every cited DOI, arXiv, zbMATH or MR id must come from this run's tool output or retrieved passages, or it is a critical defect; retracted papers are vetoed. Each sentence that cites a source or reports a figure must be grounded in one passage: same numbers, same units, no opposite polarity. Simulated values must lie on the computed trajectory. | `tribos/verify/verifier.py` |
-| **Math audit** | Parses the answer's LaTeX and tables, binds the question's own values, and re-checks every equation and derivative with SymPy; numbers in a table must round from the computed values; units are checked for consistency. | `tribos/verify/math_claims.py` |
+| **Math audit** | Parses the answer's LaTeX and tables, binds the question's own values, and re-checks equations and derivatives with SymPy; numbers in a table must round from the computed values. It calculates with units inside a formula, tells a converted value from a contradiction, and can use values the question gives only in words. | `tribos/verify/math_claims.py`, `tribos/verify/stated_units.py` |
 | **Bounded revision** | A failing draft gets one revision, fed the structured defect list and forbidden to add facts, citations or numbers. It is re-verified and kept only if it scores at least as well; contradicted sentences are then removed, and an answer that still fails shows a verification notice. | `tribos/agents/orchestration/verify.py` |
 | **Honest status** | *Verified* only when every material claim was checked and supported; *checked*, *failed* and *not evaluated* are kept apart. The mathematics agent reports `verified`, `partially_verified`, `unverified` or `failed`, re-deriving each check from the original question, never from its own arguments. | `tribos/verify/`, `tribos/axiom/verifier.py` |
 | **Counter-evidence** | Before drafting, searches for limitations and counterexamples and makes the writer address any conflict; afterwards, rechecks the answer's claims against them. | `tribos/agentic/counter_evidence.py` |
 | **Gap-driven re-retrieval** | Hedged or unsupported sentences become new searches; the answer is rewritten only if new, on-topic evidence arrives. | `tribos/agentic/gaps.py` |
 | **NLI judge** | A semantic entailment check (local cross-encoder or model judge) that can only downgrade a deterministic verdict. | `tribos/agentic/nli.py` |
-| **Guarded rewrites** | The copy edit, the generated UI blocks and every thesis chapter are rejected or repaired if they introduce a number that is not in the evidence. | `tribos/writer/editor.py`, `tribos/writer/genui.py`, `tribos/agentic/research/` |
+| **Guarded rewrites** | Generated UI blocks and thesis chapters are rejected, repaired or flagged if they introduce a number that is not in the evidence. The model's copy edit is off by default (`TRIBOS_LLM_COPY_EDIT_ENABLED`) and is refused if it changes a number, unit, negation or caveat. | `tribos/writer/edit_guard.py`, `tribos/writer/genui.py`, `tribos/agentic/research/` |
 | **Citation links** | An identifier becomes a clickable link only if it is in this turn's evidence or verified memory; rejected ones render as plain text. | `tribos/agents/citations.py` |
 | **Lean correspondence** | Rejects formal theorems that do not state the question (a goal of `False`, a hypothesis equal to the conclusion, the wrong domain) before any "Lean-verified" label. | `tribos/verify/formal/correspondence.py` |
 
@@ -273,6 +279,7 @@ flowchart LR
 | **Physis** | CODATA 2022 constants, units and dimensional checks, materials data, engineering calculators, real-fluid properties, organic structures and stereochemistry | Pint, NIST CODATA, CoolProp, RDKit |
 | **Archivon** | Literature search and citation grounding, papers read and reproduced | arXiv, zbMATH, Crossref, OpenAlex, Semantic Scholar, NASA ADS |
 | **Formal** | Proof formalisation and checking with an axiom audit | Lean 4 |
+| **Continuum** (optional) | Parametric 3D parts, stress, flow and analog circuits, with checks that decide whether a result counts as verified | CadQuery, Gmsh, CalculiX, OpenFOAM, ngspice |
 
 The research loop on top of these engines:
 
@@ -342,15 +349,26 @@ Or run both with Docker:
 docker compose -f docker/compose.yml up --build
 ```
 
+With `TRIBOS_AUTH_MODE=disabled`, Docker also needs `TRIBOS_ALLOW_INSECURE=1` in `.env`, because requests reach the API
+from outside its container. Both ports are published on `127.0.0.1` only; keep it that way while authentication is off.
+The API container refuses to run model-written code, so sandboxed Python and its plots do not work in this setup.
+
+**Running model-written code.** On Windows this works without Docker. On Linux and macOS, start the API as in step 3 and
+build the sandbox image once with Docker or Podman; without it the code is refused:
+
+```sh
+docker build -f docker/sandbox.Dockerfile -t tribos-sandbox:local .
+```
+
 Every setting is documented in [docs/configuration.md](docs/configuration.md), and [`.env.example`](.env.example) is a
 commented template.
 
 ## More to explore
 
-- **Six orchestration modes**: Auto routing, Plan-and-Execute, ReAct compiler, supervisor, specialist swarm and
+- **Six orchestration modes**: Auto routing, Plan-and-Execute, a fixed classic workflow, supervisor, specialist swarm and
   multi-agent debate, selectable per request.
-- **Free web search and page reading**: no key needed; put a link to a page or PDF in the question and it is read as a
-  source.
+- **Free web search**: DuckDuckGo and Wikipedia need no key; a Tavily key or your own SearXNG gives full web results
+  every time ([details](docs/web-search.md)).
 - **Uploaded papers**: equations, parameters and stated results are extracted with page references, then reproduced.
 - **Projects**: shared chats and files, project instructions and reviewed memory, with owner, editor and viewer roles.
 - **Exports for every answer**: Markdown, Word with native equations, PDF, and a Jupyter notebook that re-runs the
@@ -366,24 +384,31 @@ commented template.
 | [`app/backend/`](app/backend) | FastAPI app, routers, auth and per-user limits |
 | [`tribos/agentic/`](tribos/agentic) | Router, frameworks, sandbox, formal proofs and the research loop (`research/`) |
 | [`tribos/axiom/`](tribos/axiom) · [`dynamis/`](tribos/dynamis) · [`physis/`](tribos/physis) · [`archivon/`](tribos/archivon) | The specialist engines |
+| [`tribos/continuum/`](tribos/continuum) | 3D geometry, stress, flow and circuit studies (optional solvers) |
+| [`tribos/tools/`](tribos/tools) | Tool registry, web search and page reading |
 | [`tribos/vision/`](tribos/vision) | Image reading: OCR, vision readings, consensus and repair |
 | [`tribos/verify/`](tribos/verify) | Claim, equation, unit and citation checks; the Lean runner |
 | [`tribos/writer/`](tribos/writer) · [`tribos/export/`](tribos/export) | Answer writing; PDF, Word, notebook and thesis exports |
+| [`tribos/eval/ablation/`](tribos/eval/ablation) | Developer tool: measures what each optional layer adds |
 | [`web/`](web) | Next.js 16 and React 19 app with KaTeX |
 | [`desktop/`](desktop) | The Windows app: a Tauri 2 shell in Rust, and the installer build |
+| [`docker/`](docker) | Compose file and the images for the API, web app, sandbox and solvers |
 | [`tests/`](tests) · [`docs/`](docs) | Test suite and documentation |
 
 ## Quality
 
-- **2,900+ automated tests**, run offline with fakes (no network, no model calls): `uv run pytest -q`.
+- **3,000+ automated tests**, run offline with fakes (no network, no model calls): `uv run pytest -q`.
 - Blocking CI gates: `ruff`, `bandit`, `mypy` on the typed core, generated-config drift check, and for the web app
   `typecheck`, `eslint`, unit tests and a production build. The Windows shell has its own format, lint and test checks.
 - A hardened sandbox. With `TRIBOS_SANDBOX_BACKEND=auto`, model-written code runs in the first of these that is
   available:
-  1. a container, with Docker or Podman;
+  1. a container, with Docker or Podman and the `tribos-sandbox` image;
   2. on Windows, an AppContainer without network access or access to your files;
-  3. a guarded subprocess (banned modules, no subprocesses, filesystem guards, resource limits). This is defence in
-     depth, not an OS isolation boundary, so set `TRIBOS_SANDBOX_BACKEND=container` for multi-user deployments.
+  3. for local development only, and only with `TRIBOS_SANDBOX_ALLOW_UNISOLATED=1`: a guarded subprocess (banned
+     modules, no subprocesses, filesystem guards, resource limits). This is defence in depth, not an OS isolation
+     boundary. Without that setting the code is refused.
+- An [ablation suite](docs/agentic/ablation-suite.md) for developers runs the pipeline on live models with and without
+  each optional layer. Its second task set has 180 pinned tasks: 60 for development and 120 kept for final decisions.
 - Untrusted maths is only ever parsed with a safe expression parser, never `eval`.
 
 ## Documentation
@@ -397,6 +422,7 @@ commented template.
 | Web search and reading pages, free and without a key | [docs/web-search.md](docs/web-search.md) |
 | Image reading: OCR, vision readings and consensus | [docs/agentic/image-reading.md](docs/agentic/image-reading.md) |
 | Context gate and admission scoring | [docs/agentic/context-gate.md](docs/agentic/context-gate.md) |
+| Running the sandbox: image, isolation, limits | [docs/agentic/sandbox-operations.md](docs/agentic/sandbox-operations.md) |
 | Auto routing | [docs/agentic/auto-routing.md](docs/agentic/auto-routing.md) |
 | Ablation suite: which optional layers earn their cost | [docs/agentic/ablation-suite.md](docs/agentic/ablation-suite.md) |
 | Developer guide | [docs/developer/README.md](docs/developer/README.md) · [AGENTS.md](AGENTS.md) |

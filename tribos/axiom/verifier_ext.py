@@ -185,8 +185,9 @@ def _ext_check(spec: ProblemSpec, tool: str, data: dict[str, Any]) -> tuple[Chec
         return Check("global extrema confirmed by dense sampling of the original function", ok, 2), answer, unc
     if k == "inequality":
         rel, x = A.parse_inequality(spec.expression or "", spec.variable)
-        sol = sp.sympify(data["solution_set"], locals={x.name: x})  # engine-generated set expression
-        ok = A.check_inequality(rel, x, sol)
+        # Solved again for the set as an object: the tool's text is compared with it, never evaluated.
+        sol = sp.solveset(rel, x, sp.S.Reals)
+        ok = str(sol) == str(data["solution_set"]) and A.check_inequality(rel, x, sol)
         return Check("solution set matches the inequality at sampled points", ok, 2), {"text": _pretty_set(sol), "solution_set": str(sol), "latex": sp.latex(sol)}, unc
     if k == "tangent":
         x = sp.Symbol(spec.variable or "x", real=True)

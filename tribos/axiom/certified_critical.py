@@ -238,8 +238,10 @@ _NUMBER = r"(-?\s*\d+(?:\.\d+)?(?:\s*\\?pi)?)"
 
 
 def _number(text: str) -> float:
+    from .engine import safe_parse_expr  # here, not above: certificate_script copies the top of this file
+
     t = text.replace(" ", "").replace("\\pi", "pi")
-    return float(sp.sympify(t.replace("pi", "*pi") if re.match(r"-?\d", t) and "pi" in t else t))
+    return float(safe_parse_expr(t.replace("pi", "*pi") if re.match(r"-?\d", t) and "pi" in t else t))
 
 
 def extract_problem(question: str) -> tuple[sp.Expr, tuple[sp.Symbol, sp.Symbol], list[tuple[float, float]]] | None:

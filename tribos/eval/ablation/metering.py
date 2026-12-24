@@ -8,7 +8,9 @@ one place every live call passes: the chat-completions method of the OpenAI SDK.
 - a call is refused once the run's calls or tokens are used up, and its output is capped at the tokens that are left;
 - the usage the provider reports is recorded, also for streamed replies; a reply without usage is counted at four
   characters per token and marked as an estimate;
-- the SDK's other endpoints that generate text are closed, so that nothing is spent without being counted.
+- the SDK's other endpoints that generate text are closed, so that nothing is spent without being counted;
+- every call is written to a timeline with its start and its length, as is every tool call, so that a run that used up
+  its time shows where the time went.
 
 A retry inside the SDK after a dropped connection is not visible here; the provider may have charged for it.
 """
@@ -17,6 +19,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -48,6 +51,7 @@ class Ticket:
     cap: int | None
     held: int
     open: bool = True
+    row: dict[str, Any] = field(default_factory=dict)  # this call in the timeline
 
 
 @dataclass
@@ -65,14 +69,21 @@ class Meter:
     last_call_failed: bool = False
     uncounted: str = ""  # a model client whose calls do not pass here; the run is then no result
     held: int = 0
+    started: float = field(default_factory=time.perf_counter)
+    timeline: list[dict[str, Any]] = field(default_factory=list)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     @property
     def tokens(self) -> int:
         return self.prompt_tokens + self.completion_tokens
 
+    def clock(self) -> float:
+        """Seconds since the run started."""
+        return round(time.perf_counter() - self.started, 3)
+
     def _refuse(self, reason: str) -> BudgetSpent:
         self.refused.append(reason)
+        self.timeline.append({"kind": "model", "at": self.clock(), "seconds": 0.0, "refused": reason})
         return BudgetSpent(reason)
 
     def admit(self, prompt_chars: int, wanted: int | None) -> Ticket:
@@ -86,6 +97,9 @@ class Meter:
                 raise self._refuse(f"the run's {self.max_tokens} tokens are used")
             cap = min(wanted, room) if wanted else (room if room < OPEN_CAP else None)
             ticket = Ticket(estimate, cap, estimate + (cap or OPEN_CAP))
+            # A call without "seconds" was still running when the run ended.
+            ticket.row = {"kind": "model", "at": self.clock(), "prompt_estimate": estimate}
+            self.timeline.append(ticket.row)
             self.calls += 1
             self.held += ticket.held
             return ticket
@@ -105,11 +119,19 @@ class Meter:
                 return
             ticket.open = False
             self.held -= ticket.held
+            estimated = prompt is None or completion is None
             if prompt is None or completion is None:
                 self.estimated_calls += 1
                 prompt, completion = ticket.prompt_estimate, reply_chars // CHARS_PER_TOKEN
             self.prompt_tokens += prompt
             self.completion_tokens += completion
+            ticket.row.update(
+                seconds=round(self.clock() - ticket.row.get("at", 0.0), 3),
+                prompt_tokens=prompt,
+                completion_tokens=completion,
+                estimated=estimated,
+                **({"error": type(error).__name__} if error is not None else {}),
+            )
             self.last_call_failed = error is not None
             if error is not None and type(error).__name__ in OUTAGES:
                 self.outages.append(type(error).__name__)
@@ -150,10 +172,15 @@ def _usage(reply: Any) -> tuple[int | None, int | None]:
     return (int(prompt), int(completion)) if isinstance(prompt, int) and isinstance(completion, int) else (None, None)
 
 
-def _reply_chars(message: Any) -> int:
+def _parts(message: Any) -> tuple[int, int]:
+    """Characters of the reply and of the reasoning shown before it."""
     extra = getattr(message, "model_extra", None) or {}
-    parts = (getattr(message, "content", None), extra.get("reasoning_content"), extra.get("reasoning"))
-    return sum(len(p) for p in parts if isinstance(p, str))
+    text, thoughts = getattr(message, "content", None), (extra.get("reasoning_content"), extra.get("reasoning"))
+    return len(text) if isinstance(text, str) else 0, sum(len(p) for p in thoughts if isinstance(p, str))
+
+
+def _reply_chars(message: Any) -> int:
+    return sum(_parts(message))
 
 
 class _Stream:
@@ -163,6 +190,7 @@ class _Stream:
         self._stream, self._meter, self._ticket = stream, meter, ticket
         self._usage: tuple[int | None, int | None] = (None, None)
         self._chars = 0
+        self._ended = False
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._stream, name)
@@ -170,10 +198,21 @@ class _Stream:
     def _see(self, chunk: Any) -> Any:
         usage = _usage(chunk)
         self._usage = usage if usage[0] is not None else self._usage
-        self._chars += sum(_reply_chars(c.delta) for c in getattr(chunk, "choices", None) or [])
+        row = self._ticket.row
+        for choice in getattr(chunk, "choices", None) or []:
+            text, thought = _parts(choice.delta)
+            self._chars += text + thought
+            row["reply_chars"] = row.get("reply_chars", 0) + text
+            row["thinking_chars"] = row.get("thinking_chars", 0) + thought
+            if text + thought:
+                row.setdefault("first_output_s", round(self._meter.clock() - row.get("at", 0.0), 3))
+            if getattr(choice, "finish_reason", None):
+                row["finish_reason"] = str(choice.finish_reason)
         return chunk
 
     def _settle(self, error: BaseException | None = None) -> None:
+        if self._ticket.open and not self._ended:
+            self._ticket.row["stream"] = "closed before its end"
         self._meter.settle(
             self._ticket, prompt=self._usage[0], completion=self._usage[1], reply_chars=self._chars, error=error
         )
@@ -183,6 +222,7 @@ class _Stream:
         try:
             async for chunk in self._stream:
                 yield self._see(chunk)
+            self._ended = True
         except Exception as exc:
             failure = exc
             raise
@@ -194,6 +234,7 @@ class _Stream:
         try:
             for chunk in self._stream:
                 yield self._see(chunk)
+            self._ended = True
         except Exception as exc:
             failure = exc
             raise
@@ -221,6 +262,7 @@ def _prepare(meter: Meter, request: dict[str, Any]) -> Ticket:
     limit = "max_completion_tokens" if isinstance(request.get("max_completion_tokens"), int) else "max_tokens"
     wanted = request.get(limit)
     ticket = meter.admit(_prompt_chars(request), wanted if isinstance(wanted, int) else None)
+    ticket.row["streamed"] = request.get("stream") is True
     if ticket.cap is not None:
         request[limit] = ticket.cap
     if request.get("stream") is True and not isinstance(request.get("stream_options"), dict):
@@ -343,7 +385,18 @@ def meter_tools(registry: Any, meter: Meter) -> None:
         refused = meter.tool(tool_name)
         if refused:
             return ToolResult(success=False, tool_name=tool_name, error=refused, error_type=ErrorType.INTERNAL_ERROR)
-        return await execute(tool_name, *args, **kwargs)
+        row: dict[str, Any] = {"kind": "tool", "name": tool_name, "at": meter.clock()}
+        meter.timeline.append(row)
+        try:
+            result = await execute(tool_name, *args, **kwargs)
+        except BaseException as exc:
+            row["error"] = type(exc).__name__
+            raise
+        finally:
+            row["seconds"] = round(meter.clock() - row["at"], 3)
+        if getattr(result, "success", True) is False:
+            row["error"] = str(getattr(result, "error", "") or "failed")[:300]
+        return result
 
     registry.execute = counted
 

@@ -21,7 +21,8 @@ def temp_mem0_dir(tmp_path):
 
 
 @pytest.fixture
-def fake_mem0_adapter(temp_mem0_dir):
+def fake_mem0_adapter(temp_mem0_dir, monkeypatch):
+    monkeypatch.setenv("TRIBOS_MEM0_ENABLED", "1")  # off by default
     fake_emb = FakeEmbeddings(size=64)
     fake_llm = FakeListChatModel(responses=["OK"])
     return Mem0Adapter(

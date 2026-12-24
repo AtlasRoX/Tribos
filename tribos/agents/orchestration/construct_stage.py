@@ -23,7 +23,7 @@ async def run_construct(run: RunContext, question: str) -> dict[str, Any] | None
     if problem is None:
         return None
     candidates = get_int("TRIBOS_CONSTRUCT_GENERATIONS")
-    if not budget_admits(run, candidates + 2):
+    if not budget_admits(run, candidates):
         candidates = max(0, min(candidates, 4))
     await run.emit("construct", f"Searching constructions: {problem.title}",
                    f"{candidates} model-written programs, each scored exactly", status="running")
@@ -33,7 +33,7 @@ async def run_construct(run: RunContext, question: str) -> dict[str, Any] | None
         await run.emit("construct", f"Program {n}: {got}", f"best so far {best.value}", status="running")
 
     try:
-        result = await search(problem, lambda s, p: ask(run, s, p, timeout_s=180), candidates=candidates,
+        result = await search(problem, lambda s, p: ask(run, s, p, phase="construct", timeout_s=180), candidates=candidates,
                               on_progress=progress)
     except Exception as exc:  # noqa: BLE001 - a failed search never blocks the answer
         logger.info("construct mode skipped: %s", exc)

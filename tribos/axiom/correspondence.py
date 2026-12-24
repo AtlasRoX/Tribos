@@ -23,6 +23,7 @@ import sympy as sp
 from . import engine as E
 from .definitions import in_domain
 from .problem import ProblemSpec
+from .safe_expr import EXPLICIT_PRODUCTS
 
 
 def _detect_intents(text: str) -> dict[str, bool]:
@@ -65,7 +66,8 @@ def _parse_sympy_value(val: Any) -> sp.Expr | None:
             return sp.Rational(int(num.strip()), int(den.strip()))
         if s.lstrip("-+").isdigit():
             return sp.Integer(int(s))
-        return sp.sympify(s)
+        value = E.safe_parse_expr(s, transformations=EXPLICIT_PRODUCTS)
+        return value if isinstance(value, sp.Expr) else None
     except Exception:
         return None
 

@@ -81,6 +81,7 @@ class Provider:
     needs_key: bool = True
     local: bool = False
     custom: bool = False
+    picked: bool = False  # `models` is the user's own choice, not the built-in starting point
     key_url: str = ""
     note: str = ""
 
@@ -259,7 +260,7 @@ def all_providers() -> list[Provider]:
         ids = [m for m in chosen if isinstance(m, str) and MODEL_ID_RE.fullmatch(m)] if isinstance(chosen, list) else []
         if ids:
             known = {m.id: m for m in p.models}
-            p = replace(p, models=tuple(known.get(m) or Model(m, m) for m in ids))
+            p = replace(p, models=tuple(known.get(m) or Model(m, m) for m in ids), picked=True)
         if p.id == "meta" and (base := get_str("META_API_BASE")):
             p = replace(p, base_url=str(base).rstrip("/"))
         out.append(p)
@@ -420,6 +421,17 @@ def server_key(provider: Provider) -> str | None:
     return None
 
 
+# The desktop app names here the keys it handed over; None where there is no such app.
+app_keys: set[str] | None = None
+
+
+def key_from_environment(provider: Provider) -> bool:
+    """In the desktop app: the key was not saved in the app but found in an environment variable of the computer."""
+    if app_keys is None or server_key(provider) is None:
+        return False
+    return not any(name in app_keys for name in provider.key_envs)
+
+
 def available(provider: Provider) -> bool:
     """Usable without a key from the caller: its key is set, or it needs none and the user chose models of it."""
     return server_key(provider) is not None if provider.needs_key else bool(provider.models)
@@ -484,13 +496,14 @@ def canonical(model: str) -> str:
 
 
 def default_model() -> str:
-    """The model used when none is chosen: TRIBOS_LLM_MODEL, else the first model of a provider that is set up."""
+    """The model used when none is chosen: TRIBOS_LLM_MODEL, else the first model of a provider that is set up. A
+    provider whose models the user picked goes first: a key that merely lies in the environment is no choice."""
     configured = (os.getenv("TRIBOS_LLM_MODEL") or "").strip()
     if configured:
         return configured
     providers = {p.id: p for p in all_providers()}
     order = [providers[i] for i in DEFAULT_ORDER] + [p for p in providers.values() if p.custom]
-    ready = [p for p in order if p.models and available(p)]
+    ready = sorted((p for p in order if p.models and available(p)), key=lambda p: not p.picked)
     # With nothing set up any id serves: the first call reports that no provider is set up.
     first = (ready or order)[0]
     return model_ref(first, first.models[0].id)
@@ -559,6 +572,6 @@ def is_allowed_model(model: str | None) -> bool:
 __all__ = [
     "BUILTIN", "BoundKey", "KeyRefusedError", "Model", "Provider", "ProviderError", "UnknownProviderError", "add_provider",
     "all_providers", "allowed_model_ids", "any_available", "available", "bind_key", "canonical", "catalog",
-    "check_base_url", "default_model", "editable", "get_provider", "is_allowed_model", "model_ref", "remove_provider",
+    "check_base_url", "default_model", "editable", "get_provider", "is_allowed_model", "key_from_environment", "model_ref", "remove_provider",
     "resolve", "server_key", "set_models", "usable_key", "vision_model",
 ]

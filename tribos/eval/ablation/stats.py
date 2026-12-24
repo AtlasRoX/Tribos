@@ -202,8 +202,8 @@ def bootstrap_interval(
     return _quantiles(_resample(deltas, np.random.default_rng(seed), resamples)) if len(deltas) > 1 else None
 
 
-def majority(runs: Sequence[RunRecord]) -> bool:
-    return 2 * sum(r.passed for r in runs) > len(runs)
+def majority(passes: Sequence[bool]) -> bool:
+    return 2 * sum(passes) > len(passes)
 
 
 def verdict(interval: Interval | None, only_candidate: int, only_baseline: int, p: float | None) -> Verdict:
@@ -213,6 +213,47 @@ def verdict(interval: Interval | None, only_candidate: int, only_baseline: int, 
     if interval.sign == 0 or interval.sign != direction:
         return "undecided"
     return "win" if direction > 0 else "lose"
+
+
+class Decision(BaseModel):
+    """Whether the passes of B differ from the passes of A on the same tasks, by both tests."""
+
+    tasks: int
+    difference: float
+    interval: Interval | None
+    only_candidate: int  # tasks passed by the candidate alone
+    only_baseline: int
+    mcnemar_p: float | None
+    verdict: Verdict
+
+    @property
+    def text(self) -> str:
+        span = "no interval" if self.interval is None else f"95% interval {self.interval.low:+.3f} to {self.interval.high:+.3f}"
+        p = "no p-value" if self.mcnemar_p is None else f"McNemar p = {self.mcnemar_p:.3g}"
+        return (
+            f"{self.difference:+.3f} over {self.tasks} tasks ({self.only_candidate} gained, {self.only_baseline} lost; "
+            f"{span}; {p})"
+        )
+
+
+def decide(
+    pairs: Sequence[tuple[Sequence[bool], Sequence[bool]]], *, resamples: int = RESAMPLES, seed: int = SEED
+) -> Decision:
+    """The paired verdict on passes. One entry per task: the passes of A and of B in the same repeats, in order."""
+    deltas = [np.array([float(y) - float(x) for x, y in zip(a, b, strict=True)]) for a, b in pairs]
+    votes = [(majority(a), majority(b)) for a, b in pairs]
+    only_a, only_b = sum(x and not y for x, y in votes), sum(y and not x for x, y in votes)
+    p = mcnemar_exact(only_a, only_b) if votes else None
+    interval = bootstrap_interval(deltas, resamples=resamples, seed=seed)
+    return Decision(
+        tasks=len(pairs),
+        difference=_mean([float(d.mean()) for d in deltas]),
+        interval=interval,
+        only_candidate=only_b,
+        only_baseline=only_a,
+        mcnemar_p=p,
+        verdict=verdict(interval, only_b, only_a, p),
+    )
 
 
 def _mean(values: Sequence[float]) -> float:
@@ -231,15 +272,12 @@ def compare(
 ) -> Comparison:
     """The candidate against the baseline on their complete pairs."""
     pairs = Paired.of(baseline, candidate)
-    gain, tokens, seconds = pairs.deltas("passed"), pairs.deltas("total_tokens"), pairs.deltas("wall_clock_sec")
-    votes = [(majority(x), majority(y)) for x, y in zip(pairs.a, pairs.b, strict=True)]
-    only_a, only_b = sum(x and not y for x, y in votes), sum(y and not x for x, y in votes)
-    p = mcnemar_exact(only_a, only_b) if votes else None
-    interval = bootstrap_interval(gain, resamples=resamples, seed=seed)
+    tokens, seconds = pairs.deltas("total_tokens"), pairs.deltas("wall_clock_sec")
+    passes = [([r.passed for r in x], [r.passed for r in y]) for x, y in zip(pairs.a, pairs.b, strict=True)]
+    decided = decide(passes, resamples=resamples, seed=seed)
     more_tokens = bootstrap_interval(tokens, resamples=resamples, seed=seed)
     more_seconds = bootstrap_interval(seconds, resamples=resamples, seed=seed)
-    decided = verdict(interval, only_b, only_a, p)
-    d, dt, ds = (_mean([float(x.mean()) for x in xs]) for xs in (gain, tokens, seconds))
+    d, dt, ds = decided.difference, *(_mean([float(x.mean()) for x in xs]) for xs in (tokens, seconds))
     costs = any(i is not None and i.sign > 0 for i in (more_tokens, more_seconds))
     return Comparison(
         model=model,
@@ -253,11 +291,11 @@ def compare(
         baseline_accuracy=_mean([_mean([r.passed for r in x]) for x in pairs.a]),
         candidate_accuracy=_mean([_mean([r.passed for r in y]) for y in pairs.b]),
         difference=d,
-        interval=interval,
-        only_candidate=only_b,
-        only_baseline=only_a,
-        mcnemar_p=p,
-        verdict=decided,
+        interval=decided.interval,
+        only_candidate=decided.only_candidate,
+        only_baseline=decided.only_baseline,
+        mcnemar_p=decided.mcnemar_p,
+        verdict=decided.verdict,
         critical_defect_change=sum(r.critical_defect_count for y in pairs.b for r in y)
         - sum(r.critical_defect_count for x in pairs.a for r in x),
         extra_tokens=dt,
@@ -265,7 +303,7 @@ def compare(
         extra_seconds=ds,
         extra_seconds_interval=more_seconds,
         dominated=bool(pairs.tasks) and d <= 0 and dt >= 0 and ds >= 0 and (d < 0 or dt > 0 or ds > 0),
-        cost_without_gain=bool(pairs.tasks) and costs and decided != "win",
+        cost_without_gain=bool(pairs.tasks) and costs and decided.verdict != "win",
     )
 
 

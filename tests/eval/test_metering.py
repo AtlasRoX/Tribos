@@ -336,3 +336,39 @@ def test_tool_calls_are_counted_and_limited():
     results = [asyncio.run(registry.execute("t", x=1)) for _ in range(3)]
     assert results[:2] == ["done", "done"] and ran == ["t", "t"]
     assert results[2].success is False and "2 tool calls" in results[2].error and meter.tools == 2
+
+
+def test_the_timeline_shows_where_the_time_went(sdk):
+    meter, _ = sdk(lambda request: Stream([chunk("ab"), chunk("c", usage(7, 3))]))
+    for _ in call(stream=True):
+        pass
+    stream = call(stream=True)
+    next(iter(stream))
+    with stream:
+        pass
+    whole, cut = meter.timeline
+    assert (whole["kind"], whole["prompt_tokens"], whole["completion_tokens"], whole["estimated"]) == ("model", 7, 3, False)
+    assert whole["reply_chars"] == 3 and "stream" not in whole and whole["first_output_s"] <= whole["seconds"]
+    assert cut["estimated"] is True and cut["stream"] == "closed before its end"
+
+
+def test_failed_and_refused_calls_and_tools_are_in_the_timeline(sdk):
+    meter, _ = sdk(APIConnectionError("down"), max_calls=1)
+    with pytest.raises(APIConnectionError):
+        call()
+    with pytest.raises(BudgetSpent):
+        call()
+
+    async def execute(name: str) -> Any:
+        if name == "raises":
+            raise ValueError("x")
+        return SimpleNamespace(success=False, error="no data")
+
+    registry = SimpleNamespace(execute=execute)
+    meter_tools(registry, meter)
+    asyncio.run(registry.execute("t"))
+    with pytest.raises(ValueError):
+        asyncio.run(registry.execute("raises"))
+    failed, refused, tool, raised = meter.timeline
+    assert failed["error"] == "APIConnectionError" and "1 model calls" in refused["refused"]
+    assert (tool["name"], tool["error"], raised["error"]) == ("t", "no data", "ValueError") and "seconds" in raised

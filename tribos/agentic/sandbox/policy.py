@@ -18,7 +18,10 @@ written by a model that read retrieved text and uploaded data, either of which c
   path inside the work dir (computed paths are checked at runtime by the wrapped readers in runner.py);
 - writes a file (pandas to_*, savefig, np.save) anywhere but a relative path inside the work dir,
   or through a path that is not a string literal;
-- uses the pickle-based readers and writers (read_pickle, to_pickle, allow_pickle=True), which execute code.
+- uses the pickle-based readers and writers (read_pickle, to_pickle, allow_pickle=True), which execute code;
+- hands text to a library function that evaluates it as Python with more than plain names in it: a string given to
+  sympy.lambdify, or a DataFrame.query expression with '@', an attribute or a method call (computed strings are
+  checked at runtime by the guards in runner.py). DataFrame.eval and pd.eval are banned outright.
 
 The policy is defence in depth, not a boundary: the subprocess, the scrubbed environment, the network stub and
 the runtime import/getattr guards in runner.py back it up, and production deployments should still run the
@@ -93,6 +96,8 @@ BANNED_MODULES: tuple[str, ...] = (
     "numpy.ctypeslib", "numpy.f2py", "numpy.distutils", "numpy.testing", "sympy.utilities.autowrap",
     "sympy.utilities._compilation", "sympy.printing.preview", "sympy.external.importtools", "pandas.io.clipboard",
     "pandas.io.clipboards", "matplotlib.testing", "scipy._lib._testutils",
+    # Expression evaluators and documentation tools that run the text they are given.
+    "pandas.core.computation", "matplotlib.sphinxext", "h5py.ipy_completer", "sympy.testing", "sympy.benchmarks",
 )
 
 
@@ -116,7 +121,9 @@ BANNED_ATTRIBUTES: frozenset = frozenset(
      "ctypes", "load_library", "CDLL", "cdll", "windll", "WinDLL", "oledll", "OleDLL", "pydll", "PyDLL",
      "LibraryLoader", "autowrap", "ufuncify", "binary_function", "preview", "f2py", "Popen", "check_output",
      "check_call", "startfile", "spawnl", "spawnlp", "spawnve", "spawnvp", "execl", "execlp", "execve", "execvp",
-     "posix_spawn", "posix_spawnp", "h5f", "h5fd", "_hl"}
+     "posix_spawn", "posix_spawnp", "h5f", "h5fd", "_hl",
+     # pandas.core.computation: the expression evaluator behind DataFrame.eval.
+     "computation"}
 )
 
 # Methods/functions that write a file: the output path must be a string literal, relative, inside the work dir.
@@ -167,6 +174,35 @@ def safe_relative_path(value: str) -> bool:
 
 def _root(module: str | None) -> str:
     return (module or "").split(".", 1)[0]
+
+
+def _is_text(node: ast.AST | None) -> bool:
+    """An expression that is visibly text, or a container holding text: a literal, an f-string, a concatenation, a
+    format or join call on a literal. Text computed any other way is only seen at runtime."""
+    if isinstance(node, ast.Constant):
+        return isinstance(node.value, (str, bytes))
+    if isinstance(node, ast.JoinedStr):
+        return True
+    if isinstance(node, ast.BinOp):
+        return _is_text(node.left) or _is_text(node.right)
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        return any(_is_text(e) for e in node.elts)
+    if isinstance(node, ast.Dict):
+        return any(_is_text(e) for e in (*node.keys, *node.values))
+    if isinstance(node, ast.IfExp):
+        return _is_text(node.body) or _is_text(node.orelse)
+    return isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and _is_text(node.func.value)
+
+
+def _query_reaches_objects(text: str) -> bool:
+    """A DataFrame.query expression that does more than compare columns: '@' names, attributes, method calls."""
+    if "@" in text or "__" in text:
+        return True
+    try:
+        tree = ast.parse(re.sub(r"`[^`]*`", "column", text).strip(), mode="eval")
+    except SyntaxError:
+        return False  # pandas refuses it, or the runtime guard does
+    return any(isinstance(n, ast.Attribute) for n in ast.walk(tree))
 
 
 def _is_input_files_item(node: ast.AST) -> bool:
@@ -272,11 +308,23 @@ class _Checker(ast.NodeVisitor):
             recv = func.value
             if isinstance(recv, ast.Constant) and isinstance(recv.value, str) and "__" in recv.value:
                 self.flag(node, "format strings that reach dunder attributes are not allowed")
-        if attr == "query" and node.args:
-            q = node.args[0]
-            if not (isinstance(q, ast.Constant) and isinstance(q.value, str)) or "__" in str(getattr(q, "value", "")):
-                self.flag(node, ".query() needs a plain string expression")
+        if attr == "query":
+            self._check_query(node)
+        if (attr or name) == "lambdify":
+            expr = node.args[1] if len(node.args) > 1 else next((k.value for k in node.keywords if k.arg == "expr"), None)
+            if _is_text(expr):
+                self.flag(node, "lambdify() needs a SymPy expression, not text (use sympify() on the text first)")
         self.generic_visit(node)
+
+    def _check_query(self, node: ast.Call) -> None:
+        q = node.args[0] if node.args else next((k.value for k in node.keywords if k.arg == "expr"), None)
+        if q is None:
+            return
+        if not (isinstance(q, ast.Constant) and isinstance(q.value, str)):
+            self.flag(node, ".query() needs a plain string expression")
+        elif _query_reaches_objects(q.value):
+            self.flag(node, ".query() may only compare columns: '@' names, attributes and method calls are not allowed "
+                            "(use a boolean mask, df[df['a'] > limit])")
 
     def _check_open(self, node: ast.Call) -> None:
         mode_node = node.args[1] if len(node.args) > 1 else next((k.value for k in node.keywords if k.arg == "mode"), None)

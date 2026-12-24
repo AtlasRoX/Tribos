@@ -264,10 +264,10 @@ _SETTINGS: Sequence[Setting] = (
     Setting("TRIBOS_PROGRESS_HEARTBEAT_S", "float", 5.0, "Seconds between liveness re-emits of a step waiting on a long model call (0 disables).", _AGENT, min=0.0),
     Setting("TRIBOS_TOOL_EMBEDDINGS", "str", None, "Local sentence-transformers model id for embedding-based tool retrieval (unset = lexical only).", _AGENT),
     # --- Research memory (Mem0) ----------------------------------------------------------------------------------
-    Setting("TRIBOS_MEM0_ENABLED", "bool", True, "Enable persistent Mem0 memory integration for factual recall.", _MEM0),
+    Setting("TRIBOS_MEM0_ENABLED", "bool", False, "Add Mem0 vector recall to the project memory that is always on. It needs a real embedder: set TRIBOS_MEM0_EMBEDDER_PROVIDER too.", _MEM0),
     Setting("TRIBOS_PROCEDURAL_MEMORY_ENABLED", "bool", False, "Keep methods from findings with a passing verification seal and recall them as reference templates when code or a plan is written. Evaluations and reruns ignore it unless an ablation asks for it.", _MEM0),
     Setting("TRIBOS_MEM0_DIR", "path", None, "Persistent directory for Mem0 Qdrant vector DB and SQLite history.", _MEM0),
-    Setting("TRIBOS_MEM0_EMBEDDER_PROVIDER", "str", "mock", "Embedder provider for Mem0 vector store.", _MEM0,
+    Setting("TRIBOS_MEM0_EMBEDDER_PROVIDER", "str", "mock", "Embedder provider for the Mem0 vector store. mock makes random vectors and is refused outside tests.", _MEM0,
             choices=("mock", "huggingface", "openai", "gemini", "langchain")),
     Setting("TRIBOS_MEM0_LLM_PROVIDER", "str", "mock", "LLM provider for Mem0 extraction and consolidation.", _MEM0,
             choices=("mock", "openai", "gemini", "anthropic", "langchain")),
@@ -290,6 +290,9 @@ _SETTINGS: Sequence[Setting] = (
     Setting("TRIBOS_RESOLVER_DISABLED", "bool", False, "Skip the entity resolver in query normalization (1/true/yes).", _PLAN),
     Setting("TRIBOS_NORMALIZER_BUDGET_S", "float", None, "Seconds for query normalization when the caller keeps the 3.5 s default.", _PLAN, min=0.1),
     Setting("TRIBOS_SEARCH_PLAN_WAIT_S", "float", 6.0, "Seconds the pipeline waits for the LLM search plan before using the heuristic one.", _PLAN, min=0.0),
+    # Off until an ablation shows that it helps: a rewrite can change what a checked answer says.
+    Setting("TRIBOS_LLM_COPY_EDIT_ENABLED", "bool", False, "Let the model rewrite a badly presented answer once (one more call, kept only if every value and caveat survives). The deterministic clean-up always runs.", _PLAN),
+    Setting("TRIBOS_REVISION", "bool", True, "Let the model revise an answer once when the verifier finds a defect. Contradicted statements are removed either way.", _PLAN),
     Setting("TRIBOS_SHOW_REASONING", "bool", False, "Stream raw model reasoning to the client (it is not checked by the verifier).", _PLAN),
     # --- Tool reliability and cache --------------------------------------------------------------------------------
     Setting("TRIBOS_RELIABILITY", "str", "auto", "Tool retry/breaker/cache policies: off, auto (off under pytest) or on.", _REL, choices=SWITCH, aliases=SWITCH_ALIASES),
@@ -367,6 +370,10 @@ _SETTINGS: Sequence[Setting] = (
             "empty means data/lemma_library.json.", _MATH),
     Setting("TRIBOS_CODEACT", "bool", True, "Work computational questions in a persistent Python session, the model "
             "writing and fixing code step by step (CodeAct).", _MATH),
+    Setting("TRIBOS_BEST_OF_N", "bool", True, "Revise or redraft a mathematical first draft in which the auditor finds "
+            "a false statement, and keep the most accurate version.", _MATH),
+    Setting("TRIBOS_EXACT_FACTS", "bool", True, "Compute what the question asks exactly in code before the answer is "
+            "drafted (initial-value problems, finite number theory, polynomials, critical points).", _MATH),
     Setting("TRIBOS_CODEACT_MAX_STEPS", "int", 6, "Python cells one CodeAct session may run.", _MATH, min=1, max=20),
     Setting("TRIBOS_CONSTRUCT", "bool", True, "Construct mode: evolutionary search for constructions that beat a "
             "known bound, scored exactly by code.", _MATH),
@@ -385,7 +392,7 @@ _SETTINGS: Sequence[Setting] = (
     Setting("TRIBOS_PYTHON_WORKER_MEMORY_MB", "int", 2048, "Memory limit for scientific Python worker in MB.", _SBX, min=256, max=16384),
     Setting("TRIBOS_PYTHON_WORKER_CONTAINER_ENGINE", "str", "auto", "Execution isolation engine for Python worker: auto, subprocess, docker, podman.", _SBX, choices=("auto", "subprocess", "docker", "podman")),
     # --- Sandbox isolation and limits ---------------------------------------------------------------------------
-    Setting("TRIBOS_SANDBOX_BACKEND", "str", "auto", "Isolation of model-written code: auto (first that works of container, appcontainer, subprocess), container or appcontainer (Windows, no Docker) for an OS-level boundary, subprocess for none.", _SBX, choices=("auto", "subprocess", "container", "appcontainer")),
+    Setting("TRIBOS_SANDBOX_BACKEND", "str", "auto", "Isolation of model-written code: auto (the first that works), container, appcontainer (Windows, no Docker), or subprocess (no OS-level isolation: needs TRIBOS_SANDBOX_ALLOW_UNISOLATED).", _SBX, choices=("auto", "subprocess", "container", "appcontainer")),
     Setting("TRIBOS_SANDBOX_IMAGE", "str", "tribos-sandbox:local", "Container image the container backend runs model-written code in; pin it by digest in production.", _SBX),
     Setting("TRIBOS_SANDBOX_CONTAINER_ENGINE", "str", "auto", "Container CLI the sandbox backend uses: auto (docker or podman, whichever is on PATH), docker, podman.", _SBX, choices=("auto", "docker", "podman")),
     Setting("TRIBOS_SANDBOX_MAX_CONCURRENCY", "int", 2, "How many sandboxed executions may run at the same time.", _SBX, min=1, max=32),
@@ -393,8 +400,8 @@ _SETTINGS: Sequence[Setting] = (
     Setting("TRIBOS_SANDBOX_MAX_DISK_MB", "int", 256, "Write budget of one sandboxed execution, in MB.", _SBX, min=16, max=4096),
     Setting("TRIBOS_SANDBOX_MAX_PROCESSES", "int", 64, "Process-count cap of one sandboxed execution.", _SBX, min=1, max=512),
     Setting("TRIBOS_SANDBOX_MAX_RESULT_BYTES", "int", 3000000, "Aggregate cap of one execution's result payload (result, tables and figures together), in bytes.", _SBX, min=100000, max=50000000),
-    Setting("TRIBOS_SANDBOX_STRICT_LIMITS", "bool", False, "Fail a sandboxed execution whose resource limits could not be applied instead of running it degraded.", _SBX),
-    Setting("TRIBOS_SANDBOX_ALLOW_UNISOLATED", "bool", False, "In strict mode, still allow the subprocess backend (no OS-level isolation). Development only. Without strict mode, auto falls back to it when neither a container nor an AppContainer works.", _SBX),
+    Setting("TRIBOS_SANDBOX_STRICT_LIMITS", "bool", False, "Fail a sandboxed execution whose resource limits could not be applied instead of running it degraded. Also refuses Lean where it cannot run with OS-level isolation.", _SBX),
+    Setting("TRIBOS_SANDBOX_ALLOW_UNISOLATED", "bool", False, "Local development only: also run model-written Python and SageMath without OS-level isolation (the subprocess backend). When off, such code is refused.", _SBX),
     Setting("TRIBOS_SANDBOX_SAGE_ENABLED", "bool", True, "Offer the SageMath tools. TRIBOS_SANDBOX=off overrides this.", _SBX),
     Setting("TRIBOS_SANDBOX_SAGE_TIMEOUT_S", "int", 120, "Wall-clock limit of one SageMath execution, in seconds.", _SBX, min=10, max=600),
     Setting("TRIBOS_SANDBOX_SAGE_ALLOW_WSL", "bool", False, "Allow SageMath to run inside WSL, where the Python-level sandbox guards do not apply.", _SBX),
@@ -409,8 +416,6 @@ _SETTINGS: Sequence[Setting] = (
     Setting("TRIBOS_CONTINUUM_DISK_MB", "int", 1024, "Limit on the files one solver job may write, in MB.", _CONT, min=64, max=65536),
     # --- Mathematics agent -----------------------------------------------------------------------------------------
     Setting("TRIBOS_MATH_AGENT", "bool", True, "Run the verified mathematics agent (bounded ReAct loop over the Axiom tools with an independent verifier) on mathematical questions.", _MATH),
-    # Off by default: on the 2026-11-06 benchmark it changed 4 answers, all from right to wrong, and fixed none.
-    Setting("TRIBOS_CROSS_CHECK", "bool", False, "Check a self-contained, multiple-choice or yes/no answer no code computed against an independent solution; adjudicate and rewrite on disagreement (1 model call, 2 more if they disagree).", _MATH),
     Setting("TRIBOS_CHEM_AGENT", "bool", True, "Run the chemistry agent on organic-chemistry questions: the model works the reaction as SMILES, code checks each structure and matches the target to the options, one repair on a mismatch.", _MATH),
     Setting("TRIBOS_MC_VOTES", "int", 1, "Drafts that vote on a choose-one question's option (self-consistency); 1 is off, 3 or 5 multiply the drafting cost and keep the majority option.", _MATH, min=1, max=9),
     Setting("TRIBOS_MATH_AGENT_MAX_STEPS", "int", 12, "Tool calls one mathematics-agent run may make.", _MATH, min=2, max=40),

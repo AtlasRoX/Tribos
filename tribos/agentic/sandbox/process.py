@@ -12,6 +12,7 @@ helpers are the layers inside them.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shutil
@@ -54,6 +55,7 @@ DEFAULT_MAX_OUTPUT_BYTES = 256 * 1024
 DEFAULT_MAX_DISK_BYTES = 256 * 1024 * 1024
 DEFAULT_MAX_PROCESSES = 64
 DEFAULT_KILL_GRACE_S = 2.0
+RESULT_MAX_BYTES = 64 * 1024 * 1024
 
 # Directory prefix of every sandbox run; the janitor removes stale ones.
 RUN_PREFIX = "tribos-sbx-"
@@ -98,17 +100,41 @@ def allowlisted_env(
     return env
 
 
+# Windows keeps the files of a killed process open for a moment, and an open file cannot be removed.
+RMTREE_WAITS_S = (0.05, 0.1, 0.2, 0.4, 0.8)
+
+
 def rmtree(path: str) -> None:
-    """Remove a run directory even when the child left read-only files behind."""
+    """Remove a run directory even when the child left read-only files behind. A file that is still held by a process
+    that was just killed is tried again for a short, bounded time; what cannot be removed then is left for
+    `sweep_stale_runs`."""
+    held = _rmtree_once(path)
+    for wait in RMTREE_WAITS_S:
+        if not held:
+            return
+        time.sleep(wait)
+        held = _rmtree_once(path)
+    if held:
+        logger.warning("The sandbox folder %s is still in use and was not removed", path)
+
+
+def _rmtree_once(path: str) -> bool:
+    """One attempt; whether something stayed because the system refused access to it."""
+    held = False
 
     def onerror(func: Any, p: str, _exc: Any) -> None:
+        nonlocal held
         try:
-            os.chmod(p, stat.S_IWRITE | stat.S_IREAD)
+            if not os.path.islink(p):  # chmod follows a link, and the link may name a file outside the run
+                os.chmod(p, stat.S_IWRITE | stat.S_IREAD)
             func(p)
+        except PermissionError:
+            held = True
         except OSError:
             pass
 
     shutil.rmtree(path, onexc=onerror)
+    return held
 
 
 def kill_descendants(pid: int) -> bool:
@@ -215,13 +241,34 @@ def read_capped(path: str, limit: int, tail: bool = False) -> str:
     return text
 
 
+def read_result_file(path: str, directory: str, limit: int = RESULT_MAX_BYTES) -> dict[str, Any]:
+    """The JSON object a run left at `path`, which must be a regular file directly inside `directory`.
+
+    The sandboxed code can write to that directory, so it must not choose what the server reads: a link (to a server
+    file) and a pipe or device (which would block the server) are refused. The type is checked again on the open file,
+    and O_NOFOLLOW closes the gap between the check and the open where the system has it."""
+    if os.path.islink(path) or not stat.S_ISREG(os.lstat(path).st_mode):
+        raise OSError("the result is not a regular file")
+    if os.path.dirname(os.path.realpath(path)) != os.path.realpath(directory):
+        raise OSError("the result file is outside the run directory")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    with os.fdopen(os.open(path, flags), "rb") as fh:
+        info = os.fstat(fh.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            raise OSError("the result is not a regular file of an accepted size")
+        payload = json.loads(fh.read(limit).decode("utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError("the result is not a JSON object")
+    return payload
+
+
 def dir_size_bytes(path: str) -> int:
     """Total size of the files under a directory (the parent's backstop against a disk quota)."""
     total = 0
     for root, _dirs, files in os.walk(path):
         for name in files:
             try:
-                total += os.path.getsize(os.path.join(root, name))
+                total += os.lstat(os.path.join(root, name)).st_size  # a link counts as itself, not as its target
             except OSError:
                 continue
     return total
@@ -245,7 +292,8 @@ def sweep_stale_runs(max_age_s: float = 3600.0) -> list[str]:
         except OSError:
             continue
         try:
-            rmtree(entry.path)
+            if _rmtree_once(entry.path):  # still held after an hour: waiting a second more would not help
+                continue
         except Exception as exc:  # noqa: BLE001
             logger.debug("Could not remove stale sandbox directory %s: %s", entry.path, exc)
             continue

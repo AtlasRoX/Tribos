@@ -19,6 +19,9 @@ from typing import Any
 import numpy as np
 import sympy as sp
 
+from ..axiom.engine import safe_parse_expr
+from ..axiom.safe_expr import SPLIT_SYMBOLS
+
 _NUM = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
 _SUB = str.maketrans("₀₁₂₃₄₅₆₇₈₉⁰¹²³⁴⁵⁶⁷⁸⁹", "01234567890123456789")
 _GREEK = {"σ": "sigma", "ρ": "rho", "β": "beta", "μ": "mu", "α": "alpha", "γ": "gamma", "δ": "delta", "ω": "omega",
@@ -66,7 +69,7 @@ def _double_pendulum(q: str) -> dict[str, Any] | None:
     a1, a2 = (sp.pi / 2, sp.pi / 2)
     if th:
         g1, g2 = (th.group(1), th.group(2)) if th.group(1) else (th.group(3), th.group(4))
-        a1, a2 = sp.sympify(g1.replace("π", "pi")), sp.sympify(g2.replace("π", "pi"))
+        a1, a2 = safe_parse_expr(g1), safe_parse_expr(g2)
     sm = re.search(rf"for\s+({_NUM})\s*(?:s\b|seconds)|t\s*(?:∈|in)\s*\[\s*0\s*,\s*({_NUM})\s*\]", q)
     span = float(next(g for g in sm.groups() if g)) if sm else 20.0
 
@@ -141,15 +144,7 @@ def parse_system(question: str) -> dict[str, Any] | None:
     rhs = {}
     for s, body in rhs_text.items():
         try:
-            from sympy.parsing.sympy_parser import (
-                convert_xor,
-                implicit_multiplication_application,
-                parse_expr,
-                standard_transformations,
-            )
-
-            expr = parse_expr(body.replace("^", "**"), local_dict={**syms, **psyms, "t": sp.Symbol("t")},
-                              transformations=standard_transformations + (implicit_multiplication_application, convert_xor))
+            expr = safe_parse_expr(body, local_dict={**syms, **psyms, "t": sp.Symbol("t")}, transformations=SPLIT_SYMBOLS)
         except Exception:  # noqa: BLE001 - an unreadable equation: the system is not simulated as stated
             return None
         expr = expr.subs({psyms[p]: v for p, v in params.items()})
@@ -174,10 +169,10 @@ def _linear_invariants(rhs: dict[str, sp.Expr], states: list[str]) -> list[dict[
     if not sol:
         return []
     (vec,) = sol
-    free = sorted(set().union(*[sp.sympify(v).free_symbols for v in vec]) & set(cs), key=str)
+    free = sorted(set().union(*[v.free_symbols for v in vec]) & set(cs), key=str)
     out = []
     for f in free:
-        coeffs = [sp.nsimplify(sp.sympify(v).subs({g: (1 if g == f else 0) for g in free}), rational=True)
+        coeffs = [sp.nsimplify(v.subs({g: (1 if g == f else 0) for g in free}), rational=True)
                   for v in vec]
         if any(coeffs):
             out.append({"coefficients": coeffs, "label": " + ".join(f"{sp.sstr(c)}*{s}" if c != 1 else s

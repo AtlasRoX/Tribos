@@ -151,7 +151,7 @@ def no_process(monkeypatch):
 def test_without_a_word_about_it_nothing_runs(no_process, tmp_path, capsys):
     assert cli.main(["run", "--model", "m", "--smoke", "--runs-dir", str(tmp_path)]) == 0
     out = capsys.readouterr().out
-    assert "= 40 runs, at most 4,800,000 tokens" in out and "Nothing was run" in out and not list(tmp_path.iterdir())
+    assert "= 110 runs, at most 13,200,000 tokens" in out and "Nothing was run" in out and not list(tmp_path.iterdir())
 
 
 @pytest.mark.parametrize(
@@ -222,7 +222,7 @@ def test_a_rehearsal_in_a_real_process(tmp_path, capsys):
                 "run",
                 "--dry-run",
                 "--configs",
-                "core",
+                "core+math_agent",
                 "--tasks",
                 "abl_a07",
                 "--run-id",
@@ -233,12 +233,16 @@ def test_a_rehearsal_in_a_real_process(tmp_path, capsys):
         )
         == 0
     )
-    (row,) = runner.read_lines(tmp_path / "real" / runner.RESULTS)
+    rows = {row["config"]: row for row in runner.read_lines(tmp_path / "real" / runner.RESULTS)}
+    # The stand-in model cannot differentiate: only the layer whose code does it can pass.
+    assert rows["core"]["layers_that_worked"] == [] and rows["core"]["outcome"] != "verified_pass"
+    row = rows["core+math_agent"]
+    assert row["layers_that_worked"] == ["math_agent"]
     assert (
         row["outcome"] == "verified_pass" and row["model_calls"] and row["total_tokens"] and row["tokens_estimated"]
     ), row
     text = (tmp_path / "real/scorecard.md").read_text(encoding="utf-8")
-    assert "not evidence about any real model" in text and "1 of 1" not in capsys.readouterr().err
+    assert "not evidence about any real model" in text and "1 of 2" not in capsys.readouterr().err
 
 
 def test_every_task_is_a_case_of_the_evals():

@@ -53,6 +53,21 @@ def orchestrator_module() -> Any:
     return authoritative_orchestrator
 
 
+PIPELINE_LAYERS = "pipeline_layers"
+
+
+def mark_layer(run: Any, layer: str, worked: bool = False) -> None:
+    """Keep, in the run's own record, which optional pipeline layers were entered and which did their work
+    (execution_artifacts["pipeline_layers"]: layer -> "entered" | "worked"). A layer that is switched off leaves no
+    entry; the ablation suite (tribos.eval.ablation) reads this to prove that a switch had its effect."""
+    artifacts = getattr(run, "execution_artifacts", None)
+    if not isinstance(artifacts, dict):
+        return
+    layers = artifacts.setdefault(PIPELINE_LAYERS, {})
+    if worked or layer not in layers:
+        layers[layer] = "worked" if worked else "entered"
+
+
 @dataclass
 class RunContext:
     """One inquiry: its arguments, what it has gathered so far and the event plumbing."""
@@ -126,6 +141,7 @@ class RunContext:
     system_prompt: str = ""
     synthesis_model: str = ""
     llm_ok: bool = True
+    too_large: bool = False  # the provider refused the writing request for its size
     candidate_response: str = ""
     streamed_draft: str = ""
     answer_outline: list[tuple[str, str]] = field(default_factory=list)  # the user's own numbered tasks, in order

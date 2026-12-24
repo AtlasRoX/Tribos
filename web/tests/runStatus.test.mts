@@ -1,6 +1,7 @@
 // Run with: node --test web/tests/runStatus.test.mts   (Node 24 strips the TypeScript types)
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { stepAfterDraft } from "../src/lib/liveStep.ts";
 import * as vs from "../src/lib/verificationState.ts";
 import * as th from "../src/components/agentic/thoughts.ts";
 
@@ -72,4 +73,18 @@ test("a heartbeat says 'still working' with time since real progress; silence pa
   assert.equal(stepLiveness({ status: "done", elapsed_seconds: 10 }, 500), null);
   // A heartbeat that itself stopped arriving is silence, not progress.
   assert.equal(stepLiveness({ ...beat }, 100 + STALE_STEP_SECONDS + 1), "no update for 21s");
+});
+
+test("a list of results without a written answer has no claims to count", () => {
+  assert.equal(vs.answerMissing({ task_status: "partial", executed_operation: "result_listing" }), true);
+  assert.equal(vs.answerMissing({ task_status: "completed", executed_operation: "evidence_synthesis" }), false);
+  assert.equal(vs.answerMissing(null), false);
+});
+
+test("a finished draft says what the run is still doing", () => {
+  const draft = { id: "synthesis", title: "Writing the answer", status: "running" };
+  assert.equal(stepAfterDraft([draft]), "");
+  const written = { ...draft, status: "done" };
+  assert.equal(stepAfterDraft([written, { id: "gap", title: "Searching for missing evidence", status: "running" }]), "Searching for missing evidence");
+  assert.equal(stepAfterDraft([written]), "Checking the answer");
 });

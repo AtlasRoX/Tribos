@@ -51,6 +51,14 @@
   .triggerFramework {
     display: none;
   }
+
+  .trigger {
+    padding: 0 6px;
+  }
+
+  .triggerChevron {
+    display: none;
+  }
 }
 
 .menu {

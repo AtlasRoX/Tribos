@@ -57,6 +57,7 @@ from .process import (
     kill_tree,
     process_group_kwargs,
     read_capped,
+    read_result_file,
     rmtree,
 )
 
@@ -72,8 +73,35 @@ _ENV_ALLOWLIST = ("PATH", "SYSTEMROOT", "SystemRoot", "WINDIR", "PATHEXT")
 
 # How long a run waits for a free sandbox slot before it is refused as busy.
 queue_timeout_s = 30.0
-# The semaphore bounds how many sandboxed cells may run at once, so N cells cannot multiply the memory limit.
-_RUN_SLOTS = threading.BoundedSemaphore(max(1, int(os.getenv("TRIBOS_SANDBOX_MAX_CONCURRENCY", "2"))))
+
+
+class RunSlots:
+    """Bounds how many sandboxed cells run at once (TRIBOS_SANDBOX_MAX_CONCURRENCY, read when a slot is asked for), so
+    N cells cannot multiply the memory limit."""
+
+    def __init__(self) -> None:
+        self._free = threading.Condition()
+        self.in_use = 0
+
+    def _has_room(self) -> bool:
+        from . import sandbox_max_concurrency
+
+        return self.in_use < max(1, sandbox_max_concurrency())
+
+    def acquire(self, timeout: float | None = None) -> bool:
+        with self._free:
+            if not self._free.wait_for(self._has_room, timeout):
+                return False
+            self.in_use += 1
+            return True
+
+    def release(self) -> None:
+        with self._free:
+            self.in_use = max(0, self.in_use - 1)
+            self._free.notify()
+
+
+_RUN_SLOTS = RunSlots()
 
 
 def _under_test() -> bool:
@@ -81,9 +109,15 @@ def _under_test() -> bool:
     return bool(os.getenv("PYTEST_CURRENT_TEST"))
 
 
-def run_semaphore() -> threading.BoundedSemaphore:
-    """The shared semaphore that bounds concurrent sandboxed runs."""
+def run_semaphore() -> RunSlots:
+    """The slots every sandboxed Python run of this server shares, whichever backend runs it."""
     return _RUN_SLOTS
+
+
+def queue_wait_s(timeout_s: float) -> float:
+    """How long a run waits for a slot: at least its own time limit, because the runs ahead of it may take as long."""
+    return max(queue_timeout_s, float(timeout_s))
+
 
 _BOOTSTRAP = r'''
 import base64 as _base64
@@ -451,6 +485,9 @@ def _guarded_import(name, globals=None, locals=None, fromlist=(), level=0):
         _numpy_compat()
     if root == "sympy":
         _harden_sympy()
+    _guard_string_evaluators()
+    if root in _READER_ROOTS:
+        _harden_pandas()
     return module
 
 
@@ -826,14 +863,125 @@ def _harden_sympy():
         sp.sympify = _safe_sympify
         sp.S = core.S if hasattr(core, "S") else sp.S
 
-    if hasattr(sp, "lambdify"):
-        _orig_lambdify = sp.lambdify
+    lambdify_module = _sys.modules.get("sympy.utilities.lambdify")
+    if lambdify_module is not None and hasattr(lambdify_module, "lambdify"):
+        _orig_lambdify = lambdify_module.lambdify
 
         def _safe_lambdify(args, expr, *a, **k):
-            _reject_dunder(expr)
+            _reject_text(expr)
             return _orig_lambdify(args, expr, *a, **k)
 
-        sp.lambdify = _safe_lambdify
+        for holder in (sp, _sys.modules.get("sympy.utilities"), lambdify_module):
+            if getattr(holder, "lambdify", None) is _orig_lambdify:
+                holder.lambdify = _safe_lambdify
+
+
+def _reject_text(value):
+    """lambdify pastes text into the source it compiles, so a string expression is refused, also inside a container."""
+    if isinstance(value, (str, bytes)):
+        raise TypeError("lambdify() needs a SymPy expression, not text (use sympify() on the text first)")
+    if isinstance(value, dict):
+        for item in value.items():
+            _reject_text(item)
+    elif isinstance(value, (list, tuple, set, frozenset)):
+        for item in value:
+            _reject_text(item)
+
+
+# --- Library functions that evaluate text (S1) ----------------------------------------------------------------------
+# These modules build Python source from their arguments and run it with eval/exec. Python adds the real builtins to a
+# namespace that has none, so text, and also the name of a Symbol or Function, reached the unguarded getattr, open and
+# __import__. Each module gets its own eval and exec, which refuse interpreter internals and pass the guarded builtins.
+_EVALUATORS = ("sympy.utilities.lambdify", "sympy.parsing.sympy_parser", "sympy.parsing.ast_parser",
+               "sympy.plotting.experimental_lambdify", "sympy.utilities.matchpy_connector",
+               "sympy.polys.ring_series", "mpmath.identification", "patsy.eval")
+_CodeType = type(_reject_text.__code__)
+
+
+def _only_a_variable(code, name):
+    """`name` is read as a variable of the namespace in `code`, never as an attribute or an import."""
+    import dis as _dis
+    return all(step.opname in ("LOAD_GLOBAL", "LOAD_NAME") for step in _dis.get_instructions(code) if step.argval == name)
+
+
+def _checked_code(source, mode):
+    """`source` compiled, refused when it names an interpreter internal. str.format is refused with them: its text can
+    reach attributes that the names of the code do not show."""
+    code = source if isinstance(source, _CodeType) else compile(source, "<expression>", mode)
+    pending = [code]
+    while pending:
+        part = pending.pop()
+        for name in part.co_names + part.co_varnames + part.co_freevars:
+            if name == "builtins" and _only_a_variable(part, name):
+                continue  # lambdify's own builtins.sum(...): _evaluation_scope puts the guarded builtins there
+            if name.startswith("__") or name in _BANNED_ATTRS or name in ("format", "format_map"):
+                raise ValueError(f"expressions that use '{name}' are not allowed in the analysis sandbox")
+        pending.extend(c for c in part.co_consts if isinstance(c, _CodeType))
+    return code
+
+
+def _evaluation_scope(frame, namespace, local_names):
+    if namespace is None:
+        namespace = dict(frame.f_globals)
+        local_names = frame.f_locals if local_names is None else local_names
+    namespace["__builtins__"] = guarded = _restricted_builtins()
+    if namespace.get("builtins") is _builtins:  # lambdify writes sums as builtins.sum(...)
+        import types as _types
+        namespace["builtins"] = _types.SimpleNamespace(**guarded)
+    return namespace, namespace if local_names is None else local_names
+
+
+def _guarded_eval(source, namespace=None, local_names=None):
+    code = _checked_code(source, "eval")
+    return eval(code, *_evaluation_scope(_sys._getframe(1), namespace, local_names))
+
+
+def _guarded_exec(source, namespace=None, local_names=None):
+    code = _checked_code(source, "exec")
+    exec(code, *_evaluation_scope(_sys._getframe(1), namespace, local_names))
+
+
+def _guard_string_evaluators():
+    for name in _EVALUATORS:
+        module = _sys.modules.get(name)
+        if module is not None and vars(module).get("eval") is not _guarded_eval:
+            module.eval, module.exec = _guarded_eval, _guarded_exec
+
+
+_PANDAS_HARDENED = [False]
+
+
+def _harden_pandas():
+    """DataFrame.query, DataFrame.eval, pd.eval and HDF `where` text all walk one expression tree. It may read columns
+    and call the listed math functions; '@' names, attributes and other calls, which reach Python objects, are refused."""
+    if _PANDAS_HARDENED[0] or "pandas" not in _sys.modules:
+        return
+    _PANDAS_HARDENED[0] = True
+    expr = _real_import("pandas.core.computation.expr", None, None, ("BaseExprVisitor",), 0)
+    pytables = _real_import("pandas.core.computation.pytables", None, None, ("PyTablesExprVisitor",), 0)
+    scope = _real_import("pandas.core.computation.scope", None, None, ("Scope",), 0)
+    math_names = frozenset(_real_import("pandas.core.computation.ops", None, None, ("MATHOPS",), 0).MATHOPS)
+    real_call, real_resolve = expr.BaseExprVisitor.visit_Call, scope.Scope.resolve
+
+    def refuse(what):
+        raise PermissionError(f"{what} not allowed in a pandas expression: use a boolean mask, df[df['a'] > limit]")
+
+    def visit_Attribute(self, node, **kwargs):
+        refuse("attributes and method calls are")
+
+    def visit_Call(self, node, side=None, **kwargs):
+        if getattr(node.func, "id", None) not in math_names:
+            refuse("function calls are")
+        return real_call(self, node, side=side, **kwargs)
+
+    def resolve(self, key, is_local):
+        if is_local:
+            refuse("'@' names are")
+        return real_resolve(self, key, is_local)
+
+    for visitor in (expr.BaseExprVisitor, pytables.PyTablesExprVisitor):
+        visitor.visit_Attribute, visitor.visit_Call = visit_Attribute, visit_Call
+    scope.Scope.resolve = resolve
 
 
 def _scalar(v):
@@ -1086,6 +1234,7 @@ def run_code(
     max_processes: int = 64,
     strict_limits: bool = False,
     semaphore: Any = None,
+    queue_s: float | None = None,
     spawn: Callable[..., Any] = _spawn_subprocess,
 ) -> dict[str, Any]:
     """
@@ -1097,6 +1246,9 @@ def run_code(
     _unsafe_skip_policy (tests only) disables the AST policy and the runtime import/builtins guards so a test can
     inspect the child's environment; the subprocess, env scrubbing and network stub still apply. It is refused
     outside a test run, and it never disables the network stub.
+
+    `semaphore` bounds the runs in flight: a run that gets no slot within `queue_s` (default queue_timeout_s) returns
+    "busy" and leaves nothing behind. `strict_limits` fails a run whose resource limits could not be applied.
 
     `spawn` starts the child and returns an object with Popen's pid, poll, wait, kill and returncode. An isolating one
     (appcontainer.spawn) also uses the run directory, the files the child may not change, and the resource limits.
@@ -1116,15 +1268,13 @@ def run_code(
     max_disk_bytes = max(0, int(max_disk_mb)) * 1024 * 1024
     max_processes = max(1, int(max_processes))
 
-    root = tempfile.mkdtemp(prefix="tribos-sbx-")
-    work, io_dir, tmp = (os.path.join(root, d) for d in ("work", "io", "tmp"))
     t0 = time.perf_counter()
-    if semaphore is not None:
-        acquired = semaphore.acquire(timeout=queue_timeout_s)
-        if not acquired:
-            return _empty("busy", "the sandbox is busy; try again in a moment",
-                          seconds=round(time.perf_counter() - t0, 3))
+    if semaphore is not None and not semaphore.acquire(timeout=queue_timeout_s if queue_s is None else queue_s):
+        return _empty("busy", "the sandbox is busy; try again in a moment", seconds=round(time.perf_counter() - t0, 3))
+    root = ""
     try:
+        root = tempfile.mkdtemp(prefix="tribos-sbx-")
+        work, io_dir, tmp = (os.path.join(root, d) for d in ("work", "io", "tmp"))
         for d in (work, io_dir, tmp):
             os.makedirs(d, exist_ok=True)
         for name, src in inputs.items():
@@ -1230,10 +1380,7 @@ def run_code(
                           stdout=stdout, stderr=stderr, seconds=seconds,
                           limits={"disk_bytes": written, "max_disk_bytes": max_disk_bytes})
         try:
-            if os.path.islink(out_path):  # the child owns this path; it must not choose which file the server reads
-                raise OSError("the result file is a link")
-            with open(out_path, encoding="utf-8") as fh:
-                payload = json.load(fh)
+            payload = read_result_file(out_path, io_dir)
         except (OSError, ValueError):
             tail = stderr.strip().splitlines()[-1:] if stderr.strip() else []
             reason = tail[0][:300] if tail else f"exit code {proc.returncode if proc is not None else 'unknown'}"
@@ -1267,7 +1414,8 @@ def run_code(
         logger.warning("Sandbox run failed: %s", exc, exc_info=True)
         return _empty("failed", f"{type(exc).__name__}: {str(exc)[:200]}", seconds=round(time.perf_counter() - t0, 3))
     finally:
-        _rmtree(root)
+        if root:
+            _rmtree(root)
         if semaphore is not None:
             try:
                 semaphore.release()

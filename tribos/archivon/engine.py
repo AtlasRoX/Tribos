@@ -370,6 +370,7 @@ def _citation_label(rec: dict[str, Any], authors_str: str) -> str:
 
 PDF_MAX_BYTES = 15 * 1024 * 1024
 PDF_MAX_PAGES = 30
+PDF_MAX_REDIRECTS = 8  # a publisher link often passes a resolver, a cookie check and a CDN
 
 
 def _pdf_paragraphs(data: bytes) -> list[str]:
@@ -456,8 +457,10 @@ class ArchivonEngine:
                             pdf_by_title: dict[str, str], max_papers: int = 2, per_paper: int = 3) -> list[dict[str, Any]]:
         """Paragraphs of open-access PDFs (Semantic Scholar / OpenAlex links) for top papers with no arXiv HTML.
 
-        Downloads are capped at PDF_MAX_BYTES and parsing at PDF_MAX_PAGES; a failure adds nothing."""
+        Downloads are capped at PDF_MAX_BYTES and parsing at PDF_MAX_PAGES; a failure adds nothing. The links come from
+        third-party indexes, so each one, and every redirect it answers with, must lead to a public address."""
         from ..config.settings import get_bool
+        from ..tools.web_search import UnsafeURLError, public_stream
 
         if not get_bool("TRIBOS_ARCHIVON_PDF_FULLTEXT") or not terms:
             return []
@@ -467,9 +470,9 @@ class ArchivonEngine:
         async def fetch(p: dict[str, Any]) -> list[dict[str, Any]]:
             url = pdf_by_title[p["title"]]
             try:
-                async with httpx.AsyncClient(transport=self.transport, timeout=min(12.0, self.timeout_s),
-                                             follow_redirects=True) as client:
-                    async with client.stream("GET", url, headers={"User-Agent": "Tribos/1.0 (research assistant)"}) as resp:
+                async with httpx.AsyncClient(transport=self.transport, timeout=min(12.0, self.timeout_s)) as client:
+                    async with public_stream(client, url, headers={"User-Agent": "Tribos/1.0 (research assistant)"},
+                                             max_redirects=PDF_MAX_REDIRECTS) as resp:
                         if resp.status_code != 200 or "pdf" not in resp.headers.get("content-type", "pdf"):
                             return []
                         body = bytearray()
@@ -478,6 +481,9 @@ class ArchivonEngine:
                             if len(body) > PDF_MAX_BYTES:
                                 return []
                 paras = await asyncio.to_thread(_pdf_paragraphs, bytes(body))
+            except UnsafeURLError as err:
+                logger.info("Refused to fetch a full-text PDF: %s", err)
+                return []
             except Exception:  # noqa: BLE001 - full text is an addition; the abstract passage stands without it
                 return []
             scored = sorted(((sum(1 for w in words if w in para.lower()), para) for para in paras), key=lambda s: -s[0])

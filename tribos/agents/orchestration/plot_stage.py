@@ -126,7 +126,7 @@ async def run_plot(run: RunContext) -> None:
     code = ""
     for _attempt in range(MAX_ATTEMPTS):
         try:
-            reply = await ask(run, SYSTEM, messages, timeout_s=120.0)
+            reply = await ask(run, SYSTEM, messages, phase="plot", timeout_s=120.0)
         except Exception as exc:  # noqa: BLE001 - no plot never blocks the answer
             logger.info("plot stage: model call failed: %s", exc)
             break

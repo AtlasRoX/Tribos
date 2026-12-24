@@ -14,6 +14,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from ...agentic.budget import BudgetExhausted, RunDeadlineExceeded
 from ...agentic.control import RunCancelled
+from ...utils.run_notices import RUN_FAILED, RUN_INCOMPLETE
 from ..evidence_need import (
     CLOSED_COMPUTATION_ANSWER_NOTE,
     PROOF_ATTEMPT_NOTE,
@@ -86,9 +87,25 @@ def sanitize_error_message(err: BaseException | str) -> str:
     return msg
 
 
+_TOO_LARGE = re.compile(r"\b413\b|request too large|context_length_exceeded|maximum context length|prompt is too long", re.I)
+
+
+def too_large(err: BaseException) -> bool:
+    """The provider refused the request for its size: sending it again, or a longer one, cannot work."""
+    return bool(_TOO_LARGE.search(str(err)))
+
+
 def fallback_reason(err: BaseException) -> str:
     """Why the written answer is missing, for a reader: never an empty message."""
     name = type(err).__name__
+    if too_large(err):
+        found = re.search(r"tokens per minute.*?Limit ([\d,]+), Requested ([\d,]+)", str(err), re.I | re.S)
+        advice = "choose another model beside the question box, or ask with a lower effort"
+        if found:
+            limit, asked = (f"{int(n.replace(',', '')):,}" for n in found.groups())
+            return (f"the question with its evidence is {asked} tokens, and the AI provider allows your account {limit} "
+                    f"tokens per minute for this model; {advice}")
+        return f"the question with its evidence is too long for this model; {advice}"
     if "Timeout" in name:
         return "the model provider did not respond in time"
     if "InternalServerError" in name or "500" in str(err):
@@ -678,6 +695,7 @@ async def write_first_draft(run: RunContext) -> None:
         llm_ok = False
         reason = fallback_reason(err)
         fallback_error = reason
+        run.too_large = too_large(err)
         logger.warning("LLM synthesis error: %s. Generating deterministic evidence fallback.", err)
         if isinstance(err, DraftBudgetStop):
             title = "Agent budget used up before the answer could be written (partial run)"
@@ -734,7 +752,7 @@ async def write_first_draft(run: RunContext) -> None:
         elif body.strip() or plugin_sections:
             # Computed results exist: clearly label that the run is incomplete and raw results are preserved for diagnostics
             candidate_response = (
-                f"> ⚠️ **Run Incomplete (Synthesis Error)**: The final answer could not be generated ({reason}). "
+                f"{RUN_INCOMPLETE}The final answer could not be generated ({reason}). "
                 "The computed results and evidence below are preserved for diagnostics only, not as a completed answer.\n\n"
                 f"{body}{''.join(plugin_sections)}"
                 "#### Evidence limitations\n"
@@ -746,7 +764,7 @@ async def write_first_draft(run: RunContext) -> None:
             failed = sorted({str(getattr(r, "tool_name", "") or k) for k, r in (tool_results or {}).items()
                              if r is not None and not getattr(r, "success", False)})
             candidate_response = (
-                f"> ⚠️ **Run Failed (Synthesis Error)**: No answer could be produced. The writing model failed ({reason})"
+                f"{RUN_FAILED}No answer could be produced. The writing model failed ({reason})"
                 + (f", and these tools returned no result: {', '.join(failed[:8])}" if failed else
                    ", and no tool produced a result for this question")
                 + ". No mathematical or evidence result is available from this run; please try again."

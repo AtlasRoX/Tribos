@@ -42,10 +42,11 @@ windows_only = pytest.mark.skipif(sys.platform != "win32", reason="AppContainers
 def select(monkeypatch: pytest.MonkeyPatch) -> Any:
     """Select a backend for the given setting on a machine where the given kinds of isolation work."""
 
-    def _select(backend: str, *, container: bool = False, appcontainer: bool = False, strict: bool = False) -> Any:
+    def _select(backend: str, *, container: bool = False, appcontainer: bool = False, strict: bool = False,
+                unisolated: bool = False) -> Any:
         monkeypatch.setenv("TRIBOS_SANDBOX_BACKEND", backend)
         monkeypatch.setenv("TRIBOS_SANDBOX_STRICT_LIMITS", "on" if strict else "off")
-        monkeypatch.setenv("TRIBOS_SANDBOX_ALLOW_UNISOLATED", "off")
+        monkeypatch.setenv("TRIBOS_SANDBOX_ALLOW_UNISOLATED", "on" if unisolated else "off")
         monkeypatch.setattr("tribos.agentic.sandbox.container.container_available", lambda: (container, "no runtime"))
         monkeypatch.setattr(
             "tribos.agentic.sandbox.appcontainer.appcontainer_available", lambda: (appcontainer, "no isolation")
@@ -67,7 +68,7 @@ def select(monkeypatch: pytest.MonkeyPatch) -> Any:
 def test_auto_takes_the_strongest_isolation_that_works(
     select: Any, container: bool, appcontainer: bool, expected: type
 ) -> None:
-    backend, reason = select("auto", container=container, appcontainer=appcontainer)
+    backend, reason = select("auto", container=container, appcontainer=appcontainer, unisolated=True)
     assert isinstance(backend, expected)
     assert reason is None
 
@@ -80,10 +81,11 @@ def test_strict_mode_accepts_the_appcontainer(select: Any, setting: str) -> None
     assert status == {"backend": "appcontainer", "os_isolated": True, "refused_reason": None}
 
 
-def test_strict_auto_refuses_when_no_isolation_works(select: Any) -> None:
-    backend, reason = select("auto", strict=True)
+@pytest.mark.parametrize("strict", [False, True])
+def test_auto_refuses_when_no_isolation_works(select: Any, strict: bool) -> None:
+    backend, reason = select("auto", strict=strict)
     assert backend is None
-    assert "strict" in reason
+    assert "no OS-level isolation is available" in reason
     assert gw.isolation_status()["os_isolated"] is False
 
 
@@ -97,7 +99,7 @@ def test_an_explicit_appcontainer_fails_closed(select: Any, strict: bool) -> Non
 
 
 def test_the_subprocess_backend_never_claims_isolation(select: Any) -> None:
-    select("subprocess", container=True, appcontainer=True)
+    select("subprocess", container=True, appcontainer=True, unisolated=True)
     assert gw.isolation_status() == {"backend": "subprocess", "os_isolated": False, "refused_reason": None}
 
 

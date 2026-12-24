@@ -23,7 +23,7 @@ export interface ProviderActions {
   /** Keeps a key: in the Windows Credential Manager, or on this page. "" removes it. */
   onKey: (provider: AiProvider, key: string) => Promise<void>;
   /** The provider's models changed, or it was added or removed. */
-  onChanged: (providerId: string) => Promise<void>;
+  onChanged: (providerId: string) => Promise<unknown>;
 }
 
 /** Runs one action at a time and keeps what went wrong. */
@@ -89,7 +89,7 @@ function ProviderPanel({ provider: p, editable, backendUrl, authHeaders, desktop
   const [key, setKey] = useState("");
   const { busy, problem, run } = useAction();
   const sessionKey = sessionKeys[p.id];
-  const saved = desktop ? p.available : Boolean(sessionKey);
+  const saved = desktop ? p.available && !p.key_from_environment : Boolean(sessionKey);
   const usable = p.available || Boolean(sessionKey) || !p.needs_key;
 
   return (
@@ -109,7 +109,7 @@ function ProviderPanel({ provider: p, editable, backendUrl, authHeaders, desktop
           <label htmlFor={`${id}-key`} className={styles.label}>API key</label>
           <div className={styles.line}>
             <input id={`${id}-key`} className="field" type="password" autoComplete="off" spellCheck={false} value={key}
-              placeholder={saved ? (desktop ? "Saved. Type to replace" : "In use. Type to replace") : p.available ? "The server has a key" : "Paste the key"}
+              placeholder={saved ? (desktop ? "Saved. Type to replace" : "In use. Type to replace") : p.key_from_environment ? "Found on this computer" : p.available ? "The server has a key" : "Paste the key"}
               onChange={(e) => setKey(e.target.value)} />
             {saved && !key.trim() ? (
               <button type="button" className="btn" disabled={busy !== ""} aria-label={`Remove the ${p.name} key`}
@@ -122,6 +122,9 @@ function ProviderPanel({ provider: p, editable, backendUrl, authHeaders, desktop
           </div>
           {p.key_url && !saved && (
             <a className={styles.link} href={p.key_url} target="_blank" rel="noreferrer">Get a key from {p.name}</a>
+          )}
+          {p.key_from_environment && (
+            <p className={styles.hint}>This key comes from the Windows environment variable <code>{p.key_env}</code>. It was not saved in Tribos.</p>
           )}
           {!desktop && editable && (
             <p className={styles.hint}>To keep a key, set <code>{p.key_env}</code> on the server.</p>
@@ -196,12 +199,13 @@ function ModelPicker({ provider, load, save }: {
       <div className={styles.line}>
         <input id={`${id}-typed`} className="field" placeholder="Add a model by its id" aria-label={`Add a ${provider.name} model by its id`}
           spellCheck={false} autoComplete="off" value={typed} onChange={(e) => setTyped(e.target.value)} />
-        <button type="button" className="btn" disabled={!typed.trim()}
-          onClick={() => {
-            const model = typed.trim();
-            setChosen((c) => (c.includes(model) ? c : [...c, model]));
+        <button type="button" className="btn" disabled={busy !== "" || !typed.trim()}
+          onClick={() => void run("add", "The model could not be added", async () => {
+            const models = [...new Set([...chosen, typed.trim()])];
+            await save(models);
+            setChosen(models);
             setTyped("");
-          }}>Add</button>
+          })}>{busy === "add" ? "Adding…" : "Add"}</button>
       </div>
       <div className={settings.buttons}>
         <button type="button" className="btn" disabled={busy !== ""}

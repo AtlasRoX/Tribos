@@ -164,7 +164,7 @@ def test_strict_limits_refuse_the_subprocess_backend(monkeypatch: pytest.MonkeyP
     monkeypatch.setenv("TRIBOS_SANDBOX_ALLOW_UNISOLATED", "off")
     backend, reason = gw._select_backend(ENGINE_PYTHON)
     assert backend is None
-    assert reason and "strict" in reason.lower()
+    assert reason and "no OS-level isolation" in reason
 
 
 def test_the_unisolated_opt_in_allows_the_subprocess_backend(monkeypatch: pytest.MonkeyPatch) -> None:

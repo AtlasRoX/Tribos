@@ -74,32 +74,80 @@ def test_the_verified_rate_may_not_fall_and_critical_defects_may_not_grow() -> N
 
 # -- pareto ----------------------------------------------------------------------------------------------------------------------
 
+def runs(verified: int = 5, *, n: int = 20, tokens: Any = 1000, wall: float = 5.0, critical: int = 0,
+         repeats: int = 1) -> list[TaskResult]:
+    """`verified` of `n` tasks pass, always the first ones; the last `critical` ones have a critical defect."""
+    return [result(f"t{i:02}", "verified" if i < verified else "failed", repeat=r, wall_s=wall,
+                   tokens=tokens(i) if callable(tokens) else tokens, critical_defects=int(i >= n - critical))
+            for i in range(n) for r in range(repeats)]
+
+
+def problems(candidate: list[TaskResult], parent: list[TaskResult], **others: list[TaskResult]) -> list[str]:
+    members = {"parent": Metrics.of(parent), **{k: Metrics.of(v) for k, v in others.items()}}
+    return g.pareto_problems(candidate, parent, members, CONFIG)
+
+
 @pytest.mark.parametrize(("candidate", "accepted"), [
-    (metrics(6), True),
-    (metrics(6, tokens=2000, wall=50), True),  # more verified answers are worth their price
-    (metrics(6, critical=1), False),
-    (metrics(5, tokens=800), True),
-    (metrics(5, tokens=990), False),  # noise
-    (metrics(5, tokens=800, wall=9), False),
-    (metrics(5, wall=1), False),  # a faster run alone proves nothing
-    (metrics(4, tokens=100), False),
-    (metrics(5), False),
+    (runs(11), True),  # six tasks more, none lost: the least that can be told from chance
+    (runs(10), False),
+    (runs(6), False),  # one task more
+    (runs(11, tokens=2000, wall=50), True),  # more verified answers are worth their price
+    (runs(11, critical=1), False),
+    (runs(5, tokens=800), True),
+    (runs(6, tokens=800), True),  # the tokens are decided, and nothing is worse
+    (runs(5, tokens=990), False),  # noise
+    (runs(5, tokens=lambda i: 800 if i < 11 else 2500), False),  # the median fell, the mean difference is open
+    (runs(5, tokens=800, wall=9), False),
+    (runs(5, wall=1), False),  # a faster run alone proves nothing
+    (runs(4, tokens=100), False),
+    (runs(5), False),
 ])
-def test_what_counts_as_an_improvement(candidate: Metrics, accepted: bool) -> None:
-    parent = metrics(5)
-    assert (g.pareto_problems(candidate, parent, {"p": parent}, CONFIG) == []) is accepted
+def test_what_counts_as_an_improvement(candidate: list[TaskResult], accepted: bool) -> None:
+    assert (problems(candidate, runs(5)) == []) is accepted
+
+
+def test_one_task_more_is_refused_as_undecided() -> None:
+    (reason,) = problems(runs(6), runs(5))
+    assert reason.startswith("undecided: the gain on verified_pass_rate is within chance")
+    assert "1 gained, 0 lost" in reason and "McNemar p = 1" in reason
+
+
+def test_a_gain_that_loses_other_tasks_is_judged_by_both() -> None:
+    """Nine tasks gained and three lost: +6 of 20, the same sum as six gained and none lost, and yet undecided."""
+    parent = runs(8)
+    swapped = [r.model_copy(update={"outcome": "verified" if 3 <= int(r.task_id[1:]) < 17 else "failed"}) for r in parent]
+    assert Metrics.of(swapped).verified_pass_rate == pytest.approx(Metrics.of(parent).verified_pass_rate + 0.3)
+    (reason,) = problems(swapped, parent)
+    assert "9 gained, 3 lost" in reason
+
+
+def test_repeats_of_one_task_are_not_counted_as_more_tasks() -> None:
+    """Two tasks gained in all of nine repeats are 18 better runs, but still two tasks."""
+    assert "2 gained, 0 lost" in problems(runs(7, repeats=9), runs(5, repeats=9))[0]
+    assert problems(runs(11, repeats=9), runs(5, repeats=9)) == []
+
+
+def test_fewer_critical_defects_have_to_be_decided_as_well() -> None:
+    assert "critical_defect_rate is within chance" in problems(runs(5, critical=1), runs(5, critical=3))[0]
+    assert problems(runs(5), runs(5, critical=6)) == []
+
+
+def test_only_the_same_tasks_and_repeats_can_be_compared() -> None:
+    with pytest.raises(ValueError, match="same tasks and repeats"):
+        g.evidence(runs(5), runs(5, repeats=2))
 
 
 def test_a_candidate_that_another_member_beats_throughout_is_refused() -> None:
-    parent, best = metrics(5), metrics(7, tokens=900)
-    assert g.pareto_problems(metrics(6), parent, {"p": parent, "best": best}, CONFIG) == ["best is better throughout"]
-    assert g.pareto_problems(metrics(6, tokens=500), parent, {"p": parent, "best": best}, CONFIG) == []
+    best = runs(13, tokens=900)
+    assert problems(runs(11), runs(5), best=best) == ["best is better throughout"]
+    assert problems(runs(11, tokens=500), runs(5), best=best) == []
 
 
 def test_unreported_tokens_never_look_cheap() -> None:
     unknown = metrics(5).model_copy(update={"median_tokens": None})
     assert g.compare(unknown, metrics(5), CONFIG)["median_tokens"] == -1
     assert g.compare(unknown, unknown, CONFIG)["median_tokens"] == 0
+    assert g.evidence(runs(5, tokens=None), runs(5)).tokens is None
 
 
 # -- offline CI ------------------------------------------------------------------------------------------------------------------

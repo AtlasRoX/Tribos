@@ -12,7 +12,7 @@ import re
 from typing import Any
 
 from ..result_keys import CODEACT
-from .context import RunContext, logger
+from .context import RunContext, logger, mark_layer
 
 _COMPUTE_RE = re.compile(
     r"\b(?:compute|calculate|evaluate|count|enumerate|tabulate|numerically|numerical(?:ly)?|estimate|approximate|"
@@ -82,8 +82,9 @@ async def run_codeact(run: RunContext) -> None:
     if not wants_codeact(run):
         return
     steps = get_int("TRIBOS_CODEACT_MAX_STEPS")
-    if not budget_admits(run, steps + 2):
+    if not budget_admits(run, steps):
         return
+    mark_layer(run, "codeact")
     await run.emit("codeact", "Working the problem in Python", f"up to {steps} cells", status="running")
 
     async def on_cell(n: int, cell: dict[str, Any]) -> None:
@@ -92,7 +93,7 @@ async def run_codeact(run: RunContext) -> None:
                        status="running")
 
     try:
-        data = await solve(run.clean_query or run.query, lambda s, m: ask(run, s, m), max_steps=steps,
+        data = await solve(run.clean_query or run.query, lambda s, m: ask(run, s, m, phase="codeact"), max_steps=steps,
                            context=_context(run), on_cell=on_cell)
     except Exception as exc:  # noqa: BLE001 - a failed session never blocks the answer
         logger.info("codeact skipped: %s", exc)
@@ -102,6 +103,7 @@ async def run_codeact(run: RunContext) -> None:
     run.tool_results[CODEACT] = ToolResult(success=ok, tool_name=CODEACT, data=data,
                                            error=None if ok else "no Python cell ran successfully")
     run.execution_artifacts[CODEACT] = data
+    mark_layer(run, "codeact", worked=ok)
     await run.emit("codeact", "Worked the problem in Python",
                    f"{data['ok_cells']} of {data['steps']} cells ran; {data['stopped']}", status="done" if ok else "error")
 

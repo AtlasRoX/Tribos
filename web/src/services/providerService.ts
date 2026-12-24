@@ -22,6 +22,8 @@ export interface AiProvider {
   key_env: string;
   /** Where to get a key; empty when unknown. */
   key_url: string;
+  /** Windows app: the key was found in an environment variable, not saved in Tribos. */
+  key_from_environment?: boolean;
   note: string;
   models: ProviderModel[];
 }
@@ -54,7 +56,6 @@ export const chooseModels = (backendUrl: string, auth: AuthHeaders, id: string, 
 export const removeProvider = (backendUrl: string, auth: AuthHeaders, id: string) =>
   requestJson<unknown>(at(backendUrl, id), { method: "DELETE", headers: auth() });
 
-/** The models the provider serves now. Fails with the reason when the key or the address is wrong. */
 /** Asks the provider whether it accepts a key, before the key is kept. Only a refusal throws: when the provider cannot be
  *  reached or has no model list, the key may still be good. */
 export async function checkKey(backendUrl: string, auth: AuthHeaders, id: string, apiKey: string): Promise<void> {
@@ -65,6 +66,7 @@ export async function checkKey(backendUrl: string, auth: AuthHeaders, id: string
   }
 }
 
+/** The models the provider serves now. Fails with the reason when the key or the address is wrong. */
 export const loadModels = (backendUrl: string, auth: AuthHeaders, id: string, apiKey?: string) =>
   requestJson<{ models: ProviderModel[] }>(at(backendUrl, id, "/models"), jsonInit("POST", { api_key: apiKey || undefined }, auth))
     .then((r) => r.models);

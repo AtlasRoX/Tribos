@@ -35,6 +35,7 @@ import { MessageArtifacts } from "@/components/MessageArtifacts";
 import { AnswerActions, PromptActions, PromptEditor, UnansweredNotice } from "@/components/MessageActions";
 import { FrameworkGuide } from "@/components/FrameworkMenu";
 import { ChatGPTEffortControl } from "@/components/ChatGPTEffortControl";
+import { ModelMenu } from "@/components/ModelMenu";
 import { ComposerAttachButton } from "@/components/ComposerAttachButton";
 import { ComposerAttachmentChips } from "@/components/ComposerAttachmentChips";
 import { MessageAttachmentChips } from "@/components/MessageAttachmentChips";
@@ -108,11 +109,12 @@ import { ApiContext } from "@/components/ApiContext";
 import { ApiError, apiFetch, errorMessage, errorStatus, jsonInit, readSseEvents, requestJson, type RequestOptions } from "@/services/apiClient";
 import { ArtifactRenderFallback, ErrorBoundary, MessageRenderFallback } from "@/components/ErrorBoundary";
 import { useFocusTrap } from "@/lib/useFocusTrap";
+import { stepAfterDraft } from "@/lib/liveStep";
 import { generateDynamicTitle, plainMath } from "@/lib/dynamicTitle";
 import { normalizeLegacyAgentName, normalizeThoughtAgents } from "@/lib/legacyNames";
 import { DEFAULT_MODEL_ID, migrateSavedModel } from "@/lib/modelMigration";
-import { activeModel, isUsable, keyFor, modelAfterSetup, modelGroups, NO_KEYS, providerOf, type SessionKeys } from "@/lib/models";
-import { checkKey, fetchProviders, type AiProvider, type ProviderList } from "@/services/providerService";
+import { activeModel, isUsable, keyFor, modelAfterSetup, modelGroups, NO_KEYS, offeredId, providerOf, type SessionKeys } from "@/lib/models";
+import { checkKey, chooseModels, fetchProviders, loadModels, type AiProvider, type ProviderList } from "@/services/providerService";
 import { finalizeThoughts, mergeThought } from "@/components/agentic/thoughts";
 import { renderableAnswer, resolveAnswer } from "@/lib/assistantAnswer";
 import { parseAnswerUi, type AnswerUi } from "@/lib/genui";
@@ -534,13 +536,22 @@ export default function TribosAssistant() {
   const noModel = keyMissing && !selectedModel;
 
   /** A provider was set up or changed: read the models again, and move to one that works when the one in use does not. */
-  const providerChanged = async (providerId: string, keys: SessionKeys = sessionKeys) => {
+  const providerChanged = async (providerId: string, keys: SessionKeys = sessionKeys): Promise<ModelInfo[]> => {
     const { models, fallback } = await readModels(backendUrl);
     setAvailableModels(models);
     setServerDefaultModel(fallback);
-    const next = modelAfterSetup(models, keys, activeModel(selectedModel, fallback), providerId);
-    if (next !== activeModel(selectedModel, fallback)) chooseModel(next);
+    const next = modelAfterSetup(models, keys, selectedModel, providerId);
+    if (next !== selectedModel) chooseModel(next);
     setHealthRefresh((n) => n + 1);
+    return models;
+  };
+
+  /** "Add and use" in the composer's model menu. */
+  const addModel = async (provider: AiProvider, model: string) => {
+    const ids = provider.models.map((m) => m.id);
+    if (!ids.includes(model)) await chooseModels(backendUrl, authHeaders, provider.id, [...ids, model]);
+    const added = offeredId(await providerChanged(provider.id), provider.id, model);
+    if (added) chooseModel(added);
   };
 
   const chooseModel = (model: string) => {
@@ -1960,6 +1971,12 @@ export default function TribosAssistant() {
     };
   }, []);
 
+  const skipSearch = () => {
+    if (!liveRunId) return;
+    setSkipRequested(true);
+    skipRunStep(backendUrl, authHeaders, liveRunId).catch(() => setSkipRequested(false));
+  };
+
   const readyProviders = providerList?.providers.filter((p) => p.available || sessionKeys[p.id]) ?? [];
   // The start page: nothing asked yet in this chat.
   const isHome = messages.length === 0 && !(isProcessing && streamingThreadId === activeThreadId);
@@ -2529,7 +2546,7 @@ export default function TribosAssistant() {
                     )}
 
                     {isAssistant && !showDetails && hasThoughts && msg.agent !== "System" && msg.task_status?.task_status !== "failed" &&
-                      msg.task_status?.task_status !== "needs_input" && <AnswerTrust report={msg.verification_report} />}
+                      msg.task_status?.task_status !== "needs_input" && <AnswerTrust report={msg.verification_report} outcome={msg.task_status} />}
 
                     {isAssistant && (
                       <AnswerActions
@@ -2598,10 +2615,7 @@ export default function TribosAssistant() {
                       type="button"
                       className="skip-search-btn"
                       disabled={skipRequested}
-                      onClick={() => {
-                        setSkipRequested(true);
-                        skipRunStep(backendUrl, authHeaders, liveRunId).catch(() => setSkipRequested(false));
-                      }}
+                      onClick={skipSearch}
                       title="Stop the literature and web search now; the answer is written from the evidence gathered so far"
                     >
                       <SkipForward style={{ width: 12, height: 12 }} aria-hidden="true" />
@@ -2666,6 +2680,20 @@ export default function TribosAssistant() {
                           onReveal={handleLiveReveal}
                         />
                       </ErrorBoundary>
+                      {(() => {
+                        // The text can be complete minutes before the run is: high effort looks for more evidence and
+                        // rewrites. Without this line the answer looks stuck.
+                        const after = stepAfterDraft(liveThoughts);
+                        return after ? (
+                          <div className="answer-wait-status" role="status" aria-live="polite">
+                            <span className="answer-wait-dot" aria-hidden="true" />
+                            <span key={after} className="answer-wait-title">Still working: {after}</span>
+                            {liveRunId && searchRunning(liveThoughts) && !skipRequested && (
+                              <button type="button" className="link-btn" onClick={skipSearch}>Skip the search</button>
+                            )}
+                          </div>
+                        ) : null;
+                      })()}
                     </div>
                   )}
 
@@ -2893,6 +2921,15 @@ export default function TribosAssistant() {
                 </div>
 
                 <div style={{ display: "flex", alignItems: "center", gap: "8px", flexShrink: 0 }}>
+                  <ModelMenu
+                    groups={modelGroups(availableModels, sessionKeys, noModel ? "" : modelInUse)}
+                    current={noModel ? "" : modelInUse}
+                    onChoose={chooseModel}
+                    providers={providerList?.editable ? providerList.providers.filter((p) => p.available || sessionKeys[p.id] || !p.needs_key) : []}
+                    onAdd={addModel}
+                    loadModels={(p) => loadModels(backendUrl, authHeaders, p.id, sessionKeys[p.id])}
+                    onOpenSettings={() => openSettings("model")}
+                  />
                   <ChatGPTEffortControl
                     effortLevel={agentOptions.effort_level || "medium"}
                     onEffortChange={(lvl) => updateAgentOptions({ ...agentOptions, effort_level: lvl })}

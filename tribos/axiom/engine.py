@@ -79,16 +79,20 @@ def safe_parse_expr(
     expression: Any,
     local_dict: dict[str, Any] | None = None,
     assumptions: dict[str, str] | None = None,
+    transformations: tuple[Any, ...] = TRANSFORMATIONS,
 ) -> sp.Basic:
     """Parse a mathematical expression string into a SymPy expression through the allowlist parser (safe_expr): the
     text is normalised, the generated code is validated (no attribute access, dunders or unlisted calls), and only
-    then evaluated without builtins. Supported containers (tuples, lists) are converted to SymPy containers (sp.Tuple)."""
+    then evaluated without builtins. Supported containers (tuples, lists) are converted to SymPy containers (sp.Tuple).
+    `transformations` changes how the text is read (EXPLICIT_PRODUCTS, SPLIT_SYMBOLS), never what may be evaluated."""
     if isinstance(expression, sp.Basic):
         return expression
     if isinstance(expression, (int, float, complex)):
         return sp.sympify(expression)
     if isinstance(expression, (tuple, list)):
-        return to_sympy_container([safe_parse_expr(x, local_dict=local_dict, assumptions=assumptions) for x in expression])
+        return to_sympy_container([
+            safe_parse_expr(x, local_dict=local_dict, assumptions=assumptions, transformations=transformations)
+            for x in expression])
     if isinstance(expression, dict):
         raise UnsupportedShapeError(f"Dictionary is not a valid mathematical expression: {expression!r}")
 
@@ -99,7 +103,7 @@ def safe_parse_expr(
     if local_dict:
         env.update(local_dict)
     try:
-        parsed = parse_math(cleaned, env)
+        parsed = parse_math(cleaned, env, transformations)
         if isinstance(parsed, (tuple, list)):
             return to_sympy_container(parsed)
         return parsed
@@ -213,7 +217,7 @@ def axiom_simplify(
             return op_bracket + ", ".join(item[key] for item in items) + cl_bracket
 
         free_syms = sorted({s for item in items for s in item["free_symbols"]})
-        latex_str = sp.latex(sp.Tuple(*(sp.sympify(item["simplified"]) for item in items)))
+        latex_str = sp.latex(sp.Tuple(*(safe_parse_expr(item["simplified"]) for item in items)))
         cid = _canonical_id(
             "axiom_simplify",
             {"expression": str(expression), "assumptions": assumptions or {}, "simplified": _join_str("simplified")},
@@ -710,7 +714,7 @@ def axiom_calculus(
                 axiom_calculus(str(item), operation="diff", variable=variable, order=order)
                 for item in expr
             ]
-            res_tuple = sp.Tuple(*(sp.sympify(item["result"]) for item in items))
+            res_tuple = sp.Tuple(*(safe_parse_expr(item["result"]) for item in items))
             return {
                 "operation": "diff",
                 "variable": variable,

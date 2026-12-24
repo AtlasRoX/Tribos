@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -42,6 +43,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ...evolve.benchmark import WORKER_GRACE_S, RawRollout, RunSpec, TaskResult, grade, isolated_env
 from ...evolve.trace_store import read_json, write_json
 from ...evolve.workspace import repo_root, source_state
+from ...utils.run_notices import missing_answer
 from .config import (
     SKILL_USER,
     AblationTask,
@@ -58,7 +60,10 @@ from .config import (
 
 MANIFESTS, RESULTS, ATTEMPTS = "manifests.json", "results.jsonl", "attempts.jsonl"
 MAX_OUTAGES_IN_A_ROW = 3
-Outcome = Literal["verified_pass", "partially_verified", "failed", "not_evaluated", "infrastructure"]
+ANSWERS = "answers"  # folder with one file per run
+NOT_FINISHED = "the run did not finish within"
+# "timeout": the time of the run was used up before it wrote an answer. A result like "failed", with its reason.
+Outcome = Literal["verified_pass", "partially_verified", "failed", "timeout", "not_evaluated", "infrastructure"]
 _OUTCOME: dict[str, Outcome] = {
     "verified": "verified_pass",
     "partial": "partially_verified",
@@ -155,6 +160,7 @@ class Reply(BaseModel):
     broken: str | None = None
     wall_s: float = 0.0
     usage: dict[str, Any] = Field(default_factory=dict)
+    timeline: list[dict[str, Any]] = Field(default_factory=list)  # every model and tool call: start and length
 
 
 class Execute(Protocol):
@@ -235,7 +241,7 @@ def subprocess_execute(
                     check=False,
                 )
             except subprocess.TimeoutExpired:
-                return Reply(error=f"the run did not finish within {limit:.0f} s", wall_s=limit, usage=unknown)
+                return Reply(error=f"{NOT_FINISHED} {limit:.0f} s", wall_s=limit, usage=unknown)
             if reply.exists():
                 return Reply.model_validate_json(reply.read_text(encoding="utf-8"))
             return Reply(
@@ -253,6 +259,14 @@ def _agrees(graded: TaskResult) -> bool | None:
     return graded.truth
 
 
+def _timed_out(reply: Reply, exhausted: str) -> bool:
+    """Whether the run used up its time and wrote no answer. One that wrote its answer first is graded like any other."""
+    if reply.error:
+        return reply.error.startswith((NOT_FINISHED, "TimeoutError:"))
+    notice = missing_answer(str(reply.payload.get("response") or ""))
+    return bool(notice) and ("time budget" in notice or exhausted.startswith("time budget"))
+
+
 def score(cell: Cell, reply: Reply, manifest: str) -> RunRecord:
     """Grade one reply with the grader of the outer loop: no model takes part."""
     if reply.broken:
@@ -261,9 +275,7 @@ def score(cell: Cell, reply: Reply, manifest: str) -> RunRecord:
     artifacts = artifacts if isinstance(artifacts, dict) else {}
     run = artifacts.get("agent_run") or {}
     own = run.get("budget") or {}  # the run's own budget; the classic pipeline has none
-    phases = [str(p.get("phase")) for p in run.get("phases") or [] if isinstance(p, dict)]
-    recalled = bool((artifacts.get("procedural_memory") or {}).get("recalled"))
-    worked, touched = layers_that_ran(phases, recalled)
+    worked, touched = layers_that_ran(artifacts)
     leaked = [layer for layer in touched if layer not in cell.config.enabled_layers]
     if leaked:
         raise BrokenHarness(f"{', '.join(leaked)} ran in {cell.config.name}, where it is switched off")
@@ -274,6 +286,8 @@ def score(cell: Cell, reply: Reply, manifest: str) -> RunRecord:
         RawRollout(task_id=cell.task.id, payload=reply.payload, error=reply.error, wall_s=reply.wall_s),
     )
     outcome = _OUTCOME[graded.outcome]
+    if _timed_out(reply, str(own.get("exhausted_reason") or "")):
+        outcome = "timeout"
     reasons = list(graded.reasons)
     if usage.get("outages") and (usage.get("last_call_failed") or not reply.payload.get("response")):
         outcome = "infrastructure"
@@ -302,6 +316,29 @@ def score(cell: Cell, reply: Reply, manifest: str) -> RunRecord:
         failed_checks=graded.failed_checks,
         reasons=reasons,
     )
+
+
+def transcript(cell: Cell, reply: Reply, record: RunRecord) -> dict[str, Any]:
+    """One run in full, to find out why it was graded as it was. Nothing here is read back by the suite."""
+    artifacts = reply.payload.get("execution_artifacts")
+    artifacts = artifacts if isinstance(artifacts, dict) else {}
+    run = artifacts.get("agent_run")
+    run = run if isinstance(run, dict) else {}
+    answer = cell.task.case.answer
+    return {
+        "record": record.model_dump(mode="json"),
+        "question": cell.task.case.query,
+        "reference": answer.model_dump(mode="json", exclude_defaults=True) if answer is not None else None,
+        "error": reply.error,
+        "response": reply.payload.get("response"),
+        "verification_report": reply.payload.get("verification_report"),
+        "task_status": reply.payload.get("task_status"),
+        "usage": reply.usage,
+        "timeline": reply.timeline,
+        "phases": run.get("phases"),
+        "stage_seconds": run.get("stage_seconds"),
+        "budget": run.get("budget"),
+    }
 
 
 # -- the experiment ----------------------------------------------------------------------------------------------------
@@ -361,6 +398,7 @@ def build_manifests(plan: Plan, tasks: TaskSet, root: Path, *, skills: Path | No
             harness_sha256=code,
             tribos_version=package_version(root),
             benchmark_version=tasks.version,
+            benchmark_split=tasks.split,
             benchmark_sha256=tasks.sha256,
             model_id=tier.model_id,
             reasoning_effort=tier.reasoning_effort,
@@ -470,6 +508,11 @@ class Experiment:
         self.records.append(record)
         append_line(self.folder / RESULTS, record.model_dump(mode="json"))
 
+    def keep(self, cell: Cell, reply: Reply, record: RunRecord) -> None:
+        """Store what the run answered, what the verifier said about it and where its time went (see `transcript`)."""
+        name = "__".join((record.model, record.config, record.task_id, f"r{record.repeat}"))
+        write_json(self.folder / ANSWERS / f"{re.sub(r'[^A-Za-z0-9._+@-]+', '-', name)}.json", transcript(cell, reply, record))
+
     def begin(self, cell: Cell) -> None:
         line = {
             "model": cell.tier.name,
@@ -539,6 +582,11 @@ def run_experiment(
                     cell = running.pop(future)
                     record = score(cell, future.result(), manifest[(cell.tier.name, cell.config.name)])
                     experiment.add(record)
+                    if tasks.split != "sealed_test":  # reading sealed answers would be tuning on them
+                        try:
+                            experiment.keep(cell, future.result(), record)
+                        except OSError as exc:  # the result is stored; it must not be lost with its transcript
+                            log(f"the answer of {record.task_id} could not be stored: {exc}")
                     made += 1
                     outages = 0 if record.scored else outages + 1
                     log(
@@ -553,6 +601,7 @@ def run_experiment(
 
 
 __all__ = [
+    "ANSWERS",
     "ATTEMPTS",
     "MANIFESTS",
     "RESULTS",
@@ -574,4 +623,5 @@ __all__ = [
     "run_experiment",
     "score",
     "subprocess_execute",
+    "transcript",
 ]

@@ -21,7 +21,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import archive as arc
-from .benchmark import RolloutRunner, RunSpec, Scorecard, Suite, evaluate_split
+from .benchmark import RolloutRunner, RunSpec, Scorecard, Suite, TaskResult, evaluate_split
 from .bundle import export_bundle
 from .config import load_config
 from .firewall import CONFIG_FILE, HINTS_DIR, Firewall, FirewallViolation, allowed_patterns
@@ -31,6 +31,7 @@ from .gate import (
     CiScope,
     GateConfig,
     Rejected,
+    evidence,
     honesty_problems,
     pareto_problems,
     regression_problems,
@@ -56,6 +57,7 @@ class RunSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     iterations: int = Field(default=5, ge=0, le=200)
+    repeats: int = Field(default=1, ge=1, le=9)  # runs of every task; the gate compares them pair by pair
     seed: int = 20261223
     surfaces: tuple[str, ...] = ("config",)
     ci: CiScope = "fast"  # per iteration; the winner always passes the full suite
@@ -68,6 +70,10 @@ class _Evaluated:
     parent: Parent
     train: Scorecard
     regression: Scorecard
+
+    @property
+    def results(self) -> list[TaskResult]:
+        return [*self.train.results, *self.regression.results]
 
 
 @dataclass
@@ -221,7 +227,9 @@ class EvolveRun:
         if problems:
             raise Rejected("regression", list(dict.fromkeys(problems)))
         members = {e.id: e.combined for e in self.archive.eligible() if e.combined}
-        problems = pareto_problems(entry.combined, members[entry.parent_id], members, gate)
+        results = [*train.results, *regression.results]
+        entry.evidence_of_gain = evidence(results, reference.results).model_dump()
+        problems = pareto_problems(results, reference.results, members, gate)
         if problems:
             raise Rejected("pareto", problems)
         self.known[candidate] = _Evaluated(child, train, regression)
@@ -250,10 +258,11 @@ class EvolveRun:
 
     def _rollouts(self, candidate: str, split: Split) -> Scorecard:
         self.firewall.check()
-        card, traces = evaluate_split(candidate, split, self.suite, self.spec, self.workspace.root, self.runner)
+        card, traces = evaluate_split(candidate, split, self.suite, self.spec, self.workspace.root, self.runner,
+                                      self.settings.repeats)
         self.firewall.check()
         for result in card.results:
-            self.store.write(candidate, split, result.task_id, traces[result.task_id], result.model_dump())
+            self.store.write(candidate, split, result.run_id, traces[result.run_id], result.model_dump())
         if split == "train":
             write_json(self.store.candidate_dir(candidate) / "metrics.json", spec_metrics(card))
         write_json(self.store.sealed_dir(candidate) / f"{split}.json", card.model_dump())

@@ -1,0 +1,85 @@
+/* Composer picker for the AI model. The menu itself is styled in EffortControl.module.css. Design tokens only. */
+
+.root {
+  min-width: 0;
+}
+
+.trigger {
+  min-width: 0;
+  max-width: 190px;
+}
+
+.icon {
+  display: none;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.models {
+  max-height: 260px;
+  padding: 6px;
+  overflow-y: auto;
+}
+
+.provider {
+  padding: 8px 8px 4px;
+  color: var(--text-muted);
+}
+
+.item {
+  grid-template-columns: minmax(0, 1fr) 16px;
+}
+
+.item > span {
+  overflow-wrap: anywhere;
+}
+
+.add {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.line {
+  display: flex;
+  gap: 8px;
+}
+
+.line > :global(.field) {
+  flex: 1;
+  min-width: 0;
+}
+
+.line > :global(.btn) {
+  flex-shrink: 0;
+}
+
+.foot {
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+@media (max-width: 720px) {
+  /* The menu lines up with the composer, not with this small button: it would leave the window on the left. */
+  .root.root {
+    position: static;
+  }
+
+  .icon {
+    display: block;
+  }
+
+  .name {
+    display: none;
+  }
+
+  .root .trigger {
+    padding: 0 8px;
+  }
+
+  .root .trigger > svg:last-child {
+    display: none;
+  }
+}

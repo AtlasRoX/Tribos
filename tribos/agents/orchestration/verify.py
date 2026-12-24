@@ -10,21 +10,97 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from ...agentic.budget import BudgetExhausted, estimate_tokens  # noqa: F401
 from ...agentic.control import RunCancelled
+from ...config.settings import get_bool
 from ...utils.output_contract import writer_rule
 from ...verify.verifier import VerificationReport
-from .context import RunContext, logger, orchestrator_module
+from .context import RunContext, logger, mark_layer, orchestrator_module
+
+
+# A sentence that throws a witness out because it lies outside the claim's domain. Only words about the domain count:
+# "reject", "invalid" or "not in" alone also appear in an answer that accepts the witness ("x = 2 violates it, so we
+# reject the statement", "the limit is not in question").
+_NUMBER_KIND = (r"(?:(?:non[\s-]?negative|non[\s-]?zero|positive|negative|natural|whole|real|rational|"
+                r"valid|admissible|allowed|permitted)\s+)*(?:integers?|numbers?|reals?|rationals?|naturals?|"
+                r"witness(?:es)?|candidates?|counter-?examples?)")
+# Not "the domain of f": a point where a function is undefined can be the counterexample itself.
+_DOMAIN_WORDS = (r"(?:\w+(?:['’]s)?\s+){0,4}?domain\b(?!\s+of\s+(?:(?:the\s+)?(?:function|map|expression)\b|"
+                 r"(?!the\b|all\b)\$?\\?\w{1,3}\b))")
+_NUMBER_SET = r"\$?\s*(?:\\mathbb\b|[ℤℕℚℝ]|[ZNQR]\b)"
+_OUT_OF_DOMAIN_RE = re.compile(
+    rf"\b(?:out(?:side)?[\s-]+of|outside|violates?)[\s-]+{_DOMAIN_WORDS}|"
+    rf"\b(?:not|never)\s+(?:in|within|inside|part\s+of|an?\s+element\s+of)\s+{_DOMAIN_WORDS}|"
+    r"\b(?:inadmissible|not\s+(?:admissible|allowed|permitted))\b|"
+    r"\binvalid\s+(?:witness|candidate|counter-?example)|"
+    # These also say why a claim fails ("1/2 is not an integer"), so they count only next to a discarded witness.
+    rf"(?P<kind>\b(?:not|never)\s+(?:an?\s+)?{_NUMBER_KIND}\b|\b(?:not|never)\s+in\s+(?:{_NUMBER_SET}|the\s+interval\b)|"
+    rf"\boutside\s+the\s+interval\b|(?:\\notin\b|∉)\s*{_NUMBER_SET})",
+    re.IGNORECASE,
+)
+_DISCARDED_RE = re.compile(r"\b(?:reject\w*|discard\w*|exclud\w*|dismiss\w*|rule[sd]?\s+(?:it\s+)?out|refutes\s+nothing|"
+                           r"(?:does|do|can)\s*not\s+(?:refute|count|apply))\b", re.IGNORECASE)
+# "so we reject the statement", "the claim is rejected": the claim is discarded, not the witness.
+_CLAIM_WORDS = r"(?:claim|statement|conjecture|hypothesis|proposition|theorem|assertion|inequality|identity)"
+_CLAIM_DISCARDED_RE = re.compile(rf"\b(?:reject|discard|dismiss)\w*\s+(?:the\s+|this\s+)?(?:\w+\s+)?{_CLAIM_WORDS}\b|"
+                                 rf"\b{_CLAIM_WORDS}\s+(?:\w+\s+){{0,3}}(?:reject|discard|dismiss)\w*", re.IGNORECASE)
+# "x = 2 is not outside the domain", "if -1 were outside the domain": no rejection.
+_UNREJECTED_RE = re.compile(r"(?:\b(?:not|never|nor|isn['’]t|if|unless|whether|were)\s+(?:\w+\s+){0,2}|"
+                            r"\b(?:if|unless|whether)\b[^,;]*)$", re.IGNORECASE)
+# What may stand between a value and the words that put it outside the domain ("x = -3 lies", "but is rejected as").
+# Anything else has a subject of its own: in "at n = 3, sqrt(n) is not an integer" the witness is not what is rejected.
+_SAID_OF_IT_RE = re.compile(
+    r"(?:[\s,()]|\b(?:the|a|an|this|that|which|it|itself|candidate|witness|value|point|number|counter-?example|is|was|are|"
+    r"be|being|been|lies|falls|sits|clearly|therefore|thus|hence|so|also|must|has|to|rejected|discarded|excluded|dismissed|"
+    r"ruled|out|as|for|and|but)\b)*", re.IGNORECASE)
+_SENTENCE_BREAK_RE = re.compile(r"(?<=[.!?])[)\]\"'*_]*\s+|\n+")
+_CLAUSE_BREAK_RE = re.compile(r";|:\s|,\s*(?:and|but|while|whereas|so|yet|although|though|because|since|which)\b|"
+                              r"\b(?:while|whereas|because|since)\b", re.IGNORECASE)
+_WITNESS_VALUE_RE = re.compile(r"(?<![\w.^])-?\d+(?:\.\d+)?(?:\s*/\s*\d+)?(?![\w]|\.\d)")
+
+
+def _plain_values(text: str) -> str:
+    """`text` with typographic minus signs and LaTeX fractions written plainly ("−\\frac{1}{7}" -> "-1/7")."""
+    text = (text or "").replace("−", "-").replace("$", " ")
+    return re.sub(r"\\[dt]?frac\s*\{\s*(-?\d+)\s*\}\s*\{\s*(\d+)\s*\}", r"\1/\2", text)
+
+
+def _values_in(text: str) -> list[str]:
+    return [re.sub(r"\s+", "", m.group(0)) for m in _WITNESS_VALUE_RE.finditer(text)]
+
+
+def rejects_witness_domain(text: str, witness: Any) -> bool:
+    """Whether `text` says that this witness lies outside the claim's domain.
+
+    The rejection must be about the witness's own value: the value its clause names, or, for a clause that names none
+    ("..., but is rejected as out of domain"), the first value of the sentence, which is the sentence's subject."""
+    names = " ".join(map(str, witness.values())) if isinstance(witness, dict) else str(witness)
+    if not isinstance(witness, dict):
+        names = re.sub(r"['\"]?\w+['\"]?\s*[:=]", " ", names)  # "{'x': -3}" and "x = -3" name the value -3
+    wanted = set(_values_in(_plain_values(names)))
+    if not wanted:
+        return False
+    for sentence in _SENTENCE_BREAK_RE.split(_plain_values(text)):
+        for m in _OUT_OF_DOMAIN_RE.finditer(sentence):
+            starts = [0, *(b.end() for b in _CLAUSE_BREAK_RE.finditer(sentence, 0, m.start()))]
+            lead = sentence[starts[-1]:m.start()]
+            if _UNREJECTED_RE.search(lead):
+                continue
+            if m.group("kind") and not _DISCARDED_RE.search(_CLAIM_DISCARDED_RE.sub(" ", sentence)):
+                continue
+            values = list(_WITNESS_VALUE_RE.finditer(lead))
+            if not _SAID_OF_IT_RE.fullmatch(lead[values[-1].end():] if values else lead):
+                continue
+            subject = _values_in(lead)[-1:] or _values_in(sentence[:m.start()])[:1] or _values_in(sentence[m.end():])[:1]
+            if subject and subject[0] in wanted:
+                return True
+    return False
 
 
 def reconcile_math_artifacts_with_answer(run: RunContext) -> None:
     """Make mathematical tool results and artifacts agree with the final revised text.
 
-    If the revised text explicitly rejects a candidate witness / counterexample, or proves the universal theorem
-    instead of accepting the refutation, the tool result and artifact are invalidated and marked as historical
-    attempts so they cannot certify the corrected answer.
+    If the revised text explicitly rejects a candidate witness / counterexample as outside the claim's domain, the tool
+    result and artifact are invalidated and marked as historical attempts so they cannot certify the corrected answer.
     """
-    import re
-
-    resp = (run.candidate_response or "").lower()
     art = run.execution_artifacts.get("math_agent")
     if not isinstance(art, dict) and run.agent_state is not None:
         art = (getattr(run.agent_state, "artifacts", None) or {}).get("math_agent")
@@ -33,31 +109,16 @@ def reconcile_math_artifacts_with_answer(run: RunContext) -> None:
 
     # Check for candidate witness in art
     results = ((art.get("answer") or {}).get("results") or []) + (art.get("results") or [])
-    ces: list[str] = [str(r.get("counterexample")) for r in results if isinstance(r, dict) and r.get("counterexample") is not None]
+    ces: list[Any] = [r["counterexample"] for r in results if isinstance(r, dict) and r.get("counterexample") is not None]
     if art.get("counterexample") is not None:
-        ces.append(str(art.get("counterexample")))
+        ces.append(art["counterexample"])
 
-    rejected_in_text = False
-    rejection_reason = ""
-    for ce in ces:
-        ce_clean = ce.strip("{}'\" ")
-        if ce_clean and (
-            ("reject" in resp and ce_clean in resp)
-            or ("outside" in resp and ce_clean in resp)
-            or ("not in" in resp and ce_clean in resp)
-            or ("invalid" in resp and ce_clean in resp)
-        ):
-            rejected_in_text = True
-            rejection_reason = f"Candidate witness {ce} rejected in revised answer as out of domain"
-            break
+    # Only an explicit statement that this witness lies outside the domain cancels the result. Agreeing prose ("x = 2
+    # violates it, so we reject the statement") and a bound such as ">= 1" are no evidence against it.
+    rejected = next((ce for ce in ces if rejects_witness_domain(run.candidate_response or "", ce)), None)
+    rejection_reason = f"Candidate witness {rejected} rejected in revised answer as out of domain"
 
-    # Also check if text proves the universal inequality / statement contrary to tool's disproof
-    if not rejected_in_text and art.get("status") in ("verified", "partially_verified") and any(r.get("status") == "disproved" for r in results if isinstance(r, dict)):
-        if re.search(r"\b(?:for\s+every|for\s+all)\b.*>.*(?:holds|true|established)", resp) or ">= 1 > 0" in resp or ">= 1" in resp:
-            rejected_in_text = True
-            rejection_reason = "Final answer established the universal claim and rejected candidate refutation"
-
-    if rejected_in_text:
+    if rejected is not None:
         art["status"] = "rejected"
         art["invalidated"] = True
         art["historical"] = True
@@ -251,24 +312,34 @@ async def check_and_correct(run: RunContext) -> None:
         # cut off (less output than the draft it rewrites) is not started (audit F3).
         revision_alloc: Any = None
         skip_reason = ""
-        if agent_state is not None:
+        skip_title = "Skipped the revision: the agent budget is used up"
+        too_large = getattr(run, "too_large", False)
+        if not get_bool("TRIBOS_REVISION"):
+            skip_title = "Skipped the revision: it is switched off"
+            skip_reason = "TRIBOS_REVISION is off"
+        elif too_large:
+            pass  # a revision request holds the refused prompt and the draft: it is longer still
+        elif agent_state is not None:
             from .agent_rounds import generation_allocation
 
             prompt_chars = sum(len(str(m.content)) for m in correction_messages)
             revision_alloc, skip_reason = generation_allocation(
                 agent_state.budget, "revision", prompt_chars, len(candidate_response)
             )
-        if skip_reason:
+        if too_large and not skip_reason:
+            pass
+        elif skip_reason:
             await emit(
                 "revision",
-                title="Skipped the revision: the agent budget is used up",
+                title=skip_title,
                 text=f"{skip_reason[:200]}. Contradicted statements are still removed and the rest is reported as checked.",
                 status="error",
             )
         else:
             await emit("revision", title="Revising the answer to fix them", status="running")
             correction_attempted = True
-        if not skip_reason:
+            mark_layer(run, "revision")
+        if not skip_reason and not too_large:
             budget = agent_state.budget if agent_state is not None else None
             holder: dict[str, Any] = {"alloc": revision_alloc}
             revised_parts: list[str] = []
@@ -313,6 +384,7 @@ async def check_and_correct(run: RunContext) -> None:
                 # A revision fixes claims, never code: the model re-typed a draft's Python with its indentation
                 # flattened (every indent one space), so the script it produced would not run.
                 revised = preserve_code_blocks(candidate_response, revised)
+                mark_layer(run, "revision", worked=bool(revised.strip()))
                 await before_verification(revised)
                 revised_report = orch.verifier.verify_response(
                     query=query,

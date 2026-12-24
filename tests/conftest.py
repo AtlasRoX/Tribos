@@ -145,6 +145,9 @@ def _prepare_environment() -> Path:
         os.environ.pop(name, None)
     # The API module loads .env at import unless told not to (app/backend/main.py).
     os.environ["TRIBOS_LOAD_DOTENV"] = "0"
+    # The suite is local development, and a CI machine may have no container runtime. The refusal that is the default
+    # everywhere else has tests of its own (tests/test_feat_sandbox_isolation_default.py).
+    os.environ["TRIBOS_SANDBOX_ALLOW_UNISOLATED"] = "1"
     state_root = Path(tempfile.mkdtemp(prefix="tribos-pytest-state-"))
     os.environ["TRIBOS_DATA_DIR"] = str(state_root)
     atexit.register(shutil.rmtree, state_root, ignore_errors=True)

@@ -92,7 +92,9 @@ substitute for it.
      (`BANNED_MODULES`: `numpy.ctypeslib`, `numpy.f2py`, `sympy.utilities.autowrap`, `sympy.printing.preview`,
      the pandas clipboard, ...), and the matching names and attributes (`load_library`, `CDLL`, `ctypes`,
      `autowrap`, `preview`, `Popen`, `startfile`, the HDF5 low-level `h5f` API, ...). The 2026-11-04 audit
-     (AUDIT-102) loaded kernel32 through `import numpy.ctypeslib as c` with a computed library name.
+     (AUDIT-102) loaded kernel32 through `import numpy.ctypeslib as c` with a computed library name;
+   - text that a library would run as Python: a string given to `sympy.lambdify`, a `DataFrame.query` expression with
+     `@`, an attribute or a method call, and `DataFrame.eval` and `pd.eval` entirely.
 3. **A separate process.** `sys.executable -I` (isolated mode: PYTHON* variables ignored, no user site-packages,
    the script directory not on `sys.path`). `-S` is not used because the scientific stack lives in
    site-packages. The working directory is a fresh temporary `work/` folder that holds only read-only copies of
@@ -108,6 +110,11 @@ substitute for it.
    inside the work directory** (h5py's C-level `h5f.create`/`h5f.open`, which `h5py.File` calls, check the path;
    `h5py.File(<computed path>, 'w')` once created a file outside it). `tests/test_fix_audit_102_sandbox_escapes.py`
    replays the audit's payloads.
+   **Text evaluated by a library** gets the same treatment, because the AST cannot see a computed string or the name of
+   a SymPy symbol. The modules that call `eval` or `exec` on such text (`lambdify`, the SymPy parsers and plotting,
+   `mpmath.identify`) run it with the restricted builtins and refuse interpreter internals and `str.format`. pandas
+   expressions may read columns and call the listed math functions, nothing else. `tests/test_feat_sandbox_text_evaluation.py`
+   holds the payloads.
 5. **No secrets in the environment.** The child's environment is built from an allowlist: PATH,
    SYSTEMROOT/WINDIR, PATHEXT, TEMP/TMP (pointing into the run's own temp folder), PYTHONHASHSEED, and the
    thread and backend settings the runner sets itself (MPLBACKEND=Agg, MPLCONFIGDIR, NUMBA_CACHE_DIR, *_NUM_THREADS=1).
@@ -136,7 +143,7 @@ substitute for it.
 
 ### The SageMath path
 
-Under strict isolation (`TRIBOS_SANDBOX_STRICT_LIMITS=1`) SageMath is refused unless `TRIBOS_SANDBOX_ALLOW_UNISOLATED=1`, like the subprocess backend: the container backend does not carry it (AUDIT-103).
+SageMath is refused unless `TRIBOS_SANDBOX_ALLOW_UNISOLATED=1` (local development), like the subprocess backend: the container backend does not carry it (AUDIT-103).
 
 SageMath used to bypass the sandbox entirely: model-written Sage ran through a bare `subprocess.run` with no
 policy, no network block, no resource caps and a timeout that did not kill descendants. It is now contained:
@@ -256,7 +263,7 @@ What it does not do:
 ### Strict mode and degraded mode
 
 - **Strict mode** (`TRIBOS_SANDBOX_STRICT_LIMITS=1`): a run whose resource limits could not be applied **fails**
-  instead of continuing. It also refuses the subprocess backend unless
+  instead of continuing. The subprocess backend is refused in either mode unless
   `TRIBOS_SANDBOX_ALLOW_UNISOLATED=1` is set explicitly.
 - **Degraded mode**: when a limit cannot be applied — a Job Object that could not be assigned, an `RLIMIT` that
   could not be set — the run continues with the limits it *did* get, and the report says so in
@@ -304,7 +311,7 @@ The server-wide ceilings (all in the `Code sandbox` group of the settings regist
 | `TRIBOS_SANDBOX_BACKEND` | `auto` | `auto`, `subprocess`, `container` or `appcontainer`. |
 | `TRIBOS_SANDBOX_IMAGE` | `tribos-sandbox:local` | The container image to run code in. Pin by digest in production. |
 | `TRIBOS_SANDBOX_STRICT_LIMITS` | `false` | Fail a run whose limits could not be applied. |
-| `TRIBOS_SANDBOX_ALLOW_UNISOLATED` | `false` | Allow the subprocess backend in strict mode. Development only. |
+| `TRIBOS_SANDBOX_ALLOW_UNISOLATED` | `false` | Allow the subprocess backend and SageMath, which have no OS-level isolation. Local development only. |
 | `TRIBOS_SANDBOX_SAGE_ENABLED` | `true` | Offer the SageMath tools. `TRIBOS_SANDBOX=off` overrides this. |
 | `TRIBOS_SANDBOX_SAGE_TIMEOUT_S` | 120 | Wall-clock limit of one SageMath execution, seconds (10–600). |
 | `TRIBOS_SANDBOX_SAGE_ALLOW_WSL` | `false` | Allow SageMath inside WSL, where the Python-level guards do not apply. |

@@ -54,7 +54,10 @@ The judge (a model) proposes; `judge.apply_judgement` keeps only what the ledger
   with the reason in its note.
 - **solver runs:** a `continuum` finding counts only with the seal its test asks for, worked out again from its checks.
   A deliverable served by such a test needs that seal too, so no calculation can stand in for the simulation.
-- **infeasible:** needs a stated reason, for example "open problem".
+- **infeasible:** needs a stated reason **and a cited finding of the deliverable's own tests** that shows it: one that
+  refutes what the test set out to show, or a passed one at the `sourced` level or stronger (for example a source that
+  says the problem is open). The judge's word alone leaves the deliverable "partial" or "open", with the reason in its
+  note.
 - **hypothesis verdicts:** "supported" or "refuted" needs a finding of a test planned for that hypothesis, at the
   `sourced` level or stronger (a model-written argument alone decides nothing). "Supported" may not cite a finding
   that refutes it. Otherwise the verdict becomes "undecided", with the reason in its note.

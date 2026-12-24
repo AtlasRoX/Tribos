@@ -9,11 +9,15 @@ from __future__ import annotations
 
 import asyncio
 import os
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from .context import RunContext, orchestrator_module
 
+if TYPE_CHECKING:
+    from ...agentic.budget import Allocation
+
 DEFAULT_TIMEOUT_S = 240.0
+MIN_REPLY_TOKENS = 1024  # a code block or a program shorter than this is cut off
 
 
 def stage_model(run: RunContext) -> str:
@@ -21,9 +25,29 @@ def stage_model(run: RunContext) -> str:
 
 
 def budget_admits(run: RunContext, calls: int) -> bool:
-    """False when the run budget cannot admit `calls` more model calls (no budget: always admitted)."""
-    budget = getattr(run.agent_state, "budget", None) if run.agent_state is not None else None
-    return budget is None or budget.max_llm_calls - budget.llm_calls >= calls
+    """False when `calls` more model calls do not fit before the ones kept for the final answer and its verification
+    (no budget: always admitted)."""
+    budget = _budget(run)
+    if budget is None:
+        return True
+    return not budget.optional_exhausted() and budget.max_llm_calls - budget.final_reserve_calls - budget.llm_calls >= calls
+
+
+def _budget(run: RunContext) -> Any:
+    return getattr(run.agent_state, "budget", None) if run.agent_state is not None else None
+
+
+def _admit(budget: Any, phase: str, prompt_chars: int) -> Allocation:
+    """Charge one stage call. A conversation that has grown too long for what is left stops here, before admit(): a call
+    refused there ends all optional work of the run, and a shorter one of another stage may still fit."""
+    from ...agentic.budget import BudgetExhausted, estimate_tokens
+    from .agent_rounds import configured_rewrite_cap
+
+    cap = configured_rewrite_cap()
+    least = min(cap, MIN_REPLY_TOKENS)
+    if budget.optional_remaining_tokens() < max(1, estimate_tokens(prompt_chars)) + least:
+        raise BudgetExhausted(f"the next {phase} call does not fit in the tokens left for optional work")
+    return cast("Allocation", budget.admit(phase, prompt_chars, cap, min_output=least))
 
 
 def _content(reply: Any) -> str:
@@ -33,22 +57,46 @@ def _content(reply: Any) -> str:
     return str(content or "").strip()
 
 
+def settle_reply(budget: Any, allocation: Allocation, reply: Any) -> None:
+    """Replace an admitted call's allocation with what it used: the provider's own count when it gave one, else the
+    reply's length. `reply` None: the call failed or was cancelled, and its prompt stays charged."""
+    if reply is None:
+        budget.settle(allocation, failed=True)
+        return
+    from ...agentic import llm
+
+    llm.settle_reply(budget, allocation, reply, _content(reply))
+
+
 async def ask(run: RunContext, system: str, messages: list[tuple[str, str]] | str, *,
-              timeout_s: float = DEFAULT_TIMEOUT_S, model: str | None = None) -> str:
-    """The model's reply to `messages` ([(role, text)] with role "user" or "assistant", or one user text)."""
+              phase: str = "stage", timeout_s: float = DEFAULT_TIMEOUT_S, model: str | None = None,
+              allocation: Allocation | None = None) -> str:
+    """The model's reply to `messages` ([(role, text)] with role "user" or "assistant", or one user text).
+
+    The call is charged to the run budget under `phase` before it is made, unless the caller admitted it already and
+    passes its allocation. The reply is capped to the allocation, which is settled here to what the call used, also
+    after a failure. Raises BudgetExhausted, without calling the model, when it does not fit."""
     from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
     ao = orchestrator_module()
     name = model or stage_model(run)
-    llm = ao.get_llm(model_name=name, api_key=run.api_key, **ao._edit_llm_kwargs(name))
+    budget = _budget(run)
     turns = [("user", messages)] if isinstance(messages, str) else messages
+    if allocation is None and budget is not None:
+        allocation = _admit(budget, phase, len(system) + sum(len(text) for _role, text in turns))
+    llm_kwargs = dict(ao._edit_llm_kwargs(name))
+    if allocation is not None:
+        llm_kwargs["max_tokens"] = allocation.output_cap
     chat: list[Any] = [SystemMessage(content=system)]
     chat += [AIMessage(content=t) if role == "assistant" else HumanMessage(content=t) for role, t in turns]
-    reply = await asyncio.wait_for(llm.ainvoke(chat), timeout_s)
-    budget = getattr(run.agent_state, "budget", None) if run.agent_state is not None else None
-    if budget is not None:
-        budget.llm_calls += 1
+    reply: Any = None
+    try:
+        llm = ao.get_llm(model_name=name, api_key=run.api_key, **llm_kwargs)
+        reply = await asyncio.wait_for(llm.ainvoke(chat), timeout_s)
+    finally:
+        if allocation is not None and budget is not None:
+            settle_reply(budget, allocation, reply)
     return _content(reply)
 
 
-__all__ = ["ask", "budget_admits", "stage_model"]
+__all__ = ["ask", "budget_admits", "settle_reply", "stage_model"]

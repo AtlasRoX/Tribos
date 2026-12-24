@@ -40,6 +40,8 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--ci", choices=("fast", "full"), default="fast",
                      help="test scope per iteration; the winner always has to pass the full suite")
     run.add_argument("--ci-workers", type=int, default=4)
+    run.add_argument("--repeats", type=int, default=1,
+                     help="runs of every task; more runs decide smaller improvements and cost as many times more")
     run.add_argument("--tolerance", type=float, default=0.0, help="allowed drop of the regression verified pass rate")
     run.add_argument("--suite", type=Path, help="folder with train.jsonl, regression.jsonl and held_out.jsonl")
     run.add_argument("--run-id")
@@ -70,7 +72,7 @@ def _run(args: argparse.Namespace) -> int:
                    temperature=args.temperature, max_tokens=args.max_tokens, max_seconds=args.max_seconds,
                    concurrency=args.concurrency)
     settings = RunSettings(
-        iterations=args.iterations, seed=args.seed, ci=args.ci, gate=GateConfig(regression_tolerance=args.tolerance),
+        iterations=args.iterations, repeats=args.repeats, seed=args.seed, ci=args.ci, gate=GateConfig(regression_tolerance=args.tolerance),
         surfaces=tuple(s.strip() for s in args.surfaces.split(",") if s.strip()),
         proposer="fixed list (dry run)" if args.dry_run else args.proposer_model or args.model)
     model: ModelFn
@@ -82,7 +84,7 @@ def _run(args: argparse.Namespace) -> int:
         load_dotenv(source / ".env")
         model = chat_model(settings.proposer)
         searched = len(suite.split("train")) + len(suite.split("regression"))
-        rollouts = (settings.iterations + 1) * searched + 2 * len(suite.split("held_out"))
+        rollouts = ((settings.iterations + 1) * searched + 2 * len(suite.split("held_out"))) * settings.repeats
         print(f"This run calls {spec.model} for up to {rollouts} tasks of at most {spec.max_tokens:,} tokens each "
               f"({rollouts * spec.max_tokens:,} tokens at the most), plus the proposals of {settings.proposer}.")
     run_id = check_id(args.run_id or datetime.now(UTC).strftime("%Y%m%d-%H%M%S") + ("-dry" if args.dry_run else ""))

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { activeModel, isUsable, keyFor, modelAfterSetup, modelGroups } from "../src/lib/models.ts";
+import { activeModel, isUsable, keyFor, modelAfterSetup, modelGroups, modelLabel, offeredId } from "../src/lib/models.ts";
 import { addProvider, checkKey, chooseModels, loadModels, removeProvider } from "../src/services/providerService.ts";
 import { ApiError } from "../src/services/apiClient.ts";
 
@@ -31,7 +31,18 @@ test("setting up a provider changes the model only when the one in use does not 
   assert.equal(modelAfterSetup(MODELS, { anthropic: "k" }, "lab:m1", "anthropic"), "claude-x");
   assert.equal(modelAfterSetup(MODELS, {}, "lab:m1", "no-models-yet"), "lab:m1");
   assert.equal(modelAfterSetup(MODELS, {}, "gone:m2", "gone"), "");
+  // Nothing chosen yet: the provider just set up is used, although another one happens to have a key.
+  assert.equal(modelAfterSetup(MODELS, { anthropic: "k" }, "", "anthropic"), "claude-x");
+  assert.equal(modelAfterSetup(MODELS, {}, "", "anthropic"), "");
   assert.equal(activeModel("", "gpt-x"), "gpt-x");
+});
+
+test("a model is named by the last part of its id, and found again under the id the server offers", () => {
+  assert.equal(modelLabel({ id: "nvidia/nemotron-3.5", name: "nvidia/nemotron-3.5" }), "nemotron-3.5");
+  assert.equal(modelLabel({ id: "claude-x", name: "Claude X" }), "Claude X");
+  assert.equal(offeredId(MODELS, "lab", "m1"), "lab:m1");
+  assert.equal(offeredId(MODELS, "openai", "gpt-x"), "gpt-x");
+  assert.equal(offeredId(MODELS, "openai", "m1"), undefined);
 });
 
 test("provider requests carry the token, and a failed check gives the server's reason", async (t) => {

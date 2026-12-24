@@ -8,6 +8,8 @@ from typing import Any
 
 from tribos.eval.ablation.config import (
     CORE,
+    LAYER_PHASES,
+    STAGE_LAYERS,
     LayerToggleConfig,
     ModelTier,
     RunManifest,
@@ -92,14 +94,18 @@ def good_reply(
     """The right answer to a numeric task, with a report of the given status."""
     answer = cell.task.case.answer
     assert answer is not None
-    ran = ("decompose", *cell.config.enabled_layers) if phases is None else phases
+    ran = ("decompose", *(k for k in cell.config.enabled_layers if k in LAYER_PHASES)) if phases is None else phases
+    signed = {k: "worked" for k in cell.config.enabled_layers if k in STAGE_LAYERS}
     return Reply(
         wall_s=seconds,
         usage={"prompt_tokens": tokens - 100, "completion_tokens": 100, "model_calls": 3, "tool_calls": 1, **usage},
         payload={
             "response": f"$x = \\boxed{{{answer.numeric_answer}}}$",
             "verification_report": {"status": status, "passed": True, "defects": []},
-            "execution_artifacts": {"agent_run": {"phases": [{"phase": name} for name in ran]}},
+            "execution_artifacts": {
+                "agent_run": {"phases": [{"phase": name} for name in ran]},
+                "pipeline_layers": signed,
+            },
         },
     )
 

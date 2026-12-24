@@ -5,7 +5,7 @@ import { AlertTriangle, ChevronRight, CircleAlert, CircleCheck, CircleDashed, Ci
 import { decodeEntities } from "@/lib/entities";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import { emitUi } from "@/lib/uiEvents";
-import { claimSummary, taskHeadline, verificationState } from "@/lib/verificationState";
+import { answerMissing, claimSummary, taskHeadline, verificationState } from "@/lib/verificationState";
 import { unitsSummary } from "@/lib/unitsSummary";
 import type { ClaimCheck, ClaimStatus, TaskOutcome, TaskStatus, VerificationReport } from "@/types/chat";
 
@@ -238,7 +238,7 @@ export function VerificationNotice({ report }: VerificationNoticeProps) {
  * The clean view's one line under an answer: whether it was checked, with the claims a click away. It says exactly what
  * verificationState found, so an answer without a check says so instead of looking like a checked one.
  */
-export function AnswerTrust({ report }: VerificationNoticeProps) {
+export function AnswerTrust({ report, outcome }: VerificationNoticeProps & { outcome?: TaskOutcome | null }) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
   const state = verificationState(report);
@@ -251,6 +251,16 @@ export function AnswerTrust({ report }: VerificationNoticeProps) {
       : "Parts of this answer could not be checked";
   const Icon = problems ? AlertTriangle : state.kind === "verified" || state.kind === "checked" ? CircleCheck : CircleDashed;
   const expandable = problems || claims.length > 0;
+  if (answerMissing(outcome)) {
+    return (
+      <div className="answer-trust" data-verification="not_checked">
+        <button type="button" className="answer-trust-line" disabled>
+          <CircleDashed style={{ width: 15, height: 15, flexShrink: 0 }} aria-hidden="true" />
+          <span>No answer was written, so there was nothing to check</span>
+        </button>
+      </div>
+    );
+  }
   return (
     <div className="answer-trust" data-verification={state.kind}>
       <button type="button" className="answer-trust-line" aria-expanded={expandable ? open : undefined}

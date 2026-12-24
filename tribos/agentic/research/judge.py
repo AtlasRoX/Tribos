@@ -14,7 +14,9 @@ reached its conclusion. The code below accepts only what the evidence supports:
   deliverable's required verification tier; otherwise it falls back to "partial" (some evidence) or "open";
 - a solver run counts only with the seal its test needs, evaluated again from its checks, and a deliverable that needs a
   seal is settled by a finding that holds it and by nothing else;
-- "infeasible" needs a stated reason;
+- "infeasible" needs a stated reason and a cited finding of the deliverable's own tests that shows it: one that refutes
+  what the test set out to show, or a passed one at the sourced level or stronger. The judge's word alone leaves the
+  deliverable "partial" or "open";
 - a hypothesis verdict needs at least one cited finding that exists (a decided verdict without evidence becomes
   "undecided");
 - "concluded" holds only when every deliverable is done or infeasible.
@@ -64,7 +66,7 @@ Reply with ONE JSON object:
 }
 
 Rules:
-- "done" only when a passed finding fully meets the deliverable's acceptance criterion; cite it. "infeasible" only with a concrete reason (e.g. an open problem, or beyond any feasible computation) in the note.
+- "done" only when a passed finding fully meets the deliverable's acceptance criterion; cite it. "infeasible" only when a finding of this deliverable's own tests shows it (a refuted claim, or a passed finding at the sourced level or stronger, e.g. a source that states the problem is open): cite that finding and give the concrete reason in the note. Without such a finding leave it open and propose the test that would show it.
 - Propose new tests only for gaps that block a deliverable or a hypothesis verdict, or to resolve a discrepancy (re-run a doubtful number another way). Do not repeat a test that already passed. At most 6 new tests.
 - A deliverable that "needs a solver run with the seal ..." is settled only by a finding with that seal. For it, propose a test of kind "continuum" with two more fields, "study" ("geometry|structural|circuit|flow") and "seal" (as the deliverable states); never a hand calculation instead. When a finding says the solver is not available, do not propose the test again: leave the deliverable open.
 - "concluded" is true only when every deliverable is done or infeasible.
@@ -168,9 +170,16 @@ def apply_judgement(campaign: dict[str, Any], raw: Any) -> dict[str, Any]:
                         else f"(not yet at the required '{d.get('tier')}' verification level)")
                 elif any(e in good for e in evidence):
                     note = (note + " " if note else "") + "(the cited findings come from tests for other deliverables)"
-        elif status == "infeasible" and len(note) < 15:
-            status = "partial" if evidence else "open"
-        elif status not in ("partial", "open", "infeasible"):
+        elif status == "infeasible":
+            # Shown, not declared: the same evidence a refuted hypothesis needs, from this deliverable's own tests.
+            shown = [e for e in evidence if relevant(e, "serves", d["id"]) and (
+                ledger[e].get("status") == "refuted" or (e in good and meets(ledger[e].get("tier"), "sourced")))]
+            if not shown or len(note) < 15:
+                status = "partial" if evidence else "open"
+                if not shown:
+                    note = (note + " " if note else "") + (
+                        "(called infeasible by the judge, but no finding of its own tests shows it)")
+        elif status not in ("partial", "open"):
             status = "partial" if evidence else "open"
         d.update(status=status, evidence=evidence, note=note.strip())
         accepted_d.append({"id": d["id"], "status": status, "evidence": evidence})

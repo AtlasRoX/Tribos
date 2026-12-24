@@ -229,6 +229,10 @@ SPECIALISED_TOOLS = frozenset({
 def _rk4_computed_by_code(query: str) -> bool:
     """An initial-value problem whose RK4 comparison the response layer computes deterministically
     (tribos.writer.facts, before drafting): no planned Dynamis call is needed for it."""
+    from ..config.settings import get_bool
+
+    if not get_bool("TRIBOS_EXACT_FACTS"):
+        return False
     try:
         from ..writer.facts import parse_ode_problem
 

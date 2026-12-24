@@ -7,16 +7,20 @@ audited the same way; the draft with the fewest failed and most passed statement
 verification of candidates outperforms a larger single model under the same compute (T1, arXiv 2504.04718), and
 matched-compute studies favour this over critic debate.
 
-It never runs for an answer that code computed (computed_results covers it), for a draft with no failed statement,
-or when the run budget cannot admit the extra drafts.
+It never runs for an answer that code computed (computed_results covers it) or for a draft with no failed statement.
+Every extra call is admitted by the run budget before it starts (its prompt and its largest reply) and settled when it
+ends, so parallel drafts cannot overspend it: fewer alternatives are written when fewer fit, and none when none does.
 """
 
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from .context import RunContext, logger, orchestrator_module
+from .context import RunContext, logger, mark_layer
+
+if TYPE_CHECKING:
+    from ...agentic.budget import Allocation
 
 EXTRA_DRAFTS = {"low": 0, "medium": 2, "high": 2, "ultra": 4, "max": 4}
 DRAFT_TIMEOUT_S = 240.0
@@ -32,6 +36,10 @@ def _score(audit: Any) -> tuple[int, int]:
 
 async def best_of_n(run: RunContext) -> None:
     """Replace a first draft that has failed mathematical statements by the best of a few audited alternatives."""
+    from ...config.settings import get_bool
+
+    if not get_bool("TRIBOS_BEST_OF_N"):
+        return
     draft = run.candidate_response or ""
     if not draft.strip() or not run.llm_ok or not run.synthesis_prompt:
         return
@@ -41,6 +49,7 @@ async def best_of_n(run: RunContext) -> None:
     if computations_cover_question(run.tool_results):
         return
     question = run.clean_query or run.resolved_query or run.query or ""
+    mark_layer(run, "best_of_n")
     try:
         first = await asyncio.to_thread(audit_answer, draft, question, run.tool_results)
     except Exception as exc:  # noqa: BLE001 - selection is an improvement, never a reason to fail the run
@@ -52,18 +61,22 @@ async def best_of_n(run: RunContext) -> None:
     effort = str((run.agent_options or {}).get("effort_level") or "medium")
     extra = EXTRA_DRAFTS.get(effort, 2)
     budget = getattr(run.agent_state, "budget", None) if run.agent_state is not None else None
-    if extra <= 0 or (budget is not None and budget.max_llm_calls - budget.llm_calls < extra + 2):
+    if extra <= 0:
         return
-    ao = orchestrator_module()
-    from langchain_core.messages import HumanMessage, SystemMessage
+    from .agent_rounds import parallel_allocations
 
     # Generator-Verifier-Reviser (Aletheia): a draft with a few false statements is revised in place; only a draft the
     # revision cannot fix, or one with many false statements, is regenerated.
     revised: tuple[tuple[int, int], str] | None = None
-    if first_score[0] <= MINOR_FAILURES:
+    messages = _revision(run, draft, first)
+    allocated: list[Allocation] = []
+    if budget is not None and first_score[0] <= MINOR_FAILURES:
+        prompt_chars = len(run.system_prompt or "") + sum(len(text) for _role, text in messages)
+        allocated = parallel_allocations(budget, "best_of_n", prompt_chars, len(draft), 1)
+    if first_score[0] <= MINOR_FAILURES and (budget is None or allocated):
         await run.emit("best_of_n", f"Revising {first_score[0]} false statement(s) in the draft", status="running")
         try:
-            text = await revise(run, draft, first)
+            text = await _write(run, messages, allocated[0] if allocated else None)
             audit = await asyncio.to_thread(audit_answer, text, question, run.tool_results) if text else None
             if audit is not None:
                 revised = (_score(audit), text)
@@ -73,26 +86,24 @@ async def best_of_n(run: RunContext) -> None:
             await _keep(run, draft, first_score, [(first_score, draft), revised], revised, mode="revised")
             return
 
-    await run.emit("best_of_n", f"Drafting {extra} alternatives: the first draft has "
-                                f"{first_score[0]} false statement(s)", status="running")
-
-    async def candidate() -> str:
-        llm = ao.get_llm(model_name=run.synthesis_model, api_key=run.api_key, **ao._edit_llm_kwargs(run.synthesis_model))
-        reply = await asyncio.wait_for(llm.ainvoke([SystemMessage(content=run.system_prompt),
-                                                    HumanMessage(content=run.synthesis_prompt)]), DRAFT_TIMEOUT_S)
-        if budget is not None:
-            budget.llm_calls += 1
-        return str(getattr(reply, "content", "") or "").strip()
-
-    texts = await asyncio.gather(*(candidate() for _ in range(extra)), return_exceptions=True)
+    allocations: list[Allocation | None] = [None] * extra
+    if budget is not None:
+        prompt_chars = len(run.system_prompt or "") + len(run.synthesis_prompt)
+        allocations = [*parallel_allocations(budget, "best_of_n", prompt_chars, len(draft), extra)]
+    if not allocations and revised is None:
+        return  # the budget has no room for another draft: the first one stands
+    if allocations:
+        await run.emit("best_of_n", f"Drafting {len(allocations)} alternatives: the first draft has "
+                                    f"{first_score[0]} false statement(s)", status="running")
+    texts = await asyncio.gather(*(_write(run, run.synthesis_prompt, a) for a in allocations), return_exceptions=True)
     scored: list[tuple[tuple[int, int], str]] = [(first_score, draft)] + ([revised] if revised else [])
-    for text in texts:
-        if isinstance(text, str) and text:
+    for alternative in texts:
+        if isinstance(alternative, str) and alternative:
             try:
-                audit = await asyncio.to_thread(audit_answer, text, question, run.tool_results)
+                audit = await asyncio.to_thread(audit_answer, alternative, question, run.tool_results)
             except Exception:  # noqa: BLE001
                 continue
-            scored.append((_score(audit), text))
+            scored.append((_score(audit), alternative))
     await _keep(run, draft, first_score, scored, min(scored, key=lambda s: s[0]), mode="best_of_n")
 
 
@@ -104,15 +115,19 @@ _REVISE_INSTRUCTION = """An exact checker found these statements in your draft f
 Rewrite the complete answer. Correct exactly these statements and anything that depends on them; keep everything else (structure, citations, verified values) unchanged. Do not mention the checker or that the answer was revised."""
 
 
-async def revise(run: RunContext, draft: str, audit: Any) -> str:
-    """The draft with its failed statements corrected by the model (one call)."""
-    from .llm_call import ask
-
+def _revision(run: RunContext, draft: str, audit: Any) -> list[tuple[str, str]]:
+    """The conversation that asks the model to correct the draft's failed statements."""
     failures = "\n".join(f"- {c.text[:300]}" + (f" (checker: {c.detail[:200]})" if c.detail else "")
                          for c in (getattr(audit, "failed", None) or [])[:8])
-    messages = [("user", run.synthesis_prompt), ("assistant", draft),
-                ("user", _REVISE_INSTRUCTION.format(failures=failures))]
-    return (await ask(run, run.system_prompt, messages, timeout_s=DRAFT_TIMEOUT_S, model=run.synthesis_model)).strip()
+    return [("user", run.synthesis_prompt), ("assistant", draft), ("user", _REVISE_INSTRUCTION.format(failures=failures))]
+
+
+async def _write(run: RunContext, messages: list[tuple[str, str]] | str, allocation: Allocation | None) -> str:
+    """One whole answer from the synthesis model, paid from its allocation (None: the run has no budget)."""
+    from .llm_call import ask
+
+    return (await ask(run, run.system_prompt, messages, timeout_s=DRAFT_TIMEOUT_S, model=run.synthesis_model,
+                      allocation=allocation)).strip()
 
 
 async def _keep(run: RunContext, draft: str, first_score: tuple[int, int], scored: list[tuple[tuple[int, int], str]],
@@ -121,6 +136,7 @@ async def _keep(run: RunContext, draft: str, first_score: tuple[int, int], score
     record = {"candidates": len(scored), "mode": mode, "first": {"failed": first_score[0], "passed": -first_score[1]},
               "kept": {"failed": best_score[0], "passed": -best_score[1]}, "replaced": best is not draft}
     run.execution_artifacts["best_of_n"] = record
+    mark_layer(run, "best_of_n", worked=True)
     if best is draft:
         await run.emit("best_of_n", "Kept the first draft", f"{len(scored)} drafts audited; none had fewer false "
                                                            "statements", status="done")

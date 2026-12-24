@@ -3,9 +3,9 @@ Self-consistency for choose-one questions (opt-in: TRIBOS_MC_VOTES, the number o
 
 The same question answered twice can pick different options (run-to-run variation on GPQA items, 2026-11-07). Majority
 voting over independent drafts (Wang et al., "Self-Consistency Improves Chain of Thought Reasoning", ICLR 2023) is a
-different mechanism from the independent cross-check, which adjudicated one disagreement and, measured, overturned
-right answers (cross_check.py): here no draft is judged, the most frequent option wins, and a tie keeps the first
-draft.
+different mechanism from adjudicating one disagreement, which was tried as an independent cross-check and removed: it
+only overturned right answers (docs/benchmarks/2026-11-06-failure-analysis.md). Here no draft is judged, the most
+frequent option wins, and a tie keeps the first draft.
 
 Off by default (1 vote): it multiplies the drafting cost by the number of votes. Set 3 or 5 to use it.
 """
@@ -15,9 +15,12 @@ from __future__ import annotations
 import asyncio
 import re
 from collections import Counter
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from .context import RunContext, logger, orchestrator_module
+from .context import RunContext, logger
+
+if TYPE_CHECKING:
+    from ...agentic.budget import Allocation
 
 DRAFT_TIMEOUT_S = 240.0
 _ANSWER_RE = re.compile(r"(?i)\banswer\s*[:\-]?\s*\**\s*\(?([A-H])\)?(?![A-Za-z])")
@@ -66,23 +69,22 @@ async def mc_vote(run: RunContext) -> None:
     first = answer_letter(draft, letters)
     if not first:
         return
+    from .agent_rounds import parallel_allocations
+    from .llm_call import ask
+
+    prompt = run.synthesis_prompt
+    allocations: list[Allocation | None] = [None] * (k - 1)
     budget = getattr(run.agent_state, "budget", None) if run.agent_state is not None else None
-    if budget is not None and budget.max_llm_calls - budget.llm_calls < k + 1:
-        return
-    ao = orchestrator_module()
-    from langchain_core.messages import HumanMessage, SystemMessage
-
-    await run.emit("mc_vote", f"Drafting {k - 1} more answers to vote on the option", status="running")
-
-    async def candidate() -> str:
-        llm = ao.get_llm(model_name=run.synthesis_model, api_key=run.api_key, **ao._edit_llm_kwargs(run.synthesis_model))
-        reply = await asyncio.wait_for(llm.ainvoke([SystemMessage(content=run.system_prompt),
-                                                    HumanMessage(content=run.synthesis_prompt)]), DRAFT_TIMEOUT_S)
-        if budget is not None:
-            budget.llm_calls += 1
-        return str(getattr(reply, "content", "") or "").strip()
-
-    results = await asyncio.gather(*(candidate() for _ in range(k - 1)), return_exceptions=True)
+    if budget is not None:
+        # One extra draft can only tie with the first, which then stays: fewer than two are not worth their cost.
+        allocations = [*parallel_allocations(budget, "mc_vote", len(run.system_prompt) + len(prompt), len(draft), k - 1,
+                                             at_least=min(2, k - 1))]
+        if not allocations:
+            return
+    await run.emit("mc_vote", f"Drafting {len(allocations)} more answers to vote on the option", status="running")
+    results = await asyncio.gather(
+        *(ask(run, run.system_prompt, prompt, timeout_s=DRAFT_TIMEOUT_S, model=run.synthesis_model, allocation=a)
+          for a in allocations), return_exceptions=True)
     texts = [t for t in results if isinstance(t, str) and t]
     for t in results:
         if isinstance(t, BaseException):

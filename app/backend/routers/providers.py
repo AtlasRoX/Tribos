@@ -60,7 +60,7 @@ def _public(p: Provider) -> dict[str, Any]:
     return {
         "id": p.id, "name": p.name, "available": providers.available(p), "needs_key": p.needs_key, "local": p.local,
         "custom": p.custom, "base_url": p.base_url if p.custom or p.local else None, "key_env": p.key_env,
-        "key_url": p.key_url, "note": p.note, "models": [{"id": m.id, "name": m.name} for m in p.models],
+        "key_from_environment": providers.key_from_environment(p), "key_url": p.key_url, "note": p.note, "models": [{"id": m.id, "name": m.name} for m in p.models],
     }
 
 

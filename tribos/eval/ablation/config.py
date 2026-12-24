@@ -1,8 +1,9 @@
 """
 What an ablation compares and what it holds fixed: the toggles, the pinned tasks and the manifest of a run.
 
-A configuration is `core` plus optional layers plus an orchestration mode. `core` is plan-execute with the tools and the
-deterministic verification; the verification is always on and the memory is always off, so neither can be switched here.
+A configuration is `core` plus optional layers plus an orchestration mode. `core` is plan-execute with the tools, one
+draft and the deterministic verification, and nothing else; `full` is every layer but the procedural memory, which needs
+a skill store. The verification is always on and the memory is always off, so neither can be switched here.
 Two configurations are compared as evidence about one layer only when they differ in that layer and in nothing else
 (`difference`).
 
@@ -11,6 +12,13 @@ How each switch reaches the pipeline (`environment`, `agent_options`, `removed_p
     counter_evidence    the run option `enable_counter_evidence` and TRIBOS_COUNTER_EVIDENCE
     gaps                the pipeline has no setting for it: the worker process takes the phase out of the registry
     nli                 TRIBOS_NLI: `off`, or `llm` (never `auto`, which would depend on what this computer has cached)
+    math_agent          the run option `enable_math_agent` and TRIBOS_MATH_AGENT
+    chem_agent          the run option `enable_chem_agent` and TRIBOS_CHEM_AGENT
+    codeact             TRIBOS_CODEACT
+    best_of_n           TRIBOS_BEST_OF_N
+    exact_facts         TRIBOS_EXACT_FACTS
+    llm_copy_edit       TRIBOS_LLM_COPY_EDIT_ENABLED
+    revision            TRIBOS_REVISION; the deterministic removal of contradicted statements stays on
     procedural_memory   the run option and TRIBOS_PROCEDURAL_MEMORY_ENABLED, with a frozen copy of a skill store
     orchestration mode  the run's `framework`
 
@@ -25,7 +33,7 @@ import json
 import platform
 import sqlite3
 import tomllib
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from importlib import metadata
 from pathlib import Path
@@ -37,10 +45,34 @@ from ...evals.schema import EvalCase
 from ...evolve.benchmark import BenchTask, Engine, OfflineScript, RunSpec
 from ...evolve.trace_store import check_id
 
-Layer = Literal["counter_evidence", "gaps", "nli", "procedural_memory"]
+Layer = Literal[
+    "counter_evidence",
+    "gaps",
+    "nli",
+    "math_agent",
+    "chem_agent",
+    "codeact",
+    "best_of_n",
+    "exact_facts",
+    "llm_copy_edit",
+    "revision",
+    "procedural_memory",
+]
 Mode = Literal["plan-execute", "react", "supervisor", "debate", "auto"]
 Effort = Literal["low", "medium", "high"]
-Bucket = Literal["analytical", "numerical", "literature", "formal", "open_ended"]
+Bucket = Literal[
+    "analytical",
+    "numerical",
+    "literature",
+    "formal",
+    "open_ended",
+    "engineering",
+    "simulation",
+    "units",
+    "literature_trap",
+]
+# "all" is a version without splits. In the others `dev` is for looking and tuning, and `sealed_test` for deciding.
+Split = Literal["all", "dev", "sealed_test"]
 LAYERS: tuple[Layer, ...] = get_args(Layer)
 MODES: tuple[Mode, ...] = get_args(Mode)
 BUCKETS: tuple[Bucket, ...] = get_args(Bucket)
@@ -53,7 +85,7 @@ FRAMEWORKS: dict[Mode, str] = {
     "debate": "multi-agent-debate",
     "auto": "auto",
 }
-# The phases a layer consists of. The first tuple shows that the layer worked, the second that it was not switched off.
+# The agent phases a layer consists of. The classic pipeline runs none of them. The first tuple shows that the layer worked, the second that it was not switched off.
 LAYER_PHASES: dict[Layer, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "counter_evidence": (
         ("counter_evidence",),
@@ -61,8 +93,12 @@ LAYER_PHASES: dict[Layer, tuple[tuple[str, ...], tuple[str, ...]]] = {
     ),
     "gaps": (("gaps",), ("gaps",)),
     "nli": (("nli_precompute",), ("nli_setup", "nli", "nli_precompute")),
+    "math_agent": (("math_agent",), ("math_agent",)),
+    "chem_agent": (("chem_agent",), ("chem_agent",)),
     "procedural_memory": ((), ()),  # shown by its artifact, not by a phase
 }
+# Stages of the pipeline itself, which every mode runs. They sign the run's record (orchestration.context.mark_layer).
+STAGE_LAYERS: tuple[Layer, ...] = ("codeact", "best_of_n", "exact_facts", "llm_copy_edit", "revision")
 # Pinned for every configuration, so that no optional step comes and goes with the question.
 FIXED_OPTIONS: dict[str, Any] = {
     "enable_hypotheses": False,
@@ -81,6 +117,13 @@ class LayerToggleConfig(BaseModel):
     counter_evidence: bool = False
     gaps: bool = False
     nli: bool = False
+    math_agent: bool = False
+    chem_agent: bool = False
+    codeact: bool = False
+    best_of_n: bool = False
+    exact_facts: bool = False
+    llm_copy_edit: bool = False
+    revision: bool = False
     procedural_memory: bool = False
     orchestration_mode: Mode = "plan-execute"
     verify: Literal[True] = True
@@ -88,10 +131,10 @@ class LayerToggleConfig(BaseModel):
 
     @model_validator(mode="after")
     def _layers_exist_in_the_mode(self) -> LayerToggleConfig:
-        if self.orchestration_mode == "react" and self.enabled_layers:
+        phases = [layer for layer in self.enabled_layers if layer in LAYER_PHASES]
+        if self.orchestration_mode == "react" and phases:
             raise ValueError(
-                "react is the classic pipeline, which runs no optional layer: "
-                f"{', '.join(self.enabled_layers)} would change nothing"
+                f"react is the classic pipeline, which runs no agent phase: {', '.join(phases)} would change nothing"
             )
         return self
 
@@ -140,6 +183,13 @@ class LayerToggleConfig(BaseModel):
             "TRIBOS_COUNTER_EVIDENCE": "on" if self.counter_evidence else "off",
             "TRIBOS_NLI": "llm" if self.nli else "off",
             "TRIBOS_PROCEDURAL_MEMORY_ENABLED": "1" if self.procedural_memory else "0",
+            "TRIBOS_MATH_AGENT": "1" if self.math_agent else "0",
+            "TRIBOS_CHEM_AGENT": "1" if self.chem_agent else "0",
+            "TRIBOS_CODEACT": "1" if self.codeact else "0",
+            "TRIBOS_BEST_OF_N": "1" if self.best_of_n else "0",
+            "TRIBOS_EXACT_FACTS": "1" if self.exact_facts else "0",
+            "TRIBOS_LLM_COPY_EDIT_ENABLED": "1" if self.llm_copy_edit else "0",
+            "TRIBOS_REVISION": "1" if self.revision else "0",
             "TRIBOS_LLM_FALLBACK": "0",  # never answer with another model than the pinned one
         }
 
@@ -149,6 +199,8 @@ class LayerToggleConfig(BaseModel):
             "effort_level": spec.reasoning_effort,
             "budget": spec.budget(),
             "enable_counter_evidence": self.counter_evidence,
+            "enable_math_agent": self.math_agent,
+            "enable_chem_agent": self.chem_agent,
             "procedural_memory": self.procedural_memory,
         }
 
@@ -172,7 +224,8 @@ def design(names: Sequence[str]) -> list[LayerToggleConfig]:
         if name == "layers":
             out += [LayerToggleConfig.of([layer]) for layer in LAYERS if layer != "procedural_memory"]
         elif name == "leave-one-out":
-            out += [LayerToggleConfig.parse(n) for n in ("full", "full-counter_evidence", "full-gaps", "full-nli")]
+            out += [LayerToggleConfig.parse("full")]
+            out += [LayerToggleConfig.parse(f"full-{layer}") for layer in LAYERS if layer != "procedural_memory"]
         elif name == "modes":
             out += [LayerToggleConfig.of(mode=mode) for mode in MODES if mode not in ("plan-execute", "auto")]
         else:
@@ -180,12 +233,17 @@ def design(names: Sequence[str]) -> list[LayerToggleConfig]:
     return list(dict.fromkeys(out))
 
 
-def layers_that_ran(phases: Sequence[str], recalled: bool) -> tuple[list[Layer], list[Layer]]:
-    """(the layers that did their work, the layers of which any part ran), from the run's own record."""
-    seen = set(phases)
+def layers_that_ran(artifacts: Mapping[str, Any]) -> tuple[list[Layer], list[Layer]]:
+    """(the layers that did their work, the layers of which any part ran), from the execution artifacts of a run."""
+    run = artifacts.get("agent_run") or {}  # the classic pipeline has none
+    seen = {str(p.get("phase")) for p in run.get("phases") or [] if isinstance(p, dict)}
+    signed = artifacts.get("pipeline_layers") or {}
     worked: list[Layer] = [k for k, (work, _) in LAYER_PHASES.items() if seen & set(work)]
     touched: list[Layer] = [k for k, (_, parts) in LAYER_PHASES.items() if seen & set(parts)]
-    if recalled:
+    worked += [k for k in STAGE_LAYERS if signed.get(k) == "worked"]
+    # A stage that was timed ran, whether or not it signed.
+    touched += [k for k in STAGE_LAYERS if k in signed or k in seen]
+    if (artifacts.get("procedural_memory") or {}).get("recalled"):
         worked.append("procedural_memory")
         touched.append("procedural_memory")
     return worked, touched
@@ -199,6 +257,10 @@ _ENGINE: dict[Bucket, Engine] = {
     "literature": "literature",
     "formal": "formal",
     "open_ended": "mixed",
+    "engineering": "calculator",
+    "simulation": "simulation",
+    "units": "calculator",
+    "literature_trap": "literature",
 }
 
 
@@ -214,6 +276,8 @@ class AblationTask(BaseModel):
     lean_required: bool = False
     case: EvalCase
     offline: OfflineScript = OfflineScript()
+    family: str = ""  # the generator of a computed v2 task, and the numbers it drew (build_v2.py)
+    params: dict[str, float] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _gradable(self) -> AblationTask:
@@ -222,7 +286,7 @@ class AblationTask(BaseModel):
             raise ValueError(f"{self.id}: say where the reference comes from")
         if self.lean_required != (self.bucket == "formal") or self.lean_required != (self.reference_kind == "theorem"):
             raise ValueError(f"{self.id}: formal tasks, and only they, are settled by Lean")
-        if (self.reference_kind == "published") != (self.bucket == "literature"):
+        if (self.reference_kind == "published") != (self.bucket in ("literature", "literature_trap")):
             raise ValueError(f"{self.id}: literature tasks, and only they, rest on a published source")
         if self.case.framework:
             raise ValueError(f"{self.id}: the orchestration mode belongs to the configuration, not to the task")
@@ -242,6 +306,7 @@ class AblationTask(BaseModel):
 
 class TaskSet(BaseModel):
     version: str
+    split: Split = "all"
     sha256: str
     tasks: list[AblationTask]
 
@@ -251,6 +316,8 @@ class TaskSet(BaseModel):
         if unknown:
             raise ValueError(f"no such task: {', '.join(sorted(unknown))}")
         chosen = [t for t in self.tasks if (not smoke or t.smoke) and (not ids or t.id in ids)]
+        if not chosen:
+            raise ValueError(f"{self.version} {self.split} has no smoke tasks: rehearse on dev, not on the sealed tasks")
         columns = [[t for t in chosen if t.bucket == bucket] for bucket in BUCKETS]
         return [c[i] for i in range(max(map(len, columns), default=0)) for c in columns if i < len(c)]
 
@@ -260,23 +327,60 @@ def text_sha256(raw: bytes) -> str:
     return hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest()
 
 
-def load_tasks(version: str = "v1", folder: Path | None = None) -> TaskSet:
-    """The pinned tasks. A file that no longer has the hash of its manifest is refused: change the tasks by adding a new
-    version, so that earlier results keep their meaning."""
-    folder = folder or TASKS_DIR / check_id(version)
-    meta = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
-    raw = (folder / str(meta["file"])).read_bytes()
+def _read(folder: Path, version: str, split: Split, entry: Mapping[str, Any]) -> TaskSet:
+    raw = (folder / str(entry["file"])).read_bytes()
     digest = text_sha256(raw)
-    if digest != meta["sha256"]:
+    if digest != entry["sha256"]:
         raise ValueError(
-            f"the tasks of {meta['version']} do not match their manifest (sha256 {digest[:12]}, expected "
-            f"{str(meta['sha256'])[:12]}): add a new version instead of changing a pinned one"
+            f"the tasks of {version} ({entry['file']}) do not match their manifest (sha256 {digest[:12]}, expected "
+            f"{str(entry['sha256'])[:12]}): add a new version instead of changing a pinned one"
         )
     tasks = [AblationTask.model_validate_json(line) for line in raw.decode("utf-8").splitlines() if line.strip()]
     ids = [t.id for t in tasks]
-    if len(set(ids)) != len(ids) or len(ids) != meta["tasks"]:
+    if len(set(ids)) != len(ids) or len(ids) != entry["tasks"]:
         raise ValueError("the tasks are repeated or their number differs from the manifest")
-    return TaskSet(version=str(meta["version"]), sha256=digest, tasks=tasks)
+    return TaskSet(version=version, split=split, sha256=digest, tasks=tasks)
+
+
+def _question(task: AblationTask) -> str:
+    return " ".join(task.case.query.casefold().split())
+
+
+def leaks(dev: TaskSet, sealed: TaskSet, sealed_families: Sequence[str]) -> list[str]:
+    """What the dev split gives away about the sealed one."""
+    out = [f"{i} is in both splits" for i in sorted({t.id for t in dev.tasks} & {t.id for t in sealed.tasks})]
+    questions = {_question(t): t.id for t in dev.tasks}
+    out += [f"{t.id} asks what {questions[_question(t)]} asks" for t in sealed.tasks if _question(t) in questions]
+    drawn = {(t.family, tuple(sorted(t.params.items()))): t.id for t in dev.tasks if t.family}
+    out += [
+        f"{t.id} has the numbers of {drawn[key]}"
+        for t in sealed.tasks
+        if (key := (t.family, tuple(sorted(t.params.items())))) in drawn
+    ]
+    out += [f"{t.id} is of the sealed family {t.family}" for t in dev.tasks if t.family in sealed_families]
+    return out
+
+
+def load_tasks(version: str = "v1", folder: Path | None = None, *, split: Split | None = None) -> TaskSet:
+    """The pinned tasks of one version, and of one split where the version has splits (`dev` unless named).
+
+    A file that no longer has the hash of its manifest is refused: change the tasks by adding a new version, so that
+    earlier results keep their meaning. Of a version with splits both files are checked each time, also for tasks that
+    the splits share."""
+    folder = folder or TASKS_DIR / check_id(version)
+    meta = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    name = str(meta["version"])
+    if "splits" not in meta:
+        if split not in (None, "all"):
+            raise ValueError(f"the tasks of {name} have no splits")
+        return _read(folder, name, "all", meta)
+    if split == "all":
+        raise ValueError(f"the splits of {name} are never run together: choose dev or sealed_test")
+    dev = _read(folder, name, "dev", meta["splits"]["dev"])
+    sealed = _read(folder, name, "sealed_test", meta["splits"]["sealed_test"])
+    if found := leaks(dev, sealed, meta["sealed_families"]):
+        raise ValueError(f"the splits of {name} are not separate: {'; '.join(found[:5])}")
+    return sealed if split == "sealed_test" else dev
 
 
 # -- the manifest of a run ---------------------------------------------------------------------------------------------
@@ -314,6 +418,7 @@ class RunManifest(BaseModel):
     harness_sha256: str  # the code that ran, which the commit alone does not tell in a tree with changes
     tribos_version: str
     benchmark_version: str
+    benchmark_split: Split = "all"
     benchmark_sha256: str
     model_id: str
     reasoning_effort: Effort
@@ -403,16 +508,19 @@ __all__ = [
     "FRAMEWORKS",
     "LAYERS",
     "MODES",
+    "STAGE_LAYERS",
     "AblationTask",
     "Layer",
     "LayerToggleConfig",
     "ModelTier",
     "RunManifest",
+    "Split",
     "TaskSet",
     "design",
     "difference",
     "harness_sha256",
     "layers_that_ran",
+    "leaks",
     "load_tasks",
     "package_version",
     "skills_sha256",

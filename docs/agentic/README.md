@@ -14,7 +14,9 @@ Tribos can run each question through one of five orchestration frameworks. Choos
 | `multi-agent-swarm` | Specialist agents hand control to each other until the task is done. |
 | `multi-agent-debate` | Gathers evidence with plan-and-execute, then critic agents debate the draft before the final answer (Du et al. 2023). |
 
-- Design, contracts and work packages: [`docs/plans/tribos-transformation.md`](../plans/tribos-transformation.md)
+- Plan of the move from biomedicine to engineering, physics and mathematics: [`docs/plans/tribos-transformation.md`](../plans/tribos-transformation.md)
+- How Auto picks a framework for each question, and how well it does: [`auto-routing.md`](auto-routing.md)
+- What reaches the answer model, and how long an answer is: [`context-gate.md`](context-gate.md)
 - Verified references, agent loop and reasoning: [`references-agent-loop.md`](references-agent-loop.md)
 - Verified references, verification, memory, tools and data sources: [`references-verification-tools-data.md`](references-verification-tools-data.md)
 - Platform API (run control, jobs, projects, MCP, A2A): [`platform-api.md`](platform-api.md)
@@ -29,6 +31,13 @@ Tribos can run each question through one of five orchestration frameworks. Choos
 - Code sandbox operations runbook: [`sandbox-operations.md`](sandbox-operations.md)
 
 ## Feature to paper index
+
+The numbers are those of the original feature plan. Three rows keep the references of the biomedical release:
+
+- **11:** parameter fitting on uploaded tables now uses SciPy (`tribos/agentic/fit.py`). SBML calibration needs the
+  removed `tribos.oderun` package.
+- **12:** chemistry is now Chemeia, which checks structures with RDKit (`tribos/agentic/chem_agent.py`).
+- **20:** the listed databases are not connected. Archivon (literature) and Physis (reference data) are the current sources.
 
 | # | Feature | Primary references |
 |---|---|---|

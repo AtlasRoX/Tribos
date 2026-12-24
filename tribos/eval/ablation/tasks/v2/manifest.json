@@ -1,0 +1,41 @@
+{
+  "benchmark": "tribos-ablation",
+  "version": "v2",
+  "builder": "tribos/eval/ablation/build_v2.py",
+  "seed": 20261224,
+  "rules": "Prompts, conventions, rules, thresholds and settings may be tuned on dev only. sealed_test decides about a finished change, once. See README.md.",
+  "sealed_families": [
+    "actual_flow",
+    "duffing",
+    "engine_efficiency",
+    "reactors",
+    "second_tank_peak",
+    "shrink_torque"
+  ],
+  "splits": {
+    "dev": {
+      "file": "dev.jsonl",
+      "sha256": "bfa2d59d62a1ba6d7dec697f12171779b342787596845cabc592a17571cd3ac5",
+      "tasks": 60,
+      "buckets": {
+        "engineering": 16,
+        "simulation": 12,
+        "units": 12,
+        "literature_trap": 12,
+        "formal": 8
+      }
+    },
+    "sealed_test": {
+      "file": "sealed_test.jsonl",
+      "sha256": "5e0c87182315f76885527bc5af1479e9db4397d45bb528e21e6b2e1f9d9edde0",
+      "tasks": 120,
+      "buckets": {
+        "engineering": 32,
+        "simulation": 24,
+        "units": 24,
+        "literature_trap": 24,
+        "formal": 16
+      }
+    }
+  }
+}

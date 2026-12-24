@@ -47,6 +47,7 @@ def lean(tmp_path, monkeypatch) -> Path:
     script.write_text(FAKE_LEAN, encoding="utf-8")
     monkeypatch.setenv("TRIBOS_LEAN_PATH", str(script))
     monkeypatch.delenv("TRIBOS_LEAN_PROJECT", raising=False)
+    monkeypatch.setenv("TRIBOS_SANDBOX_BACKEND", "subprocess")  # the fake writes a call log beside itself
     clear_cache()
     yield script
     clear_cache()

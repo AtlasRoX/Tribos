@@ -47,7 +47,11 @@ class Scorecard(BaseModel):
 
 
 def same_tasks(manifests: Sequence[RunManifest], *, override: bool = False) -> list[str]:
-    """Refuse manifests of different task files; with the override, the note that has to go into the report."""
+    """Refuse manifests of different tasks. Two versions, or two splits of one, are never compared: they are different
+    questions. A changed file of the same version can be compared with the override, which leaves a note in the report."""
+    sets = sorted({f"{m.benchmark_version} {m.benchmark_split}" for m in manifests})
+    if len(sets) > 1:
+        raise ValueError(f"these runs answered different benchmarks ({', '.join(sets)}), which nothing makes comparable")
     versions = {m.benchmark_sha256: m.benchmark_version for m in manifests}
     if len(versions) > 1:
         shown = " and ".join(f"{v} ({h[:12]})" for h, v in sorted(versions.items()))
@@ -138,7 +142,7 @@ def scorecard(experiments: Sequence[Experiment], *, override: bool = False) -> S
                 "nothing about it."
             )
     return Scorecard(
-        benchmark=f"{manifests[0].benchmark_version} ({manifests[0].benchmark_sha256[:12]})",
+        benchmark=f"{manifests[0].benchmark_version} {manifests[0].benchmark_split} ({manifests[0].benchmark_sha256[:12]})",
         offline=manifests[0].offline,
         notes=notes,
         summaries=summaries,
@@ -170,7 +174,7 @@ def compare_experiments(before: Experiment, after: Experiment, *, override: bool
         raise ValueError("the two experiments have no configuration in common")
     out = []
     for a, b in pairs:
-        fields = [f for f in b.changed(a) if f not in ("benchmark_version", "benchmark_sha256")]
+        fields = [f for f in b.changed(a) if f != "benchmark_sha256"]
         factors = [f for f in fields if f not in HARNESS_FIELDS] + (["harness"] if HARNESS_FIELDS & set(fields) else [])
         out.append(
             compare(

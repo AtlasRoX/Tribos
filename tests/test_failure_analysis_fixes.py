@@ -1,8 +1,8 @@
 """Fixes from the 2026-11-06 benchmark failure analysis (docs/benchmarks/2026-11-06-failure-analysis.md).
 
 Each test pins a general behaviour behind one class of failure, written with its own wording rather than a benchmark
-item's: field conventions, the evidence gate's reading of incidental words, multiple-choice detection, the simulation
-request reader, and the independent cross-check of an answer.
+item's: field conventions, the evidence gate's reading of incidental words, multiple-choice detection and the
+simulation request reader.
 """
 
 from __future__ import annotations
@@ -14,7 +14,6 @@ import pytest
 
 from tribos.agents.conventions import conventions_for
 from tribos.agents.evidence_need import assess_evidence_need
-from tribos.agents.orchestration import cross_check as cc
 from tribos.agents.query_planner import _requests_simulation
 from tribos.agents.question_text import is_choice_question, is_multiple_choice, option_texts
 
@@ -119,154 +118,6 @@ def test_an_option_that_mentions_simulation_is_not_a_request() -> None:
 
 def test_a_lettered_simulation_task_is_still_a_request() -> None:
     assert _requests_simulation(_SUBTASKS)
-
-
-# --- the independent cross-check: comparing answers ----------------------------------------------------------------
-
-def test_final_answer_reads_the_last_final_line() -> None:
-    assert cc.final_answer("work...\nFINAL: 12 m/s\nmore\n**FINAL:** 13.2 m/s") == "13.2 m/s"
-    assert cc.final_answer("no marker") == ""
-
-
-@pytest.mark.parametrize(("final", "draft", "mc", "expected"), [
-    ("13.2 m/s", "The minimum speed is $13.2\\ \\mathrm{m\\,s^{-1}}$.", False, True),
-    ("13.2 m/s", "The minimum speed is $17.6\\ \\mathrm{m\\,s^{-1}}$.", False, False),
-    ("-1.53 kJ", "$w = -1.53\\times 10^{3}$ J of work.", False, True),
-    ("-\\frac{4\\sqrt{3}}{9}", "At $t=\\pi/3$ the value is $-4\\sqrt3/9 \\approx -0.770$.", False, True),
-    ("71/12", "The trace is $71/12$.", False, True),
-    ("15.5%", "About 15.5% of the light emerges.", False, True),
-    ("[2, 6, 10]", "The path is [2, 6, 10].", False, True),
-    ("[2, 8, 10]", "The path is [2, 6, 10].", False, False),
-    ("C", "(C) the larger one.\n\nAnswer: C", True, True),
-    ("D", "(C) the larger one.\n\nAnswer: C", True, False),
-    ("B", "The product is the endo adduct, option (B).", True, True),
-    ("True", "False. Equality is possible.", False, False),
-    ("yes", "Yes, it holds.", False, True),
-    ("an expression in x", "Anything.", False, None),
-])
-def test_agrees(final: str, draft: str, mc: bool, expected: bool | None) -> None:
-    assert cc.agrees(final, draft, multiple_choice=mc) is expected
-
-
-@pytest.mark.parametrize(("final", "draft", "expected"), [
-    (r"\sqrt{51}", r"The distance is $\sqrt{51}$.", True),
-    (r"7.1414", r"The distance is $\sqrt{51}$.", True),
-    (r"\frac{8}{15}", r"So $\cos\theta = \frac{8}{15}$.", True),
-    (r"\sqrt{50}", r"The distance is $\sqrt{51}$.", False),
-    (r"2\sqrt2\sin(\pi/(2\sqrt2))", r"The length is $2\sqrt{2}\sin\!\left(\frac{\pi}{2\sqrt{2}}\right) \approx 2.534$.", True),
-])
-def test_equivalent_forms_agree_without_adjudication(final: str, draft: str, expected: bool) -> None:
-    assert cc.agrees(final, draft, multiple_choice=False) is expected
-
-
-def test_adjudication_puts_the_burden_of_proof_on_changing_the_draft() -> None:
-    prompt = cc._ADJUDICATE_PROMPT
-    assert "Solution A stands unless you identify a concrete error" in prompt
-    assert "not refuted by a technicality" in prompt and "not refuted by a technicality" in cc._SOLVE_PROMPT
-
-
-def test_the_article_a_is_not_read_as_option_a() -> None:
-    assert cc._draft_option("The answer is a function of the load.\n\nAnswer: C") == "C"
-    assert cc._draft_option("The answer is a function of the load.") == ""
-
-
-# --- the independent cross-check: the stage ----------------------------------------------------------------------
-
-def _run(draft: str, question: str = "A ball is thrown up at 10 m/s. How long (in s) is it in the air?"):
-    events: list[tuple] = []
-
-    async def emit(*args, **kwargs):
-        events.append(("emit", args, kwargs))
-
-    async def send(msg):
-        events.append(("send", msg))
-
-    need = SimpleNamespace(level="none", kind="self_contained")
-    run = SimpleNamespace(
-        clean_query=question, resolved_query=None, query=question, candidate_response=draft, streamed_draft=draft,
-        llm_ok=True, agent_options={}, tool_results={}, ctx=SimpleNamespace(evidence_need=need), execution_artifacts={},
-        emit=emit, send=send, system_prompt="sys", synthesis_prompt="prompt", synthesis_model="m", agent_state=None)
-    return run, events
-
-
-def _fake_ask(monkeypatch: pytest.MonkeyPatch, replies: list[str]) -> list[str]:
-    from tribos.agents.orchestration import llm_call
-
-    monkeypatch.setenv("TRIBOS_CROSS_CHECK", "1")  # off by default; these tests exercise the stage itself
-    prompts: list[str] = []
-
-    async def ask(run, system, messages, **kwargs):
-        prompts.append(messages if isinstance(messages, str) else messages[-1][1])
-        return replies.pop(0)
-
-    monkeypatch.setattr(llm_call, "ask", ask)
-    return prompts
-
-
-def test_agreement_leaves_the_draft_alone(monkeypatch: pytest.MonkeyPatch) -> None:
-    run, _ = _run("The ball is in the air for 2.04 s.")
-    prompts = _fake_ask(monkeypatch, ["t = 2v/g\nFINAL: 2.04 s"])
-    asyncio.run(cc.cross_check(run))
-    assert len(prompts) == 1 and run.candidate_response == "The ball is in the air for 2.04 s."
-    assert run.execution_artifacts["cross_check"]["status"] == "agreed"
-    assert "the draft" not in prompts[0].lower()  # the second solution never sees the draft
-
-
-def test_disagreement_adjudicated_against_the_draft_rewrites_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    run, events = _run("The ball is in the air for 1.02 s.")
-    prompts = _fake_ask(monkeypatch, [
-        "FINAL: 2.04 s",
-        "A used only the rise time.\nWINNER: B\nFINAL: 2.04 s",
-        "The ball is in the air for 2.04 s: up and back down."])
-    asyncio.run(cc.cross_check(run))
-    assert len(prompts) == 3
-    assert run.candidate_response.startswith("The ball is in the air for 2.04 s")
-    assert run.execution_artifacts["cross_check"]["status"] == "corrected"
-    assert ("send", {"type": "content_reset", "reason": "cross_check"}) in events
-
-
-def test_adjudication_for_the_draft_keeps_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    run, _ = _run("The ball is in the air for 2.04 s.")
-    _fake_ask(monkeypatch, ["FINAL: 1.02 s", "B used the rise time only.\nWINNER: A\nFINAL: 2.04 s"])
-    asyncio.run(cc.cross_check(run))
-    assert run.candidate_response == "The ball is in the air for 2.04 s."
-    assert run.execution_artifacts["cross_check"]["status"] == "draft_kept"
-
-
-def test_a_rewrite_that_misses_the_adjudicated_answer_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
-    run, _ = _run("The ball is in the air for 1.02 s.")
-    _fake_ask(monkeypatch, ["FINAL: 2.04 s", "WINNER: B\nFINAL: 2.04 s", "The ball is in the air for 3.3 s."])
-    asyncio.run(cc.cross_check(run))
-    assert run.candidate_response == "The ball is in the air for 1.02 s."
-    assert run.execution_artifacts["cross_check"]["status"] == "rewrite_rejected"
-
-
-def test_cross_check_skips_open_questions_and_code_computed_answers(monkeypatch: pytest.MonkeyPatch) -> None:
-    prompts = _fake_ask(monkeypatch, [])
-    run, _ = _run("Graphene is promising.", question="Why is graphene interesting for batteries?")
-    run.ctx.evidence_need = SimpleNamespace(level="optional", kind="open")
-    asyncio.run(cc.cross_check(run))
-    run2, _ = _run("The answer is 4.")
-    run2.agent_options = {"effort_level": "low"}
-    asyncio.run(cc.cross_check(run2))
-    assert prompts == [] and "cross_check" not in run.execution_artifacts
-
-
-def test_cross_check_can_be_switched_off(monkeypatch: pytest.MonkeyPatch) -> None:
-    prompts = _fake_ask(monkeypatch, [])
-    monkeypatch.setenv("TRIBOS_CROSS_CHECK", "0")
-    run, _ = _run("The ball is in the air for 1.02 s.")
-    asyncio.run(cc.cross_check(run))
-    assert prompts == []
-
-
-def test_cross_check_is_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Measured on the 2026-11-06 benchmark: 4 answers changed, all from right to wrong, none fixed.
-    prompts = _fake_ask(monkeypatch, [])
-    monkeypatch.delenv("TRIBOS_CROSS_CHECK", raising=False)
-    run, _ = _run("The ball is in the air for 1.02 s.")
-    asyncio.run(cc.cross_check(run))
-    assert prompts == [] and "cross_check" not in run.execution_artifacts
 
 
 # --- the claim auditor: no false contradictions -------------------------------------------------------------------

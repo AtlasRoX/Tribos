@@ -33,6 +33,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..evals.runner import Evaluator, RunConfig
 from ..evals.schema import CaseResult, EvalCase
+from ..utils.run_notices import missing_answer
 from .trace_store import SPLITS, Split, TaskTrace, build_trace, check_id, write_json
 
 SEED_SUITE = Path(__file__).parent / "benchmarks" / "seed"
@@ -248,6 +249,7 @@ def subprocess_runner(workspace: Path, spec: RunSpec, tasks: Sequence[BenchTask]
 
 class TaskResult(BaseModel):
     task_id: str
+    repeat: int = 0
     engine: Engine
     outcome: Outcome
     truth: bool | None  # the deterministic ground-truth checks; None when there was nothing to compare
@@ -258,6 +260,11 @@ class TaskResult(BaseModel):
     failed_checks: list[str] = Field(default_factory=list)
     defects: list[str] = Field(default_factory=list)
     reasons: list[str] = Field(default_factory=list)
+
+    @property
+    def run_id(self) -> str:
+        """The name of this run among the repeats of its task; also the name of its trace folder."""
+        return f"{self.task_id}-r{self.repeat + 1}" if self.repeat else self.task_id
 
 
 class _StoredRun:
@@ -303,6 +310,10 @@ def grade(task: BenchTask, raw: RawRollout) -> TaskResult:
     if raw.error or not str(raw.payload.get("response") or "").strip():
         return TaskResult(**base, outcome="failed", truth=False, verifier_status="not_evaluated",
                           reasons=[raw.error or "the run returned no answer"])
+    notice = missing_answer(str(raw.payload["response"]))
+    if notice:  # its numbers are limits and error codes, never a result
+        return TaskResult(**base, outcome="failed", truth=False, verifier_status="not_evaluated",
+                          reasons=[f"no answer was written: {notice}"[:500]])
     report = raw.payload.get("verification_report")
     report = report if isinstance(report, dict) else {}
     status = str(report.get("status") or "not_evaluated")
@@ -393,21 +404,24 @@ class Scorecard(BaseModel):
     metrics: Metrics
 
     def comparable(self, other: Scorecard) -> bool:
-        return (self.split, self.spec_fingerprint, self.suite_fingerprint, [r.task_id for r in self.results]) == (
-            other.split, other.spec_fingerprint, other.suite_fingerprint, [r.task_id for r in other.results])
+        return (self.split, self.spec_fingerprint, self.suite_fingerprint, [r.run_id for r in self.results]) == (
+            other.split, other.spec_fingerprint, other.suite_fingerprint, [r.run_id for r in other.results])
 
 
 def evaluate_split(candidate: str, split: Split, suite: Suite, spec: RunSpec, workspace: Path,
-                   runner: RolloutRunner) -> tuple[Scorecard, dict[str, TaskTrace]]:
-    """Run and grade every task of one split; returns the scorecard and the raw traces by task id."""
+                   runner: RolloutRunner, repeats: int = 1) -> tuple[Scorecard, dict[str, TaskTrace]]:
+    """Run and grade every task of one split `repeats` times; returns the scorecard and the raw traces by run id."""
     tasks = suite.split(split)
-    raw = {r.task_id: r for r in runner(workspace, spec, tasks)}
     results: list[TaskResult] = []
     traces: dict[str, TaskTrace] = {}
-    for task in tasks:
-        rollout = raw.get(task.id) or RawRollout(task_id=task.id, error="the runner returned nothing for this task")
-        results.append(grade(task, rollout))
-        traces[task.id] = build_trace(task.case.query, rollout.payload, tool_io=rollout.tool_io, error=rollout.error)
+    for repeat in range(repeats):
+        raw = {r.task_id: r for r in runner(workspace, spec, tasks)}
+        for task in tasks:
+            rollout = raw.get(task.id) or RawRollout(task_id=task.id, error="the runner returned nothing for this task")
+            result = grade(task, rollout).model_copy(update={"repeat": repeat})
+            results.append(result)
+            traces[result.run_id] = build_trace(task.case.query, rollout.payload, tool_io=rollout.tool_io,
+                                                error=rollout.error)
     card = Scorecard(candidate=candidate, split=split, spec_fingerprint=spec.fingerprint(),
                      suite_fingerprint=suite.fingerprint, results=results, metrics=Metrics.of(results))
     return card, traces
