@@ -230,6 +230,7 @@ class ParseContext:
     log_base: int | None = None
     bare_log: bool = False
     names: frozenset[str] = frozenset()  # quantities with a name of several letters (NTU, Re): a factor before "("
+    deltas: bool = False  # "\\Delta P" is one symbol, the difference of P, as in physics; else a product
     # Reads a word as a unit (its size times its dimensions), or None. Without it a unit inside a term is not read.
     unit: Callable[[str], sp.Expr | None] | None = None
 
@@ -643,6 +644,10 @@ class _Parser:
                     raise Unsupported("dot over a non-symbol")
                 b = base[0].value if base[0].kind == "letter" else GREEK_ALIASES.get(base[0].value, base[0].value)
                 return self.name_atom(b, order=1 if v == "dot" else 2)
+            of = self.peek()
+            if v == "Delta" and self.ctx.deltas and of is not None and (of.kind == "letter" or of.value in GREEK):
+                self.next()
+                return self.name_atom(v + of.value)
             if v in GREEK or v in GREEK_ALIASES:
                 return self.name_atom(GREEK_ALIASES.get(v, v))
             if v == "int":

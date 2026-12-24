@@ -67,7 +67,8 @@ Never commit `.env`. Tests must not need the network: use the fakes in `tests/fa
 - **Verification.**
   - `tribos/verify/verifier.py` grounds citations and checks claims.
   - `tribos/verify/math_claims.py` re-evaluates the answer's equations; `stated_units.py` calculates with units and tells
-    a converted value from a contradiction; `quantity_names.py` finds names such as NTU and Re.
+    a converted value from a contradiction; `quantity_names.py` finds names such as NTU and Re; `given_values.py` reads
+    values that only the question states (they confirm an equation, never contradict one).
   - The math agent (`tribos/axiom/agent.py`) has a zero-false-accept gate in `tests/test_math_agent.py`, which must stay green.
   - The chemistry agent Chemeia (`tribos/agentic/chem_agent.py`, `TRIBOS_CHEM_AGENT`) runs on organic-chemistry
     questions:
