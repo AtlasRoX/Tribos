@@ -158,9 +158,34 @@ def _printed_tolerance(text: str, quantity: Any) -> float:
     return max(1e-300, abs(float(quantity.magnitude))*1e-8)
 
 
+def _rounding(parts: list[str], quantity: Any) -> tuple[float, bool]:
+    """Half a unit in the last place of a value the answer states, and whether formulas that use the value must allow
+    for it. "m = 2.5 kg" is given and exact; a value worked out in the statement or with three digits or more is not."""
+    number = re.match(r"[+\-]?([\d.]+)", _clean(parts[-1]))
+    digits = len(number[1].replace(".", "").lstrip("0")) if number and "." in number[1] else 0
+    return _printed_tolerance(parts[-1], quantity), digits >= (2 if len(parts) > 2 else 3)
+
+
+def _moved_by_rounding(text: str, bindings: dict[str, Any], ambiguous: set[str],
+                       rounding: dict[str, tuple[float, bool]], units: Any) -> float:
+    """How far the rounding of the values stated earlier can move an expression, in `units`."""
+    cleaned = _clean(text)
+    if _quantity(text) is not None:
+        return 0.0
+    base, moved = float(_expression(text, bindings, ambiguous).to(units).magnitude), 0.0
+    for name, (half_unit, in_formulas) in rounding.items():
+        if name == cleaned or (in_formulas and name in cleaned):
+            value = bindings[name]
+            shifted = get_unit_registry().Quantity(float(value.magnitude) + half_unit, value.units)
+            result = _expression(text, {**bindings, name: shifted}, ambiguous)
+            moved += abs(float(result.to(units).magnitude) - base)
+    return moved
+
+
 def audit_units(answer: str, question: str = "") -> dict[str, Any]:
     bindings: dict[str, Any] = {}
     ambiguous: set[str] = set()
+    rounding: dict[str, tuple[float, bool]] = {}
     report: dict[str, Any] = {"checked": 0, "consistent": 0, "inconsistent": [], "not_evaluated": 0}
     statements = _statements(answer)
     for source, items in (("question", _statements(question)), ("answer", statements)):
@@ -175,6 +200,8 @@ def audit_units(answer: str, question: str = "") -> dict[str, Any]:
                         ambiguous.add(name)
                 else:
                     bindings[name] = value
+                    if source == "answer":
+                        rounding[name] = _rounding(parts, value)
 
     def compare(left: Any, right: Any, statement: str, tolerance: float = 0) -> None:
         report["checked"] += 1
@@ -202,7 +229,13 @@ def audit_units(answer: str, question: str = "") -> dict[str, Any]:
                 lhs, rhs = _expression(left, bindings, ambiguous), _expression(right, bindings, ambiguous)
                 if lhs.dimensionless and rhs.dimensionless:
                     continue
-                compare(lhs, rhs, statement, _printed_tolerance(right, rhs))
+                tolerance = _printed_tolerance(right, rhs)
+                if (lhs.dimensionality == rhs.dimensionality
+                        and abs(float(lhs.to(rhs.units).magnitude) - float(rhs.magnitude)) > tolerance):
+                    # A = 8.213057e-3 m^2 is rounded, so pi*D^2/4 need not give exactly that.
+                    tolerance += sum(_moved_by_rounding(side, bindings, ambiguous, rounding, rhs.units)
+                                     for side in (left, right))
+                compare(lhs, rhs, statement, tolerance)
             except pint.DimensionalityError as exc:
                 report["checked"] += 1
                 report["inconsistent"].append({"statement": statement, "lhs_dim": str(exc.dim1),
