@@ -210,7 +210,7 @@ function Build-Backend {
     if ($LASTEXITCODE) { throw 'git ls-files failed' }
     # The benchmark harness and the outer loop are developer tools. The app reads only the loop's configuration.
     $config = 'tribos/evolve/__init__.py', 'tribos/evolve/config.py', 'tribos/evolve/harness_config.yaml'
-    $shipped = $files | Where-Object { $_ -notlike 'tribos/evals/*' -and ($_ -notlike 'tribos/evolve/*' -or $_ -in $config) }
+    $shipped = $files | Where-Object { $_ -notlike 'tribos/evals/*' -and $_ -notlike 'tribos/eval/*' -and ($_ -notlike 'tribos/evolve/*' -or $_ -in $config) }
     foreach ($file in $shipped) {
         $source = Join-Path $repo $file
         if (-not (Test-Path -LiteralPath $source)) { continue } # deleted but not yet committed

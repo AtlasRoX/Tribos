@@ -4,16 +4,17 @@ import pytest
 from langchain_openai import ChatOpenAI
 
 from tribos.utils.llm.llm_factory import (
-    DEFAULT_ORCHESTRATOR_MODEL,
     LLMUnavailableError,
+    default_model,
     get_llm,
     get_supported_models,
     is_allowed_model,
 )
 
 
-def test_muse_spark_is_default_and_allowed() -> None:
-    assert DEFAULT_ORCHESTRATOR_MODEL == "muse-spark-1.3"
+def test_muse_spark_is_allowed_and_the_default_where_only_meta_is_set_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("META_API_KEY", "LLM_fake_test_key_12345")
+    assert default_model() == "muse-spark-1.3"
     assert is_allowed_model("muse-spark-1.3")
     catalog = get_supported_models()
     muse_entry = next((m for m in catalog if m["id"] == "muse-spark-1.3"), None)

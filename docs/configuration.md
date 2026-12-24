@@ -17,7 +17,7 @@ Precedence for state directories: a specific variable (`TRIBOS_MEMORY_DIR`, `TRI
 `TRIBOS_UPLOAD_ROOT`, `TRIBOS_JOBS_DIR`, `TRIBOS_TOOL_CACHE_DIR`) wins over `TRIBOS_DATA_DIR`; with
 neither set, every store keeps its historical location under the workspace.
 
-255 variables.
+265 variables.
 
 ## State directories
 
@@ -53,7 +53,7 @@ neither set, every store keeps its historical location under the workspace.
 | --- | --- | --- | --- | --- |
 | `TRIBOS_ALLOW_INSECURE` | bool | `false` | `app/backend/security.py` | Allow non-loopback connections when authentication is disabled (unsafe). |
 | `TRIBOS_API_TOKENS` | list | (secret, unset) | `app/backend/auth.py` | Static bearer tokens as comma-separated `token:user_id` pairs. |
-| `TRIBOS_AUTH_MODE` | disabled \| bearer | unset | `tribos/extensions/sandbox.py`<br>`app/backend/auth.py` | `disabled` runs every request as one local user (development only); otherwise bearer auth is required. |
+| `TRIBOS_AUTH_MODE` | disabled \| bearer | unset | `tribos/extensions/sandbox.py`<br>`tribos/utils/llm/providers.py`<br>`app/backend/auth.py` | `disabled` runs every request as one local user (development only); otherwise bearer auth is required. |
 | `TRIBOS_JWT_AUDIENCE` | str | unset | `app/backend/auth.py` | Required JWT `aud` claim when set. |
 | `TRIBOS_JWT_ISSUER` | str | unset | `app/backend/auth.py` | Required JWT `iss` claim when set. |
 | `TRIBOS_JWT_SECRET` | str | (secret, unset) | `app/backend/auth.py` | HS256 secret for bearer JWTs (`sub` = user id, `exp` required). |
@@ -118,21 +118,30 @@ neither set, every store keeps its historical location under the workspace.
 
 | Variable | Type | Default | Read at | Description |
 | --- | --- | --- | --- | --- |
+| `ANTHROPIC_API_KEY` | str | (secret, unset) | `tribos/utils/llm/providers.py` | Anthropic (Claude) models. |
+| `DEEPSEEK_API_KEY` | str | (secret, unset) | `tribos/utils/llm/providers.py` | DeepSeek models. |
+| `GEMINI_API_KEY` | str | (secret, unset) | `tribos/utils/llm/providers.py` | Google Gemini models. |
+| `GROQ_API_KEY` | str | (secret, unset) | `tribos/utils/llm/providers.py` | Open models hosted by Groq. |
 | `LLM_DEEP_REASONING_TIMEOUT` | float (>= 60) | `900.0` | `tribos/utils/llm/llm_factory.py` | Seconds of silence allowed between bytes when a model reasons deeply (high effort or above) before answering; LLM_TIMEOUT applies otherwise. |
 | `LLM_STREAM_TIMEOUT` | float | `120.0` | `tribos/utils/llm/llm_factory.py` | Read timeout in seconds between streamed completion chunks. |
 | `LLM_STREAM_TOTAL_TIMEOUT` | float | `1800.0` | `tribos/utils/llm/llm_factory.py` | Wall-clock cap in seconds on one streamed completion. |
 | `LLM_TIMEOUT` | float | `60.0` | `tribos/utils/llm/llm_factory.py` | Per-request LLM client timeout in seconds. |
-| `META_API_BASE` | str | `https://api.meta.ai/v1` | `tribos/utils/llm/llm_factory.py` | Base URL for the Meta Model API. |
-| `META_API_KEY` | str | (secret, unset) | `tribos/utils/llm/llm_factory.py`<br>`app/backend/main.py` | Meta Model API models (such as Muse Spark). |
-| `NVIDIA_API_KEY` | str | (secret, unset) | `tribos/utils/llm/llm_factory.py`<br>`app/backend/main.py` | NVIDIA NIM models (default LLM provider) and the NIM structure tools. |
-| `NVIDIA_NIM_API_KEY` | str | (secret, unset) | `tribos/utils/llm/llm_factory.py`<br>`app/backend/main.py` | Alternative name for NVIDIA_API_KEY (used when that one is unset). |
-| `OPENAI_API_KEY` | str | (secret, unset) | `tribos/utils/llm/llm_factory.py`<br>`app/backend/main.py` | OpenAI models; also the fallback when no NVIDIA key is set. |
-| `TRIBOS_ALLOWED_MODELS` | list | unset | `tribos/utils/llm/llm_factory.py` | Extra comma-separated model ids callers may select besides the built-in catalog. |
-| `TRIBOS_LLM_FALLBACK` | bool | `false` | `tribos/utils/llm/llm_factory.py` | Allow fallback to an available provider when the requested model key is unset (off: only Meta models are offered). |
-| `TRIBOS_LLM_MODEL` | str | unset | `tribos/evals/cassette.py`<br>`tribos/evals/runner.py`<br>`tribos/utils/llm/llm_factory.py` | Default model id when a request names none (the orchestrator default when unset). |
+| `META_API_BASE` | str | `https://api.meta.ai/v1` | `tribos/utils/llm/providers.py` | Base URL for the Meta Model API. |
+| `META_API_KEY` | str | (secret, unset) | `tribos/utils/llm/providers.py` | Meta models (Muse Spark). |
+| `MISTRAL_API_KEY` | str | (secret, unset) | `tribos/utils/llm/providers.py` | Mistral models. |
+| `NVIDIA_API_KEY` | str | (secret, unset) | `tribos/utils/llm/providers.py` | NVIDIA NIM models and the NIM structure tools. |
+| `NVIDIA_NIM_API_KEY` | str | (secret, unset) | `tribos/utils/llm/providers.py` | Alternative name for NVIDIA_API_KEY (used when that one is unset). |
+| `OPENAI_API_KEY` | str | (secret, unset) | `tribos/utils/llm/llm_factory.py`<br>`tribos/utils/llm/providers.py` | OpenAI models. |
+| `OPENROUTER_API_KEY` | str | (secret, unset) | `tribos/utils/llm/providers.py` | Models of many providers through OpenRouter. |
+| `TOGETHER_API_KEY` | str | (secret, unset) | `tribos/utils/llm/providers.py` | Open models hosted by Together AI. |
+| `TRIBOS_ALLOWED_MODELS` | list | unset | `tribos/utils/llm/providers.py` | Extra comma-separated model ids callers may use with the server's keys, besides the models on offer. |
+| `TRIBOS_LLM_FALLBACK` | bool | `false` | `tribos/utils/llm/llm_factory.py` | Let gpt-4o answer for an NVIDIA model when only the OpenAI key is set. |
+| `TRIBOS_LLM_MODEL` | str | `default` | `tribos/evals/cassette.py`<br>`tribos/utils/llm/providers.py` | Default model when a request names none, as `provider:model` or a bare model id (when unset: a model of a provider that is set up). |
 | `TRIBOS_LLM_RETRY_ATTEMPTS` | int (1 to 5) | `3` | `tribos/utils/llm/provider_retry.py` | Attempts per NVIDIA NIM model request on a transient provider failure (408/409/429/5xx or no connection); replaces the SDK's own retry, so attempts are not multiplied. |
 | `TRIBOS_LLM_RETRY_DEADLINE_S` | float (0 to 120) | `20.0` | `tribos/utils/llm/provider_retry.py` | Seconds from a model request's first attempt after which no further transient-failure retry starts. |
+| `TRIBOS_PROVIDER_SETTINGS` | off \| auto \| on | `auto` | `tribos/utils/llm/providers.py` | Whether users may add AI providers and choose models (auto: only with authentication disabled). An added provider's key is read from TRIBOS_PROVIDER_KEY_<ID>. |
 | `TRIBOS_SYNTHESIS_MODEL` | str | unset | `tribos/agentic/campaign.py`<br>`tribos/agentic/research/model.py`<br>`tribos/agents/orchestration/draft.py` (+2) | Model that writes the final answer (default: the turn's model). |
+| `XAI_API_KEY` | str | (secret, unset) | `tribos/utils/llm/providers.py` | xAI (Grok) models. |
 
 ## TRIBOS_AGENT_*: Agentic runtime
 
@@ -151,7 +160,7 @@ neither set, every store keeps its historical location under the workspace.
 | `TRIBOS_AGENT_MAX_SECONDS` | float (0 to 7200) | `0.0` | `tribos/agentic/budget.py` | Run budget: wall-clock seconds (0 = no limit). |
 | `TRIBOS_AGENT_MAX_TOKENS` | int (1000 to 2000000) | `250000` | `tribos/agentic/budget.py` | Run budget: model tokens. |
 | `TRIBOS_AGENT_MAX_TOOL_CALLS` | int (1 to 200) | `40` | `tribos/agentic/budget.py` | Run budget: tool calls. |
-| `TRIBOS_AGENT_MODEL` | str | unset | `tribos/agentic/config.py`<br>`tribos/utils/llm/llm_factory.py` | Model for agentic planning/critique calls (default: the turn's model). |
+| `TRIBOS_AGENT_MODEL` | str | unset | `tribos/agentic/config.py`<br>`tribos/utils/llm/providers.py` | Model for agentic planning/critique calls (default: the turn's model). |
 | `TRIBOS_AGENT_OUTPUT_RESERVE_TOKENS` | int (>= 1) | `4096` | `tribos/agentic/llm.py` | Output tokens admitted per agent model call; also its max_tokens, so concurrent calls cannot overshoot the budget together. |
 | `TRIBOS_AGENT_PLAN` | off \| auto \| on | `auto` | `tribos/agentic/plan_execute.py` | Plan-and-execute phase: off disables it. |
 | `TRIBOS_AGENT_PLAN_CONCURRENCY` | int (1 to 16) | `4` | `tribos/agentic/executor.py` | Plan nodes executed in parallel. |
@@ -237,7 +246,8 @@ neither set, every store keeps its historical location under the workspace.
 
 | Variable | Type | Default | Read at | Description |
 | --- | --- | --- | --- | --- |
-| `TAVILY_API_KEY` | str | (secret, unset) | `tribos/tools/web_search.py` | Tavily web search (first provider when set). |
+| `TAVILY_API_KEY` | str | (secret, unset) | `tribos/tools/web_search.py` | Tavily web search (first provider when set); its free plan has 1,000 credits a month. |
+| `TRIBOS_BROWSER` | str | `auto` | `tribos/tools/browser.py` | Installed browser that reads web pages needing JavaScript, without a window: auto finds Chrome, Edge, Brave or Chromium; off disables it; or the path of one. |
 | `TRIBOS_SEARXNG_URL` | str | unset | `tribos/tools/web_search.py` | Base URL of a SearXNG instance with the JSON format enabled (used after Tavily). |
 
 ## Data sources
@@ -248,7 +258,7 @@ neither set, every store keeps its historical location under the workspace.
 | `TRIBOS_ADS_API_TOKEN` | str | (secret, unset) | `tribos/archivon/clients.py` | Optional NASA ADS Bearer API token for astrophysics literature search in Archivon. |
 | `TRIBOS_ARCHIVON_FULLTEXT` | bool | `true` | `tribos/archivon/engine.py` | Archivon: add body paragraphs of the top arXiv papers (arxiv.org/html) so claims are checked against full text, not abstracts only. |
 | `TRIBOS_ARCHIVON_PDF_FULLTEXT` | bool | `true` | `tribos/archivon/engine.py` | Archivon: for top papers without arXiv HTML, read open-access PDFs (size-capped) for full-text passages. |
-| `TRIBOS_CONTACT_EMAIL` | str | `contact@tribos.science` | `tribos/archivon/clients.py`<br>`tribos/archivon/integrity.py`<br>`tribos/physis/clients.py` | Polite-pool contact e-mail sent in User-Agent headers for arXiv, Crossref, OpenAlex, and Wikipedia. |
+| `TRIBOS_CONTACT_EMAIL` | str | `contact@tribos.science` | `tribos/archivon/clients.py`<br>`tribos/archivon/integrity.py`<br>`tribos/physis/clients.py` (+1) | Polite-pool contact e-mail sent in User-Agent headers for arXiv, Crossref, OpenAlex, and Wikipedia. |
 | `TRIBOS_CROSSREF_MAILTO` | str | unset | `tribos/archivon/clients.py`<br>`tribos/archivon/integrity.py` | Contact e-mail for the Crossref polite pool (citation integrity checks). |
 | `TRIBOS_MP_API_KEY` | str | (secret, unset) | `tribos/physis/clients.py` | Optional Materials Project API v2 key for live crystalline/electronic material queries in Physis. |
 | `TRIBOS_OPENALEX_API_KEY` | str | (secret, unset) | `tribos/archivon/clients.py` | Optional OpenAlex API key for polite/premium pool requests in Archivon. |
@@ -363,7 +373,7 @@ neither set, every store keeps its historical location under the workspace.
 | `TRIBOS_VISION_MAX_IMAGES` | int (1 to 10) | `4` | `app/backend/main.py` | Images one question may carry. |
 | `TRIBOS_VISION_MAX_MB` | int (1 to 50) | `10` | `tribos/vision/reader.py`<br>`app/backend/routers/vision.py` | Largest image upload in MB. |
 | `TRIBOS_VISION_MAX_PAGES` | int (1 to 20) | `4` | `tribos/vision/reader.py` | Pages of an attached PDF that are read (each like one image). |
-| `TRIBOS_VISION_MODEL` | str | `muse-spark-1.3` | `tribos/vision/vlm.py` | Cloud vision model for `remote` (must be in the allowed model list). |
+| `TRIBOS_VISION_MODEL` | str | unset | `tribos/utils/llm/providers.py` | Cloud vision model for `remote` (when unset: the default model, or another provider's that reads images). |
 | `TRIBOS_VISION_OCR_MATH` | bool | `true` | `tribos/vision/ocr.py` | Load Indra OCR's math models so formulas are read as LaTeX (about 60% slower OCR on math lines). |
 | `TRIBOS_VISION_OLLAMA_MODEL` | str | unset | `tribos/vision/vlm.py` | Ollama vision model for `ollama` (e.g. qwen2.5vl:7b); the first installed vision-family model when unset. |
 | `TRIBOS_VISION_OLLAMA_URL` | str | `http://127.0.0.1:11434` | `tribos/vision/vlm.py` | Base URL of the local Ollama server. |
@@ -379,7 +389,7 @@ neither set, every store keeps its historical location under the workspace.
 | `HF_TOKEN` | str | (secret, unset) | `tribos/evals/datasets.py` | Hugging Face user access token for gated benchmark downloads (GPQA Diamond). |
 | `TRIBOS_CASSETTE_PROMPTS` | bool | `false` | `tribos/evals/cassette.py` | Store full normalised prompts in recorded eval cassettes (easier miss diagnosis, larger files). |
 | `TRIBOS_EVAL_CACHE` | path | unset | `tribos/evals/datasets.py` | Downloaded benchmark datasets cache (default ~/.cache/tribos/evals). |
-| `TRIBOS_EVAL_JUDGE_MODEL` | str | unset | `tribos/utils/llm/llm_factory.py` | Model id of the evaluation judge; also added to the models callers may select. |
+| `TRIBOS_EVAL_JUDGE_MODEL` | str | unset | `tribos/utils/llm/providers.py` | Model id of the evaluation judge; also added to the models callers may select. |
 | `TRIBOS_EVAL_TOKEN` | str | (secret, unset) | `tribos/evals/runner.py` | Bearer token the eval runner sends to a remote Tribos API. |
 
 ## Testing

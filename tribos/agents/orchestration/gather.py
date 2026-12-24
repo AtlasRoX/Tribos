@@ -10,6 +10,7 @@ from typing import Any
 
 from ...sources import EvidenceSource, SourceRunState
 from ...tools.registry import ErrorType, ToolResult
+from ...tools.web_search import find_urls
 from .. import query_planner
 from ..result_keys import (
     ARCHIVON,
@@ -130,10 +131,13 @@ async def run_evidence(run: RunContext) -> None:
     if ctx.should_run("websurfer"):
         async def run_websurfer() -> ToolResult:
             steps.append({"agent": "WebSurfer", "role": "assistant", "action": "Live Search"})
+            links = find_urls(run.query)
+            if links and ctx.evidence_need is not None and ctx.evidence_need.skip_retrieval:
+                return await registry.execute("websurfer_search", open_urls=links)  # only the page the user named
             web_query = ctx.web_query()
             if not ctx.is_simulation_intent and search_plan_task is not None:
                 web_query = (await search_plan_task).web_query or web_query
-            return await registry.execute("websurfer_search", query=web_query, max_results=3)
+            return await registry.execute("websurfer_search", query=web_query, max_results=3, **({"open_urls": links} if links else {}))
 
         stage1_tasks.append(tracked("websurfer", "WebSurfer", skippable(run, "search", "websurfer", run_websurfer())))
         task_names.append("websurfer")

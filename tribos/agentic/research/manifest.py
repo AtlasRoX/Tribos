@@ -87,7 +87,7 @@ def _sandbox() -> dict[str, Any]:
 def environment_manifest(campaign: dict[str, Any], refs: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """The manifest saved with the thesis and written into the bundle as manifest.json."""
     from ...config.settings import get_str
-    from ...utils.llm.llm_factory import DEFAULT_ORCHESTRATOR_MODEL
+    from ...utils.llm.llm_factory import default_model
 
     review = campaign.get("review") or {}
     retrieved = review.get("finished_at") or review.get("updated_at")
@@ -98,7 +98,7 @@ def environment_manifest(campaign: dict[str, Any], refs: list[dict[str, Any]] | 
                      "platform": platform.platform()},
         "libraries": {name: _version(name) for name in LIBRARIES},
         "lean": _lean(),
-        "models": {"research": campaign.get("model") or DEFAULT_ORCHESTRATOR_MODEL,
+        "models": {"research": campaign.get("model") or default_model(),
                    "replication": str(get_str("TRIBOS_RESEARCH_REPLICATION_MODEL") or "").strip() or "same as research"},
         "sandbox": _sandbox(),
         "solvers": [dict(e) for e in {tuple(sorted((k, str(v)) for k, v in (f["physics"].get("environment") or {}).items()))

@@ -170,9 +170,9 @@ class Evaluator:
         return self._llm_factory
 
     def _model(self) -> str:
-        from ..utils.llm.llm_factory import DEFAULT_ORCHESTRATOR_MODEL
+        from ..utils.llm.llm_factory import default_model
 
-        return self.cfg.model_name or os.getenv("TRIBOS_LLM_MODEL") or DEFAULT_ORCHESTRATOR_MODEL
+        return self.cfg.model_name or default_model()
 
     def _web(self, case: EvalCase) -> bool:
         return case.enable_web_search if self.cfg.web_search is None else self.cfg.web_search

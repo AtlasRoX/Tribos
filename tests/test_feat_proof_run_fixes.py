@@ -86,7 +86,6 @@ def test_meta_models_receive_the_reasoning_effort(monkeypatch):
     from tribos.utils.llm import llm_factory
 
     monkeypatch.setenv("META_API_KEY", "configured")
-    monkeypatch.setattr(llm_factory, "_usable_key", lambda value: value or None)
     monkeypatch.setattr(llm_factory, "_record_client", lambda **kwargs: None)
     seen: dict = {}
 
@@ -106,15 +105,17 @@ def test_meta_models_receive_the_reasoning_effort(monkeypatch):
 
 
 def test_nvidia_models_are_not_in_the_catalog():
-    from tribos.utils.llm.llm_factory import SUPPORTED_MODELS
+    # NIM withdrew models without notice (404): none is preset, the user picks from the live list.
+    from tribos.utils.llm.llm_factory import get_supported_models
 
-    ids = [m["id"] for m in SUPPORTED_MODELS]
-    assert ids and not any(i.startswith("nvidia/") or "nemotron" in i for i in ids)
+    models = get_supported_models()
+    assert models and not any(m["provider"] == "nvidia" for m in models)
 
 
-def test_image_reading_uses_the_meta_model_by_default(monkeypatch):
+def test_image_reading_uses_the_provider_that_is_set_up(monkeypatch):
     from tribos.vision import vlm
 
+    monkeypatch.setenv("META_API_KEY", "configured")
     monkeypatch.delenv("TRIBOS_VISION_PROVIDER", raising=False)
     monkeypatch.delenv("TRIBOS_VISION_MODEL", raising=False)
     assert vlm.provider() == "remote" and vlm.nim_model() == "muse-spark-1.3"
@@ -132,7 +133,6 @@ def test_deep_reasoning_waits_longer_for_the_first_byte(monkeypatch):
     from tribos.utils.llm import llm_factory
 
     monkeypatch.setenv("META_API_KEY", "configured")
-    monkeypatch.setattr(llm_factory, "_usable_key", lambda value: value or None)
     monkeypatch.setattr(llm_factory, "_record_client", lambda **kwargs: None)
     seen: dict = {}
 

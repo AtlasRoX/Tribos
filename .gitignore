@@ -196,12 +196,16 @@ node_modules/
 .tribos_memory/
 .tribos_uploads/
 .tribos_runs/
+.tribos_providers/
 
 # Evaluation harness outputs (python -m tribos.evals)
 eval_runs/
 
 # Self-improving outer loop outputs (python -m tribos.evolve.cli)
 .evolve_runs/
+
+# Ablation outputs (python -m tribos.eval.ablation.cli)
+.ablation_runs/
 
 # Large scientific data files: fetch them instead of committing (see data/README.md)
 data/*.h5ad

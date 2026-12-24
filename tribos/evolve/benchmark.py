@@ -36,7 +36,7 @@ from ..evals.schema import CaseResult, EvalCase
 from .trace_store import SPLITS, Split, TaskTrace, build_trace, check_id, write_json
 
 SEED_SUITE = Path(__file__).parent / "benchmarks" / "seed"
-Engine = Literal["calculator", "symbolic", "simulation", "formal"]
+Engine = Literal["calculator", "symbolic", "simulation", "formal", "literature", "mixed"]
 Outcome = Literal["verified", "partial", "failed", "not_evaluated"]
 WORKER_GRACE_S = 120.0
 
@@ -161,7 +161,8 @@ class RunSpec(BaseModel):
 _KEEP_PREFIXES = ("TRIBOS_LEAN_", "TRIBOS_SANDBOX", "TRIBOS_LLM_RETRY_", "TRIBOS_SAGEMATH_")
 _KEEP = frozenset({"TRIBOS_ALLOWED_MODELS"})
 _SECRET = re.compile(r"(?i)(key|token|secret|password|passwd|credential)")
-MODEL_KEYS = ("NVIDIA_API_KEY", "META_API_KEY", "OPENAI_API_KEY")
+MODEL_KEYS = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "META_API_KEY", "XAI_API_KEY", "DEEPSEEK_API_KEY",
+              "MISTRAL_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "TOGETHER_API_KEY", "NVIDIA_API_KEY")
 
 
 def isolated_env(spec: RunSpec, state_dir: Path, workspace: Path, base: Mapping[str, str] | None = None) -> dict[str, str]:

@@ -3,12 +3,9 @@ LLM utility module for Tribos.
 """
 
 from .llm_factory import (
-    DEFAULT_ORCHESTRATOR_MODEL,
-    DEFAULT_SYNTHESIS_MODEL,
-    NVIDIA_NIM_BASE_URL,
-    SUPPORTED_MODELS,
     LLMUnavailableError,
     ModelNotAllowedError,
+    default_model,
     get_llm,
     get_supported_models,
     is_allowed_model,
@@ -16,12 +13,9 @@ from .llm_factory import (
 )
 
 __all__ = [
-    "DEFAULT_ORCHESTRATOR_MODEL",
-    "DEFAULT_SYNTHESIS_MODEL",
-    "NVIDIA_NIM_BASE_URL",
-    "SUPPORTED_MODELS",
     "LLMUnavailableError",
     "ModelNotAllowedError",
+    "default_model",
     "get_llm",
     "get_supported_models",
     "is_allowed_model",

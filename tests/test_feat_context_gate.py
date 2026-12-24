@@ -1,5 +1,5 @@
 """Context gate (query-focused extractive compression + the Lumo Admission Gate), concise answers, the paradox
-guard, and the single-provider catalog (Meta muse only)."""
+guard, and the model catalog."""
 
 from __future__ import annotations
 
@@ -142,10 +142,10 @@ def test_a_paradox_gets_the_fixed_K0_reply():
     assert "K = 0" in PARADOX_REPLY
 
 
-def test_the_catalog_offers_only_meta_muse():
-    from tribos.utils.llm.llm_factory import SUPPORTED_MODELS, fallback_enabled
+def test_the_catalog_offers_several_providers():
+    from tribos.utils.llm.llm_factory import fallback_enabled, get_supported_models
 
-    assert [m["id"] for m in SUPPORTED_MODELS] == ["muse-spark-1.3"]
+    assert {"openai", "anthropic", "google", "meta"} <= {m["provider"] for m in get_supported_models()}
     assert not fallback_enabled()  # no silent gpt-4o substitution
 
 

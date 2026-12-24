@@ -391,7 +391,7 @@ async def test_sync_executor_runs_off_event_loop_and_respects_timeout():
     reg = ToolRegistry()
     seen = {}
 
-    def slow(query: str, max_results: int = 3):
+    def slow(query: str, max_results: int = 3, open_urls: list[str] | None = None):
         seen["thread"] = threading.get_ident()
         time.sleep(0.5)
         return {"query": query}

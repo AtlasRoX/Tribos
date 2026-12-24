@@ -1,7 +1,6 @@
 """
-Centralized LLM Factory for Tribos.
-Supports NVIDIA NIM (Nemotron 3 120B Super, Nemotron 3 550B Ultra, Nemotron 70B)
-and OpenAI cloud models with unified configuration.
+The one place where chat models are created, for every AI provider (see providers.py for the providers, model names
+and keys, and compat.py for how differences between their APIs are settled).
 """
 
 from __future__ import annotations
@@ -10,10 +9,14 @@ import asyncio
 import contextlib
 import logging
 import os
+import re
 from collections.abc import Awaitable, Callable, Sequence
 from typing import TYPE_CHECKING, Any
 
 from pydantic import SecretStr
+
+from . import providers
+from .providers import allowed_model_ids, default_model, is_allowed_model, usable_key
 
 if TYPE_CHECKING:
     from langchain_core.language_models.chat_models import BaseChatModel
@@ -35,52 +38,14 @@ def _chat_openai() -> Any:
     """The client class: a test's replacement (monkeypatched module attribute) or the real one."""
     return globals().get("ChatOpenAI") or __getattr__("ChatOpenAI")
 
-# Supported model metadata catalog
-NVIDIA_NIM_BASE_URL = "https://integrate.api.nvidia.com/v1"
 # Silence allowed between bytes when a model reasons deeply before answering (LLM_DEEP_REASONING_TIMEOUT, seconds).
 DEEP_REASONING_EFFORTS = ("high", "xhigh", "max", "ultra")
 DEEP_REASONING_READ_TIMEOUT_S = float(os.getenv("LLM_DEEP_REASONING_TIMEOUT", "900.0"))
-# Tribos effort words -> Meta's reasoning_effort values ("ultra" is Tribos's top level).
-_META_EFFORT = {"minimal": "minimal", "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh",
-                "max": "max", "ultra": "xhigh"}
-META_API_BASE_URL = "https://api.meta.ai/v1"
-
-# nemotron-3-super-120b-a12b and llama-3.1-nemotron-70b-instruct were dropped: NIM returns 404 for them, so a
-# turn that selected either one lost every model call.
-DEFAULT_ORCHESTRATOR_MODEL = "muse-spark-1.3"
-DEFAULT_SYNTHESIS_MODEL = "muse-spark-1.3"
-
-SUPPORTED_MODELS = [
-    {
-        "id": "muse-spark-1.3",
-        "name": "Meta Muse Spark 1.3",
-        "provider": "meta",
-        "description": "Frontier multimodal & reasoning model with 1M context window for complex STEM reasoning and code.",
-        "recommended_for": "orchestrator",
-        "is_default": True,
-    },
-
-]
 
 
 def get_supported_models() -> list[dict[str, Any]]:
-    """Return catalog of supported models with descriptions and recommendations."""
-    return SUPPORTED_MODELS
-
-
-def allowed_model_ids() -> set[str]:
-    """Models a caller may select with the server's own keys: the catalog plus operator-configured ids."""
-    ids: set[str] = {str(m["id"]) for m in SUPPORTED_MODELS} | {DEFAULT_ORCHESTRATOR_MODEL}
-    for var in ("TRIBOS_LLM_MODEL", "TRIBOS_SYNTHESIS_MODEL", "TRIBOS_AGENT_MODEL", "TRIBOS_EVAL_JUDGE_MODEL"):
-        value = (os.getenv(var) or "").strip()
-        if value:
-            ids.add(value)
-    ids.update(m.strip() for m in os.getenv("TRIBOS_ALLOWED_MODELS", "").split(",") if m.strip())
-    return ids
-
-
-def is_allowed_model(model_id: str | None) -> bool:
-    return not model_id or model_id in allowed_model_ids()
+    """The models on offer, of every provider (see providers.catalog)."""
+    return providers.catalog()
 
 
 class LLMUnavailableError(RuntimeError):
@@ -91,9 +56,6 @@ class ModelNotAllowedError(LLMUnavailableError):
     """The model is outside the allow-list and no caller key was supplied, so the server's key would pay (SEC-003)."""
 
 
-_PLACEHOLDER_MARKERS = ("placeholder", "your-", "your_", "changeme", "change-me", "xxxx", "<", "...")
-
-
 # Per-request client timeout. Reasoning models on NVIDIA NIM routinely take 20-60 s for a planning or
 # critique reply, so the old 10 s default (x2 with one retry) killed every non-streaming agent phase at ~21 s.
 DEFAULT_LLM_TIMEOUT_S = float(os.getenv("LLM_TIMEOUT", "60.0"))
@@ -102,29 +64,14 @@ DEFAULT_LLM_TIMEOUT_S = float(os.getenv("LLM_TIMEOUT", "60.0"))
 FALLBACK_MODEL = "gpt-4o"
 
 
-def _usable_key(key: str | None) -> str | None:
-    """The key, or None when it is empty or an obvious template value such as 'sk-placeholder'."""
-    if not key or not key.strip():
-        return None
-    lowered = key.strip().lower()
-    if any(marker in lowered for marker in _PLACEHOLDER_MARKERS) or lowered in ("sk-", "nvapi-", "none", "null"):
-        return None
-    return key.strip()
-
-
-def usable_key(key: str | None) -> str | None:
-    """Public form of the placeholder check (request validation uses it to refuse template keys with 422)."""
-    return _usable_key(key)
-
-
 def fallback_enabled() -> bool:
-    """TRIBOS_LLM_FALLBACK (default off since the OpenAI models left the catalog): an NVIDIA model may be answered by
-    gpt-4o when only OPENAI_API_KEY is set. The substitution is logged and recorded in the run manifest (PRV-002)."""
+    """TRIBOS_LLM_FALLBACK (default off): an NVIDIA model may be answered by gpt-4o when only OPENAI_API_KEY
+    is set. The substitution is logged and recorded in the run manifest (PRV-002)."""
     return (os.getenv("TRIBOS_LLM_FALLBACK") or "0").strip().lower() not in ("0", "false", "no", "off")
 
 
 def _record_client(
-    *, requested: str, served: str, provider: str, base_url: str | None, key_source: str, temperature: float,
+    *, requested: str, served: str, provider: str, base_url: str | None, key_source: str, temperature: float | None,
     kwargs: dict[str, Any], fallback: bool = False, reason: str | None = None,
 ) -> None:
     """Tell the active run recorder which model actually serves this client (PRV-002). Never raises."""
@@ -140,6 +87,21 @@ def _record_client(
         logger.debug("LLM client provenance not recorded: %s", exc)
 
 
+def _no_key_message(provider: providers.Provider, model: str) -> str:
+    if not providers.any_available():
+        return ("No AI provider is set up. Add the API key of any provider (OpenAI, Anthropic, Google, Meta and others) in "
+                f"Settings, or set one on the server, for example {provider.key_env or 'OPENAI_API_KEY'}. "
+                f"No API key configured for model '{model}'.")
+    return (f"No API key configured for model '{model}': set {provider.key_env} or supply a {provider.name} API key in "
+            "Settings.")
+
+
+def _is_openai_reasoning(model: str) -> bool:
+    """OpenAI's o-series and GPT-5 or later: they take reasoning_effort and refuse any temperature but the default."""
+    found = re.match(r"(?:ft:)?(?:o\d|gpt-(\d+))", model.lower())
+    return bool(found) and (found[1] is None or int(found[1]) >= 5) and "-chat" not in model.lower()  # type: ignore[index]
+
+
 def get_llm(
     model_name: str | None = None,
     api_key: str | None = None,
@@ -147,194 +109,118 @@ def get_llm(
     **kwargs: Any,
 ) -> BaseChatModel:
     """
-    Factory function returning a configured LangChain ChatModel instance.
+    A LangChain chat model for any provider.
 
     Args:
-        model_name: Model identifier (e.g., 'nvidia/nemotron-3.5-super-vl-120b-a12b', 'gpt-4o').
-                    Defaults to TRIBOS_LLM_MODEL or DEFAULT_ORCHESTRATOR_MODEL.
-        api_key: Optional explicit API key. If not provided, resolves from NVIDIA_API_KEY
-                 or OPENAI_API_KEY based on model provider.
-        temperature: Model sampling temperature (default 0.0 for deterministic tool usage).
-        **kwargs: Additional parameters forwarded to the model constructor.
+        model_name: `provider:model` or a bare model id (see providers.resolve); the default model when empty.
+        api_key: The caller's own key. It is only sent to the provider it was given for (providers.bind_key).
+        temperature: Sampling temperature; left out for models that refuse it.
+        **kwargs: Passed to the client. `reasoning_effort` takes Tribos's effort words, for every provider.
 
     Key policy (SEC-003), enforced here where the key is resolved rather than only at request validation:
     a caller key that looks like a template value is refused (LLMUnavailableError) instead of being replaced by
-    the server's key, and a model outside the allow-list (catalog + operator-configured ids) is refused
+    the server's key, and a model outside the allow-list (the offered models + operator-configured ids) is refused
     (ModelNotAllowedError) whenever the server's key would pay for it. Every client is reported to the active
     run recorder with the model that actually serves it (PRV-002).
-
-    Returns:
-        BaseChatModel: Initialized LangChain chat model.
     """
-    selected_model = (
-        model_name
-        or os.getenv("TRIBOS_LLM_MODEL")
-        or DEFAULT_ORCHESTRATOR_MODEL
-    )
-    caller_key = _usable_key(api_key)
+    selected = model_name or default_model()
+    try:
+        provider, model = providers.resolve(selected)
+    except providers.ProviderError as exc:
+        raise LLMUnavailableError(str(exc)) from exc
+
+    if isinstance(api_key, providers.BoundKey) and api_key.provider != provider.id:
+        api_key = None  # another provider's key: this model runs on the server's own, or not at all
+    caller_key = usable_key(api_key)
     if api_key and api_key.strip() and caller_key is None:
         raise LLMUnavailableError(
             "The supplied API key looks like a placeholder; supply a real key or leave it empty to use the server's key."
         )
-    if caller_key is None and not is_allowed_model(selected_model):
+    if caller_key is None and not is_allowed_model(selected):
         raise ModelNotAllowedError(
-            f"Model '{selected_model[:80]}' is not in the allowed model list; the server's API keys only pay for "
-            "models listed by /api/models (or TRIBOS_ALLOWED_MODELS). Supply your own API key to use it."
+            f"Model '{selected[:80]}' is not in the allowed model list; the server's API keys only pay for "
+            "models listed by /api/models (or TRIBOS_ALLOWED_MODELS). Choose it in Settings, or supply your own API key."
         )
-    key_source = "caller" if caller_key else "server"
+    key = caller_key or providers.server_key(provider)
+    if key is None and provider.needs_key:
+        if provider.id == "nvidia" and fallback_enabled() and usable_key(os.getenv("OPENAI_API_KEY")):
+            return _openai_fallback(selected, temperature, kwargs)
+        raise LLMUnavailableError(_no_key_message(provider, selected))
 
-    reasoning_effort = kwargs.pop("reasoning_effort", None)
-    is_meta = (
-        selected_model.startswith("muse-")
-        or "muse" in selected_model.lower()
-        or selected_model.startswith("meta/muse")
-    )
-    is_nvidia = not is_meta and (
-        selected_model.startswith("nvidia/")
-        or selected_model.startswith("meta/")
-        or "nemotron" in selected_model.lower()
-    )
+    effort = str(kwargs.pop("reasoning_effort", None) or "").lower()
+    explicit_timeout = kwargs.pop("timeout", None)
+    timeout = float(explicit_timeout or DEFAULT_LLM_TIMEOUT_S)
+    if not explicit_timeout and effort in DEEP_REASONING_EFFORTS and provider.id != "nvidia":
+        # The model sends no bytes while it reasons, and deep reasoning on a hard proof lasts minutes: the 60 s
+        # read timeout ended the request mid-thought (ReadTimeout). The stream's total limit still applies.
+        timeout = max(timeout, DEEP_REASONING_READ_TIMEOUT_S)
+    retries = int(kwargs.pop("max_retries", None) or 1)
+    headroom, sent_temperature = provider.thinking_headroom, temperature if provider.sends_temperature else None
+    if provider.id == "openai" and not _is_openai_reasoning(model):
+        headroom, effort = 0, ""
+    elif provider.id == "openai":
+        sent_temperature = None
 
-    if is_meta:
-        resolved_key = (
-            caller_key
-            or _usable_key(os.getenv("META_API_KEY"))
-        )
-        if not resolved_key:
-            raise LLMUnavailableError(
-                f"No API key configured for model '{selected_model}': set META_API_KEY "
-                "or supply an API key in Settings."
-            )
-        base_url = (os.getenv("META_API_BASE") or META_API_BASE_URL).rstrip("/")
-        logger.info(
-            "Initializing Meta Model API ChatOpenAI client with model: %s at %s",
-            selected_model,
-            base_url,
-        )
-        explicit_timeout = kwargs.get("timeout")
-        timeout_sec = float(kwargs.pop("timeout", None) or DEFAULT_LLM_TIMEOUT_S)
-        max_retries = int(kwargs.pop("max_retries", None) or 1)
-        if not explicit_timeout and str(reasoning_effort or "").lower() in DEEP_REASONING_EFFORTS:
-            # The model sends no bytes while it reasons, and deep reasoning on a hard proof lasts minutes: the 60 s
-            # read timeout ended the request mid-thought (ReadTimeout). The stream's total limit still applies.
-            timeout_sec = max(timeout_sec, DEEP_REASONING_READ_TIMEOUT_S)
-        # Meta's API takes reasoning_effort (minimal, low, medium, high, xhigh, max), and its reasoning tokens count
-        # against max_tokens. It used to be dropped here, so "answer without extended reasoning" retries reasoned as
-        # long as the first attempt, and a hard proof spent its whole output allocation thinking (no answer text).
-        meta_effort = _META_EFFORT.get(str(reasoning_effort or "").lower())
-        if meta_effort:
-            kwargs["reasoning_effort"] = meta_effort
-        client = _chat_openai()(
-            model=selected_model,
-            base_url=base_url,
-            api_key=SecretStr(resolved_key),
-            temperature=temperature,
-            timeout=timeout_sec,
-            max_retries=max_retries,
-            **kwargs,
-        )
-        _record_client(
-            requested=selected_model,
-            served=selected_model,
-            provider="meta",
-            base_url=base_url,
-            key_source=key_source,
-            temperature=temperature,
-            kwargs=kwargs,
-        )
-        return client
-
-    if is_nvidia:
-        resolved_key = (
-            caller_key
-            or _usable_key(os.getenv("NVIDIA_API_KEY"))
-            or _usable_key(os.getenv("NVIDIA_NIM_API_KEY"))
-        )
-        if not resolved_key:
-            # No NVIDIA key but an OpenAI key: answer with gpt-4o, loudly, and record the substitution.
-            openai_key = _usable_key(os.getenv("OPENAI_API_KEY"))
-            if openai_key and not caller_key and fallback_enabled():
-                reason = "no NVIDIA API key configured; OPENAI_API_KEY used instead"
-                logger.warning(
-                    "Model '%s' requested but no NVIDIA API key is configured: answering with %s via OPENAI_API_KEY "
-                    "(TRIBOS_LLM_FALLBACK=0 disables this substitution)", selected_model, FALLBACK_MODEL,
-                )
-                kwargs.pop("extra_body", None)  # NIM-only options (e.g. Nemotron's enable_thinking) would be rejected
-                # The same request bounds as every other client: without them the SDK waits 10 min and retries twice.
-                timeout_sec = float(kwargs.pop("timeout", None) or DEFAULT_LLM_TIMEOUT_S)
-                max_retries = int(kwargs.pop("max_retries", None) or 1)
-                client = _chat_openai()(
-                    model=FALLBACK_MODEL,
-                    api_key=SecretStr(openai_key),
-                    temperature=temperature,
-                    timeout=timeout_sec,
-                    max_retries=max_retries,
-                    **kwargs,
-                )
-                _record_client(requested=selected_model, served=FALLBACK_MODEL, provider="openai", base_url=None,
-                               key_source="server", temperature=temperature, kwargs=kwargs, fallback=True, reason=reason)
-                return client
-            raise LLMUnavailableError(
-                f"No API key configured for model '{selected_model}': set NVIDIA_API_KEY (or OPENAI_API_KEY) "
-                "or supply an API key in Settings."
-            )
-
-        logger.info(
-            "Initializing NVIDIA NIM ChatOpenAI client with model: %s at %s",
-            selected_model,
-            NVIDIA_NIM_BASE_URL,
-        )
-        if reasoning_effort:
-            extra_body = kwargs.setdefault("extra_body", {})
-            if isinstance(extra_body, dict):
-                ctk = extra_body.setdefault("chat_template_kwargs", {})
-                if isinstance(ctk, dict):
-                    ctk.setdefault("enable_thinking", str(reasoning_effort).lower() not in ("low", "minimal"))
-
-        timeout_sec = float(kwargs.pop("timeout", None) or DEFAULT_LLM_TIMEOUT_S)
-        kwargs.pop("max_retries", None)
+    if provider.id == "nvidia":
+        if effort:
+            extra = kwargs.setdefault("extra_body", {})
+            if isinstance(extra, dict) and isinstance(template := extra.setdefault("chat_template_kwargs", {}), dict):
+                template.setdefault("enable_thinking", effort not in ("low", "minimal"))
         # Audit I26: transient NIM faults come in bursts; one bounded policy in the transport (backoff, Retry-After,
         # deadline, request ids logged) replaces the SDK retry, which stays at 0 so attempts are not multiplied.
         from .provider_retry import provider_http_clients
 
-        sync_http, async_http = provider_http_clients(timeout_sec)
-        client = _chat_openai()(
-            model=selected_model,
-            base_url=NVIDIA_NIM_BASE_URL,
-            api_key=SecretStr(resolved_key),
-            temperature=temperature,
-            timeout=timeout_sec,
-            max_retries=0,
-            http_client=sync_http,
-            http_async_client=async_http,
-            **kwargs,
-        )
-        _record_client(requested=selected_model, served=selected_model, provider="nvidia_nim", base_url=NVIDIA_NIM_BASE_URL,
-                       key_source=key_source, temperature=temperature, kwargs=kwargs)
-        return client
+        retries = 0
+        sync_http, async_http = provider_http_clients(timeout)
+        kwargs |= {"http_client": sync_http, "http_async_client": async_http}
+    else:
+        # Reasoning tokens count against max_tokens: a dropped effort made "answer without extended reasoning" retries
+        # reason as long as the first attempt, and a hard proof spent its whole allocation thinking (no answer text).
+        if value := provider.efforts.get(effort):
+            kwargs["reasoning_effort"] = value
+        elif provider.id == "deepseek" and effort == "minimal":
+            kwargs["extra_body"] = {"thinking": {"type": "disabled"}, **(kwargs.get("extra_body") or {})}
+        from .compat import http_clients
 
-    # Standard OpenAI cloud model
-    resolved_key = caller_key or _usable_key(os.getenv("OPENAI_API_KEY"))
-    if not resolved_key:
-        raise LLMUnavailableError(
-            f"No API key configured for model '{selected_model}': set OPENAI_API_KEY or supply an API key in Settings."
-        )
-    logger.info("Initializing OpenAI client with model: %s", selected_model)
-    if reasoning_effort and selected_model.startswith(("o1", "o3", "o4")):
-        kwargs["reasoning_effort"] = reasoning_effort
+        sync_http2, async_http2 = http_clients(headroom)
+        kwargs = {"http_client": sync_http2, "http_async_client": async_http2, **kwargs}
+    if provider.base_url:
+        kwargs["base_url"] = provider.base_url
+        # Other providers have Chat Completions only; LangChain would pick OpenAI's Responses API by model name.
+        kwargs.setdefault("use_responses_api", False)
 
-    timeout_sec = float(kwargs.pop("timeout", None) or DEFAULT_LLM_TIMEOUT_S)
-    max_retries = int(kwargs.pop("max_retries", None) or 1)
+    logger.info("Model client: %s at %s", model, provider.name)
     client = _chat_openai()(
-        model=selected_model,
-        api_key=SecretStr(resolved_key),
-        temperature=temperature,
-        timeout=timeout_sec,
-        max_retries=max_retries,
+        model=model,
+        # A local server ignores the key, but the client library insists on one.
+        api_key=SecretStr(key or "not-needed"),
+        temperature=sent_temperature,
+        timeout=timeout,
+        max_retries=retries,
         **kwargs,
     )
-    _record_client(requested=selected_model, served=selected_model, provider="openai", base_url=None,
-                   key_source=key_source, temperature=temperature, kwargs=kwargs)
+    _record_client(requested=selected, served=model, provider="nvidia_nim" if provider.id == "nvidia" else provider.id,
+                   base_url=provider.base_url, key_source="caller" if caller_key else "server",
+                   temperature=sent_temperature, kwargs=kwargs)
+    return client
+
+
+def _openai_fallback(selected: str, temperature: float, kwargs: dict[str, Any]) -> BaseChatModel:
+    """No NVIDIA key but an OpenAI key, and TRIBOS_LLM_FALLBACK allows it: answer with gpt-4o, loudly, and record it."""
+    logger.warning(
+        "Model '%s' requested but no NVIDIA API key is configured: answering with %s via OPENAI_API_KEY "
+        "(TRIBOS_LLM_FALLBACK=0 disables this substitution)", selected, FALLBACK_MODEL,
+    )
+    kwargs.pop("extra_body", None)  # NIM-only options (e.g. Nemotron's enable_thinking) would be rejected
+    kwargs.pop("reasoning_effort", None)
+    # The same request bounds as every other client: without them the SDK waits 10 min and retries twice.
+    timeout = float(kwargs.pop("timeout", None) or DEFAULT_LLM_TIMEOUT_S)
+    retries = int(kwargs.pop("max_retries", None) or 1)
+    client = _chat_openai()(model=FALLBACK_MODEL, api_key=SecretStr(usable_key(os.getenv("OPENAI_API_KEY")) or ""),
+                            temperature=temperature, timeout=timeout, max_retries=retries, **kwargs)
+    _record_client(requested=selected, served=FALLBACK_MODEL, provider="openai", base_url=None, key_source="server",
+                   temperature=temperature, kwargs=kwargs, fallback=True,
+                   reason="no NVIDIA API key configured; OPENAI_API_KEY used instead")
     return client
 
 
@@ -398,6 +284,10 @@ class _ThinkTagSplitter:
     def flush(self) -> list[tuple[str, str]]:
         rest, self._buf = self._buf, ""
         return [("reasoning" if self._in_think else "text", rest)] if rest else []
+
+
+def _part(value: Any, name: str) -> Any:
+    return value.get(name) if isinstance(value, dict) else getattr(value, name, None)
 
 
 def _to_openai_messages(messages: Sequence[BaseMessage]) -> list[dict[str, str]]:
@@ -484,7 +374,13 @@ async def astream_with_reasoning(
                     reasoning = next((extra[f] for f in _REASONING_FIELDS if extra.get(f)), None)
                     if reasoning:
                         await route("reasoning", reasoning)
-                    if delta.content:
+                    if isinstance(delta.content, list):  # Mistral streams thinking as typed parts of the content
+                        for part in delta.content:
+                            kind = "reasoning" if _part(part, "type") == "thinking" else "text"
+                            inner = _part(part, "thinking") if kind == "reasoning" else _part(part, "text")
+                            for piece in inner if isinstance(inner, list) else [inner]:
+                                await route(kind, str((piece if isinstance(piece, str) else _part(piece, "text")) or ""))
+                    elif delta.content:
                         await route_text(delta.content)
             elif hasattr(llm, "astream"):
                 async for chunk in llm.astream(list(messages)):
@@ -512,3 +408,10 @@ async def astream_with_reasoning(
     for kind, part in splitter.flush():
         await route(kind, part)
     return "".join(text_parts), "".join(reasoning_parts)
+
+
+__all__ = [
+    "LLMStreamTimeoutError", "LLMUnavailableError", "ModelNotAllowedError", "allowed_model_ids", "astream_with_reasoning",
+    "default_model", "fallback_enabled", "get_llm", "get_supported_models", "is_allowed_model", "stream_timeout",
+    "usable_key",
+]

@@ -767,8 +767,9 @@ class _Builder:
     def websurfer(self, tool_key: str, data: dict[str, Any]) -> None:
         agent = self.agent_for(tool_key, "WebSurfer")
         items = [r for r in data.get("results") or [] if isinstance(r, dict)]
-        top = data.get("top_page")
-        if isinstance(top, dict) and not top.get("error"):
+        for top in data.get("pages") or [data.get("top_page")]:
+            if not isinstance(top, dict) or top.get("error"):
+                continue
             # Where the fetch ended after redirects is the page's address and its publisher.
             items.append({"url": record_url(top), "title": top.get("title"), "snippet": top.get("content")})
         for r in items:

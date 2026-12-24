@@ -34,7 +34,7 @@ class Meter:
     """Counts every request to the model provider at the HTTP layer, so no client path (streamed, sync, retried) is
     missed: request count, characters of message text sent, and the provider's usage where the reply reports it."""
 
-    HOSTS = ("api.meta.ai",)
+    CHAT_PATH = "/chat/completions"  # every provider's
 
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
@@ -73,7 +73,7 @@ class Meter:
 
         async def asend(self, request, *a, **k):  # type: ignore[no-untyped-def]
             response = await orig_async(self, request, *a, **k)
-            if any(h in str(request.url) for h in meter.HOSTS):
+            if request.url.path.endswith(meter.CHAT_PATH):
                 if not k.get("stream"):
                     await response.aread()
                 record(request, response)
@@ -81,7 +81,7 @@ class Meter:
 
         def send(self, request, *a, **k):  # type: ignore[no-untyped-def]
             response = orig_sync(self, request, *a, **k)
-            if any(h in str(request.url) for h in meter.HOSTS):
+            if request.url.path.endswith(meter.CHAT_PATH):
                 if not k.get("stream"):
                     response.read()
                 record(request, response)
@@ -97,7 +97,7 @@ async def run_one(meter: Meter, question: str, effort: str) -> dict[str, Any]:
     before = len(meter.calls)
     t0 = time.time()
     res = await get_authoritative_orchestrator().execute_inquiry(
-        query=question, thread_id=f"measure_{uuid.uuid4().hex[:8]}", model_name="muse-spark-1.3",
+        query=question, thread_id=f"measure_{uuid.uuid4().hex[:8]}", model_name=None,
         enable_web_search=True, user_id="measure", agent_options={"effort_level": effort, "allow_clarification": False},
     )
     calls = meter.calls[before:]

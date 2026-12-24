@@ -28,7 +28,7 @@ async fn backend_info(engine: State<'_, Engine>) -> Result<Endpoint, String> {
 #[tauri::command(async)]
 fn restart_backend(engine: State<'_, Engine>) {
     engine.stop();
-    engine.start(keys::all());
+    engine.start(keys::all(engine.data_dir()));
 }
 
 #[tauri::command(async)]
@@ -39,8 +39,8 @@ fn list_keys() -> Vec<keys::KeyInfo> {
 #[tauri::command(async)]
 fn set_key(name: String, value: String, engine: State<'_, Engine>) -> Result<(), String> {
     let value = value.trim();
-    let name = keys::save(&name, value)?;
-    engine.send_key(name, (!value.is_empty()).then_some(value))
+    keys::save(&name, value)?;
+    engine.send_key(&name, (!value.is_empty()).then_some(value))
 }
 
 #[tauri::command(async)]
@@ -85,7 +85,7 @@ fn main() {
             let engine = Backend::new(Runtime::locate(&app.path().resource_dir()?), data_dir);
             app.manage(Arc::clone(&engine));
             // Off the main thread, so the window does not wait for the process to be created.
-            std::thread::spawn(move || engine.start(keys::all()));
+            std::thread::spawn(move || engine.start(keys::all(engine.data_dir())));
 
             let (links, popups) = (app.handle().clone(), app.handle().clone());
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())

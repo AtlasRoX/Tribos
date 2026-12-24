@@ -1,11 +1,15 @@
 """
 Free Web Search and Internet Surfing Tool for Tribos.
-Powered by DuckDuckGo and asynchronous HTTP web scraping; requires no API keys. A SearXNG instance
-(TRIBOS_SEARXNG_URL) or a Tavily API key (TAVILY_API_KEY) is tried first when configured.
+Requires no API keys: DuckDuckGo first, and Wikipedia's search when DuckDuckGo gives nothing. A SearXNG instance
+(TRIBOS_SEARXNG_URL) or a Tavily API key (TAVILY_API_KEY, free for 1,000 credits a month) is tried first when configured.
 
 DuckDuckGo answers automated traffic it distrusts with an anti-bot challenge (HTTP 202, "anomaly" page) on both
-its HTML and Lite endpoints. That is a provider failure, not an empty result: when every provider failed, the
-search returns a failed ToolResult ("Web search unavailable: ...") instead of "0 results".
+its HTML and Lite endpoints. The challenge is respected: DuckDuckGo is left alone for a while and other sources answer.
+That is a provider failure, not an empty result: when every provider failed, the search returns a failed ToolResult
+("Web search unavailable: ...") instead of "0 results".
+
+Pages the user links to are opened directly. A page that writes its text with JavaScript is read in the browser that is
+installed on this computer (tools/browser.py), and a linked PDF through its text.
 
 Every request has its own timeout and the whole search-and-surf call has a budget that fits inside the
 registry's tool timeout, so results already found are returned instead of being lost to a late fetch.
@@ -56,6 +60,26 @@ def clean_search_query(query: str) -> str:
         cut = text[:MAX_QUERY_CHARS]
         text = cut.rsplit(" ", 1)[0] if " " in cut else cut
     return text
+
+
+_URL_RE = re.compile(r"https?://[^\s<>\"'`\\^{}|\[\]]+", re.I)
+MAX_OPENED_PAGES = 3
+
+
+def find_urls(text: str) -> list[str]:
+    """The web addresses written in a text, at most MAX_OPENED_PAGES, without the punctuation that follows them."""
+    found = []
+    for match in _URL_RE.finditer(text or ""):
+        url = match.group(0).rstrip(".,;:!?*_")
+        while url.endswith(")") and url.count(")") > url.count("("):  # "(see https://…)"
+            url = url[:-1].rstrip(".,;:!?*_")
+        found.append(url)
+    return list(dict.fromkeys(found))[:MAX_OPENED_PAGES]
+
+
+# After a challenge DuckDuckGo is not asked again for this long: more requests only prolong its block.
+DDG_PAUSE_SECONDS = 600.0
+_ddg_paused_until = 0.0
 
 
 def _attempt(provider: str, status: str, detail: str = "") -> dict[str, str]:
@@ -196,9 +220,21 @@ def _extract_article(html: str, url: str, max_chars: int) -> dict[str, Any]:
     # Remove non-content elements
     for tag in soup(["script", "style", "nav", "footer", "header", "aside", "svg", "noscript", "form"]):
         tag.decompose()
-    # Gather meaningful paragraphs
-    paragraphs = [t for t in (p.get_text(strip=True) for p in soup.find_all(["p", "h2", "h3", "li"])) if len(t) > 35]
+    # Gather meaningful paragraphs, and table rows: values are often only there.
+    paragraphs = []
+    for el in soup.find_all(["p", "h2", "h3", "li", "tr"]):
+        if el.name == "tr":
+            cells = [" ".join(c.get_text(" ", strip=True).split()) for c in el.find_all(["th", "td"], recursive=False)]
+            if sum(map(bool, cells)) > 1 and not el.find("table"):
+                paragraphs.append(" | ".join(cells))
+        elif el.find_parent("tr") is None and len(text := " ".join(el.get_text().split())) > 35:
+            paragraphs.append(text)
     content = "\n\n".join(paragraphs)
+    if len(content) < SCRIPTED_PAGE_CHARS:
+        # A page built of plain blocks (div, span) has text too.
+        lines = [" ".join(t.split()) for t in (soup.body or soup).get_text("\n").splitlines()]
+        whole = "\n".join(dict.fromkeys(t for t in lines if len(t) > 2))
+        content = whole if len(whole) > max(len(content), 80) else content
     if len(content) > max_chars:
         content = content[:max_chars] + "... [Content clipped for brevity]"
     return {"title": title, "url": url, "content": content or "No readable text content extracted."}
@@ -247,12 +283,16 @@ class FreeWebSearchClient:
             providers.append(("Tavily", self._tavily))
         if os.getenv("TRIBOS_SEARXNG_URL", "").strip():
             providers.append(("SearXNG", self._searxng))
-        providers += [("DuckDuckGo HTML", self._ddg_html), ("DuckDuckGo Lite", self._ddg_lite)]
+        providers += [("DuckDuckGo HTML", self._ddg_html), ("DuckDuckGo Lite", self._ddg_lite), ("Wikipedia", self._wikipedia)]
         attempts: list[dict[str, str]] = []
         for i, (name, fn) in enumerate(providers):
             left = remaining()
             if i and left is not None and left <= 2.0:
                 break
+            if name.startswith("DuckDuckGo") and time.monotonic() < _ddg_paused_until:
+                if not any(a["provider"].startswith("DuckDuckGo") for a in attempts):
+                    attempts.append(_attempt("DuckDuckGo", "blocked", "paused after its bot check"))
+                continue
             try:
                 results, attempt = await fn(clean_query, max_results, self._timeout(left))
             except Exception as err:  # noqa: BLE001 - one provider failing never ends the search
@@ -274,6 +314,27 @@ class FreeWebSearchClient:
         async with httpx.AsyncClient(headers=self.headers, timeout=timeout, follow_redirects=True) as client:
             resp = await client.get("https://lite.duckduckgo.com/lite/", params={"q": query})
         return await _ddg_outcome(resp, _parse_ddg_lite, max_results)
+
+    async def _wikipedia(self, query: str, max_results: int, timeout: float) -> tuple[list[dict[str, str]], dict[str, str]]:
+        """Wikipedia's own search, open to programs that say who they are. The snippet is the start of the article."""
+        words = [w for w in re.findall(r"[^\W_][\w'.+-]*", query) if len(w) > 1 and w.lower() not in _STOPWORDS]
+        # Every word must occur; a long question has no such article, so then any of its words may.
+        wordings = list(dict.fromkeys([" ".join(words[:6]), " OR ".join(words[:8])])) if words else [query]
+        params = {"action": "query", "format": "json", "formatversion": "2", "generator": "search", "gsrlimit": str(min(10, max_results)),
+                  "prop": "extracts|info", "inprop": "url", "exintro": "1", "explaintext": "1", "exchars": "700", "exlimit": "10"}
+        async with httpx.AsyncClient(headers={"User-Agent": _own_user_agent()}, timeout=timeout,
+                                     transport=getattr(self, "_transport", None)) as client:
+            for wording in wordings:
+                resp = await client.get("https://en.wikipedia.org/w/api.php", params={**params, "gsrsearch": wording})
+                if resp.status_code != 200:
+                    return [], _attempt("", "blocked" if resp.status_code in (403, 429) else "error", f"HTTP {resp.status_code}")
+                pages = ((resp.json() or {}).get("query") or {}).get("pages") or []
+                rows = sorted((p for p in pages if isinstance(p, dict)), key=lambda p: p.get("index") or 0)
+                results = [{"title": _plain(p.get("title")), "url": str(p.get("fullurl") or ""), "snippet": _plain(p.get("extract"))}
+                           for p in rows if str(p.get("fullurl") or "").startswith("https://")][:max_results]
+                if results:
+                    return results, _attempt("", "ok")
+        return [], _attempt("", "empty")
 
     async def _searxng(self, query: str, max_results: int, timeout: float) -> tuple[list[dict[str, str]], dict[str, str]]:
         """A SearXNG instance's JSON API (its settings must enable the json format)."""
@@ -313,8 +374,10 @@ class FreeWebSearchClient:
 
     async def surf_url(self, url: str, max_chars: int = 3500, *, timeout: float | None = None) -> dict[str, Any]:
         """
-        Surfs to a public URL, extracts clean main article text, strips ads and navigation.
+        Surfs to a public URL, extracts clean main article text, strips ads and navigation. A PDF is read through its
+        text; a page that has none without its scripts is opened in the installed browser.
         """
+        started = time.monotonic()
         if not url or not url.startswith("http"):
             return {"url": url, "error": "Invalid URL"}
 
@@ -327,7 +390,7 @@ class FreeWebSearchClient:
             ) as client:
                 for _hop in range(MAX_REDIRECTS + 1):
                     await _check_public_url(current)
-                    async with client.stream("GET", current) as resp:
+                    async with client.stream("GET", current, headers=_identify(current)) as resp:
                         _check_connected_peer(resp, current)  # DNS rebinding: the address actually reached
                         if resp.is_redirect and resp.headers.get("location"):
                             current = urllib.parse.urljoin(current, resp.headers["location"])
@@ -336,10 +399,21 @@ class FreeWebSearchClient:
                         if resp.status_code != 200:
                             return {"url": url, "error": f"HTTP status {resp.status_code}"}
                         ctype = resp.headers.get("content-type", "")
+                        if "pdf" in ctype:
+                            return await _read_pdf(resp, url, current, max_chars, hops)
                         if ctype and "html" not in ctype and "text" not in ctype:
                             return {"url": url, "error": f"Unsupported content type {ctype.split(';')[0]}"}
                         html = await _read_capped(resp)
                         page = await asyncio.to_thread(_extract_article, html, current, max_chars)
+                        if len(page["content"]) < SCRIPTED_PAGE_CHARS and "<script" in html.lower():
+                            left = (timeout or RENDER_SECONDS) - (time.monotonic() - started)
+                            rendered = await self._render(current, min(RENDER_SECONDS, left))
+                            if rendered is not None and urllib.parse.urldefrag(rendered["url"])[0] != urllib.parse.urldefrag(current)[0]:
+                                current = rendered["url"]  # a script sent the browser on: that page is the source
+                                hops.append(current)
+                            if rendered is not None:
+                                page = await asyncio.to_thread(_extract_article, rendered["html"], current, max_chars)
+                                page["rendered"] = True
                         page["status"] = resp.status_code
                         page["requested_url"] = url
                         page["final_url"] = current
@@ -354,20 +428,54 @@ class FreeWebSearchClient:
             logger.warning("Web surfing error for %s: %s", url, err)
             return {"url": url, "error": str(err)}
 
+    async def _render(self, url: str, timeout: float) -> dict[str, str] | None:
+        if getattr(self, "_transport", None) is not None or timeout < 3.0:
+            return None  # a test's stand-in network, or no time to start a browser
+        from .browser import render  # it uses this module's address checks
+
+        return await render(url, timeout)
+
+    async def _open(self, url: str, seconds: float) -> dict[str, Any]:
+        try:
+            return await asyncio.wait_for(self.surf_url(url, max_chars=LINKED_PAGE_CHARS, timeout=seconds), timeout=seconds)
+        except TimeoutError:
+            return {"url": url, "error": "The page did not answer in time"}
+
     async def search_and_surf(
-        self, query: str, max_results: int = 3, surf_top: bool = True, budget_seconds: float = DEFAULT_BUDGET_SECONDS
+        self, query: str, max_results: int = 3, surf_top: bool = True, budget_seconds: float = DEFAULT_BUDGET_SECONDS,
+        open_urls: list[str] | None = None,
     ) -> Any:
         """
         Convenience method: searches the web, and if surf_top is True and time remains in the budget,
         surfs and extracts full text from the highest-ranked result. Search results are kept even if the
         page fetch fails or is skipped.
 
-        Returns {"query", "results", "top_page", "providers"}. When no provider answered (each was blocked
+        open_urls are pages to read as they are (the user linked to them); with an empty query nothing is searched.
+
+        Returns {"query", "results", "top_page", "providers"} and, for open_urls, "pages". When no provider answered (each was blocked
         or failed), returns a failed ToolResult (UPSTREAM_API_ERROR, "Web search unavailable: ...") instead,
         so the run reports that web search failed rather than that the web has nothing.
         """
         deadline = time.monotonic() + budget_seconds
-        search_results, attempts = await self.search_with_status(query, max_results=max_results, deadline=deadline)
+        links = [u for u in (open_urls or []) if u.startswith(("http://", "https://"))][:MAX_OPENED_PAGES]
+        if not query.strip() and not links:
+            from .registry import ErrorType, ToolResult
+
+            return ToolResult(success=False, tool_name="websurfer_search", error="Give a search query, web addresses to open, or both",
+                              error_type=ErrorType.VALIDATION_ERROR)
+        opening = asyncio.gather(*(self._open(u, budget_seconds - 0.5) for u in links))
+        try:
+            search_results, attempts = await self.search_with_status(query, max_results=max_results, deadline=deadline)
+            pages = await opening
+        except BaseException:
+            opening.cancel()
+            raise
+        opened = [p for p in pages if not p.get("error")]
+        if opened:
+            return {"query": clean_search_query(query), "results": search_results, "top_page": opened[0], "pages": pages,
+                    "providers": attempts}
+        if links and not search_results:
+            return _unavailable(query, attempts, pages)
         if not search_results and attempts and all(a["status"] in ("blocked", "error") for a in attempts):
             return _unavailable(query, attempts)
         surfed_page: dict[str, Any] | None = None
@@ -388,16 +496,71 @@ class FreeWebSearchClient:
             "results": search_results,
             "top_page": surfed_page,
             "providers": attempts,
+            **({"pages": pages} if links else {}),
         }
 
 
 async def _ddg_outcome(resp: httpx.Response, parse: Any, max_results: int) -> tuple[list[dict[str, str]], dict[str, str]]:
+    global _ddg_paused_until
     if _ddg_blocked(resp):
+        _ddg_paused_until = time.monotonic() + DDG_PAUSE_SECONDS
         return [], _attempt("", "blocked", f"anti-bot challenge (HTTP {resp.status_code}); DuckDuckGo is rate-limiting this host")
     if resp.status_code != 200:
         return [], _attempt("", "error", f"HTTP {resp.status_code}")
     results = await asyncio.to_thread(parse, resp.text[:MAX_RESPONSE_BYTES], max_results)
     return results, _attempt("", "ok" if results else "empty")
+
+
+# A page with less text than this and with scripts writes its text with them.
+SCRIPTED_PAGE_CHARS = 250
+RENDER_SECONDS = 12.0
+LINKED_PAGE_CHARS = 8000
+MAX_PDF_BYTES = 15_000_000
+MAX_PDF_PAGES = 40
+_STOPWORDS = frozenset(
+    "a an and are as at be by can do does for from how in into is it its me my of on or our please should show tell that the "
+    "their them there these this to us was were what when where which who why will with would you your".split())
+
+
+async def _read_pdf(resp: httpx.Response, url: str, final_url: str, max_chars: int, hops: list[str]) -> dict[str, Any]:
+    body = bytearray()
+    async for chunk in resp.aiter_bytes():
+        body += chunk
+        if len(body) > MAX_PDF_BYTES:
+            return {"url": url, "error": "The PDF is too large to read from the web; attach it instead"}
+    title, content = await asyncio.to_thread(_pdf_text, bytes(body), max_chars)
+    if not content:
+        return {"url": url, "error": "The PDF has no text (scanned pages); attach it instead"}
+    return {"title": title or final_url.rsplit("/", 1)[-1] or final_url, "url": final_url, "content": content, "status": resp.status_code,
+            "requested_url": url, "final_url": final_url, **({"redirects": hops} if hops else {})}
+
+
+def _pdf_text(data: bytes, max_chars: int) -> tuple[str, str]:
+    import io
+
+    from pypdf import PdfReader
+
+    reader = PdfReader(io.BytesIO(data))
+    parts: list[str] = []
+    for page in reader.pages[:MAX_PDF_PAGES]:
+        parts.append(page.extract_text() or "")
+        if sum(map(len, parts)) > max_chars:
+            break
+    text = re.sub(r"[ \t]+", " ", "\n\n".join(parts)).strip()
+    clipped = text[:max_chars] + "... [Content clipped for brevity]" if len(text) > max_chars else text
+    return str((reader.metadata.title if reader.metadata else "") or "").strip(), clipped
+
+
+def _identify(url: str) -> dict[str, str]:
+    """Wikimedia asks programs to say who they are, and limits those that do not."""
+    host = urllib.parse.urlsplit(url).hostname or ""
+    return {"User-Agent": _own_user_agent()} if host.endswith((".wikipedia.org", ".wikimedia.org")) else {}
+
+
+def _own_user_agent() -> str:
+    from ..config.settings import get_str
+
+    return f"Tribos/1.0 (research assistant; mailto:{get_str('TRIBOS_CONTACT_EMAIL')})"
 
 
 def _tavily_key() -> str:
@@ -408,8 +571,8 @@ def _plain(text: Any) -> str:
     return re.sub(r"<[^>]+>", "", str(text or "")).strip()
 
 
-def _unavailable(query: str, attempts: list[dict[str, str]]) -> Any:
-    """The failed ToolResult of a search no provider answered."""
+def _unavailable(query: str, attempts: list[dict[str, str]], pages: list[dict[str, Any]] | None = None) -> Any:
+    """The failed ToolResult of a search no provider answered, or of linked pages that did not open."""
     from .registry import (  # the registry imports this module lazily; keep it that way
         ErrorType,
         ToolResult,
@@ -419,7 +582,8 @@ def _unavailable(query: str, attempts: list[dict[str, str]]) -> Any:
     return ToolResult(
         success=False,
         tool_name="websurfer_search",
-        error=f"Web search unavailable: {reasons}",
+        error="; ".join([*(f"Could not open {p.get('url')}: {p.get('error')}" for p in pages or []),
+                         *([f"Web search unavailable: {reasons}"] if reasons else [])]),
         error_type=ErrorType.UPSTREAM_API_ERROR,
         data={"query": clean_search_query(query), "results": [], "top_page": None, "providers": attempts},
     )
@@ -428,4 +592,4 @@ def _unavailable(query: str, attempts: list[dict[str, str]]) -> Any:
 # Alias for backward compatibility
 WebSearch = FreeWebSearchClient
 
-__all__ = ["FreeWebSearchClient", "WebSearch", "UnsafeURLError"]
+__all__ = ["FreeWebSearchClient", "WebSearch", "UnsafeURLError", "find_urls"]

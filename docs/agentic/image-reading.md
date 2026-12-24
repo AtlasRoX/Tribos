@@ -60,7 +60,7 @@ With the enlargement, the same images read exactly. The OCR engines upscale smal
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `TRIBOS_VISION_PROVIDER` | `remote` | `remote` (the full ensemble), `ollama` (one local model reading), `ocr` (OCR only; the image stays on the machine) |
-| `TRIBOS_VISION_MODEL` | `muse-spark-1.3` | The cloud vision model |
+| `TRIBOS_VISION_MODEL` | unset | The cloud vision model. Unset: the default model when its provider reads images, else a model of one that does |
 | `TRIBOS_VISION_CROSSCHECK` | `true` | The second reading and the review |
 | `TRIBOS_VISION_TESSERACT` | unset | The Tesseract executable. It is found on PATH, in Scoop or in Program Files when unset; `off` disables it |
 | `TRIBOS_VISION_TESSERACT_LANG` | `eng` | Tesseract language models, for example `eng+deu` |

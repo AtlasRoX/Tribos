@@ -1,0 +1,15 @@
+{
+  "benchmark": "tribos-ablation",
+  "version": "v1",
+  "file": "tasks.jsonl",
+  "sha256": "18731eea259b17ca222c9a112b98a9fa90c0491aa884862b9d36c4dd529a0949",
+  "tasks": 36,
+  "buckets": {
+    "analytical": 8,
+    "numerical": 8,
+    "literature": 8,
+    "formal": 6,
+    "open_ended": 6
+  },
+  "smoke_tasks": 10
+}

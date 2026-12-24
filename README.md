@@ -80,7 +80,7 @@ the arithmetic, so the answer is **derived, not guessed**:
 ### Read a problem from a photo
 
 Attach a picture of a problem. Before anything is solved, Tribos reads it **four ways**: two text recognizers
-(Tesseract and Indra OCR) and two separate Muse Spark vision readings. The readings are compared as canonical
+(Tesseract and Indra OCR) and two separate readings by a vision model. The readings are compared as canonical
 LaTeX; when they disagree, a review pass settles the differences and repairs the transcription.
 
 You see the result rendered as math, side by side with the image, with a status line such as *"read by two text
@@ -174,11 +174,14 @@ Matplotlib) and brings back the plot. The code behind every chart is one click a
 
 ## The model behind Tribos
 
-Tribos runs on **`muse-spark-1.3`** through the **Meta Model API** (`https://api.meta.ai/v1`). It is the default
-model for every role, and with the default settings only Meta models are offered. The model does the
-reasoning; deterministic tools do the arithmetic, and independent checkers decide what counts as verified.
+Use the AI provider you prefer. **OpenAI (GPT), Anthropic (Claude), Google (Gemini), Meta, xAI, DeepSeek, Mistral,
+OpenRouter, Groq, Together AI and NVIDIA** need only a key; **Ollama** and **LM Studio** run models on your own computer.
+You can add any other service with an OpenAI-compatible API by its address. Set up several and pick a model per question.
 
-| Role | What Muse Spark does |
+The model does the reasoning; deterministic tools do the arithmetic, and independent checkers decide what counts as
+verified. That holds whichever model you choose.
+
+| Role | What the model does |
 | :--- | :--- |
 | **Routing and planning** | Reads the question, picks the architecture, and plans a graph of tool calls that run concurrently. |
 | **Specialist agents** | Drives the five domain agents and the supervisor, swarm and debate frameworks through tool calls. |
@@ -188,8 +191,8 @@ reasoning; deterministic tools do the arithmetic, and independent checkers decid
 | **Research loop** | Writes the charter, analyses each round, judges the evidence and writes the thesis chapter by chapter. |
 | **Writing** | Turns checked results into a derivation-first answer, then a copy edit that may not add numbers. |
 
-Tribos maps its effort levels (from *minimal* to *ultra*) onto Muse Spark's `reasoning_effort`, so quick lookups stay
-fast and research work gets deep reasoning.
+Tribos maps its effort levels (from *minimal* to *ultra*) onto the levels each provider has, so quick lookups stay fast
+and research work gets deep reasoning. Setup, and how providers differ: [docs/ai-providers.md](docs/ai-providers.md).
 
 ## How Tribos keeps answers honest
 
@@ -253,7 +256,7 @@ flowchart LR
 ```mermaid
 flowchart LR
     Q["Question, photo or dataset"] --> R{"Router"}
-    R -- "fully specified problem" --> M["Mathematics agent<br/>rules first, Muse Spark on escalation"]
+    R -- "fully specified problem" --> M["Mathematics agent<br/>rules first, the model on escalation"]
     R -- "open question" --> F["Agentic frameworks<br/>plan-execute · supervisor · swarm · debate"]
     M --> T[("Tools<br/>Axiom · Dynamis · Calcula · Physis · Archivon · Lean 4")]
     F --> T
@@ -306,7 +309,7 @@ desktop/build.ps1
 ```
 
 The installer, about 210 MB, is written to `.desktop-build/target/release/bundle/nsis/`. Run it, open **Settings** in
-Tribos and add your Meta Model API key. It is not signed yet, so Windows SmartScreen warns before the first start. The
+Tribos and add the key of your AI provider. It is not signed yet, so Windows SmartScreen warns before the first start. The
 first start also downloads the text-recognition models for photos, about 96 MB.
 
 What the build needs, its stages and where the app keeps its data are in [desktop/README.md](desktop/README.md).
@@ -315,15 +318,15 @@ What the build needs, its stages and where the app keeps its data are in [deskto
 
 These steps run Tribos as a web app. For the desktop app, see [Tribos for Windows](#tribos-for-windows).
 
-**You need:** Python 3.12+, [uv](https://docs.astral.sh/uv/), Node.js 22+, and a Meta Model API key. Optional: Lean 4
-(formal proofs), Tesseract (image reading), Docker.
+**You need:** Python 3.12+, [uv](https://docs.astral.sh/uv/), Node.js 22+, and a key for an
+[AI provider](docs/ai-providers.md) or a local model. Optional: Lean 4 (formal proofs), Tesseract (image reading), Docker.
 
 ```sh
 # 1. Get the code and the Python dependencies
 git clone https://github.com/AtlasRoX/Tribos.git && cd Tribos
 uv sync --extra dev --extra vision --frozen   # vision: reading problems from photos (OpenCV, Indra OCR)
 
-# 2. Configure: set META_API_KEY in .env (TRIBOS_AUTH_MODE=disabled for local development)
+# 2. Configure: set your provider's key in .env, e.g. OPENAI_API_KEY or ANTHROPIC_API_KEY (TRIBOS_AUTH_MODE=disabled for local development)
 cp .env.example .env
 
 # 3. Start the API on http://127.0.0.1:8000
@@ -346,6 +349,8 @@ commented template.
 
 - **Six orchestration modes**: Auto routing, Plan-and-Execute, ReAct compiler, supervisor, specialist swarm and
   multi-agent debate, selectable per request.
+- **Free web search and page reading**: no key needed; put a link to a page or PDF in the question and it is read as a
+  source.
 - **Uploaded papers**: equations, parameters and stated results are extracted with page references, then reproduced.
 - **Projects**: shared chats and files, project instructions and reviewed memory, with owner, editor and viewer roles.
 - **Exports for every answer**: Markdown, Word with native equations, PDF, and a Jupyter notebook that re-runs the
@@ -388,9 +393,12 @@ commented template.
 | The research loop: charter, tiers, judge, stopping rules, thesis | [docs/agentic/research-loop.md](docs/agentic/research-loop.md) |
 | What travels between research rounds, and how repeated runs are stopped | [docs/agentic/markovian-research-loop.md](docs/agentic/markovian-research-loop.md) |
 | 3D geometry, stress, flow and circuit solvers (optional container image) | [docs/agentic/continuum-solvers.md](docs/agentic/continuum-solvers.md) |
+| AI providers: keys, models, adding your own | [docs/ai-providers.md](docs/ai-providers.md) |
+| Web search and reading pages, free and without a key | [docs/web-search.md](docs/web-search.md) |
 | Image reading: OCR, vision readings and consensus | [docs/agentic/image-reading.md](docs/agentic/image-reading.md) |
 | Context gate and admission scoring | [docs/agentic/context-gate.md](docs/agentic/context-gate.md) |
 | Auto routing | [docs/agentic/auto-routing.md](docs/agentic/auto-routing.md) |
+| Ablation suite: which optional layers earn their cost | [docs/agentic/ablation-suite.md](docs/agentic/ablation-suite.md) |
 | Developer guide | [docs/developer/README.md](docs/developer/README.md) · [AGENTS.md](AGENTS.md) |
 | The Windows app: building, installing, data folders | [desktop/README.md](desktop/README.md) |
 | Configuration reference | [docs/configuration.md](docs/configuration.md) |

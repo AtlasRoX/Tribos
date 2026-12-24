@@ -33,9 +33,9 @@ class LiveModel:
     """The configured chat model (the project's model, else the synthesis model, else the default)."""
 
     def __init__(self, model_name: str | None = None, api_key: str | None = None) -> None:
-        from ...utils.llm.llm_factory import DEFAULT_ORCHESTRATOR_MODEL
+        from ...utils.llm.llm_factory import default_model
 
-        self.model_name = model_name or os.getenv("TRIBOS_SYNTHESIS_MODEL", "").strip() or DEFAULT_ORCHESTRATOR_MODEL
+        self.model_name = model_name or os.getenv("TRIBOS_SYNTHESIS_MODEL", "").strip() or default_model()
         self.api_key = api_key
 
     async def _once(self, system: str, user: str | Messages, effort: str, max_tokens: int) -> str:

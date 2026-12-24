@@ -18,6 +18,7 @@ import difflib
 import logging
 import math
 import os
+import re
 import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -46,6 +47,9 @@ EXTERNAL_NAMES = frozenset({
     "TRIBOS_WEB_PORT",  # docker/compose.yml: host port of the web container
     "TRIBOS_WEB_BIND",  # docker/compose.yml: host address the web port is published on (default 127.0.0.1)
 })
+
+# The keys of AI providers the user added (tribos/utils/llm/providers.py): one name per provider, so not in the registry.
+PROVIDER_KEY_RE = re.compile(r"TRIBOS_PROVIDER_KEY_[A-Z][A-Z0-9_]{1,30}")
 
 _UNSET: Any = object()
 
@@ -196,13 +200,22 @@ _SETTINGS: Sequence[Setting] = (
     Setting("TRIBOS_CAMPAIGN_CONTEXT_CHARS", "int", 3500, "Characters of each earlier stage a research-project stage is given (twice this for the report).", _JOBS, min=500, max=40_000),
     Setting("TRIBOS_JOB_CANCEL_GRACE_S", "float", 20.0, "Seconds a cancelled job may take to stop before it is marked cancelled anyway.", _JOBS, min=0.0, max=600.0),
     # --- Models and LLM providers ----------------------------------------------------------------------------------
-    Setting("NVIDIA_API_KEY", "str", None, "NVIDIA NIM models (default LLM provider) and the NIM structure tools.", _LLM, secret=True),
+    Setting("NVIDIA_API_KEY", "str", None, "NVIDIA NIM models and the NIM structure tools.", _LLM, secret=True),
     Setting("NVIDIA_NIM_API_KEY", "str", None, "Alternative name for NVIDIA_API_KEY (used when that one is unset).", _LLM, secret=True),
-    Setting("META_API_KEY", "str", None, "Meta Model API models (such as Muse Spark).", _LLM, secret=True),
+    Setting("META_API_KEY", "str", None, "Meta models (Muse Spark).", _LLM, secret=True),
     Setting("META_API_BASE", "str", "https://api.meta.ai/v1", "Base URL for the Meta Model API.", _LLM),
-    Setting("OPENAI_API_KEY", "str", None, "OpenAI models; also the fallback when no NVIDIA key is set.", _LLM, secret=True),
-    Setting("TRIBOS_LLM_MODEL", "str", None, "Default model id when a request names none (the orchestrator default when unset).", _LLM),
-    Setting("TRIBOS_ALLOWED_MODELS", "list", None, "Extra comma-separated model ids callers may select besides the built-in catalog.", _LLM),
+    Setting("OPENAI_API_KEY", "str", None, "OpenAI models.", _LLM, secret=True),
+    Setting("ANTHROPIC_API_KEY", "str", None, "Anthropic (Claude) models.", _LLM, secret=True),
+    Setting("GEMINI_API_KEY", "str", None, "Google Gemini models.", _LLM, secret=True),
+    Setting("XAI_API_KEY", "str", None, "xAI (Grok) models.", _LLM, secret=True),
+    Setting("DEEPSEEK_API_KEY", "str", None, "DeepSeek models.", _LLM, secret=True),
+    Setting("MISTRAL_API_KEY", "str", None, "Mistral models.", _LLM, secret=True),
+    Setting("OPENROUTER_API_KEY", "str", None, "Models of many providers through OpenRouter.", _LLM, secret=True),
+    Setting("GROQ_API_KEY", "str", None, "Open models hosted by Groq.", _LLM, secret=True),
+    Setting("TOGETHER_API_KEY", "str", None, "Open models hosted by Together AI.", _LLM, secret=True),
+    Setting("TRIBOS_PROVIDER_SETTINGS", "str", "auto", "Whether users may add AI providers and choose models (auto: only with authentication disabled). An added provider's key is read from TRIBOS_PROVIDER_KEY_<ID>.", _LLM, choices=SWITCH),
+    Setting("TRIBOS_LLM_MODEL", "str", None, "Default model when a request names none, as `provider:model` or a bare model id (when unset: a model of a provider that is set up).", _LLM),
+    Setting("TRIBOS_ALLOWED_MODELS", "list", None, "Extra comma-separated model ids callers may use with the server's keys, besides the models on offer.", _LLM),
     Setting("TRIBOS_ANSWER_STYLE", "str", "concise", "Answer length: `concise` answers only what was asked (direct answer first, no unrequested sections); `full` is the longer report format.", _PLAN, choices=("concise", "full")),
     Setting("TRIBOS_CONTEXT_GATE", "bool", True, "Context gate: only query-relevant sentences with Lumo admission score K >= 1 (source-weighted, corroborated) reach the answer model.", _PLAN),
     Setting("TRIBOS_CONTEXT_GATE_CHARS", "int", 6000, "Characters of literature evidence the context gate admits (the most relevant sentences first).", _PLAN, min=1000, max=60000),
@@ -211,7 +224,7 @@ _SETTINGS: Sequence[Setting] = (
     Setting("LLM_STREAM_TIMEOUT", "float", 120.0, "Read timeout in seconds between streamed completion chunks.", _LLM),
     Setting("LLM_DEEP_REASONING_TIMEOUT", "float", 900.0, "Seconds of silence allowed between bytes when a model reasons deeply (high effort or above) before answering; LLM_TIMEOUT applies otherwise.", _LLM, min=60.0),
     Setting("LLM_STREAM_TOTAL_TIMEOUT", "float", 1800.0, "Wall-clock cap in seconds on one streamed completion.", _LLM),
-    Setting("TRIBOS_LLM_FALLBACK", "bool", False, "Allow fallback to an available provider when the requested model key is unset (off: only Meta models are offered).", _LLM),
+    Setting("TRIBOS_LLM_FALLBACK", "bool", False, "Let gpt-4o answer for an NVIDIA model when only the OpenAI key is set.", _LLM),
     Setting("TRIBOS_LLM_RETRY_ATTEMPTS", "int", 3, "Attempts per NVIDIA NIM model request on a transient provider failure (408/409/429/5xx or no connection); replaces the SDK's own retry, so attempts are not multiplied.", _LLM, min=1, max=5),
     Setting("TRIBOS_LLM_RETRY_DEADLINE_S", "float", 20.0, "Seconds from a model request's first attempt after which no further transient-failure retry starts.", _LLM, min=0.0, max=120.0),
     # --- Agentic runtime -------------------------------------------------------------------------------------------
@@ -288,8 +301,9 @@ _SETTINGS: Sequence[Setting] = (
     Setting("TRIBOS_NATIVE_WORKERS", "int", 4, "Thread pool size for CPU-bound native tools.", _REL, min=1),
     Setting("TRIBOS_NETWORK_WORKERS", "int", 16, "Thread pool size for synchronous networked tools.", _REL, min=1),
     # --- Web search ------------------------------------------------------------------------------------------------
-    Setting("TAVILY_API_KEY", "str", None, "Tavily web search (first provider when set).", _WEB, secret=True),
+    Setting("TAVILY_API_KEY", "str", None, "Tavily web search (first provider when set); its free plan has 1,000 credits a month.", _WEB, secret=True),
     Setting("TRIBOS_SEARXNG_URL", "str", None, "Base URL of a SearXNG instance with the JSON format enabled (used after Tavily).", _WEB),
+    Setting("TRIBOS_BROWSER", "str", "auto", "Installed browser that reads web pages needing JavaScript, without a window: auto finds Chrome, Edge, Brave or Chromium; off disables it; or the path of one.", _WEB),
     # --- Data sources ----------------------------------------------------------------------------------------------
     Setting("TRIBOS_S2_API_KEY", "str", None, "Optional Semantic Scholar API key for higher rate limits in Archivon.", _SRC, secret=True),
     Setting("TRIBOS_OPENALEX_API_KEY", "str", None, "Optional OpenAlex API key for polite/premium pool requests in Archivon.", _SRC, secret=True),
@@ -407,7 +421,7 @@ _SETTINGS: Sequence[Setting] = (
     Setting("TRIBOS_VISION", "bool", True, "Accept images attached to questions (POST /api/vision/read); they are read into text before the question is solved.", _VIS),
     Setting("TRIBOS_VISION_OCR_MATH", "bool", True, "Load Indra OCR's math models so formulas are read as LaTeX (about 60% slower OCR on math lines).", _VIS),
     Setting("TRIBOS_VISION_PROVIDER", "str", "remote", "Model that corrects the OCR draft: `remote` (cloud, TRIBOS_VISION_MODEL; `nim` is its old name), `ollama` (local), or `ocr` (OCR only; the image stays on this machine).", _VIS, choices=("remote", "nim", "ollama", "ocr")),
-    Setting("TRIBOS_VISION_MODEL", "str", "muse-spark-1.3", "Cloud vision model for `remote` (must be in the allowed model list).", _VIS),
+    Setting("TRIBOS_VISION_MODEL", "str", None, "Cloud vision model for `remote` (when unset: the default model, or another provider's that reads images).", _VIS),
     Setting("TRIBOS_VISION_CROSSCHECK", "bool", True, "Read each image twice with the vision model (once from the image alone, once with the OCR drafts); readings that differ are settled by a third look at the image.", _VIS),
     Setting("TRIBOS_VISION_TESSERACT", "str", None, "Tesseract executable, the second text recognizer (its confident words are what a transcription is checked against); found on PATH, in Scoop or in Program Files when unset; `off` disables it.", _VIS),
     Setting("TRIBOS_VISION_TESSERACT_LANG", "str", "eng", "Tesseract language models to read with (e.g. `eng+deu`); each must be installed.", _VIS),
@@ -716,7 +730,7 @@ def validate_environment(environ: Mapping[str, str] | None = None) -> list[str]:
     known = {n[len(prefix):]: n for n in REGISTRY if n.startswith(prefix)}
     for name in sorted(env):
         upper = name.upper()
-        if not upper.startswith(prefix) or upper in REGISTRY or upper in EXTERNAL_NAMES:
+        if not upper.startswith(prefix) or upper in REGISTRY or upper in EXTERNAL_NAMES or PROVIDER_KEY_RE.fullmatch(upper):
             continue
         guess = difflib.get_close_matches(upper[len(prefix):], list(known), n=1, cutoff=0.75)
         hint = f"; did you mean {known[guess[0]]}?" if guess else ""

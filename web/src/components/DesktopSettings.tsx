@@ -31,9 +31,9 @@ function useAction() {
   return { busy, problem, setProblem, run };
 }
 
-/** Windows app: the API keys, kept in the Credential Manager. */
+/** Windows app: the keys of the search and data services (the AI providers have their own section). */
 export function DesktopKeys({ onKeysChanged }: {
-  /** A key changed: the page re-reads which providers are available. */
+  /** A key changed: the page re-reads what is available. */
   onKeysChanged: () => void;
 }) {
   const [keys, setKeys] = useState<DesktopKey[]>([]);
@@ -60,8 +60,8 @@ export function DesktopKeys({ onKeysChanged }: {
 
   return (
     <section aria-labelledby="desktop-keys-title">
-      <h4 id="desktop-keys-title" className={settings.group}>API keys</h4>
-      <p className={settings.note}>Windows keeps them encrypted for your account. A saved key is never shown again.</p>
+      <h4 id="desktop-keys-title" className={settings.group}>Search and data services</h4>
+      <p className={settings.note}>Optional. Their keys are kept the same way.</p>
       <ul className={styles.list}>
         {keys.map((k) => {
           const draft = drafts[k.name] ?? "";

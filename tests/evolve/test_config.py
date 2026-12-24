@@ -231,14 +231,22 @@ def test_no_tuning_admits_what_the_original_weights_withheld(monkeypatch: pytest
 
 
 def test_the_product_imports_nothing_of_the_loop_but_its_configuration() -> None:
-    """The loop must never run in a chat, and the desktop package ships only these files of it."""
+    """The loop must never run in a chat, and the desktop package ships only these files of it. The ablation suite
+    (tribos/eval) is the second developer tool: it may use the loop's benchmark, and no product module imports it."""
     import re
     from pathlib import Path
 
     root = Path(c.__file__).parents[2]
-    found = set()
+    tools = (root / "tribos" / "evolve", root / "tribos" / "eval")
+    found, ablation = set(), []
     for folder in ("tribos", "app"):
         for path in (root / folder).rglob("*.py"):
-            if "evolve" not in path.parts:
-                found |= set(re.findall(r"(?:from|import)\s+((?:tribos)?\.*evolve[\w.]*)", path.read_text(encoding="utf-8")))
+            if not any(path.is_relative_to(tool) for tool in tools):
+                text = path.read_text(encoding="utf-8")
+                found |= set(re.findall(r"(?:from|import)\s+((?:tribos)?\.*evolve[\w.]*)", text))
+                if re.search(r"(?:from|import)\s+(?:tribos)?\.*eval\b(?!\s*\()|from\s+(?:tribos|\.+)\s+import\s[^\n]*\beval\b", text):
+                    ablation.append(path.name)
     assert found and {name.partition("evolve")[2] for name in found} == {".config"}
+    assert ablation == []
+    shipped = (root / "desktop" / "build.ps1").read_text(encoding="utf-8")
+    assert "$_ -notlike 'tribos/eval/*'" in shipped, "the desktop package must leave the ablation suite out"

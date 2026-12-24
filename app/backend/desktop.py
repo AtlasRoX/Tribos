@@ -53,11 +53,18 @@ def settable_names() -> frozenset[str]:
     return frozenset(name for name, s in REGISTRY.items() if s.secret) - _RESERVED_SECRETS
 
 
+def is_provider_key(name: Any) -> bool:
+    """The key of an AI provider the user added: TRIBOS_PROVIDER_KEY_<ID>."""
+    from tribos.config.settings import PROVIDER_KEY_RE
+
+    return isinstance(name, str) and PROVIDER_KEY_RE.fullmatch(name) is not None
+
+
 def apply_env(values: Any, allowed: frozenset[str]) -> list[str]:
     """Set (or, for null and blank values, remove) the allowed names; returns the names that changed."""
     changed: list[str] = []
     for name, value in (values.items() if isinstance(values, Mapping) else ()):
-        if name not in allowed:
+        if name not in allowed and not is_provider_key(name):
             logger.warning("Ignoring unknown key name from the shell")
             continue
         text = value.strip() if isinstance(value, str) else ""
@@ -125,6 +132,7 @@ def desktop_environment(token: str, data_dir: Path, origins: str = DESKTOP_ORIGI
         "TRIBOS_ALLOWED_HOSTS": "127.0.0.1",
         "TRIBOS_CORS_ORIGINS": origins,
         "TRIBOS_DATA_DIR": str(data_dir),
+        "TRIBOS_PROVIDER_SETTINGS": "on",  # the user owns this server
         "TRIBOS_LOAD_DOTENV": "0",  # only <data>/settings.env is read, never a stray .env near the install folder
     }
 

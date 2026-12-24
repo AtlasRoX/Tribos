@@ -439,7 +439,7 @@ async def test_recorder_noop_and_registry_reporting(monkeypatch):
         missing = await reg.execute("not_a_tool")
         assert ok.success and bad.error_type == ErrorType.VALIDATION_ERROR and missing.error_type == ErrorType.NOT_FOUND
         assert [s["tool_name"] for s in seen] == ["websurfer_search", "websurfer_search", "not_a_tool"]
-        assert seen[0]["inputs"] == {"query": "heat equation", "max_results": 3} and seen[1]["inputs"] is None
+        assert seen[0]["inputs"] == {"query": "heat equation", "max_results": 3, "open_urls": []} and seen[1]["inputs"] is None
         assert seen[1]["raw_inputs"] == {"max_results": 99} and seen[0]["entry"].name == "websurfer_search"
 
         def boom(**_kw):

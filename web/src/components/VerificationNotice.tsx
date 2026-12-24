@@ -247,7 +247,7 @@ export function AnswerTrust({ report }: VerificationNoticeProps) {
   const text = !problems
     ? state.text
     : claims.length
-      ? claimSummary(claimCounts(claims), claims.length, 0).summary
+      ? claimSummary(claimCounts(claims), claims.length, report?.defects?.length ?? 0).summary
       : "Parts of this answer could not be checked";
   const Icon = problems ? AlertTriangle : state.kind === "verified" || state.kind === "checked" ? CircleCheck : CircleDashed;
   const expandable = problems || claims.length > 0;

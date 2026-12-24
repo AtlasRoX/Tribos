@@ -135,9 +135,10 @@ def provider() -> str:
 
 
 def nim_model() -> str:
-    from ..utils.llm.llm_factory import DEFAULT_ORCHESTRATOR_MODEL
+    """The cloud vision model: TRIBOS_VISION_MODEL, else one of a provider that is set up and reads images."""
+    from ..utils.llm.providers import vision_model
 
-    return str(get_str("TRIBOS_VISION_MODEL") or DEFAULT_ORCHESTRATOR_MODEL)
+    return vision_model()
 
 
 def output_budget(draft: str) -> int:
@@ -151,17 +152,18 @@ def output_budget(draft: str) -> int:
     return max(1536, min(4096, 2 * len(draft) + 768))
 
 
-# One client per (model, output budget, event loop): get_llm opens a new HTTP client each time, so every image paid a
-# fresh TLS connection to NIM (the first read of a process took 3.4 s, later ones about 1.1 s). Keyed by the loop
+# One client per (model, output budget, event loop, the provider's key): get_llm opens a new HTTP client each time, so every image paid a
+# fresh TLS connection (the first read of a process took 3.4 s, later ones about 1.1 s). Keyed by the loop
 # object, since an async HTTP client cannot be shared across event loops (tests run one loop each).
-_CLIENTS: dict[tuple[str, int, Any], Any] = {}
+_CLIENTS: dict[tuple[str, int, Any, str | None], Any] = {}
 MAX_CLIENTS = 16
 
 
 def _client(name: str, budget: int) -> Any:
     from ..utils.llm.llm_factory import get_llm
+    from ..utils.llm.providers import resolve, server_key
 
-    key = (name, budget, asyncio.get_running_loop())
+    key = (name, budget, asyncio.get_running_loop(), server_key(resolve(name)[0]))
     llm = _CLIENTS.get(key)
     if llm is None:
         if len(_CLIENTS) >= MAX_CLIENTS:
