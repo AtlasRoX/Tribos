@@ -407,11 +407,12 @@ def is_self_contained(ctx: Any) -> bool:
 
 # The answer shape for a self-contained calculation (added to the synthesis request): the general format rules
 # (regimes, dimensionless numbers, evidence limitations, suggested experiments) do not apply to it.
+CLOSED_CHECKS_SENTENCE = "(3) one sentence, without a heading, naming the independent checks that agree."
 CLOSED_COMPUTATION_ANSWER_NOTE = (
     "ANSWER SHAPE: this is a self-contained calculation. No literature or web search was run because none is needed; "
     "do not cite papers or web pages and do not mention that no literature was searched. Write: (1) the result first, "
     "exact and, where useful, as a decimal; (2) the working, one step per line, in the order the question asks for; "
-    "(3) one sentence, without a heading, naming the independent checks that agree. Leave out governing regimes, "
+    f"{CLOSED_CHECKS_SENTENCE} Leave out governing regimes, "
     "dimensionless numbers, physical units the question does not use, 'Evidence limitations', hypotheses and "
     "'Suggested next experiments'."
 )
@@ -436,6 +437,7 @@ PROOF_ATTEMPT_NOTE = (
 
 
 __all__ = [
+    "CLOSED_CHECKS_SENTENCE",
     "CLOSED_COMPUTATION_ANSWER_NOTE",
     "PROOF_ATTEMPT_NOTE",
     "CLOSED_REASON",

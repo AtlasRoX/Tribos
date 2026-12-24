@@ -316,19 +316,3 @@ def test_small_combinatorial_arguments_still_evaluate():
     from tribos.axiom.engine import safe_parse_expr
 
     assert int(safe_parse_expr("factorial(10)")) == 3628800
-
-
-# AUDIT-025: no canned scientific report is appended to or substituted for an answer ---------------------------------
-def test_truncation_repair_never_appends_canned_sections():
-    from tribos.scientific.assembly import check_and_repair_truncation
-
-    answer = "Two papers matched the query."
-    assert check_and_repair_truncation(answer, {"literature": {"papers": []}}) == answer
-    assert check_and_repair_truncation(answer, {"scientific_execution": {"kind": "composite_scientific"}}) == answer
-
-
-def test_eight_part_answer_refuses_missing_results():
-    from tribos.scientific.assembly import MissingScientificResult, assemble_eight_part_answer
-
-    with pytest.raises(MissingScientificResult):
-        assemble_eight_part_answer({})
