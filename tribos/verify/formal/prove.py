@@ -35,7 +35,9 @@ REPAIR_SYSTEM = (
     "sorry, admit or axiom."
 )
 _BLOCK_RE = re.compile(r"```(?:lean4?|Lean)?\s*\n(.*?)```", re.S)
-_THEOREM_RE = re.compile(r"^\s*(?:theorem|lemma|example)\b.*?(?=:=)", re.S | re.M)
+_THEOREM_RE = re.compile(r"^[ \t]*(?:@\[[^\]]*\]\s*)?(?:(?:private|protected|nonrec)\s+)*(theorem|lemma|example)\b", re.M)
+_LEAN_COMMENT_RE = re.compile(r"/-.*?-/|--[^\n]*", re.S)
+_STATEMENT_TOKEN_RE = re.compile(r":=|[()\[\]{}⦃⦄⟨⟩]|\b(?:let|have)\b|\n[ \t]*\|(?=[^\n]*=>)")
 PROVE_RE = re.compile(r"\b(prove|show that|demonstrate that|give a proof|proof that)\b", re.I)
 
 
@@ -85,9 +87,40 @@ def lean_code(reply: str) -> str:
 
 
 def lean_statement(code: str) -> str:
-    """The theorem statement (up to ':='), for the reader to compare with the question."""
-    m = _THEOREM_RE.search(code)
-    return re.sub(r"\s+", " ", m.group(0)).strip() if m else ""
+    """The statement of the file's main theorem (up to its proof), for the reader to compare with the question.
+
+    Lean reads a file from top to bottom, so helper lemmas come first and the theorem that uses them comes last: the
+    last theorem or lemma is the claim, and an `example` counts only when there is nothing else."""
+    code = _LEAN_COMMENT_RE.sub(" ", code or "")
+    found = list(_THEOREM_RE.finditer(code))
+    named = [m for m in found if m.group(1) != "example"]
+    if not found:
+        return ""
+    start = (named or found)[-1].start(1)
+    depth = bindings = 0  # a ':=' inside brackets is a default value, and one after let/have belongs to that binding
+    for m in _STATEMENT_TOKEN_RE.finditer(code, start):
+        token = m.group()
+        if token in ("(", "[", "{", "⦃", "⟨"):
+            depth += 1
+        elif token in (")", "]", "}", "⦄", "⟩"):
+            depth -= 1
+        elif depth:
+            continue
+        elif token in ("let", "have"):
+            bindings += 1
+        elif token == ":=" and bindings:
+            bindings -= 1
+        else:  # ':=' or the first '| pattern =>' of a proof by cases
+            return re.sub(r"\s+", " ", code[start:m.start()]).strip()
+    return ""
+
+
+def shown_statement(statement: Any, limit: int) -> str:
+    """A statement for a one-line label. A cut is marked, since the part left out may be what makes the theorem weaker."""
+    text = str(statement or "").strip()
+    if not text:
+        return "not recorded"
+    return text if len(text) <= limit else text[:limit].rstrip() + " [... statement cut]"
 
 
 Complete = Callable[[str, str], Awaitable[str]]
@@ -207,4 +240,5 @@ async def formalise_and_check(question: str, complete: Complete | None, *, mathl
     }
 
 
-__all__ = ["formal_enabled", "formalise_and_check", "lean_code", "lean_statement", "wants_proof"]
+__all__ = ["formal_enabled", "formalise_and_check", "lean_code", "lean_statement", "shown_statement",
+           "wants_proof"]

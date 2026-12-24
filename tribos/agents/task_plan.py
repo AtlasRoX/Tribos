@@ -230,7 +230,11 @@ def close_plan(plan: list[dict[str, Any]], artifacts: dict[str, Any], answer: st
         elif kind == "formal_proof":
             st = str(formal.get("status") or "")
             status = "verified" if st in ("verified", "proved") else ("failed" if formal else "not_run")
-            detail = {"verified": "Lean accepted the proof", "proved": "Lean accepted the proof"}.get(st, st.replace("_", " "))
+            detail = st.replace("_", " ")
+            if status == "verified":
+                from ..verify.formal import shown_statement
+
+                detail = f"Lean accepted this statement: {shown_statement(formal.get('statement'), 300)}"
         elif kind == "simulate":
             sim = arts.get("dynamis") or arts.get("oderun") or arts.get("ode_verification") or arts.get("plot")
             status = "done" if sim else "not_run"

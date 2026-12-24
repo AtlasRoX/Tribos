@@ -193,7 +193,7 @@ def test_validation_rejects_unknown_tools_bad_args_and_caps_the_plan():
 
 def test_policy_blocks_simulation_and_restricted_sources():
     reg, _ = build_recording_registry()
-    sim = reg.get_entry("oderun_simulate_time_course")
+    sim = reg.get_entry("dynamis_simulate_ode")
     ctx = _ctx(suppress_simulation=True)
     assert "simulation was forbidden" in policy_violation(sim, ctx)
     ctx2 = _ctx()
@@ -215,7 +215,7 @@ def test_policy_blocks_simulation_and_restricted_sources():
     # The planner is never even offered a forbidden tool.
     state, _s, _e = make_state(reg, ctx=_ctx("simulate the MAPK model time course", suppress_simulation=True))
     offered = [e.name for e in select_tools(state, [])]
-    assert offered and not any(n.startswith("oderun_") for n in offered)
+    assert offered and not any(n.startswith("dynamis_") for n in offered)
     # The current literature tool is pinned; its legacy alias (the same search) is not offered beside it.
     assert "archivon_literature_search" in offered and "archivon_literature_synthesis" not in offered
 
@@ -251,7 +251,7 @@ def test_drop_nodes_cascades_to_dependents():
     validate_plan(graph, reg, _ctx())
     assert sorted(drop_nodes(graph, ["n1"], "dropped by the researcher")) == ["n1", "n2"]
     assert graph.ids() == ["n3"]
-    assert is_expensive_tool("oderun_parameter_scan") and is_expensive_tool("analysis_run_python")
+    assert is_expensive_tool("dynamis_parameter_scan") and is_expensive_tool("analysis_run_python")
     assert not is_expensive_tool("targetgraph_kegg_pathways")
 
 
@@ -456,7 +456,8 @@ def test_approval_edit_drops_expensive_node(edit, monkeypatch):
     reg, calls = build_recording_registry()
     plan = _plan(
         {"id": "n1", "tool": "targetgraph_kegg_pathways", "args": {"target_symbol": "BRAF"}},
-        {"id": "n2", "tool": "oderun_parameter_scan", "args": {"biomodel_id": "BIOMD0000000010", "parameter_name": "V1"}},
+        {"id": "n2", "tool": "dynamis_parameter_scan",
+         "args": {"rhs": {"x": "-k*x"}, "initial_state": {"x": 1.0}, "parameter": "k", "scan_range": [0.1, 1.0]}},
         {"id": "n3", "tool": "archivon_literature_synthesis", "args": {"query": "MAPK sensitivity to $n2.resolved_parameter"}},
     )
     llm = ScriptedLLM({"plan_execute": plan})
@@ -482,17 +483,18 @@ def test_approval_edit_drops_expensive_node(edit, monkeypatch):
     assert art["approval"]["status"] == "edited" and art["approval"]["dropped"] == ["n2", "n3"]
     assert [n["id"] for n in art["nodes"]] == ["n1"]
     assert {r["node"] for r in art["rejected"]} == {"n2", "n3"}
-    assert not called(calls, "oderun_parameter_scan")
+    assert not called(calls, "dynamis_parameter_scan")
     assert called(calls, "targetgraph_kegg_pathways") == [{"target_symbol": "BRAF"}]
 
 
 def test_non_interactive_run_never_waits_for_approval():
     reg, calls = build_recording_registry()
-    plan = _plan({"id": "n1", "tool": "oderun_compute_steady_state", "args": {"biomodel_id": "BIOMD0000000010"}})
+    plan = _plan({"id": "n1", "tool": "dynamis_parameter_scan",
+                  "args": {"rhs": {"x": "-k*x"}, "initial_state": {"x": 1.0}, "parameter": "k", "scan_range": [0.1, 1.0]}})
     state, _steps, sent = make_state(reg, llm=ScriptedLLM({"plan_execute": plan}), budget=RunBudget(max_replans=0))
     asyncio.run(_phase().run(state))
     assert not sent
-    assert called(calls, "oderun_compute_steady_state")
+    assert called(calls, "dynamis_parameter_scan")
 
 
 def test_phase_applies_only_to_research_questions(monkeypatch):

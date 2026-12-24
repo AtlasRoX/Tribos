@@ -67,7 +67,8 @@ the arithmetic, so the answer is **derived, not guessed**:
 - every formula and every intermediate number on the page, rendered with KaTeX;
 - engineering calculators for beams, columns, pressure vessels (ASME VIII-1), shafts, bolts, fatigue, pipe flow and
   heat exchangers, each with its reference and validity limits;
-- unit and dimension checks on the written answer, and every equation in it re-evaluated before you see it;
+- unit and dimension checks on the written answer, and its equations re-evaluated before you see it, with
+  anything that could not be checked reported as not checked;
 - organic-chemistry questions worked by a chemistry agent, with every structure checked by code (formula,
   stereodescriptors, NMR environments) and matched to the answer options;
 - a plan panel that shows each step and how it was checked;

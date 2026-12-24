@@ -30,7 +30,9 @@ from .result_keys import (
 TRAJECTORY_SAMPLES = 21  # rows of a time course shown, first and last included
 SCAN_ROWS = 25  # rows of a parameter scan shown
 LIST_ITEMS = 10  # constants, materials, sequences or entries shown
+RESULT_DIGITS = 10  # significant figures of a computed end result, which an answer may have to state precisely
 TEXT_CHARS = 1500  # stdout, Wolfram text, encyclopedia extracts
+AXIOM_FIELD_CHARS = 1200  # one field of a symbolic result
 
 
 def _attr(value: Any) -> str:
@@ -42,25 +44,25 @@ def _text(value: Any, limit: int = TEXT_CHARS) -> str:
     return escape(s if len(s) <= limit else s[:limit].rstrip() + " [...]", quote=False)
 
 
-def num(value: Any) -> Any:
-    """A number rounded to six significant figures (ints and non-numbers unchanged)."""
+def num(value: Any, digits: int = 6) -> Any:
+    """A number rounded to `digits` significant figures (ints and non-numbers unchanged)."""
     if isinstance(value, bool) or not isinstance(value, float):
         return value
     if not math.isfinite(value):
         return str(value)
-    return float(f"{value:.6g}")
+    return float(f"{value:.{digits}g}")
 
 
-def _rounded(value: Any) -> Any:
+def _rounded(value: Any, digits: int = 6) -> Any:
     if isinstance(value, dict):
-        return {str(k): _rounded(v) for k, v in value.items()}
+        return {str(k): _rounded(v, digits) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
-        return [_rounded(v) for v in value]
-    return num(value)
+        return [_rounded(v, digits) for v in value]
+    return num(value, digits)
 
 
-def _json(value: Any) -> str:
-    return escape(json.dumps(_rounded(value), default=str), quote=False)
+def _json(value: Any, digits: int = 6) -> str:
+    return escape(json.dumps(_rounded(value, digits), default=str), quote=False)
 
 
 def decimate(n: int, k: int) -> list[int]:
@@ -92,6 +94,15 @@ def render_calibration(res: Any) -> list[str]:
             _json(fields), "</model_calibration>"]
 
 
+def _equations(d: dict[str, Any]) -> list[str]:
+    """The system that was integrated, so the numbers cannot be read as another system's."""
+    spec = d.get("spec")
+    if not isinstance(spec, dict):
+        return []
+    shown = {k: spec[k] for k in ("rhs", "parameters", "t_span") if spec.get(k)}
+    return [f"<system>{_json(shown)}</system>"] if spec.get("rhs") else []
+
+
 def _dynamis_time_course(tool: str, d: dict[str, Any]) -> list[str]:
     states = [str(s) for s in (d.get("state_variables") or list((d.get("trajectories") or {}).keys())
                                or list((d.get("summary") or {}).keys()))]
@@ -110,6 +121,7 @@ def _dynamis_time_course(tool: str, d: dict[str, Any]) -> list[str]:
     out = [head]
     if states:
         out.append(f"<state_variables>{escape(', '.join(states), quote=False)}</state_variables>")
+    out += _equations(d)
     if d.get("parameters"):
         out.append(f"<parameters>{_json(d['parameters'])}</parameters>")
     if isinstance(d.get("units"), dict) and d["units"]:
@@ -120,7 +132,7 @@ def _dynamis_time_course(tool: str, d: dict[str, Any]) -> list[str]:
         out.append(f"<initial_state>{_json(initial)}</initial_state>")
     if final:
         at = f' at_time="{_attr(num(float(t_span[1])))}"' if len(t_span) == 2 else ""
-        out.append(f"<final_state{at}>{_json(final)}</final_state>")
+        out.append(f"<final_state{at}>{_json(final, RESULT_DIGITS)}</final_state>")
     ranges: dict[str, dict[str, Any]] = {}
     for s, v in summary.items():
         if not isinstance(v, dict):
@@ -177,13 +189,15 @@ def _dynamis_scan(tool: str, d: dict[str, Any]) -> list[str]:
     out = [
         f'<dynamis_scan tool="{_attr(tool)}" parameter="{_attr(d.get("parameter") or d.get("resolved_parameter") or "")}"'
         + (f' range="{_attr(num(rng[0]))} to {_attr(num(rng[1]))}"' if len(rng) == 2 else "")
-        + f' points="{len(rows)}">'
+        + f' points="{len(rows)}">',
+        *_equations(d),
     ]
     for i in decimate(len(rows), SCAN_ROWS):
         r = rows[i]
         value = r.get("parameter_value", r.get("applied_value"))
-        fields = {k: r[k] for k in ("final_state", "peak_state", "min_state", "endpoint_species", "target_response") if k in r}
-        out.append(f'<point value="{_attr(num(value))}">{_json(fields)}</point>')
+        fields = {k: r[k] for k in ("final_state", "peak_state", "min_state", "mean_state", "endpoint_species",
+                                     "target_response") if k in r}
+        out.append(f'<point value="{_attr(num(value))}">{_json(fields, RESULT_DIGITS)}</point>')
     if len(rows) > SCAN_ROWS:
         out.append(f"<note>{len(rows) - len(decimate(len(rows), SCAN_ROWS))} intermediate points not shown.</note>")
     out.append("</dynamis_scan>")
@@ -313,7 +327,8 @@ def render_tool_result(res: Any) -> list[str] | None:
     The agentic phases key their results by phase ('agent.<phase>.<n>.<tool>'), so they look the renderer up by
     the tool's name here instead of by the classic result key.
     """
-    render = TOOL_RENDERERS.get(str(getattr(res, "tool_name", "") or ""))
+    tool = str(getattr(res, "tool_name", "") or "")
+    render = TOOL_RENDERERS.get(tool) or (render_axiom if tool.startswith("axiom_") else None)
     if render is None or not _ok(res):
         return None
     return render(res) or None
@@ -620,10 +635,15 @@ def render_axiom(res: Any) -> list[str]:
         out.append("</axiom>")
         return out
     # A single symbolic tool (axiom_solve, axiom_dsolve, axiom_calculus, ...): its result fields.
-    fields = {k: d[k] for k in ("solutions", "solution", "result", "rhs", "latex", "verified", "complete") if k in d}
-    if not fields:
-        return []
-    return [f'<axiom tool="{_attr(tool)}">{_json(fields)}</axiom>']
+    # Every field is shown, since the answer's name differs by tool (roots, maximum, solution_set, equivalent, ...), with
+    # all its digits; only a long field is cut, so a long derivation cannot push the result out of the evidence.
+    out = []
+    for k, v in d.items():
+        if k in ("canonical_id", "canonical_ids") or v is None or v == "" or v == [] or v == {}:
+            continue
+        shown = v if isinstance(v, str) else json.dumps(v, default=str, ensure_ascii=False)
+        out.append(f"<{k}>{_text(shown, AXIOM_FIELD_CHARS)}</{k}>")
+    return [f'<axiom tool="{_attr(tool)}">', *out, "</axiom>"] if out else []
 
 
 def _render_number_facts(d: dict[str, Any]) -> list[str]:
@@ -1004,12 +1024,16 @@ def render_continuum(res: Any) -> list[str]:
     return [*out, "</solver_study>"]
 
 
-# Tools rendered by their own renderer wherever their result appears (see render_tool_result).
+# Tools rendered by their own renderer wherever their result appears (see render_tool_result, which also gives every
+# other axiom_* tool render_axiom). The rest are shown as generic JSON, which is cut at 3,000 characters: add a tool here
+# when its result can be longer than that. A short result is better as JSON, because it keeps every digit.
 TOOL_RENDERERS = {
     "physis_molecule": render_chemistry,
     "physis_stereo": render_chemistry,
     "calcula_run_python": render_calcula,
     "analysis_run_python": render_calcula,
+    "dynamis_simulate_ode": render_dynamis,
+    "dynamis_parameter_scan": render_dynamis,
     "dynamis_monte_carlo_integrate": render_dynamis,
     "dynamis_solve_pde": render_dynamis,
     "continuum_build_geometry": render_continuum,
@@ -1017,6 +1041,7 @@ TOOL_RENDERERS = {
     "continuum_run_circuit": render_continuum,
     "continuum_run_cfd": render_continuum,
     "dynamis_fit_parameters": render_dynamis,
+    "physis_constants": render_physis,
     "physis_propagate_uncertainty": render_physis,
     "physis_engineering_calc": render_engineering_calc,
     "physis_list_calculators": render_calculator_list,

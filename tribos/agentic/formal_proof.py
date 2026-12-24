@@ -16,7 +16,7 @@ import re
 from html import escape
 from typing import Any
 
-from ..verify.formal import find_lean, formal_enabled, formalise_and_check, wants_proof
+from ..verify.formal import find_lean, formal_enabled, formalise_and_check, shown_statement, wants_proof
 from .runtime import AgentPhase, PhaseOutcome, register_phase
 from .state import AgentState
 
@@ -245,7 +245,8 @@ class FormalProofPhase(AgentPhase):
                 )
             state.mark_phase(PHASE_KEY, "ok" if verified else "fallback", "" if verified else str(art.get("title") or "formalisation failed"))
             await state.step("agent_formal", f"Lean: {art['title']}",
-                             f"{len(art.get('attempts') or [])} attempt(s)", status="done" if verified else "error",
+                             (f"Statement: {shown_statement(art.get('statement'), 600)}; " if verified else "")
+                             + f"{len(art.get('attempts') or [])} attempt(s)", status="done" if verified else "error",
                              agent=AGENT_NAME)
             return art
 

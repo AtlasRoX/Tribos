@@ -130,11 +130,11 @@ class ToolPolicy:
 
         # 4. Simulation check
         if self.prohibit_simulation:
-            if name.startswith(("dynamis", "oderun")):
+            if name.startswith("dynamis"):
                 return True, self.simulation_reason or "Simulation disabled by user request"
             if entry is not None:
                 domain = str(getattr(entry, "domain", "") or "").lower()
-                if domain in ("dynamis", "oderun"):
+                if domain == "dynamis":
                     return True, self.simulation_reason or "Simulation disabled by user request"
 
         return False, ""

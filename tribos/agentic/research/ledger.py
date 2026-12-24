@@ -152,6 +152,11 @@ def finding_line(f: dict[str, Any], *, numbers: int = 12) -> str:
     qs = "; ".join(f"{q['name']} = {shown(q['value'])}" for q in (f.get("quantities") or [])[:numbers])
     proof = f.get("proof") or {}
     extra = f" Lean: {proof.get('lean_status')}." if proof.get("lean_status") else ""
+    if proof.get("lean_status") == "verified":
+        # The label holds for this statement only: a weaker theorem than the test asked for is still "verified".
+        from ...verify.formal import shown_statement
+
+        extra += f" Statement Lean checked: {shown_statement(proof.get('lean_statement'), 600)}"
     status = f["status"]
     label = str(TIER_LABEL.get(f.get("tier") or "none"))
     if f.get("kind") == "continuum":

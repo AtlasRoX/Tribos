@@ -97,7 +97,7 @@ def test_repair_changes_only_affected_sections_byte_identically_elsewhere():
     assert all(m == 500 for _, m in calls) and report.calls == 2
     assert version.answer_version == 2 and version.verification_stale
     assert sorted(report.version["sections_changed"]) == ["bottom-line", "drug-b"]
-    version.mark_verified()
+    version.mark_checked()
     assert not version.verification_stale
 
 

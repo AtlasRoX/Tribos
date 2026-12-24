@@ -81,9 +81,6 @@ _TOOL_SCHEMAS: dict[str, type[BaseModel]] = {
     "targetgraph_opentargets_associations": TargetgraphAssocInput,
     "targetgraph_kegg_pathways": TargetgraphKeggInput,
     "celldata_analyze_single_cell": CelldataPipelineInput,
-    "oderun_simulate_time_course": registry_module.OderunSimInput,
-    "oderun_compute_steady_state": registry_module.OderunSteadyStateInput,
-    "oderun_parameter_scan": registry_module.OderunParamScanInput,
     "archivon_literature_synthesis": registry_module.LiteratureSynthesisInput,
     "websurfer_search": registry_module.WebSurferSearchInput,
 }
@@ -150,28 +147,13 @@ def _fake_output(tool_name: str, kwargs: dict[str, Any]) -> dict[str, Any]:
         }
     if tool_name in ("calcula_run_python", "analysis_run_python"):
         return {"output": "42\n", "figures": [], "success": True}
-    if tool_name == "oderun_simulate_time_course":
-        return {
-            "model_id": kwargs["biomodel_id"],
-            "model_name": "Fake MAPK",
-            "simulation_type": "TIME_COURSE",
-            "duration": kwargs["duration"],
-            "units": {"time": "s", "quantity": "nmol"},
-            "initial_concentrations": {"Mos": 100.0, "Mos-P": 0.0},
-            "final_concentrations": {"Mos": 34.13, "Mos-P": 65.87},
-        }
-    if tool_name == "oderun_compute_steady_state":
-        return {"model_id": kwargs["biomodel_id"], "simulation_type": "STEADY_STATE", "steady_state_concentrations": {"Mos": 30.0}}
-    if tool_name == "oderun_parameter_scan":
-        n_steps = kwargs.get("num_steps", 5)
-        start_v = kwargs.get("start_val", 0.1)
-        end_v = kwargs.get("end_val", 1.0)
-        p_name = kwargs.get("parameter_name", "V1")
+    if tool_name == "dynamis_parameter_scan":
+        n_steps = kwargs.get("num_points", 5)
+        start_v, end_v = kwargs.get("scan_range") or (0.1, 1.0)
+        p_name = kwargs.get("parameter", "k")
         step_vals = [start_v + (end_v - start_v) * i / max(1, n_steps - 1) for i in range(n_steps)]
         return {
-            "model_id": kwargs.get("biomodel_id", "BIOMD0000000010"),
             "resolved_parameter": p_name,
-            "duration_seconds": kwargs.get("duration", 60.0),
             "total_points": n_steps,
             "successful_points": n_steps,
             "scan_results": [
@@ -202,11 +184,9 @@ def _register(reg: ToolRegistry, name: str, schema: type[BaseModel], executor: C
     elif name == "targetgraph_opentargets_associations":
         desc = "Retrieve disease associations for a target."
         tags = ["target", "association"]
-    elif name == "oderun_simulate_time_course":
-        tags = ["simulation", "copasi", "biomodels", "ode"]
-    elif name == "oderun_compute_steady_state":
-        tags = ["simulation", "steady_state"]
-    elif name == "oderun_parameter_scan":
+    elif name == "dynamis_simulate_ode":
+        tags = ["simulation", "ode"]
+    elif name == "dynamis_parameter_scan":
         tags = ["simulation", "scan"]
     elif name == "celldata_analyze_single_cell":
         tags = ["single_cell", "scanpy", "anndata"]

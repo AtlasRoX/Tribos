@@ -277,6 +277,11 @@ def _proofs_md(campaign: dict[str, Any]) -> str:
                 str(p.get("lean_status") or ""), "not checked in Lean")
             level = f"written proof; {lean}"
         out += [f"**Theorem {i}** ({level}; finding {f['id']}). {_statement(p['statement'])}", ""]
+        if p.get("lean_status") == "verified":
+            if p.get("lean_statement"):
+                out += ["Lean checked this formal statement:", "", "```lean", p["lean_statement"].strip(), "```", ""]
+            else:
+                out += ["The formal statement was not recorded; read it in the Lean source.", ""]
         if p.get("text"):
             out += [p["text"].strip(), ""]
         if p.get("lean_code"):

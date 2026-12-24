@@ -198,7 +198,7 @@ async def test_registry_records_failures(runs_dir):
     rec.persist = False
     token = rm.activate_recorder(rec)
     try:
-        bad = await reg.execute("oderun_simulate_time_course", biomodel_id="BIOMD0000000010", duration=0.0)
+        bad = await reg.execute("dynamis_simulate_ode", model_name="lorenz", num_points=0)
         slow_res = await reg.execute("slow_tool", query="x")
         missing = await reg.execute("not_a_tool", foo=1)
         rm.record_tool_call(tool_name="weird", entry=None, inputs=None, raw_inputs={"x": object()}, result=None,
@@ -210,9 +210,9 @@ async def test_registry_records_failures(runs_dir):
 
     m = await rec.finalize(response="", duration=0.1)
     by_name = {c["tool_name"]: c for c in m["tool_calls"]}
-    assert by_name["oderun_simulate_time_course"]["error_type"] == "VALIDATION_ERROR"
-    assert by_name["oderun_simulate_time_course"]["inputs"] == {}
-    assert by_name["oderun_simulate_time_course"]["raw_inputs"]["duration"] == 0.0
+    assert by_name["dynamis_simulate_ode"]["error_type"] == "VALIDATION_ERROR"
+    assert by_name["dynamis_simulate_ode"]["inputs"] == {}
+    assert by_name["dynamis_simulate_ode"]["raw_inputs"]["num_points"] == 0
     assert by_name["slow_tool"]["error_type"] == "TIMEOUT" and by_name["slow_tool"]["timeout_seconds"] == 0.05
     assert by_name["not_a_tool"]["error_type"] == "NOT_FOUND"
     assert by_name["weird"]["success"] is False and by_name["weird"]["error"]

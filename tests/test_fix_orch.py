@@ -68,26 +68,21 @@ def test_physis_axiom_and_calcula_reach_the_evidence():
     assert "<unit_conversion" in unit_block and 'from="1.0 eV"' in unit_block and "1.60218e-19" in unit_block
 
 
-# -- LOG-2: the oderun aliases never report a canned system as success ---------------------------------------
-def _alias_registry() -> ToolRegistry:
+# -- LOG-2: no stand-in tool answers for the retired BioModels/SBML engine; old runs that called one still replay ---
+def test_oderun_tools_are_gone_and_a_stored_call_is_refused_with_a_note():
+    from tribos.provenance.rerun import check_replayable, without_calls
     from tribos.tools.registry import register_default_tools
 
     reg = ToolRegistry()
     register_default_tools(reg)
-    return reg
-
-
-def test_oderun_alias_rejects_biomodels_and_maps_named_presets():
-    reg = _alias_registry()
-    bad = asyncio.run(reg.execute("oderun_compute_steady_state", biomodel_id="BIOMD0000000010"))
-    assert not bad.success and bad.error_type == ErrorType.VALIDATION_ERROR and "BioModels" in (bad.error or "")
-    assert bad.metadata.get("reason_code") == "MODEL_REQUIRED"
-    sim = asyncio.run(reg.execute("oderun_simulate_time_course", duration=5.0, intervals=10, model_label="Lotka-Volterra"))
-    assert sim.success and sim.data["model_name"] == "lotka_volterra" and sim.data["t_span"] == [0.0, 5.0]
-    ss = asyncio.run(reg.execute("oderun_compute_steady_state", model_label="damped oscillator"))
-    assert ss.success and abs(ss.data["fixed_point"]["x"]) < 1e-9
-    scan = asyncio.run(reg.execute("oderun_parameter_scan", parameter_name="V1", model_label="lorenz"))
-    assert not scan.success and "not a parameter" in (scan.error or "")
+    assert not [e.name for e in reg.list_tools() if e.name.startswith("oderun") or e.domain == "oderun"]
+    manifest = {"tool_calls": [
+        {"seq": 1, "tool_name": "oderun_simulate_time_course", "inputs": {"model_label": "lorenz"}},
+        {"seq": 2, "tool_name": "physis_constants", "inputs": {"query": "speed of light"}},
+    ]}
+    refused = check_replayable(manifest, reg, client_supplied=False)
+    assert [r["tool_name"] for r in refused] == ["oderun_simulate_time_course"] and "not a registered tool" in refused[0]["reason"]
+    assert [c["tool_name"] for c in without_calls(manifest, refused)["tool_calls"]] == ["physis_constants"]
 
 
 # -- LOG-5: word-boundary preset matching, longest name first, nothing on no match ---------------------------
@@ -110,7 +105,7 @@ async def test_unidentified_system_runs_no_stand_in(monkeypatch, tmp_path):
     orch, calls = make_offline_orchestrator(monkeypatch, tmp_path)
     res = await orch.execute_inquiry("Simulate KRAS using BIOMD0000000048 for 100 seconds.", thread_id="t-none",
                                      enable_web_search=False)
-    assert not called(calls, "dynamis_simulate_ode") and not called(calls, "oderun_simulate_time_course")
+    assert not called(calls, "dynamis_simulate_ode")
     assert res.task_status["task_status"] == "needs_input" and "BioModels" in res.task_status["reason"]
 
 

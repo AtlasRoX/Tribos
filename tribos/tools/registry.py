@@ -18,7 +18,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from enum import Enum
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -75,7 +75,7 @@ class ToolUniverseEntry(BaseModel):
     domain: str = Field(
         ...,
         description="Specialist agent domain: archivon | axiom | dynamis | physis | analysis (Calcula) | websurfer | "
-        "papersearch / oderun (legacy aliases) | general",
+        "papersearch (legacy alias) | general",
     )
     adapter_type: AdapterType = Field(..., description="Direct API adapter vs Local engine vs MCP")
     input_schema: type[BaseModel] = Field(..., description="Pydantic input schema class")
@@ -411,44 +411,6 @@ class ToolRegistry:
 # STANDARD TOOL INPUT SCHEMAS & REGISTRATION
 # -----------------------------------------------------------------------------
 
-# A BioModels accession, or the dataset id of an uploaded SBML model (never a path or free text).
-ODERUN_MODEL_ID = r"^(?:BIOMD\d{10}|MODEL\d{10}|ds_[0-9a-f]{12})$"
-
-
-class OderunSimInput(BaseModel):
-    biomodel_id: str = Field(default="BIOMD0000000010", pattern=ODERUN_MODEL_ID)
-    duration: float = Field(default=60.0, ge=1.0, le=5000.0, description="seconds")
-    intervals: int = Field(default=40, ge=5, le=500)
-    parameter_overrides: dict[str, float] | None = Field(default=None, max_length=20)
-    sbml_path: str | None = None
-    model_label: str | None = None
-    model_provenance: dict[str, Any] | None = None
-
-
-class OderunSteadyStateInput(BaseModel):
-    biomodel_id: str = Field(default="BIOMD0000000010", pattern=ODERUN_MODEL_ID)
-    sbml_path: str | None = None
-    model_label: str | None = None
-    model_provenance: dict[str, Any] | None = None
-    parameter_overrides: dict[str, float] | None = Field(default=None, max_length=20)
-
-
-class OderunParamScanInput(BaseModel):
-    biomodel_id: str = Field(default="BIOMD0000000010", pattern=ODERUN_MODEL_ID)
-    parameter_name: str = Field(default="V1", min_length=1, max_length=200)
-    start_val: float = Field(default=1.0, allow_inf_nan=False)
-    end_val: float = Field(default=10.0, allow_inf_nan=False)
-    num_steps: int = Field(default=5, ge=2, le=50, description="points, both endpoints included")
-    target_species: str | None = Field(default="Erk2-PP")
-    duration: float = Field(default=60.0, ge=1.0, le=5000.0, description="seconds per point")
-    intervals: int = Field(default=100, ge=5, le=500)
-    spacing: Literal["linear", "log"] = "linear"
-    report_all_species: bool = False
-    sbml_path: str | None = None
-    model_label: str | None = None
-    model_provenance: dict[str, Any] | None = None
-
-
 class LiteratureSynthesisInput(BaseModel):
     query: str
     max_articles: int = Field(default=8, ge=1, le=50)
@@ -504,94 +466,6 @@ class SubstrateCAEInput(BaseModel):
     )
 
 
-def _alias_system(model_label: str | None, sbml_path: str | None) -> tuple[dict[str, Any] | None, str]:
-    """The Dynamis preset a legacy oderun_* call names (its model_label), or why there is none.
-
-    These aliases once ran BioModels/SBML models in COPASI. Tribos has no SBML engine, so only a call naming a
-    Dynamis preset ("lorenz", "damped oscillator") is simulated; a BioModels id, an SBML file or nothing is a
-    validation error, never a stand-in system reported as the requested model (LOG-2)."""
-    from tribos.dynamis import ODE_PRESETS
-
-    from ..agents.orchestration.gather import resolve_dynamis_preset
-
-    if sbml_path:
-        return None, "SBML model simulation is not available in Tribos."
-    key = resolve_dynamis_preset(model_label) if model_label else None
-    if key is None:
-        presets = ", ".join(k.replace("_", " ") for k in ODE_PRESETS)
-        return None, (
-            "BioModels/SBML simulation is not available in Tribos, and no Dynamis system was named. Use "
-            f"dynamis_simulate_ode with the ODE right-hand sides, or name one of the presets ({presets}) as model_label."
-        )
-    return {"name": key, **ODE_PRESETS[key]}, ""
-
-
-def _alias_rejection(tool_name: str, reason: str) -> ToolResult:
-    return ToolResult(
-        success=False,
-        tool_name=tool_name,
-        error=reason,
-        error_type=ErrorType.VALIDATION_ERROR,
-        metadata={"reason_code": "MODEL_REQUIRED", "alias_of": "dynamis"},
-    )
-
-
-def _alias_result(res: Any, tool_name: str, system: dict[str, Any]) -> Any:
-    if isinstance(res, ToolResult):
-        res.metadata = {**(res.metadata or {}), "alias_of": res.tool_name, "dynamis_system": system["name"]}
-        res.tool_name = tool_name
-    return res
-
-
-def _oderun_sim_alias(dyn_exec: Callable[..., Any]) -> Callable[..., Any]:
-    def run(duration: float = 60.0, intervals: int = 40, parameter_overrides: dict[str, float] | None = None,
-            sbml_path: str | None = None, model_label: str | None = None, **_kw: Any) -> Any:
-        system, reason = _alias_system(model_label, sbml_path)
-        if system is None:
-            return _alias_rejection("oderun_simulate_time_course", reason)
-        res = dyn_exec(model_name=system["name"], t_span=(0.0, float(duration)), num_points=int(intervals) + 1,
-                       parameters=parameter_overrides or None)
-        return _alias_result(res, "oderun_simulate_time_course", system)
-
-    return run
-
-
-def _oderun_scan_alias(dyn_scan_exec: Callable[..., Any]) -> Callable[..., Any]:
-    def run(parameter_name: str = "", start_val: float = 1.0, end_val: float = 10.0, num_steps: int = 5,
-            duration: float = 60.0, intervals: int = 100, sbml_path: str | None = None, model_label: str | None = None,
-            **_kw: Any) -> Any:
-        system, reason = _alias_system(model_label, sbml_path)
-        if system is None:
-            return _alias_rejection("oderun_parameter_scan", reason)
-        if parameter_name not in (system.get("parameters") or {}):
-            return _alias_rejection(
-                "oderun_parameter_scan",
-                f"{parameter_name!r} is not a parameter of the {system['name'].replace('_', ' ')} system "
-                f"(parameters: {', '.join(system.get('parameters') or {}) or 'none'}).",
-            )
-        res = dyn_scan_exec(
-            rhs=system["rhs"], initial_state=system["initial_state"], parameter=parameter_name,
-            scan_range=(float(start_val), float(end_val)), num_points=int(num_steps), t_span=(0.0, float(duration)),
-            base_parameters=system.get("parameters"),
-        )
-        return _alias_result(res, "oderun_parameter_scan", system)
-
-    return run
-
-
-def _oderun_steady_alias(dyn_eq_exec: Callable[..., Any]) -> Callable[..., Any]:
-    def run(parameter_overrides: dict[str, float] | None = None, sbml_path: str | None = None,
-            model_label: str | None = None, **_kw: Any) -> Any:
-        system, reason = _alias_system(model_label, sbml_path)
-        if system is None:
-            return _alias_rejection("oderun_compute_steady_state", reason)
-        params = {**(system.get("parameters") or {}), **(parameter_overrides or {})}
-        res = dyn_eq_exec(rhs=system["rhs"], guess=system["initial_state"], parameters=params or None)
-        return _alias_result(res, "oderun_compute_steady_state", system)
-
-    return run
-
-
 def register_default_tools(registry: ToolRegistry) -> None:
     """Register all builtin STEM tools and extensions into the ToolUniverse registry."""
     from ..tools.web_search import FreeWebSearchClient
@@ -621,7 +495,7 @@ def register_default_tools(registry: ToolRegistry) -> None:
     load_extensions()
     register_extension_tools(registry)
 
-    # Backward compatibility aliases pointing to Archivon and Dynamis
+    # Backward compatibility alias pointing to Archivon
     if registry.get_entry("archivon_literature_search") is not None and registry.get_entry("archivon_literature_synthesis") is None:
         arch_exec = registry.get_executor("archivon_literature_search")
         registry.register(
@@ -638,60 +512,6 @@ def register_default_tools(registry: ToolRegistry) -> None:
             ),
             executor=lambda **kwargs: arch_exec(**kwargs) if arch_exec else None,
         )
-
-    # Legacy oderun_* names run a named Dynamis preset (model_label) or are rejected; see _alias_system.
-    dyn_exec = registry.get_executor("dynamis_simulate_ode")
-    if dyn_exec is not None and registry.get_entry("oderun_simulate_time_course") is None:
-        registry.register(
-            ToolUniverseEntry(
-                name="oderun_simulate_time_course",
-                description=(
-                    "Backward-compatible alias for Dynamis ODE simulation of a named preset (model_label); BioModels "
-                    "and SBML models are not available."
-                ),
-                domain="oderun",
-                adapter_type=AdapterType.LOCAL_COMPUTE,
-                input_schema=OderunSimInput,
-                canonical_id_types=["computation_id"],
-                timeout_seconds=45.0,
-                tags=["simulation", "ode", "kinetics"],
-            ),
-            executor=_oderun_sim_alias(dyn_exec),
-        )
-
-    dyn_scan_exec = registry.get_executor("dynamis_parameter_scan")
-    if dyn_scan_exec is not None and registry.get_entry("oderun_parameter_scan") is None:
-        registry.register(
-            ToolUniverseEntry(
-                name="oderun_parameter_scan",
-                description="Backward-compatible alias for a Dynamis parameter scan of a named preset (model_label).",
-                domain="oderun",
-                adapter_type=AdapterType.LOCAL_COMPUTE,
-                input_schema=OderunParamScanInput,
-                canonical_id_types=["computation_id"],
-                timeout_seconds=120.0,
-                tags=["parameter_scan", "sensitivity"],
-            ),
-            executor=_oderun_scan_alias(dyn_scan_exec),
-        )
-
-    dyn_eq_exec = registry.get_executor("dynamis_equilibrium")
-    if dyn_eq_exec is not None and registry.get_entry("oderun_compute_steady_state") is None:
-        registry.register(
-            ToolUniverseEntry(
-                name="oderun_compute_steady_state",
-                description="Backward-compatible alias for the Dynamis equilibrium solver on a named preset (model_label).",
-                domain="oderun",
-                adapter_type=AdapterType.LOCAL_COMPUTE,
-                input_schema=OderunSteadyStateInput,
-                canonical_id_types=["computation_id"],
-                timeout_seconds=30.0,
-                tags=["steady_state", "equilibrium"],
-            ),
-            executor=_oderun_steady_alias(dyn_eq_exec),
-        )
-
-
 
     # Substrate engineering tools: Materials, Standards, CAD Geometry, CAE five-gate screen (F-01..F-04)
     if registry.get_entry("substrate_material_lookup") is None:

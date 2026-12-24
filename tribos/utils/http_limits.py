@@ -1,5 +1,5 @@
 """
-Process-wide politeness helpers for upstream APIs: named minimum-interval limiters and a small TTL cache.
+Process-wide politeness helpers for upstream APIs: named minimum-interval limiters.
 
 Limiter conventions (share one name per upstream so features never exceed its published limit):
   "ncbi_eutils"    0.34 s (0.11 s when NCBI_API_KEY is set; ClinVar, dbSNP and GEO share it)
@@ -15,8 +15,6 @@ import asyncio
 import os
 import threading
 import time
-from collections import OrderedDict
-from collections.abc import Hashable
 from typing import Any
 
 
@@ -61,40 +59,3 @@ def get_limiter(name: str, min_interval_s: float) -> MinIntervalLimiter:
             lim = MinIntervalLimiter(interval)
             _LIMITERS[name] = lim
         return lim
-
-
-class TTLCache:
-    """Thread-safe LRU cache whose entries expire ttl_s seconds after they were set."""
-
-    def __init__(self, maxsize: int = 1024, ttl_s: float = 3600) -> None:
-        self.maxsize = max(1, int(maxsize))
-        self.ttl_s = float(ttl_s)
-        self._data: OrderedDict[Hashable, tuple[float, Any]] = OrderedDict()
-        self._lock = threading.Lock()
-
-    def get(self, key: Hashable) -> Any | None:
-        with self._lock:
-            item = self._data.get(key)
-            if item is None:
-                return None
-            expires, value = item
-            if expires < time.monotonic():
-                del self._data[key]
-                return None
-            self._data.move_to_end(key)
-            return value
-
-    def set(self, key: Hashable, value: Any) -> None:
-        with self._lock:
-            self._data[key] = (time.monotonic() + self.ttl_s, value)
-            self._data.move_to_end(key)
-            while len(self._data) > self.maxsize:
-                self._data.popitem(last=False)
-
-    def clear(self) -> None:
-        with self._lock:
-            self._data.clear()
-
-    def __len__(self) -> int:
-        with self._lock:
-            return len(self._data)

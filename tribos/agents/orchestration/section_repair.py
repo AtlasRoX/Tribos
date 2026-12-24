@@ -428,11 +428,11 @@ def evidence_version_of(keys: Iterable[str]) -> str:
 @dataclass
 class AnswerVersion:
     """Answer, evidence and verification versions for one turn. Every text change bumps answer_version; the
-    verification it was checked against is stale until verified_version catches up."""
+    verification it was checked against is stale until checked_version catches up."""
 
     answer_version: int = 1
     evidence_version: str = ""
-    verified_version: int = 0
+    checked_version: int = 0
     section_hashes: dict[str, str] = field(default_factory=dict)
     log: list[dict[str, Any]] = field(default_factory=list)
 
@@ -473,18 +473,18 @@ class AnswerVersion:
         self.log.append(entry)
         return entry
 
-    def mark_verified(self) -> None:
-        self.verified_version = self.answer_version
+    def mark_checked(self) -> None:
+        self.checked_version = self.answer_version
 
     @property
     def verification_stale(self) -> bool:
-        return self.verified_version != self.answer_version
+        return self.checked_version != self.answer_version
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "answer_version": self.answer_version,
             "evidence_version": self.evidence_version,
-            "verified_version": self.verified_version,
+            "checked_version": self.checked_version,
             "verification_stale": self.verification_stale,
             "repairs": list(self.log),
         }

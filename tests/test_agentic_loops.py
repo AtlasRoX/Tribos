@@ -326,15 +326,12 @@ def test_specialists_follow_registry_and_policy():
     s.ctx = QueryContext(raw_query=QUERY, clean_query=QUERY)
     groups = build_specialists(s)
     assert {"literature", "target", "numerical", "omics", "chemistry"}.issubset(set(groups))
-    assert "simulation" not in groups  # the Oderun aliases run Dynamis: they join the numerical specialist
     assert "pubchem_compound_properties" in groups["chemistry"].tool_names()  # new tools join automatically
     assert "gtex_median_expression" in groups["omics"].tool_names()
-    assert {"oderun_simulate_time_course", "oderun_compute_steady_state", "oderun_parameter_scan"} <= set(
-        groups["numerical"].tool_names()
-    )
+    assert {"dynamis_simulate_ode", "dynamis_parameter_scan"} <= set(groups["numerical"].tool_names())
 
     s.ctx = QueryContext(raw_query=QUERY, clean_query=QUERY, suppress_simulation=True)
-    assert "numerical" not in build_specialists(s) and "simulation" not in build_specialists(s)
+    assert "numerical" not in build_specialists(s)
 
     s.ctx = QueryContext(raw_query=QUERY, clean_query=QUERY, source_allowlist={"papersearch"}, enable_web_search=True)
     papers = build_specialists(s)
@@ -344,7 +341,7 @@ def test_specialists_follow_registry_and_policy():
     assert "websurfer_search" not in build_specialists(s)["literature"].tool_names()
     assert classify_tool(reg.get_entry("celldata_analyze_single_cell")) == "omics"
     assert not tool_allowed(QueryContext(raw_query=QUERY, clean_query=QUERY, suppress_simulation=True),
-                            reg.get_entry("oderun_parameter_scan"))[0]
+                            reg.get_entry("dynamis_parameter_scan"))[0]
 
 
 def test_supervisor_team_has_no_simulation_specialist_when_suppressed(monkeypatch, tmp_path, phases):
@@ -353,8 +350,8 @@ def test_supervisor_team_has_no_simulation_specialist_when_suppressed(monkeypatc
     orch, calls, llm = make_agentic_orchestrator(monkeypatch, tmp_path, responses=responses)
     res, _ = run(orch, framework=agent_config.SUPERVISOR, query=f"{QUERY} Do not run any simulation.")
     prompt = llm.prompts("supervisor")[0]
-    assert "Target specialist" in prompt and "Simulation specialist" not in prompt and "oderun" not in prompt
-    assert not any(name.startswith("oderun") for name, _ in calls)
+    assert "Target specialist" in prompt and "Numerical specialist" not in prompt and "dynamis" not in prompt
+    assert not any(name.startswith("dynamis") for name, _ in calls)
 
 
 # F7 counter-evidence ---------------------------------------------------------------------------------------------

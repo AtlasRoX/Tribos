@@ -120,7 +120,7 @@ Tribos/
 │   ├── continuum/            # 3D geometry, stress, flow and circuit studies
 │   ├── verify/               # Checks of the finished answer
 │   ├── writer/               # Facts computed before drafting, outline, copy edit
-│   ├── memory/               # Cognitive memory engine and procedural memory
+│   ├── memory/               # Threads, answer revisions, materials data and procedural memory
 │   ├── utils/llm/            # AI providers and the model factory
 │   ├── utils/memory/         # Research memory and the project store
 │   ├── sources/              # Evidence sources and their keys (arXiv, DOI, ...)
@@ -129,7 +129,7 @@ Tribos/
 │   ├── skills/               # Short procedures added to the drafting prompt
 │   ├── files/, export/       # Files made from an answer; report and thesis export
 │   ├── provenance/           # Run manifests and re-runs
-│   ├── harness/              # Cost ledger, checkpoints, preflight checks, tracing
+│   ├── harness/              # Preflight checks and sign-off of artifacts
 │   ├── config/               # Registry of every TRIBOS_* setting
 │   ├── evals/                # Evaluation harness (developer tool)
 │   ├── eval/ablation/        # Ablation suite (developer tool)

@@ -7,13 +7,13 @@ Tribos is a multi-agent research assistant for engineering, physics and mathemat
 - **Frontend:** Next.js 16 / React 19 in `web/`. Read [web/AGENTS.md](web/AGENTS.md) before any web work, because this Next.js version differs from older ones.
 - **Windows app:** a Tauri 2 shell in `desktop/` around the same frontend and backend. See [desktop/README.md](desktop/README.md).
 
-Work to pick up next is in [docs/FEATURE_ROADMAP.md](docs/FEATURE_ROADMAP.md). The current audit and its remediation log are in [the internal notes](the internal notes); earlier audits and repair reports are in [docs/history/](docs/history/).
+Work to pick up next is in [docs/FEATURE_ROADMAP.md](docs/FEATURE_ROADMAP.md). The audit of version 1.49.1 and its remediation log are in [the internal notes](the internal notes); earlier audits and repair reports are in [docs/history/](docs/history/).
 
 ## Setup and commands
 
 ```bash
 uv sync --extra dev                      # Python deps (.venv); on Windows the interpreter is .venv/Scripts/python.exe
-uv run pytest -q -p no:cacheprovider     # full suite, about 4 min; baseline 1326 passed, 15 skipped, 0 failed
+uv run pytest -q -p no:cacheprovider     # full suite; baseline 4752 passed, 53 skipped, 0 failed
 uv run ruff check tribos app tests scripts --select F,E9   # blocking CI gate
 uv run bandit -c pyproject.toml -r tribos app --severity-level high   # blocking CI gate
 uv run python scripts/gen_env_reference.py   # regenerate docs/configuration.md + .env.example after adding settings
@@ -53,7 +53,10 @@ Never commit `.env`. Tests must not need the network: use the fakes in `tests/fa
   | Calcula (sandboxed Python) | `tribos/agentic/sandbox` | |
 
 - **Parsing user or model maths.** Always use `tribos/axiom/safe_expr.py` (`parse_math`) or `tribos.axiom.engine.safe_parse_expr`. Never call `eval`, `sympify` or `parse_expr` directly on untrusted strings.
-- **Evidence for the answer-writing model.** `tribos/agents/stem_evidence.py` renders STEM tool results into the evidence block, and `tribos/agents/prompts.py` builds the prompts. A new tool needs a renderer here, or the model never sees its result.
+- **Evidence for the answer-writing model.** `tribos/agents/stem_evidence.py` renders STEM tool results into the evidence block, and `tribos/agents/prompts.py` builds the prompts.
+  - A tool without an entry in `TOOL_RENDERERS` is shown as generic JSON, cut at 3,000 characters: enough for a short
+    result, but a longer one loses whatever comes last. Give such a tool a renderer. Every `axiom_*` tool has one.
+  - A renderer must show every value an answer may need, with enough digits to state it precisely.
 - **Response layer.** `tribos/writer/` turns checked results into a readable answer (wired in `tribos/agents/orchestration/presentation.py`):
   - `facts.py` computes requested values by code before drafting (initial-value problems: exact solution checked by substitution, oscillator parameters, values at requested points, RK4 comparison), rendered as `<computed_results>`;
   - `outline.py` reads the user's own numbered tasks, so answers follow the user's numbering;
@@ -91,6 +94,8 @@ Never commit `.env`. Tests must not need the network: use the fakes in `tests/fa
   - refused for replay in `tribos/provenance/rerun.py` (`UNSAFE_TOOL_RE`).
 - **Settings.** Every `TRIBOS_*` env var must be a `Setting(...)` in `tribos/config/settings.py`. Then regenerate the docs with `gen_env_reference.py`; CI checks that they match.
 - **API routers.** Optional routers go in the router list in `app/backend/main.py` (around line 125). Use `get_current_user` for auth and the per-user limits in `app/backend/limits.py`.
+- **Lean labels.** "Lean-verified" says only that Lean accepted one statement, which may be weaker than the claim. Wherever
+  the label is shown, show the statement beside it (`lean_statement` in `tribos/verify/formal/prove.py`).
 - **Windows app.** `desktop/src-tauri` bundles the web UI as a static export (`TRIBOS_DESKTOP=1 npx next build`) and
   starts the engine, `app/backend/desktop.py`, with the bundled Python.
   - Shell and engine exchange JSON lines over stdin/stdout; the module docstring of `desktop.py` is the protocol. Never
@@ -103,7 +108,7 @@ Never commit `.env`. Tests must not need the network: use the fakes in `tests/fa
   - Between rounds only the `CampaignState` travels, worked out by `state_reducer.reduce_state` (pure code, fixed token ceiling). Never pass a transcript, an earlier analysis or a model-written summary to the judge or the planner.
   - Every run passes the duplicate guard (`param_registry.RunClaims`) before it starts. Snapshots in `artifacts/state/` are only ever added. See [docs/agentic/markovian-research-loop.md](docs/agentic/markovian-research-loop.md).
 - **Harness tuning.** Routing weights, context-gate, budget and retry values are read from `tribos/evolve/harness_config.yaml` (schema and bounds: `tribos/evolve/config.py`); change a value there, not in the module. `tribos/evolve/` also holds the offline outer loop that proposes such changes behind an evaluator firewall. It is a developer tool: product code may import `tribos.evolve.config` only. See [docs/agentic/self-improving-outer-loop.md](docs/agentic/self-improving-outer-loop.md).
-- **AI providers.** Tribos favours no provider. `tribos/utils/llm/providers.py` lists them and resolves a model name; get a model with `get_llm`, never by building a client. Never name a model or provider as a default in code: use `default_model()`. A key goes only to its own provider (`bind_key`), and a field a provider refuses is corrected in `compat.py`, not at the call site. See [docs/ai-providers.md](docs/ai-providers.md).
+- **AI providers.** Tribos favours no provider. `tribos/utils/llm/providers.py` lists them and resolves a model name; get a model with `get_llm`, never by building a client. Never name a model or provider as a default in code: use `default_model()`. The one exception is `FALLBACK_MODEL` in `llm_factory.py`, which is off unless `TRIBOS_LLM_FALLBACK` is set. A key goes only to its own provider (`bind_key`), and a field a provider refuses is corrected in `compat.py`, not at the call site. See [docs/ai-providers.md](docs/ai-providers.md).
 - **Web pages.** `tribos/tools/web_search.py` searches and reads pages; `tribos/tools/browser.py` renders pages that need JavaScript. Every address goes through the public-address checks there: never fetch a user's or a page's URL another way. Never try to get past a bot check, and never render a page that refused the plain request. Page text is untrusted data in every prompt. See [docs/web-search.md](docs/web-search.md).
 - **Ablations.** `tribos/eval/ablation/` measures on live models whether an optional layer earns its cost (`python -m tribos.eval.ablation.cli`). It is the second developer tool: it uses the outer loop's benchmark and `tribos/evals`, product code never imports it, and the desktop package leaves it out. A pinned task file is never edited: add a version. Never tune prompts, conventions, rules or settings on the `sealed_test` split of `tasks/v2`; `dev` is for that. Every optional layer has a switch in `LayerToggleConfig`, and a new one needs its own. Only `verified` counts as a pass. See [docs/agentic/ablation-suite.md](docs/agentic/ablation-suite.md).
 - **Projects.** The store is `tribos/utils/memory/project_store.py` (SQLite) and the API is `app/backend/routers/projects.py`. Facts extracted from runs come from `tribos/agentic/project_memory.py`. In the browser, chats live in localStorage (`web/src/services/localStorageService.ts`).

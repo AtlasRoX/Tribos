@@ -415,8 +415,6 @@ def tool_source(entry: Any) -> str:
     name = str(getattr(entry, "name", entry) or "")
     if name in TOOL_SOURCES:
         return TOOL_SOURCES[name]
-    if name.startswith("oderun") or "calibrat" in name:
-        return "oderun"
     domain = str(getattr(entry, "domain", "") or name.split("_", 1)[0]).lower()
     return _DOMAIN_SOURCES.get(domain, domain)
 
@@ -429,9 +427,9 @@ EXECUTES_CODE = "executes_code"
 SIMULATION = "simulation"
 EXPENSIVE = "expensive"
 CAPABILITIES = (EXECUTES_CODE, SIMULATION, EXPENSIVE)
-# Dynamis (numerical ODE simulation, equilibria, scans, fitting, optimisation, root finding) and its Oderun aliases:
-# every one of them is a numerical model run, so a "no simulation" question runs none of them.
-SIMULATION_DOMAINS = frozenset({"dynamis", "oderun"})
+# Dynamis (numerical ODE simulation, equilibria, scans, fitting, optimisation, root finding): every tool of it is a
+# numerical model run, so a "no simulation" question runs none of them.
+SIMULATION_DOMAINS = frozenset({"dynamis"})
 _CODE_DOMAINS = frozenset({"analysis", "calcula", "sandbox"})
 # Simulation work long enough to need approval: integrations, sweeps, fits, calibrations and optimisations. A single
 # equilibrium or root solve is cheap.
@@ -447,9 +445,9 @@ def tool_capabilities(tool: Any, entry: Any = None) -> frozenset[str]:
     caps = {c for c in CAPABILITIES if c in tags and c != SIMULATION}  # "simulation" is also a search tag
     if (domain in _CODE_DOMAINS and "run_" in name) or name.endswith("run_python") or "sagemath" in name:
         caps.add(EXECUTES_CODE)
-    if domain in SIMULATION_DOMAINS or name.startswith(("dynamis_", "oderun_")) or "calibrat" in name or "simulat" in name:
+    if domain in SIMULATION_DOMAINS or name.startswith("dynamis_") or "calibrat" in name or "simulat" in name:
         caps.add(SIMULATION)
-    if EXECUTES_CODE in caps or name.startswith("oderun_") or (SIMULATION in caps and _HEAVY_SIMULATION_RE.search(name)):
+    if EXECUTES_CODE in caps or (SIMULATION in caps and _HEAVY_SIMULATION_RE.search(name)):
         caps.add(EXPENSIVE)
     return frozenset(caps)
 

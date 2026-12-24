@@ -174,8 +174,6 @@ def test_harness_routes_enforce_project_membership(two_users):
                        headers=bob).status_code == 404
     assert client.post("/api/harness/artifacts/art_z/signoff", json={"project_id": pid, "action": "approved"},
                        headers=bob).status_code == 404
-    assert client.get(f"/api/harness/projects/{pid}/spend", headers=bob).status_code == 404
-    assert client.get("/api/harness/runs/run_0123456789abcdef/cost", headers=bob).status_code == 404
 
     ok = client.post("/api/harness/artifacts/art_z/signoff", json={"project_id": pid, "action": "approved"},
                      headers=alice)

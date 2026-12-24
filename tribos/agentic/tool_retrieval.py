@@ -49,7 +49,6 @@ DOMAIN_INTENTS: dict[str, str] = {
     "physis": "reference data fundamental physical constants codata unit conversion dimensional analysis pint oeis integer sequences materials project crystal band gap formation energy wolfram alpha mathematical encyclopedia wikipedia",
     "websurfer": "web search online documentation recent pages websites",
     "papersearch": "literature papers publications evidence arxiv abstract citations review",
-    "oderun": "simulate ode model time course steady state parameter scan dynamics",
     "general": "",
 }
 

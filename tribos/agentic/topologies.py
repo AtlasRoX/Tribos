@@ -620,7 +620,7 @@ class SupervisorPhase(AgentPhase):
             order += [n for n in LEG_SPECIALISTS.get(leg, ()) if n in specialists and n not in order][:1]
         order += [n for n in ledger.get("ranked") or [] if n in specialists and n not in order]
         order += [n for n in specialists if n not in order]
-        order = [n for n in order if n != "simulation"][:MAX_FALLBACK_SPECIALISTS]
+        order = order[:MAX_FALLBACK_SPECIALISTS]
         dialogue.add("Supervisor", "fallback plan", None, "no usable supervisor reply; dispatching " + ", ".join(
             specialists[n].label for n in order))
         failing = model_failing(state, self.key)

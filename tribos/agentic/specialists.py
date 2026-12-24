@@ -102,8 +102,8 @@ SPECIALIST_SPECS: tuple[SpecialistSpec, ...] = (
             "numerical roots. Procedure: 1) formulate the explicit equations, parameters, and initial/boundary conditions from "
             "the context; 2) run the one numerical computation requested; 3) report numerical values with tolerances and units."
         ),
-        domains=frozenset({"dynamis", "numerical", "oderun"}),  # the oderun_* tools are Dynamis aliases
-        prefixes=("dynamis", "oderun"),
+        domains=frozenset({"dynamis", "numerical", "simulation"}),
+        prefixes=("dynamis",),
         tags=frozenset({"simulation", "ode", "pde", "equilibrium", "steady_state", "parameter_scan", "optimize",
                         "fit", "calibration", "root_find", "scipy", "dynamics", "kinetics", "bifurcation"}),
     ),
@@ -146,20 +146,6 @@ SPECIALIST_SPECS: tuple[SpecialistSpec, ...] = (
         prefixes=("targetgraph", "opentargets", "primekg", "variant"),
         tags=frozenset({"target", "disease", "association", "pathway", "kegg", "primekg", "variant", "clinvar"}),
         domain_only=True,
-    ),
-    SpecialistSpec(
-        name="simulation",
-        label="Simulation specialist",
-        role=(
-            "Run dynamical simulations through the Oderun compatibility tools, which drive the Dynamis ODE engine: "
-            "time-course trajectories, steady states and parameter scans of an explicit dynamical system. Procedure: "
-            "1) state the equations, parameters and initial conditions being simulated; 2) run the simulation the "
-            "researcher asked for; 3) report numerical endpoints and steady states with their units."
-        ),
-        domains=frozenset({"simulation"}),
-        prefixes=(),
-        tags=frozenset({"simulation", "ode", "steady_state", "scan"}),
-        domain_only=True,  # the Oderun aliases belong to the numerical specialist; no registered tool lands here
     ),
     SpecialistSpec(
         name="omics",
@@ -389,7 +375,6 @@ def build_specialists(state: Any) -> dict[str, Specialist]:
         groups[group].append(entry)
     if simulation_forbidden(state.ctx):
         groups["numerical"] = []
-        groups["simulation"] = []
     return {name: Specialist(SPECS_BY_NAME[name], tools) for name, tools in groups.items() if tools}
 
 
@@ -398,7 +383,6 @@ def team_specialists(state: Any) -> dict[str, Specialist]:
     team = build_specialists(state)
     if simulation_forbidden(state.ctx):
         team.pop("numerical", None)
-        team.pop("simulation", None)
     return team
 
 

@@ -101,7 +101,7 @@ def test_control_registry_is_user_scoped():
 def test_tool_retrieval_ranks_relevant_tools():
     reg, _ = build_recording_registry()
     names = [e.name for e in retrieve_tools(reg, "simulate the kinetic ODE time course of the MAPK model", k=3)]
-    assert "oderun_simulate_time_course" in names
+    assert "dynamis_simulate_ode" in names
     names = [e.name for e in retrieve_tools(reg, "find papers and literature evidence", k=2)]
     assert "archivon_literature_synthesis" in names
     card = tool_card(reg.get_entry("targetgraph_kegg_pathways"))

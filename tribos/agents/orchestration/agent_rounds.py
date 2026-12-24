@@ -413,8 +413,8 @@ async def finalize_phases(run: RunContext) -> None:
             pass  # the answer is already written; cancelling now only skips the remaining finalize phases
         version = agent_state.bag.get("answer_version")
         if version is not None:
-            # The answer was verified after its last repair: the versions now describe the checked text.
-            version.mark_verified()
+            # The check ran after the last repair, so the versions describe the checked text (it may have failed).
+            version.mark_checked()
             merge_artifact("answer_version", version.to_dict())
         for key, value in agent_state.artifacts.items():
             merge_artifact(key, value)
