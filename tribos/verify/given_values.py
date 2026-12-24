@@ -63,9 +63,11 @@ _SYMBOL_WORDS: dict[str, tuple[str, ...]] = {
     "H": ("above", "height", "high", "head"), "w": ("wide", "width"), "b": ("wide", "width"), "eta": ("efficien",),
     "f": ("friction", "frequency"), "K": ("loss",),
 }
+_HOT = r"(?:h|hot|H)(?=$|in|out|i$|o$|1|2)"
+_COLD = r"(?:c|cold|C|L)(?=$|in|out|i$|o$|1|2)"
 _SUBSCRIPT_WORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    (r"(?:h|hot|H)(?=$|in|out|i$|o$|1|2)", ("hot",)),
-    (r"(?:c|cold|C|L)(?=$|in|out|i$|o$|1|2)", ("cold",)),
+    (_HOT, ("hot",)),
+    (_COLD, ("cold",)),
     (r".*(?:in|i)$", ("inside", "inner", "internal", "inlet", "enter", "initial")),
     (r".*(?:out|o|e)$", ("outside", "outer", "external", "outlet", "leave", "exit")),
     (r"(?:max)$", ("maximum", "largest")),
@@ -251,9 +253,15 @@ def is_given(symbol: str, number: Printed, stated: Sequence[Stated], worked_out:
     # Another quantity of the same kind that the words fit as well ("D" with an inside and an outside diameter) leaves it
     # open which one is meant.
     best = max(_evidence(letter, subscript, q.words) for q in chosen)
-    rivals = [_evidence(letter, subscript, q.words) for q in fitting
-              if q.dims in {c.dims for c in chosen} and q.value not in {c.value for c in chosen}]
-    return all(evidence < best or evidence == best == 0 for evidence in rivals)
+    rivals = [q for q in fitting if q.dims in {c.dims for c in chosen} and q.value not in {c.value for c in chosen}]
+    equal = [q.value for q in rivals if _evidence(letter, subscript, q.words) == best]
+    if any(_evidence(letter, subscript, q.words) > best for q in rivals):
+        return False
+    if letter == "T" and re.match(_HOT, subscript):  # "enters at 105 °C ... enters at 12 °C": the hot one is hotter
+        return all(chosen[0].value > other for other in equal)
+    if letter == "T" and re.match(_COLD, subscript):
+        return all(chosen[0].value < other for other in equal)
+    return best == 0 or not equal
 
 
 def assignments(symbols: Sequence[str], numbers: Sequence[Printed], stated: Sequence[Stated],

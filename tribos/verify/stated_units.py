@@ -7,7 +7,9 @@ statement. So the unit of a value is read here, from the tokens after its number
 
 - `same_quantity`: two values in different units of one dimension that are the same quantity;
 - `off_by_conversion`: two numbers whose ratio is a conversion factor of a unit that was stated for one of them;
-- `unit_expr`: a unit as a factor of a term ("(1.7 kg/s)(4180 J/(kg K))"), its size times its base dimensions.
+- `unit_expr`: a unit as a factor of a term ("(1.7 kg/s)(4180 J/(kg K))"), its size times its base dimensions;
+- `celsius_tokens`: every way to write "°C" as one word. As a factor it is one kelvin, which is right for differences and
+  in "J/(kg °C)"; math_claims looks after the offset of the scale where a temperature itself is stated in both.
 
 A unit is looked up in Pint by name. Text that does not look like a unit is never handed over.
 """
@@ -26,9 +28,13 @@ from .latex_math import Tok
 
 # Conversion factors are printed with three or four digits ("0.746 kW/hp", "6.89 kPa/psi").
 CONVERSION_TOL = 1e-3
+CELSIUS = "°C"
+CELSIUS_OFFSET = 273.15
 DIMENSION = "_unit_"  # prefix of the symbols of the base dimensions
 _UNIT_NAME = r"[A-Za-zµμΩ]{1,12}(?:\^-?[1-9])?"
 _UNIT_TEXT_RE = re.compile(rf"{_UNIT_NAME}(?:[*/]{_UNIT_NAME}){{0,3}}(?:/\({_UNIT_NAME}(?:\*{_UNIT_NAME}){{0,3}}\))?")
+_CELSIUS_RE = re.compile(r"(?:°|℃|\^\s*\{?\s*\\circ\s*\}?)\s*C\b|℃")
+_BARE_CELSIUS_RE = re.compile(rf"\s*(?:{_CELSIUS_RE.pattern})\s*")
 _ALIASES = {"gpm": "gallon/minute", "Btu": "BTU", "lbs": "lb", "ohms": "ohm"}
 
 
@@ -69,8 +75,33 @@ def factor(unit: str) -> float | None:
     return float(get_unit_registry().Quantity(1.0, parsed).to_base_units().magnitude)
 
 
+def celsius_tokens(tokens: list[Tok], letter: bool = True) -> list[Tok]:
+    """`tokens` with "^\\circ C", "°C" and "℃" as the word "°C". `letter`: also where the C is in italics, which can be
+    an angle times C in mathematics."""
+    out: list[Tok] = []
+    i = 0
+    while i < len(tokens):
+        values = [t.value for t in tokens[i:i + 5]]
+        sign = next((n for n, start in ((1, ["°"]), (2, ["^", "circ"]), (4, ["^", "{", "circ", "}"]))
+                     if values[:n] == start), 0)
+        end = i + sign
+        if tokens[i].value == "℃" or (tokens[i].kind == "word" and _BARE_CELSIUS_RE.fullmatch(tokens[i].value)):
+            out.append(Tok("word", CELSIUS))
+            i += 1
+        elif sign and end < len(tokens) and tokens[end].value == "C" and (letter or tokens[end].kind == "word"):
+            if out and out[-1].value == "~":
+                out.pop()
+            out.append(Tok("word", CELSIUS))
+            i = end + 1
+        else:
+            out.append(tokens[i])
+            i += 1
+    return out
+
+
 def _plain(text: str) -> str:
     """A unit as Pint reads it: "J/(kg·K)" is "J/(kg*K)", "m^{3}/s" is "m^3/s"."""
+    text = _CELSIUS_RE.sub("kelvin", text)
     text = re.sub(r"\s*(?:·|⋅|\\cdot|\*|\s)\s*", "*", text.strip())
     return text.replace("²", "^2").replace("³", "^3").replace("{", "").replace("}", "").replace("Ω", "ohm")
 
@@ -168,9 +199,12 @@ def off_by_conversion(left: float, right: float, unit: str) -> bool:
 
 
 __all__ = [
+    "CELSIUS",
+    "CELSIUS_OFFSET",
     "CONVERSION_TOL",
     "DIMENSION",
     "Quantity",
+    "celsius_tokens",
     "dimensions",
     "factor",
     "off_by_conversion",

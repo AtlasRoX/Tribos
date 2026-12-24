@@ -60,7 +60,18 @@ from .latex_math import (
 )
 from .quantity_names import mark_names, name_tokens, quantity_names
 from .result_record import ResultRecord, canonical_name
-from .stated_units import Quantity, dimensions, factor, off_by_conversion, same_quantity, unit_after, unit_expr
+from .stated_units import (
+    CELSIUS,
+    CELSIUS_OFFSET,
+    Quantity,
+    celsius_tokens,
+    dimensions,
+    factor,
+    off_by_conversion,
+    same_quantity,
+    unit_after,
+    unit_expr,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -405,7 +416,7 @@ def _split_statements(tokens: list[Tok], names: frozenset[str]) -> list[list[Tok
         name = word in names or (bracket and named and re.fullmatch(r"[A-Za-z]\w*", word) is not None)
         value = i > 0 and (tokens[i - 1].kind == "num" or tokens[i - 1].value in (")", "}"))
         goes_on = after is not None and (after.value in ("=", "^", "/", "*", "(", ")", "+", "-", "times", "cdot", "approx"))
-        if name or (value and goes_on and unit_expr(word) is not None):
+        if name or (value and (goes_on or word == CELSIUS) and unit_expr(word) is not None):
             kept.add(id(tok))
     return _depth_split(tokens, lambda tok: id(tok) not in kept and _is_separator(tok))
 
@@ -1021,6 +1032,15 @@ def _digits(number: str) -> int:
     return len(number.replace(".", "").lstrip("0"))
 
 
+def _in_kelvin(tokens: list[Tok]) -> list[Tok]:
+    """Tokens with every single number of degrees Celsius as the temperature in kelvin ("25 °C": 298.15)."""
+    out = list(tokens)
+    for i, tok in enumerate(tokens):
+        if tok.kind == "word" and tok.value == CELSIUS and i and tokens[i - 1].kind == "num":
+            out[i - 1] = replace(tokens[i - 1], value=str(Decimal(tokens[i - 1].value) + Decimal(str(CELSIUS_OFFSET))))
+    return out
+
+
 def _half_a_unit(t: _Term, value: complex) -> float:
     """Half of the last place of a whole number, in the unit it is converted to ("9 mm": 0.0005)."""
     number = next((abs(float(tok.value)) for tok in t.source if tok.kind == "num"), 0.0)
@@ -1094,6 +1114,7 @@ class _Term:
     size: tuple[sp.Expr, sp.Expr] | None = None  # (number in base units, dimensions) of a numeric term with units
     converted: bool = False  # `expr` is the number of `size`: the parser cannot read this term without its units
     source: list[Tok] = field(default_factory=list)  # the tokens it was read from
+    celsius: bool = False  # the number is in degrees Celsius, or a value worked out from one that is
 
 
 class _Auditor:
@@ -1147,6 +1168,7 @@ class _Auditor:
         self.physical = _physical_question(query)
         self.stated = stated_values(query) if self.physical else ()
         self.given: dict[str, sp.Expr] = {}
+        self.celsius: set[str] = set()  # symbols bound to a number of degrees Celsius
         self.reused: set[str] = set()  # differences with several values ("\\Delta T" of each end): no value at all
         self.claims: list[MathClaim] = []
         self.definitions: list[MathClaim] = []
@@ -1161,6 +1183,7 @@ class _Auditor:
         read it ("(1.7 kg/s)(4180 J/(kg K))"), its value is the number in base units."""
         term = self._written_term(toks)
         term.source = toks
+        term.celsius = any(t.kind == "word" and t.value == CELSIUS for t in toks)
         term.size, decimals = self._size(toks)
         if term.size is not None and (term.expr is None or term.expr.free_symbols):
             number = term.size[0]
@@ -1172,16 +1195,22 @@ class _Auditor:
             # One number with an SI unit ("6.3617e-3 m^2") is what formulas in SI numbers give: compared like any number.
             power = math.log10(abs(float(number / literal))) / 3 if scaled and literal is not None else 0.5
             return replace(term, expr=number, ulp=scaled, decimals=decimals, error="", unit="base units",
-                           converted=term.size[1] != 1 and not math.isclose(power, round(power), abs_tol=1e-9),
+                           converted=(term.size[1] != 1 and not math.isclose(power, round(power), abs_tol=1e-9)
+                                      and not self._in_base_units(toks)),
                            log10_expr=None)
         return term
+
+    def _in_base_units(self, toks: list[Tok]) -> bool:
+        """Whether every unit of a term has the size 1 (W, K, m), so that its number is the one without the units."""
+        units = [unit_expr(t.value.strip()) for t in toks if t.kind == "word" and t.value.strip() not in self.names]
+        return all(u is not None and u.xreplace({s: sp.Integer(1) for s in u.free_symbols}) == 1 for u in units)
 
     def _size(self, toks: list[Tok]) -> tuple[tuple[sp.Expr, sp.Expr] | None, list[str]]:
         """A numeric term with units as (number in base units, dimensions), and the decimals printed in it."""
         words = [t.value.strip() for t in toks if t.kind == "word" and t.value.strip() not in self.names]
         variables = self.unknowns | {canonical_name(str(self.env.var))}
         # A single letter may be a variable of the problem ("4 s"); "W/K" is a unit whatever K stands for.
-        if not any(unit_expr(w) is not None and ("/" in w or not set(re.findall(r"[A-Za-z]+", w)) & variables)
+        if not any(unit_expr(w) is not None and ("/" in w or w == CELSIUS or not set(re.findall(r"[A-Za-z]+", w)) & variables)
                    for w in words):
             return None, []
         ctx = ParseContext(names=self.names, unit=unit_expr)
@@ -1450,6 +1479,8 @@ class _Auditor:
         status, detail = self._compare(a, b, rel)
         if rel in ("eq", "approx"):
             status, detail = self._compare_sizes(a, b, status, detail)
+        if status == FAILED:
+            status, detail = self._other_scale(a, b, rel, detail)
         if a.log10_expr is None and b.log10_expr is None:
             return status, detail
         alt_a = replace(a, expr=a.log10_expr) if a.log10_expr is not None else a
@@ -1460,13 +1491,40 @@ class _Auditor:
             return INCONCLUSIVE, rf"\log without a base: holds for {holds}"
         return status, detail
 
+    def _other_scale(self, a: _Term, b: _Term, rel: str, detail: str) -> tuple[str, str]:
+        """A third look at a relation that failed with "°C" read as a kelvin: the same temperature on both scales holds,
+        and what holds with the temperature in kelvin, or depends on a symbol's scale, is left open."""
+        used = {canonical_name(s.name) for t in (a, b) if t.expr is not None for s in t.expr.free_symbols}
+        by_symbol = used & self.celsius
+        if not (a.celsius or b.celsius or by_symbol):
+            return FAILED, detail
+        open_scale = INCONCLUSIVE, "the scale of a temperature is not clear"
+        if by_symbol or rel not in ("eq", "approx"):
+            return open_scale if by_symbol or a.celsius != b.celsius else (FAILED, detail)
+        if a.celsius != b.celsius:
+            c, k = (self._value(t) for t in ((a, b) if a.celsius else (b, a)))
+            # 273 is a common rounding of the offset.
+            if c is not None and k is not None and abs(c + CELSIUS_OFFSET - k) <= 0.16 + (a.ulp or 0.0) + (b.ulp or 0.0):
+                return PASSED, ""
+        absolute = [self.term(_in_kelvin(t.source)) if t.celsius and t.source else t for t in (a, b)]
+        if any(self._compare(x, y, rel)[0] == PASSED for x, y in (absolute, (absolute[0], b), (a, absolute[1]))):
+            return open_scale
+        return FAILED, detail
+
+    def _value(self, t: _Term) -> complex | None:
+        try:
+            return None if t.expr is None else _as_complex(self.env.resolve(t.expr))
+        except Exception:  # noqa: BLE001 - no number
+            return None
+
     # -- values only the question states ------------------------------------------------------------------------------
     def _with_given_values(self, a: _Term, b: _Term, rel: str) -> str:
         """The values with which an undecided relation holds ("D = 0.09"), or "". They come from the question, through
         the numbers the answer put in for its symbols ("pi D^2/4 = pi (0.090)^2/4")."""
         if not self.physical or rel not in ("eq", "approx") or a.expr is None or b.expr is None:
             return ""
-        if any(t.expr is not None and isinstance(t.expr, (sp.Symbol, AppliedUndef)) for t in (a, b)):
+        if any(isinstance(t.expr, AppliedUndef) or (isinstance(t.expr, sp.Symbol) and self._open_names(t))
+               for t in (a, b)):
             return ""  # "x(0) = 2" states a value; there is no formula to check
         a, b = self._functions_as_symbols(a), self._functions_as_symbols(b)
         open_a, open_b = self._open_names(a), self._open_names(b)
@@ -1613,6 +1671,10 @@ class _Auditor:
             used = {canonical_name(s.name) for t in (a, b) if t.expr is not None for s in t.expr.free_symbols}
             if a.converted or b.converted or used & self.converted:
                 return INCONCLUSIVE, "a unit is not stated on both sides"
+            left_value, right_value = self._value(a), self._value(b)
+            if ("base units" in (a.unit, b.unit) and left_value is not None and right_value is not None
+                    and abs(left_value - right_value) <= 5e-3 * max(abs(left_value), abs(right_value))):
+                return INCONCLUSIVE, "the two sides differ by less than 0.5%"
         return status, detail
 
     def _rounding_decides(self, terms: list[_Term], rels: list[str], i: int, status: str) -> bool:
@@ -2412,7 +2474,7 @@ class _Auditor:
             old = self.env.values.get(c, self.env.params.get(c))
             if old is None:
                 return term
-            return _Term(old, term.text, self.env.ulps.get(c), [], refs=True)
+            return _Term(old, term.text, self.env.ulps.get(c), [], refs=True, celsius=c in self.celsius)
         params, body = self.env.funcs[c]
         args = term.expr.args if term.expr is not None else ()
         if len(args) != len(params):
@@ -2462,6 +2524,8 @@ class _Auditor:
                 return
             self.env.values[c] = expr
             (self.converted.add if value.converted else self.converted.discard)(c)
+            in_celsius = value.celsius or (value.size is None and any(t.celsius for t in terms))
+            (self.celsius.add if in_celsius else self.celsius.discard)(c)
             stated = self._as_quantity(expr, unit, bool(value.unit))
             if stated is not None:
                 self.env.quantities[c] = (expr, stated)
@@ -2953,7 +3017,7 @@ def audit_answer(
         case_id = next((cid for p, cid in reversed(case_marks) if p <= pos), "")
 
         try:
-            tokens = name_tokens(tokenize(mark_names(body, names)), names)
+            tokens = celsius_tokens(name_tokens(tokenize(mark_names(body, names)), names), auditor.physical)
             tokens = _split_letter_products(_join_continuations(tokens), names)
         except Exception:  # noqa: BLE001
             continue
