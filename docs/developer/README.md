@@ -1,38 +1,41 @@
 # Tribos Developer Guide
 
-> **Tribos** — Engineering & Scientific R&D Assistant  
+> **Tribos**: Engineering & Scientific R&D Assistant  
 > **Made by ChronoStrider Engineering**
 
-This guide covers the complete development setup, tooling, and workflow for the **Tribos** project, made by **ChronoStrider Engineering** (**ChronoStrider Engineering**).
+This guide helps a new contributor set up Tribos, find the right part of the code, and get a change through the checks.
+The rules for each part of the code (what to register where, what must never be done) are in
+[AGENTS.md](https://github.com/AtlasRoX/Tribos/blob/main/AGENTS.md). Read it before your first change.
 
-## 📋 Table of Contents
+## Table of Contents
 
 1. [Quick Start](#quick-start)
-2. [Development Environment Setup](#development-environment-setup)
+2. [Development Environment](#development-environment)
 3. [Project Structure](#project-structure)
-4. [Development Tools](#development-tools)
-5. [Code Quality & Security](#code-quality-security)
+4. [Main Subsystems](#main-subsystems)
+5. [Code Quality and Security Tools](#code-quality-and-security-tools)
 6. [Dependency Management](#dependency-management)
 7. [Testing](#testing)
-8. [CI/CD Pipeline](#cicd-pipeline)
-9. [Docker & Deployment](#docker-deployment)
-10. [Security Best Practices](#security-best-practices)
-11. [Common Development Tasks](#common-development-tasks)
-12. [Troubleshooting](#troubleshooting)
+8. [Developer Tools for Measuring Tribos](#developer-tools-for-measuring-tribos)
+9. [CI/CD Pipeline](#cicd-pipeline)
+10. [Docker and Packaging](#docker-and-packaging)
+11. [Security Practices](#security-practices)
+12. [Common Development Tasks](#common-development-tasks)
+13. [Troubleshooting](#troubleshooting)
+14. [Contributing](#contributing)
 
 ---
 
-## 🚀 Quick Start
+## Quick Start
 
 ### Prerequisites
 
-- Python 3.12+
+- Python 3.12 (CI uses 3.12; `uv` can install it: `uv python install 3.12`)
+- [uv](https://docs.astral.sh/uv/getting-started/installation/), the Python package manager
+- Node.js 22 with npm, for the web app
 - Git
-- [uv](https://docs.astral.sh/uv/getting-started/installation/) (modern Python package manager)
-- libmagic (for file security validation):
-  - **macOS**: `brew install libmagic`
-  - **Linux**: `sudo apt-get install libmagic1`
-  - **Windows**: Bundled with python-magic-bin
+- Optional: Docker or Podman, for the container sandbox and the continuum solvers
+- Optional: Rust and PowerShell 7, only to build the Windows app
 
 ### Installation
 
@@ -41,520 +44,483 @@ This guide covers the complete development setup, tooling, and workflow for the 
 git clone https://github.com/AtlasRoX/Tribos
 cd Tribos
 
-# 2. Install dependencies (creates virtual environment automatically)
+# 2. Install the Python dependencies (creates .venv)
 uv sync --extra dev --frozen
 
-# 3. Set up pre-commit hooks (optional but recommended)
+# 3. Install the web dependencies
+npm --prefix web ci
+
+# 4. Optional: the git hooks
 uv run pre-commit install
 
-# 4. Set up API keys
-export OPENAI_API_KEY=sk-...
-export NVIDIA_API_KEY=nvapi-...
-export ZOTERO_API_KEY=...
-export ZOTERO_USER_ID=...
-
-# 5. Test installation
-uv run python -c "import tribos; print('✅ Installation successful!')"
+# 5. Check the installation
+uv run python -c "import tribos; print('OK')"
 ```
 
+### Configuration
+
+Copy `.env.example` to `.env` in the repository root. The API reads it at startup, and git ignores it. For local work
+two lines are enough:
+
+```bash
+TRIBOS_AUTH_MODE=disabled      # one local user, no login; for development only
+OPENAI_API_KEY=...             # or the key of any other provider
+```
+
+Tribos favours no AI provider. [AI providers](../ai-providers.md) lists the built-in ones with their key variables, and
+shows how to use a model on your own computer without a key. Every other variable is in the
+[configuration reference](../configuration.md).
+
+### Run it
+
+```bash
+# Terminal 1: the API on http://localhost:8000
+uv run uvicorn app.backend.main:app --reload
+
+# Terminal 2: the web app on http://localhost:3000
+npm --prefix web run dev
+```
+
+`http://localhost:8000/api/health` shows whether the API is up and lists any router that failed to load. If the API runs
+at another address, set `NEXT_PUBLIC_API_URL` for the web app.
+
 ---
 
-## 🛠 Development Environment Setup
+## Development Environment
 
-### Modern Python Stack
-
-This project uses a modern Python development stack:
-
-- **📦 uv**: Ultra-fast Python package manager and dependency resolver
-- **🏗️ hatchling**: Modern build backend (PEP 621 compliant)
-- **📝 pyproject.toml**: Single source of truth for project configuration
-- **🔒 uv.lock**: Reproducible dependency resolution
-
-### Why uv over pip/conda?
-
-- **10-100x faster** than pip for dependency resolution
-- **Automatic virtual environment management**
-- **Built-in lock file support** for reproducible builds
-- **Better dependency conflict resolution**
-- **Native pyproject.toml support**
+- **uv** installs the packages and manages the virtual environment. On Windows the interpreter is
+  `.venv/Scripts/python.exe`, elsewhere `.venv/bin/python`.
+- **pyproject.toml** holds the dependencies and the settings of pytest, ruff, mypy, pylint, bandit and coverage.
+- **uv.lock** pins every package. `--frozen` installs exactly these versions.
+- **hatchling** builds the Python package.
+- **Next.js 16 and React 19** run the web app. This Next.js version differs from older ones: read `web/AGENTS.md` before
+  you change anything in `web/`.
 
 ---
 
-## 📂 Project Structure
+## Project Structure
 
 ```
 Tribos/
-├── tribos/                   # Main package
+├── tribos/                   # The research engine (Python package)
 │   ├── agents/               # Orchestrator, query planning, prompts, citations
-│   ├── agentic/              # Agentic frameworks, Auto router, jobs, code sandbox
-│   ├── archivon/             # Literature search and citation grounding
-│   ├── axiom/                # Computer algebra and the verified mathematics agent
-│   ├── dynamis/              # Numerical simulation and optimization
-│   ├── physis/               # Constants, units, materials and reference data
-│   ├── datasets/             # Uploaded datasets (tables, HDF5, MAT)
-│   ├── vision/               # Image input (Indra + Tesseract OCR, cross-checked vision readings)
-│   ├── verify/               # Claim verification
-│   ├── export/, provenance/  # Report export, run manifests and re-runs
-│   ├── config/               # Settings registry (TRIBOS_*)
-│   └── evals/                # Evaluation harness
-├── app/backend/              # FastAPI API (main.py, routers/)
+│   │   └── orchestration/    # The stages of one run: plan, gather, draft, verify, finalize
+│   ├── agentic/              # Auto router, frameworks, plan graph, specialists, background jobs
+│   │   ├── research/         # The research loop: charter, tests, ledger, judge, thesis
+│   │   └── sandbox/          # Calcula: isolated execution of model-written Python
+│   ├── extensions/           # Registers the tools, sources and hooks of each feature
+│   ├── tools/                # Tool registry, web search, page reading, MCP client
+│   ├── axiom/                # Symbolic mathematics and the verified mathematics agent
+│   ├── dynamis/              # Numerical simulation, ODEs, PDEs, fitting
+│   ├── physis/               # Constants, units, fluids, chemistry
+│   ├── archivon/             # Literature search and evidence grading
+│   ├── engcalc/              # Engineering calculators
+│   ├── scientific/           # Contracts for fully specified computations
+│   ├── substrate/            # Geometry inspection, materials, engineering standards
+│   ├── continuum/            # 3D geometry, stress, flow and circuit studies
+│   ├── verify/               # Checks of the finished answer
+│   ├── writer/               # Facts computed before drafting, outline, copy edit
+│   ├── memory/               # Cognitive memory engine and procedural memory
+│   ├── utils/llm/            # AI providers and the model factory
+│   ├── utils/memory/         # Research memory and the project store
+│   ├── sources/              # Evidence sources and their keys (arXiv, DOI, ...)
+│   ├── datasets/, papers/    # Uploaded data and papers
+│   ├── vision/               # Questions given as photos or scans
+│   ├── skills/               # Short procedures added to the drafting prompt
+│   ├── files/, export/       # Files made from an answer; report and thesis export
+│   ├── provenance/           # Run manifests and re-runs
+│   ├── harness/              # Cost ledger, checkpoints, preflight checks, tracing
+│   ├── config/               # Registry of every TRIBOS_* setting
+│   ├── evals/                # Evaluation harness (developer tool)
+│   ├── eval/ablation/        # Ablation suite (developer tool)
+│   └── evolve/               # Harness configuration and the offline tuning loop
+├── app/backend/              # FastAPI API: main.py, routers/, desktop.py (engine of the Windows app)
 ├── web/                      # Next.js web app
-├── docker/                   # backend/web Dockerfiles and compose.yml
-├── tests/                    # Test suite
-├── docs/                     # Documentation
-├── pyproject.toml            # Project configuration (dependencies, tools)
-├── uv.lock                   # Lock file for reproducible builds
-└── .pre-commit-config.yaml   # Pre-commit hooks configuration
+├── desktop/                  # Tauri shell and build scripts of the Windows app
+├── docker/                   # Dockerfiles (API, web, sandbox, solvers) and compose.yml
+├── scripts/                  # Maintenance scripts, e.g. gen_env_reference.py
+├── tests/                    # Python tests; the web tests are in web/tests/
+├── website/                  # Homepage, published with the documentation
+├── docs/                     # Documentation (MkDocs)
+├── pyproject.toml            # Dependencies and tool settings
+├── uv.lock                   # Pinned versions
+└── .pre-commit-config.yaml   # Git hooks
+```
+
+`tribos/evals` and `tribos/eval` are different packages. `evals` holds the test cases and their scoring. `eval/ablation`
+runs experiments on the harness itself.
+
+---
+
+## Main Subsystems
+
+### How a question is answered
+
+`tribos/agents/authoritative_orchestrator.py` runs the stages in `tribos/agents/orchestration/` one after another:
+
+1. **Plan:** read the question and choose the sources.
+2. **Gather:** search the literature and run tools.
+3. **Draft:** write the answer from the evidence. `tribos/writer/` computes requested values by code first.
+4. **Verify:** check citations, equations and numbers against what the run observed.
+5. **Finalize:** save the result and its record.
+
+The phases in `tribos/agentic/` add to this: splitting a question into parts, planning tool calls, several specialists,
+clarifying questions. [Auto routing](../agentic/auto-routing.md) decides which framework a question gets. The
+[agentic system overview](../agentic/README.md) describes the design.
+
+### Where to read more
+
+| Package | What it does | Details |
+| :--- | :--- | :--- |
+| `tribos/agentic/research` | Works on one goal over many rounds. A test is replicated independently, and a judge applies fixed evidence rules. | [Research loop](../agentic/research-loop.md), [state between rounds](../agentic/markovian-research-loop.md) |
+| `tribos/agentic/sandbox` | Runs model-written code in a container or, on Windows, an AppContainer. | [Security](../agentic/sandbox-security.md), [operations](../agentic/sandbox-operations.md) |
+| `tribos/continuum` | Runs CAD, meshing, CalculiX, OpenFOAM and ngspice in an optional container image. The model writes typed specifications only. | [Continuum solvers](../agentic/continuum-solvers.md) |
+| `tribos/utils/llm` | Lists the AI providers, resolves a model name and builds the client. Always get a model with `get_llm`. | [AI providers](../ai-providers.md) |
+| `tribos/tools/web_search.py`, `browser.py` | Search the web and read pages. Every address passes a public-address check. | [Web search](../web-search.md) |
+| `tribos/memory/procedural` | Keeps methods taken from verified findings. Off by default. | [Procedural memory](../agentic/procedural-memory.md) |
+| `tribos/evolve` | Holds the harness configuration (`harness_config.yaml`) and an offline loop that proposes changes to it. | [Outer loop](../agentic/self-improving-outer-loop.md) |
+| `tribos/vision` | Reads questions from images with OCR and vision models. | [Image reading](../agentic/image-reading.md) |
+
+Facts about a project are kept separately from methods: the store is `tribos/utils/memory/project_store.py`, and
+`tribos/agentic/project_memory.py` extracts the facts from runs.
+
+### Verification
+
+`tribos/verify/` checks the finished answer. The checks are written to leave a statement undecided rather than guess.
+
+| Module | Job |
+| :--- | :--- |
+| `verifier.py` | Checks that citations and claims are supported by what the run observed |
+| `math_claims.py` | Evaluates the equations in the answer again |
+| `latex_math.py` | Reads LaTeX into SymPy without `eval` |
+| `stated_units.py` | Calculates with units, and tells a converted value from a contradiction |
+| `quantity_names.py` | Reads names with several letters, such as NTU and Re, as one quantity |
+| `given_values.py` | Uses values that only the question states. It can confirm an equation, never contradict one |
+| `units_audit.py` | Checks statements about units |
+| `result_record.py` | The typed record of what a run computed |
+| `physical.py` | Gates for geometry, meshes, simulations and circuits |
+| `formal/` | Optional proof checking with Lean 4 |
+
+### Windows app
+
+`desktop/` is a Tauri 2 window around the exported web app. It starts the engine, `app/backend/desktop.py`, as a child
+process. See [desktop/README.md](https://github.com/AtlasRoX/Tribos/blob/main/desktop/README.md) for building the
+installer.
+
+---
+
+## Code Quality and Security Tools
+
+The tools are configured in `pyproject.toml`. The last column says whether a finding fails CI.
+
+| Tool | Command | In CI |
+| :--- | :--- | :--- |
+| Ruff, errors | `uv run ruff check tribos app tests scripts --select F,E9` | blocks |
+| Ruff, all rules | `uv run ruff check tribos app` | report only |
+| Bandit, high severity | `uv run bandit -c pyproject.toml -r tribos app --severity-level high` | blocks |
+| Settings reference | `uv run python scripts/gen_env_reference.py --check` | blocks |
+| Mypy, strict | see below | blocks for the listed modules |
+| pip-audit | `uv run pip-audit` | blocks when the dependencies change, and weekly |
+| Pylint | `uv run pylint tribos app` | report only |
+
+Mypy is enforced only on modules that already pass it. The list is in
+`.github/workflows/tests_scientific_validation.yml`. To check one of them:
+
+```bash
+uv run mypy --follow-imports=silent tribos/continuum tribos/verify/physical.py
+```
+
+Older code still has findings under the full rule sets. Fix the findings in the lines you change, and do not run
+`ruff check --fix .` or `ruff format .` on the whole repository: the diff would hide your change.
+
+### Pre-commit hooks
+
+After `uv run pre-commit install`, these hooks run on the files of each commit:
+
+1. **General checks:** large files, private keys, merge conflict markers, the newline at the end of a file
+2. **Ruff**, with automatic fixes
+3. **Bandit**, except on tests
+4. **Web type check**, when TypeScript files in `web/` changed
+
+Mypy, pip-audit and the tests are not part of the hooks. The format check is manual:
+
+```bash
+uv run pre-commit run ruff                                             # one hook, on the staged files
+uv run pre-commit run --hook-stage manual ruff-format-check --files <file>
 ```
 
 ---
 
-## 🔧 Development Tools
+## Dependency Management
 
-### Code Quality Tools
-
-All tools are configured in `pyproject.toml` and run automatically via pre-commit:
-
-#### ⚡ **Ruff** - Fast Linting & Import Sorting
+Avoid new dependencies. Look first at what `pyproject.toml` already has.
 
 ```bash
-# Lint and auto-fix issues
-uv run ruff check --fix .
-
-# Check only (no fixes)
-uv run ruff check .
-
-# Format imports and code style
-uv run ruff format .
+uv add "package==1.2.3"                    # runtime dependency
+uv add --optional dev "package==1.2.3"     # development tool (the dev extra)
+uv lock --upgrade-package package          # update one package in the lock file
+uv sync --extra dev --frozen               # install what the lock file says
 ```
 
-#### 📋 **Pylint** - Comprehensive Static Analysis
+Commit `pyproject.toml` and `uv.lock` together. Some versions are pinned for a reason, for example NumPy 1.26; the
+comments in `pyproject.toml` say why.
 
-```bash
-# Analyze entire codebase (configuration in pyproject.toml)
-uv run pylint tribos/
+| Extra | Contents |
+| :--- | :--- |
+| none | What Tribos needs to run |
+| `dev` | Tests, linters, security scanners, build tools |
+| `vision` | OCR for questions given as images |
+| `docs` | MkDocs and its plugins |
 
-# Analyze specific component
-uv run pylint tribos/axiom/
-
-# Generate JSON report for CI/CD
-uv run pylint tribos/ --output-format=json --reports=no > pylint-report.json
-```
-
-#### 🔍 **MyPy** - Static Type Checking
-
-```bash
-# Type check the main package
-uv run mypy tribos/
-
-# Type check everything
-uv run mypy .
-```
-
-### Security Tools
-
-#### 🛡️ **Bandit** - Security Vulnerability Scanner
-
-```bash
-# Scan for security issues
-uv run bandit -r tribos/
-
-# Generate detailed report
-uv run bandit -r tribos/ -f json -o security-report.json
-```
-
-#### 🔒 **Dependency Vulnerability Scanning**
-
-```bash
-# Scan dependencies for known vulnerabilities
-uv run pip-audit
-
-
-# Scan with detailed output
-uv run pip-audit --desc --format=json
-```
+A runtime dependency must also be added to `desktop/check_runtime.py`, so that the Windows build tests it. The solvers in
+`docker/continuum-requirements.txt` stay out of `pyproject.toml`.
 
 ---
 
-## 🔄 Code Quality & Security
-
-### Pre-commit Hooks
-
-Pre-commit runs automatically before every commit to ensure code quality:
+## Testing
 
 ```bash
-# Install hooks (one-time setup)
-uv run pre-commit install
+# The whole Python suite (several minutes)
+uv run pytest -q -p no:cacheprovider
 
-# Run hooks manually on all files
-uv run pre-commit run --all-files
+# One file, or the tests whose name matches
+uv run pytest -q tests/test_datasets.py
+uv run pytest -q -k "stated_units"
 
-# Run specific hook
-uv run pre-commit run ruff
-uv run pre-commit run mypy
-```
-
-### What runs on each commit
-
-1. **Ruff** - Lints and fixes imports
-2. **MyPy** - Type checking (configured but currently disabled in pre-commit)
-3. **Bandit** - Security scanning
-4. **pip-audit** - Dependency vulnerability check
-5. **General checks** - Trailing whitespace, YAML validation, etc.
-
-### Bypassing Pre-commit (Emergency Only)
-
-```bash
-# Skip pre-commit hooks (not recommended)
-git commit --no-verify -m "emergency fix"
-```
-
----
-
-## 📦 Dependency Management
-
-### Adding Dependencies
-
-```bash
-# Add runtime dependency
-uv add numpy>=1.24.0
-
-# Add development dependency
-uv add --group dev pytest>=7.0.0
-
-# Add optional dependency group
-uv add --optional ml torch>=2.0.0
-```
-
-### Updating Dependencies
-
-```bash
-# Update all dependencies
-uv sync --upgrade
-
-# Update specific package
-uv add package_name@latest
-
-# Update dev dependencies
-uv sync --extra dev --upgrade
-```
-
-### Lock File Management
-
-```bash
-# Generate/update lock file
-uv lock
-
-# Install from lock file (production)
-uv sync --frozen
-
-# Install with development tools
-uv sync --extra dev --frozen
-```
-
-### Dependency Groups
-
-- **Main**: Core runtime dependencies
-- **Dev**: Development tools (ruff, mypy, etc.)
-- **Optional**: Feature-specific dependencies
-
----
-
-## 🧪 Testing
-
-### Running Tests
-
-```bash
-# Run all tests
-uv run pytest
-
-# Run with coverage (as CI does)
+# With coverage, as CI does
 uv run coverage run --source=tribos,app --omit="*/tests/*" -m pytest tests/ && uv run coverage report
 
-# Run specific test file
-uv run pytest tests/test_datasets.py
-
-# Run integration tests only
-uv run pytest -m integration
+# The web app
+cd web
+npm run typecheck && npx eslint src && npm test && npx next build
 ```
 
-### Test Categories
+### Rules
 
-- **Unit tests**: Fast, isolated tests
-- **Integration tests**: Cross-component tests (marked with `@pytest.mark.integration`)
+- Tests run offline. `tests/conftest.py` removes keys, blocks every connection except to this computer, and uses a
+  temporary data folder. Use the fakes in `tests/fakes.py` and `tests/agentic_fakes.py` instead of a real model.
+- Every fix or feature gets a test, in a new file `tests/test_feat_<name>.py` or `web/tests/feat<Name>.test.mts`.
+- Compare numerical results with an analytic solution where there is one.
+- `tests/test_math_agent.py` checks that the mathematics agent never accepts a wrong answer. It must stay green.
 
----
+### Markers
 
-## 🔄 CI/CD Pipeline
+| Marker | Meaning |
+| :--- | :--- |
+| `network` | Needs the internet or a real model. Skipped unless `TRIBOS_LIVE_TESTS=1`, which uses your keys and may cost money |
+| `integration` | Works across components, for example with the real solvers |
+| `slow` | Takes more than a few seconds; leave out with `-m "not slow"` |
+| `unit_mock` | Fully mocked |
+| `live` | End to end against a running backend or a real model; only on demand |
 
-### GitHub Actions Workflows
-
-The project uses GitHub Actions for automated testing and deployment:
-
-```yaml
-# .github/workflows/ci.yml (example)
-name: CI
-on: [push, pull_request]
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v1
-      - run: uv sync --extra dev
-      - run: uv run pytest
-      - run: uv run pip-audit
-```
-
-### Manual CI Commands
+The tests with real solvers need the solver image:
 
 ```bash
-# Run the same checks as CI locally
-uv run pytest                    # Tests
-uv run pylint tribos/   # Static analysis (config in pyproject.toml)
-uv run pip-audit                 # Security scan
-uv run bandit -r tribos/ # Security scan
-uv run mypy tribos/     # Type checking
-```
-
-### Automated Security Workflows
-
-The project includes comprehensive automated security scanning:
-
-```bash
-# Weekly security audit (runs automatically)
-.github/workflows/security_audit.yml   # pip-audit + safety + bandit
-
-# SonarCloud analysis (self-contained quality gate workflow)
-.github/workflows/sonarcloud.yml       # Generates reports and uploads one stable scan
-
-# Manual security audit
-uv run pip-audit --desc
-uv run bandit -c pyproject.toml -r tribos/
+docker build -f docker/Dockerfile.continuum -t tribos-continuum:local .
+uv run pytest -q -m integration tests/continuum -rs
 ```
 
 ---
 
-## 🐳 Docker & Deployment
+## Developer Tools for Measuring Tribos
 
-### Building Docker Images
+Tests show that the code works. These tools measure how good the answers are. Runs with a real model cost money.
 
-There are two images: the API and the web app.
+| Tool | Question it answers | Start without a model | Guide |
+| :--- | :--- | :--- | :--- |
+| `tribos/evals` | How many cases does Tribos plan, retrieve and answer correctly? | `uv run python -m tribos.evals list` | [Evaluation harness](../evals.md) |
+| `tribos/eval/ablation` | Does an optional layer earn its tokens and time? | `uv run python -m tribos.eval.ablation.cli run --dry-run --smoke --run-id rehearsal` | [Ablation suite](../agentic/ablation-suite.md) |
+| `tribos/evolve` | Which small configuration change gives more verified answers, or the same for less? | `uv run python -m tribos.evolve.cli run --dry-run --iterations 5` | [Outer loop](../agentic/self-improving-outer-loop.md) |
+
+- The numbers of a dry run come from a stand-in model and say nothing about a real one.
+- Product code never imports the ablation suite, and imports only `tribos.evolve.config` from `tribos/evolve`.
+- Never tune anything on the `sealed_test` split of the ablation tasks. Use `dev`.
+
+---
+
+## CI/CD Pipeline
+
+The workflows are in `.github/workflows/`. Most run only when files they cover have changed.
+
+| Workflow | What it does |
+| :--- | :--- |
+| `tests_tribos.yml` | Quality checks, the sandbox boundary, and the Python tests on Linux, macOS and Windows with a coverage gate of 75% |
+| `tests_scientific_validation.yml` | The tests again with a coverage gate of 76%, ruff, and strict mypy on the listed modules |
+| `tests_web.yml` | npm audit, lint, type check, tests and build of the web app |
+| `tests_desktop.yml` | Exports the web app, then runs format check, clippy and tests of the Tauri shell |
+| `continuum.yml` | Builds the solver image and runs the tests with real solvers |
+| `evals.yml` | Offline evaluation on changes; live runs weekly and on demand |
+| `security_audit.yml` | pip-audit on the locked versions, weekly and when dependencies change |
+| `sonarcloud.yml` | Coverage, pylint and bandit reports for SonarCloud |
+| `package_build.yml` | Builds the Python package and installs it on three systems |
+| `docker_build.yml` | Builds and pushes the images for a version tag |
+| `release.yml` | On `main`: version, changelog, package and images |
+| `mkdocs_deploy.yml` | Publishes the homepage and this documentation |
+| `pr-automation.yml` | Assigns and labels pull requests |
+
+More detail is in [Workflows and CI](WORKFLOWS.md).
+
+Releases are made by python-semantic-release from the commit messages: `feat:` raises the minor version, `fix:` and
+`perf:` the patch version. It writes the version to `pyproject.toml` and `web/package.json`; do not change it by hand.
+
+---
+
+## Docker and Packaging
 
 ```bash
-# API (context: the repository root)
-docker build -f docker/backend.Dockerfile -t tribos-backend .
-
-# Web app (context: web/; NEXT_PUBLIC_API_URL is inlined at build time)
-docker build -f docker/web.Dockerfile --build-arg NEXT_PUBLIC_API_URL=http://localhost:8000 -t tribos-web web
-
-# Both, with the data volume and loopback-only ports
+# API, web app and sandbox image, with a data volume; the ports are open to this computer only
 docker compose -f docker/compose.yml up --build
+
+# One image at a time
+docker build -f docker/backend.Dockerfile -t tribos-backend .
+docker build -f docker/web.Dockerfile --build-arg NEXT_PUBLIC_API_URL=http://localhost:8000 -t tribos-web web
+docker build -f docker/sandbox.Dockerfile -t tribos-sandbox:local .
 ```
 
-### Production Deployment
+`NEXT_PUBLIC_API_URL` is fixed when the web image is built. It must be the address the browser uses for the API.
+
+With this compose file the API container refuses to run model-written code, because it holds the keys and has no container
+runtime. [Sandbox operations](../agentic/sandbox-operations.md) explains how to enable it.
 
 ```bash
-# Install production dependencies only (excludes dev, test and docs tools)
-uv sync --frozen
-# Documentation build: uv sync --frozen --extra docs
-
-# Build production package
-uv build
-
-# Install built package
-pip install dist/tribos-*.whl
+uv build                              # Python package in dist/
+uv run --extra docs mkdocs serve      # preview of the documentation
 ```
+
+The Python package contains `tribos/` only, not the API or the web app.
 
 ---
 
-## 🚨 Security Best Practices
+## Security Practices
 
-### Regular Security Scans
+### Keys
 
-```bash
-# Weekly security scan (runs automatically in CI)
-uv run pip-audit --desc
-uv run bandit -c pyproject.toml -r tribos/
+- Keep keys in `.env` or in the environment. Never commit `.env`, and never put a key in a test, a log or a command line.
+- A key goes only to its own provider. Do not build a model client yourself; use `get_llm`.
 
-# Check for outdated packages with vulnerabilities
-uv run pip-audit --desc --format=json
-```
+### Untrusted input
+
+- Read mathematics from a user or a model with `parse_math` (`tribos/axiom/safe_expr.py`). Never call `eval`, `sympify`
+  or `parse_expr` on it.
+- Model-written code runs only in the sandbox. Without an isolated backend it is refused.
+  `TRIBOS_SANDBOX_ALLOW_UNISOLATED=1` allows a guarded subprocess for local development; it is not an isolation boundary.
+- Text from web pages and papers is data, never an instruction.
 
 ### Upload Security
 
-Uploads go to the API, never to a UI process: `POST /api/datasets` (`app/backend/routers/datasets.py`,
-`tribos/datasets/`) and `POST /api/vision/read` (`app/backend/routers/vision.py`). Both authenticate before the
-multipart body is parsed, refuse a `Content-Length` over the cap with 413, accept only listed extensions or image
-types, keep server-generated paths under the upload root (uploader file names are sanitized display names only)
-and validate the content before it is stored. `GET /api/datasets/limits` returns the accepted extensions and the
-per-kind caps (`TRIBOS_UPLOAD_MAX_MB_*`).
+Uploads go to the API: `POST /api/datasets` (`app/backend/routers/datasets.py`, `tribos/datasets/`) and
+`POST /api/vision/read` (`app/backend/routers/vision.py`). Both:
 
-### Dependency Updates
+- authenticate before the body is parsed;
+- require a `Content-Length` and refuse one over the limit with 413;
+- accept only listed file or image types, and check the content.
 
-- **Dependabot** automatically creates PRs for security updates (weekly)
-- **Pre-commit hooks** catch vulnerabilities before commit
-- **CI pipeline** blocks PRs with security issues
-- **Weekly security audits** with SARIF uploads to GitHub Security
+Datasets are stored under names the server generates; the uploader's file name is only shown. `GET /api/datasets/limits`
+returns the accepted extensions and the limits (`TRIBOS_UPLOAD_MAX_MB_*`). The limit for images is
+`TRIBOS_VISION_MAX_MB`.
 
-### API Key Management
+### Vulnerable dependencies
 
-```bash
-# Set environment variables (never commit these!)
-export OPENAI_API_KEY=sk-...
-export NVIDIA_API_KEY=nvapi-...
-export ZOTERO_API_KEY=...
-export ZOTERO_USER_ID=...
-
-# Use .env file for local development (add to .gitignore!)
-echo "OPENAI_API_KEY=sk-..." >> .env
-```
+`security_audit.yml` fails on any known vulnerability in `uv.lock`. A finding that was reviewed and accepted goes into
+`PIP_AUDIT_IGNORE` in that file, with a comment. Dependabot version updates are switched off, so updates are made by hand.
 
 ---
 
-## 🛠 Common Development Tasks
+## Common Development Tasks
 
-### Starting Development
-
-```bash
-# 1. Activate environment and install dependencies
-uv sync --extra dev --frozen
-
-# 2. Run pre-commit setup
-uv run pre-commit install
-
-# 3. Start coding!
-```
-
-### Before Committing
+### Before you commit
 
 ```bash
-# 1. Run quality checks
-uv run ruff check --fix .
-uv run pylint tribos/
-uv run mypy tribos/
-
-# 2. Run tests
-uv run pytest
-
-# 3. Security scan
-uv run pip-audit
-
-# 4. Commit (pre-commit will run automatically)
-git add .
-git commit -m "your message"
+uv run ruff check tribos app tests scripts --select F,E9
+uv run bandit -c pyproject.toml -r tribos app --severity-level high
+uv run python scripts/gen_env_reference.py --check
+uv run pytest -q -p no:cacheprovider
 ```
 
-### Adding a New Agent
+Run the web checks from [Testing](#testing) too if you changed `web/`. Stage the files you mean to commit by name.
 
-1. Create new directory: `tribos/toolnewagent/`
-2. Add dependencies to `pyproject.toml`
-3. Update package configuration
-4. Add tests and documentation
-5. Update Docker configuration
+### Add a setting
+
+1. Add a `Setting(...)` to `tribos/config/settings.py`.
+2. Read it with `get_bool`, `get_int`, `get_str` or another accessor of that module.
+3. Run `uv run python scripts/gen_env_reference.py`. It writes `docs/configuration.md` and `.env.example`; do not edit
+   them by hand.
+
+### Add a tool
+
+1. Register it with `registry.register(...)` in a module of `tribos/extensions/`. `physis.py` is a good example. List a
+   new module in `EXTENSION_MODULES` in `tribos/extensions/__init__.py`.
+2. Give it an existing domain, so that the planner and the specialists find it: `axiom`, `dynamis`, `physis`, `archivon`
+   or `analysis`.
+3. Write a precise description. Tools are selected by it.
+4. Add a renderer in `tribos/agents/stem_evidence.py`. Without one, the model that writes the answer never sees the
+   result.
+5. Add a test with known answers.
+
+To show the result as a card in the web app, add a component in `web/src/components/artifacts/` and an entry in its
+`registry.tsx`.
+
+### Add an API route
+
+Put a router in `app/backend/routers/` and its module name in the router list in `app/backend/main.py`. Use
+`get_current_user` for authentication and the limits in `app/backend/limits.py`.
+
+### Add an AI provider
+
+A user can add any provider with an OpenAI-compatible API in the settings page, without code. A built-in one is an entry
+in `tribos/utils/llm/providers.py`. See [AI providers](../ai-providers.md).
 
 ---
 
-## 🐛 Troubleshooting
+## Troubleshooting
 
-### Common Issues
+#### The API answers 401 or 503 to every request
 
-#### Dependency Conflicts
+Authentication is on by default. For local work set `TRIBOS_AUTH_MODE=disabled` in `.env` and restart the API.
 
-```bash
-# Clear cache and reinstall
-rm -rf .venv uv.lock
-uv sync --extra dev
-```
+#### The web app does not reach the API
 
-#### Pre-commit Issues
+Check `http://localhost:8000/api/health`. The API accepts the web app only from the addresses in `TRIBOS_CORS_ORIGINS`,
+by default port 3000 on `localhost` and `127.0.0.1`.
 
-```bash
-# Reinstall hooks
-uv run pre-commit uninstall
-uv run pre-commit install
+#### Model-written code is refused
 
-# Update hook versions
-uv run pre-commit autoupdate
-```
+No isolated sandbox is available. Start Docker or Podman and build the sandbox image, or see
+[Sandbox operations](../agentic/sandbox-operations.md).
 
-#### Import Errors
+#### A result says `solver_unavailable`
 
-```bash
-# Verify installation
-uv run python -c "import tribos; print('OK')"
+The continuum solvers are optional. Build their image as described in
+[Continuum solvers](../agentic/continuum-solvers.md).
 
-# Check Python path
-uv run python -c "import sys; print(sys.path)"
-```
+#### A test fails because of a blocked connection
 
-#### Type Checking Errors
+The test tried to reach the network. Use a fake, or mark it `@pytest.mark.network` if it really needs the internet.
 
-```bash
-# Install missing type stubs
-uv add --group dev types-requests types-PyYAML
+#### CI says the settings reference does not match
 
-# Run with verbose output
-uv run mypy --verbose tribos/
-```
+Run `uv run python scripts/gen_env_reference.py` and commit the two files it writes.
 
-### Performance Issues
+#### The Python environment is broken
 
-```bash
-# Profile dependency resolution
-uv sync --extra dev --verbose
-
-# Check lock file
-uv lock --verbose
-```
+Delete `.venv` and run `uv sync --extra dev --frozen`. Keep `uv.lock`: without it you get other versions than CI.
 
 ---
 
-## 📚 Additional Resources
+## Contributing
 
-### Core Tools
+1. Read [Contributing](../CONTRIBUTING.md). For a larger change, open an issue first.
+2. Create a branch from the latest `main`.
+3. Make the change with its test, and run the checks above.
+4. Write the commit message in the [Conventional Commits](https://www.conventionalcommits.org/) form, for example
+   `fix(verify): ...`.
+5. Open a pull request.
 
-- [uv Documentation](https://docs.astral.sh/uv/) - Modern Python package manager
-- [Hatchling](https://hatch.pypa.io/latest/) - Modern build backend
-- [Ruff Rules](https://docs.astral.sh/ruff/rules/) - Fast Python linter
-- [MyPy Configuration](https://mypy.readthedocs.io/en/stable/config_file.html) - Static type checking
-- [Pre-commit Hooks](https://pre-commit.com/) - Git hook framework
+Planned work is in the [feature roadmap](../FEATURE_ROADMAP.md).
 
-### Security Tools
+### Tool documentation
 
-- [Bandit](https://bandit.readthedocs.io/) - Security linter for Python
-- [pip-audit](https://pypi.org/project/pip-audit/) - Dependency vulnerability scanner
-- [Safety](https://pyup.io/safety/) - Dependency vulnerability checker
-- [python-magic](https://pypi.org/project/python-magic/) - File type detection
-
-### CI/CD & Quality
-
-- [SonarCloud Setup Guide](SONARCLOUD_SETUP.md) - Complete SonarCloud integration guide
-- [SonarCloud](https://sonarcloud.io/) - Code quality and security analysis
-- [GitHub Actions](https://docs.github.com/en/actions) - CI/CD workflows
-- [Dependabot](https://docs.github.com/en/code-security/dependabot) - Automated dependency updates
-
----
-
-## 🤝 Contributing
-
-1. **Fork** the repository
-2. **Create** feature branch: `git checkout -b feature/amazing-feature`
-3. **Setup** development environment: `uv sync --extra dev --frozen`
-4. **Install** pre-commit: `uv run pre-commit install`
-5. **Make** changes and ensure all checks pass
-6. **Commit** with descriptive message
-7. **Push** to your fork and create Pull Request
-
-All contributions are automatically scanned for:
-
-- **Code formatting and style** (Ruff)
-- **Type safety** (MyPy - configured, ready to enable)
-- **Security vulnerabilities** (Bandit + pip-audit + Safety)
-- **Test coverage** (pytest with coverage reporting)
-- **Code quality** (SonarCloud analysis)
-- **Dependency security** (Automated weekly scans)
-
----
-
-**Happy coding! 🚀**
+- [uv](https://docs.astral.sh/uv/), [Ruff rules](https://docs.astral.sh/ruff/rules/),
+  [mypy](https://mypy.readthedocs.io/en/stable/config_file.html), [pre-commit](https://pre-commit.com/)
+- [Bandit](https://bandit.readthedocs.io/), [pip-audit](https://pypi.org/project/pip-audit/)
+- [SonarCloud setup for this project](SONARCLOUD_SETUP.md)
