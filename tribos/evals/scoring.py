@@ -551,6 +551,24 @@ def _parse_numeric_str(raw: str) -> float | None:
     return None
 
 
+def _after_name(boxed: str) -> str:
+    """The value in "\\theta(7 s) \\approx 0.4 rad": the text after the first relation sign, when the only numbers before
+    it are arguments or indices of the name. Otherwise the whole text ("0.4 rad at t = 7 s")."""
+    depth = 0
+    for m in re.finditer(r"[({\[]|[)}\]]|\\approx|\\simeq|≈|≃|(?<![<>!])=", boxed):
+        if m[0] in "({[":
+            depth += 1
+        elif m[0] in ")}]":
+            depth -= 1
+        elif depth == 0:
+            name, inner = boxed[:m.start()], None
+            while inner != name:
+                inner, name = name, re.sub(r"\([^()]*\)|\[[^\[\]]*\]|_\{[^{}]*\}", " ", name)
+            value = boxed[m.end():]
+            return value if not _SCI_NUM_RE.search(name) and _SCI_NUM_RE.search(value) else boxed
+    return boxed
+
+
 def extract_numeric_answer(text: str) -> float | None:
     """Extract the primary numerical answer from text (prioritizing \\boxed{...}, #### <num>, Result/Answer lines, or final number)."""
     if not text:
@@ -562,7 +580,7 @@ def extract_numeric_answer(text: str) -> float | None:
         if v is not None:
             return v
         # If boxed contains "x = 42.5 m", extract number from inside boxed
-        m = _SCI_NUM_RE.search(boxed)
+        m = _SCI_NUM_RE.search(_after_name(boxed))
         if m:
             base = float(m.group(1).replace(",", ""))
             exp = int(m.group(2)) if m.group(2) else 0
