@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+from collections.abc import Callable, Coroutine
 from datetime import UTC, datetime
 from typing import Any
 
@@ -36,6 +37,24 @@ class DraftBudgetStop(RuntimeError):
     """The run budget could not admit the first draft: the answer is the deterministic evidence summary."""
 
 
+async def thinking_limited(call: Coroutine[Any, Any, tuple[str, str]], limit_s: float,
+                           writing: Callable[[], bool]) -> tuple[str, str] | None:
+    """The result of a draft call, or None when it was stopped because no answer text had started after `limit_s`
+    seconds. A call that is already writing goes on to its own deadline."""
+    task = asyncio.ensure_future(call)
+    try:
+        done, _ = await asyncio.wait({task}, timeout=max(0.0, limit_s))
+        if not done and not writing():
+            task.cancel()
+            await asyncio.wait({task}, timeout=2.0)
+            if not task.done() or task.cancelled():
+                return None
+        return await task
+    finally:
+        if not task.done():
+            task.cancel()
+
+
 class EmptyDraftError(RuntimeError):
     """The model returned no answer text (only reasoning), even on the retry: the answer is the evidence summary."""
 
@@ -62,6 +81,10 @@ def compute_draft_output_cap(closed_calc: bool, has_strict: bool, exact_items: i
 # A draft the provider cut off at max_tokens (finish reason "length") is continued, at most this many times, so an
 # answer never ends mid-sentence.
 MAX_DRAFT_CONTINUATIONS = 2
+# Time kept for writing in a run with a time budget: a model still thinking when only this much is left is stopped and
+# asked again without extended reasoning. At most this share of the time left when the draft starts.
+WRITING_RESERVE_S = 60.0
+WRITING_RESERVE_SHARE = 0.4
 CONTINUE_PROMPT = (
     "Your answer above was cut off by the output limit. Continue it from exactly where it stopped: do not repeat "
     "anything already written, add no preamble or heading for the continuation, and start with the next characters "
@@ -580,15 +603,29 @@ async def write_first_draft(run: RunContext) -> None:
             HumanMessage(content=synthesis_prompt),
         ]
         stream_kwargs: dict[str, Any] = {}
+        thinking_limit: float | None = None
         if budget is not None and budget.time_limited:
-            stream_kwargs["total_timeout"] = ao.stream_timeout(budget.remaining_seconds())
+            left = budget.remaining_seconds()
+            stream_kwargs["total_timeout"] = ao.stream_timeout(left)
+            if str(reasoning_effort or "").lower() not in ("low", "minimal"):
+                thinking_limit = left - min(WRITING_RESERVE_S, WRITING_RESERVE_SHARE * left)
+        thoughts: list[str] = []  # kept here too: a stopped call returns nothing
+        out_of_thinking_time = False
+
+        async def noted_reasoning(delta: str) -> None:
+            thoughts.append(delta or "")
+            if on_reasoning:
+                await on_reasoning(delta)
+
         for attempt in (1, 2):
             try:
-                draft_text, draft_reasoning = await run.watched(
-                    "synthesis",
-                    ao.astream_with_reasoning(llm, messages, on_reasoning=on_reasoning, on_text=counted_text, on_finish=on_finish,
-                                             **stream_kwargs),
-                )
+                call = ao.astream_with_reasoning(llm, messages, on_reasoning=noted_reasoning, on_text=counted_text,
+                                                 on_finish=on_finish, **stream_kwargs)
+                if thinking_limit is not None and attempt == 1:
+                    call = thinking_limited(call, thinking_limit, lambda: streamed_chars[0] > 0)
+                drafted = await run.watched("synthesis", call)
+                out_of_thinking_time = drafted is None
+                draft_text, draft_reasoning = drafted if drafted is not None else ("", "".join(thoughts))
                 break
             except Exception as exc:  # noqa: BLE001
                 # A transient provider failure (HTTP 500, dropped connection) gets one more attempt before the answer
@@ -617,8 +654,12 @@ async def write_first_draft(run: RunContext) -> None:
             logger.warning("First draft returned no text (%d reasoning chars, finish=%r, max_tokens=%s, effort=%s); "
                            "retrying without extended reasoning", len(draft_reasoning or ""), finish[0],
                            llm_kwargs.get("max_tokens"), reasoning_effort)
-            await emit("synthesis", title="Writing the answer again: the first attempt returned no text",
+            await emit("synthesis", title="Writing the answer now: the time for thinking is used up" if out_of_thinking_time
+                       else "Writing the answer again: the first attempt returned no text",
                        text=f"{len(draft_reasoning or '')} characters of reasoning, no answer text", status="running")
+            if streamed_chars[0]:
+                await send({"type": "content_reset", "reason": "retry"})
+                streamed_chars[0] = 0
             retry_kwargs: dict[str, Any] = {}
             if budget is not None:
                 try:
@@ -630,7 +671,9 @@ async def write_first_draft(run: RunContext) -> None:
                 retry_kwargs["max_tokens"] = alloc.output_cap
             # One level less reasoning, not none: Q.7 (a rolling-discs problem) returned nothing at "medium" (its
             # thinking outgrew the 16k allocation) but answered in 49 s at "low"; "minimal" guesses at a hard problem.
-            retry_effort = "minimal" if str(reasoning_effort or "").lower() in ("low", "minimal") else "low"
+            # Out of time, it must write at once.
+            retry_effort = ("minimal" if out_of_thinking_time or str(reasoning_effort or "").lower() in ("low", "minimal")
+                            else "low")
             llm = ao.get_llm(model_name=synthesis_model, api_key=api_key, streaming=True, reasoning_effort=retry_effort,
                              **retry_kwargs)
             draft_text, retry_reasoning = await run.watched(
