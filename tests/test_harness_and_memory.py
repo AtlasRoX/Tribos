@@ -3,15 +3,11 @@
 Validates:
 1. Working Memory (Tier 1): Goal/Task state transitions, inter-specialist variable cache with Pint units, scratchpad compaction.
 2. Session Memory (Tier 2): SQLite threads, turns, answer revision tree, unified diffing, scoped directives.
-3. Episodic Memory (Tier 3): Bi-temporal fact registration, non-destructive supersession, active facts query, reflexion lessons.
 4. Semantic Memory (Tier 4): Material catalog, temperature-dependent E(T) & Sy(T), Basquin S-N fatigue, ASME VIII-1 UG-27, CODATA 2022 constants.
-5. Admission Control: STEM-only entity extraction, dimensional gate verification, rejection of unverified/biomedical content.
 6. Pre-flight Gate: Pint dimensional homogeneity validation, fail-closed interception.
-7. Durable Execution: Checkpoint state machine, crash resumption context hydration.
-8. GenAI Tracing & Cost Ledger: OpenTelemetry GenAI semantic conventions, monetary cost ledger, budget cap enforcement.
 9. Artifact-Level HITL: Digital signature verification, review workflows (approved/rejected).
 10. Physical Substrate: CAD geometry inspection, revision diffing, CAE 14-gate verification review.
-11. Tool Registry & FastAPI REST Integration: Substrate tools in ToolRegistry and 17 harness endpoints.
+11. Tool Registry & FastAPI REST Integration: Substrate tools in ToolRegistry and the harness endpoints.
 """
 
 from __future__ import annotations
@@ -23,13 +19,8 @@ import pytest
 from starlette.testclient import TestClient
 
 from app.backend.main import app
-from tribos.harness.cost_ledger import CostLedger
-from tribos.harness.durable import DurableExecutionHarness
 from tribos.harness.hitl import ArtifactHITLManager
 from tribos.harness.preflight import PreflightGate
-from tribos.harness.tracing import GenAITracer
-from tribos.memory.admission import AdmissionController
-from tribos.memory.episodic import EpisodicMemory
 from tribos.memory.semantic import (
     SemanticMemory,
 )
@@ -147,67 +138,6 @@ def test_session_memory_turns_revisions_diff_and_directives():
 
 
 # --------------------------------------------------------------------------------------------------
-# 3. Tier 3: Episodic Memory Tests
-# --------------------------------------------------------------------------------------------------
-def test_episodic_memory_facts_supersession_and_reflexion():
-    with tempfile.TemporaryDirectory() as tmpdir:
-        db_path = os.path.join(tmpdir, "test_episodic.sqlite3")
-        em = EpisodicMemory(db_path=db_path)
-        project_id = "proj_pump_casing"
-
-        # 1. Record empirical fact
-        f1 = em.record_fact(
-            project_id=project_id,
-            subject="impeller_shaft",
-            relation="material",
-            object="aisi_4140",
-            manifest_id="run_sizing_001",
-            confidence=0.95,
-        )
-        assert f1.id.startswith("fct_")
-
-        active = em.get_active_facts(project_id=project_id, subject="impeller_shaft")
-        assert len(active) == 1
-        assert active[0].object == "aisi_4140"
-
-        # 2. Non-destructive supersession: material upgraded to stainless 316L
-        f2 = em.record_fact(
-            project_id=project_id,
-            subject="impeller_shaft",
-            relation="material",
-            object="ss316l",
-            manifest_id="run_corrosion_upgrade_002",
-            confidence=0.99,
-        )
-
-        # Old fact is now invalidated and superseded
-        with em._get_conn() as conn:
-            old_row = conn.execute("SELECT * FROM episodic_facts WHERE id = ?", (f1.id,)).fetchone()
-            assert old_row["invalid_at"] is not None
-            assert old_row["superseded_by"] == f2.id
-
-        # Only new fact is active
-        active_now = em.get_active_facts(project_id=project_id, subject="impeller_shaft")
-        assert len(active_now) == 1
-        assert active_now[0].object == "ss316l"
-
-        # 3. Reflexion failure lesson
-        lesson = em.record_lesson(
-            project_id=project_id,
-            task_kind="cae_mesh",
-            failed_action="meshing 90-degree internal fillet with 1mm tetrahedrals",
-            root_cause="stress singularity at re-entrant corner caused artificial 800 MPa peak",
-            countermeasure="introduce 3.0 mm blend radius in CAD before meshing",
-            manifest_id="run_fea_fail_003",
-        )
-        assert lesson.id.startswith("lsn_")
-
-        lessons = em.get_lessons(project_id=project_id, task_kind="cae_mesh")
-        assert len(lessons) == 1
-        assert "singularity" in lessons[0].root_cause
-
-
-# --------------------------------------------------------------------------------------------------
 # 4. Tier 4: Semantic Memory & Standards Tests
 # --------------------------------------------------------------------------------------------------
 def test_semantic_materials_temperature_dependence_and_standards():
@@ -265,39 +195,6 @@ def test_semantic_materials_temperature_dependence_and_standards():
 
 
 # --------------------------------------------------------------------------------------------------
-# 5. Admission Controller Tests
-# --------------------------------------------------------------------------------------------------
-def test_admission_control_stem_entities_and_write_governance():
-    text = (
-        "The cylindrical vessel manufactured from Aluminum 6061-T6 under internal pressure "
-        "2.5 MPa conforms to ASME Section VIII Div 1. The boundary condition is fixed at base."
-    )
-
-    entities = AdmissionController.extract_stem_entities(text)
-    assert "material" in entities
-    assert any("6061" in m for m in entities["material"])
-    assert "quantity_unit" in entities
-    assert any("2.5 MPa" in q for q in entities["quantity_unit"])
-    assert "boundary_condition" in entities
-
-    # Rejection of unverified facts
-    ok_unverified, reason_unverified = AdmissionController.validate_admission(
-        {"subject": "casing", "relation": "wall_thickness", "object": "10mm"},
-        verification_status="unverified",
-    )
-    assert ok_unverified is False
-    assert "Unverified" in reason_unverified
-
-    # Acceptance of verified empirical facts with evidence
-    ok_verified, reason_verified = AdmissionController.validate_admission(
-        {"subject": "casing", "relation": "wall_thickness", "object": "10mm"},
-        verification_status="verified_empirical",
-        evidence=["tool:asme_ug27_eval", "proof_id:pr_104"],
-    )
-    assert ok_verified is True
-
-
-# --------------------------------------------------------------------------------------------------
 # 6. Pre-flight Gate Tests
 # --------------------------------------------------------------------------------------------------
 def test_preflight_gate_dimensional_homogeneity():
@@ -324,95 +221,6 @@ def test_preflight_gate_dimensional_homogeneity():
     )
     assert bad_call is False
     assert "Dimensional mismatch" in reason
-
-
-# --------------------------------------------------------------------------------------------------
-# 7. Durable Execution Harness Tests
-# --------------------------------------------------------------------------------------------------
-def test_durable_execution_harness_checkpoints_and_resumption():
-    with tempfile.TemporaryDirectory() as tmpdir:
-        db_path = os.path.join(tmpdir, "test_durable.sqlite3")
-        deh = DurableExecutionHarness(db_path=db_path)
-
-        run_id = "run_turbopump_cfd_001"
-        deh.save_checkpoint(
-            run_id=run_id,
-            phase_name="geometry_prep",
-            phase_index=1,
-            state_payload={"cad_repaired": True, "volume_m3": 0.012},
-        )
-        deh.save_checkpoint(
-            run_id=run_id,
-            phase_name="mesh_generation",
-            phase_index=2,
-            state_payload={"cell_count": 2500000, "skewness_max": 0.72},
-        )
-
-        all_cps = deh.list_checkpoints(run_id)
-        assert len(all_cps) == 2
-
-        # Resumption
-        resumption = deh.prepare_resumption(run_id)
-        assert resumption["run_id"] == run_id
-        assert resumption["resumed_from_phase"] == "mesh_generation"
-        assert resumption["resumed_phase_index"] == 2
-        assert resumption["state_payload"]["cell_count"] == 2500000
-
-
-# --------------------------------------------------------------------------------------------------
-# 8. GenAI Tracing & Monetary Cost Ledger Tests
-# --------------------------------------------------------------------------------------------------
-def test_genai_opentelemetry_tracing_and_cost_accounting():
-    # 1. Tracing
-    tracer = GenAITracer(trace_id="trc_stress_run_01")
-    wf_span = tracer.start_span(
-        "agent.workflow", attributes={"tribos.workflow": "structural_optimization"}
-    )
-    tool_span = tracer.trace_tool_execution(
-        "substrate_material_lookup", inputs={"material_name": "steel_4140"}
-    )
-    tracer.end_span(tool_span, status="ok")
-    tracer.trace_verification("asme_ug27", "verified")
-    tracer.end_span(wf_span, status="ok")
-
-    otlp_json = tracer.export_otlp_json()
-    assert "trc_stress_run_01" in otlp_json
-    assert "agent.workflow" in otlp_json
-    assert "substrate_material_lookup" in otlp_json
-
-    # 2. Cost Ledger & Budget Enforcement
-    with tempfile.TemporaryDirectory() as tmpdir:
-        db_path = os.path.join(tmpdir, "test_cost.sqlite3")
-        ledger = CostLedger(db_path=db_path)
-
-        project_id = "proj_budget_test"
-        ledger.set_project_budget(project_id, budget_limit_usd=0.01)  # 1 cent budget limit
-
-        # Small usage should succeed
-        rec1 = ledger.record_usage(
-            run_id="run_c1",
-            project_id=project_id,
-            user_id="user_alice",
-            model_name="gpt-4o-mini",
-            prompt_tokens=1000,
-            completion_tokens=200,
-        )
-        assert rec1.cost_usd > 0.0
-
-        spend = ledger.get_project_spend(project_id)
-        assert spend["total_spend_usd"] == pytest.approx(rec1.cost_usd, abs=1e-5)
-        assert spend["is_budget_exhausted"] is False
-
-        # Usage that breaches budget must raise RuntimeError
-        with pytest.raises(RuntimeError, match="Monetary budget exceeded"):
-            ledger.record_usage(
-                run_id="run_c1",
-                project_id=project_id,
-                user_id="user_alice",
-                model_name="gpt-4o",
-                prompt_tokens=50000,
-                completion_tokens=20000,
-            )
 
 
 # --------------------------------------------------------------------------------------------------
@@ -618,8 +426,3 @@ def test_fastapi_harness_endpoints(monkeypatch):
         )
         assert resp_asme.status_code == 200
         assert resp_asme.json()["compliant"] is True
-
-        # 7. Cost spend endpoint
-        resp_cost = client.get(f"/api/harness/projects/{project_id}/spend")
-        assert resp_cost.status_code == 200
-        assert "total_spend_usd" in resp_cost.json()

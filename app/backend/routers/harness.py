@@ -3,29 +3,25 @@
 Exposes REST endpoints for:
 - Server-side conversation sessions (F-17)
 - Answer revision tree & diffing (F-16)
-- Run checkpoints (F-18): stored checkpoints can be read back; this API does not re-execute a run
 - Artifact-level HITL sign-off & annotation (F-19), signed with a server HMAC key
-- Monetary cost records (F-14 / F-15)
 - Engineering Substrate: materials lookup, ASME UG-27 thickness check, five-gate CAE screen
 
 Authorization (AUDIT-004): project-scoped data uses the project store's membership model (a non-member gets 404, a
-viewer may read, owners and editors may write); run-scoped data needs a run the caller owns in the run store.
+viewer may read, owners and editors may write).
+
+The web app does not call these routes yet; docs/agentic/harness-api.md says what connecting them takes.
 """
 
 from __future__ import annotations
 
-import asyncio
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.backend.auth import get_current_user
-from tribos.harness.cost_ledger import CostLedger
-from tribos.harness.durable import DurableExecutionHarness
 from tribos.harness.hitl import ArtifactHITLManager
 from tribos.memory import get_memory_engine
-from tribos.provenance.run_store import get_run_store, valid_run_id
 from tribos.substrate import (
     CAEReviewer,
     check_asme_compliance,
@@ -39,8 +35,6 @@ router = APIRouter(prefix="/api/harness", tags=["harness"])
 
 # Shared engine instances
 _mem_engine = get_memory_engine()
-_durable_harness = DurableExecutionHarness()
-_cost_ledger = CostLedger()
 _hitl_manager = ArtifactHITLManager()
 
 _WRITE_ROLES = ("owner", "editor")
@@ -67,12 +61,6 @@ def _require_thread(thread_id: str, user: str, *, write: bool = False) -> str:
             raise HTTPException(status_code=404, detail="Thread not found") from exc
         raise
     return project_id
-
-
-async def _require_run(run_id: str, user: str) -> None:
-    manifest = await asyncio.to_thread(get_run_store().load, user, run_id) if valid_run_id(run_id) else None
-    if manifest is None:
-        raise HTTPException(status_code=404, detail="Run not found")
 
 
 # Request / Response Schemas ------------------------------------------------------------------
@@ -256,43 +244,6 @@ async def diff_revisions(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-# Run checkpoints (F-18) ------------------------------------------------------------------------
-@router.get("/runs/{run_id}/checkpoints")
-async def list_checkpoints(
-    run_id: str,
-    user: str = Depends(get_current_user),
-) -> dict[str, Any]:
-    await _require_run(run_id, user)
-    chks = _durable_harness.list_checkpoints(run_id)
-    return {
-        "run_id": run_id,
-        "checkpoints": [
-            {
-                "id": c.id,
-                "phase_name": c.phase_name,
-                "phase_index": c.phase_index,
-                "status": c.status,
-                "created_at": c.created_at,
-            }
-            for c in chks
-        ],
-    }
-
-
-@router.post("/runs/{run_id}/resume")
-async def resume_run(
-    run_id: str,
-    user: str = Depends(get_current_user),
-) -> dict[str, Any]:
-    """Return the latest stored checkpoint of the caller's run. Nothing is re-executed by this endpoint."""
-    await _require_run(run_id, user)
-    try:
-        res = _durable_harness.prepare_resumption(run_id)
-    except Exception as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return {"status": "checkpoint_loaded", "executed": False, **res}
-
-
 # Artifact-Level HITL Sign-Off (F-19) ---------------------------------------------------------
 @router.post("/artifacts/{artifact_id}/signoff")
 async def sign_off_artifact(
@@ -344,28 +295,6 @@ async def list_artifact_reviews(
             for r in reviews
         ],
     }
-
-
-# Monetary Cost (F-14 / F-15) -----------------------------------------------------------------
-_COST_NOTE = "Only usage explicitly recorded in the cost ledger is counted; zero calls means nothing was recorded."
-
-
-@router.get("/runs/{run_id}/cost")
-async def get_run_cost(
-    run_id: str,
-    user: str = Depends(get_current_user),
-) -> dict[str, Any]:
-    await _require_run(run_id, user)
-    return {**_cost_ledger.get_run_cost(run_id), "note": _COST_NOTE}
-
-
-@router.get("/projects/{project_id}/spend")
-async def get_project_spend(
-    project_id: str,
-    user: str = Depends(get_current_user),
-) -> dict[str, Any]:
-    _require_project(project_id, user)
-    return {**_cost_ledger.get_project_spend(project_id), "note": _COST_NOTE}
 
 
 # Substrate: Materials, Standards, CAE --------------------------------------------------------

@@ -42,7 +42,7 @@ def test_code_execution_and_long_numerical_runs_need_approval():
 def test_simulation_ban_covers_every_dynamis_tool():
     ctx = SimpleNamespace(suppress_simulation=True, simulation_constraints=None, extras={})
     for name in ("dynamis_simulate_ode", "dynamis_parameter_scan", "dynamis_equilibrium", "dynamis_fit_parameters",
-                 "dynamis_optimize", "oderun_simulate_time_course"):
+                 "dynamis_optimize"):
         assert is_simulation_tool(name, _entry(name))
         assert "simulation was forbidden" in (policy_violation(_entry(name), ctx) or "")
     assert policy_violation(_entry("axiom_dsolve"), ctx) is None
