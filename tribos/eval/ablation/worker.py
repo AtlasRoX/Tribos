@@ -107,7 +107,7 @@ def main(argv: list[str] | None = None) -> int:
     reply: dict[str, Any] = {"payload": {}, "error": None, "broken": None}
     from ...agents import authoritative_orchestrator as _loaded  # noqa: F401 - loading is not measured
 
-    started = time.perf_counter()
+    started = meter.started = time.perf_counter()
     try:
         reply["payload"] = asyncio.run(ask(request, meter))
     except BrokenToggle as exc:
@@ -116,7 +116,7 @@ def main(argv: list[str] | None = None) -> int:
         reply["error"] = f"{type(exc).__name__}: {exc}"[:2000]
     if meter.uncounted:  # the pipeline may have caught the refusal and gone on without a model
         reply["broken"] = uncounted_reason(meter)
-    reply.update(wall_s=round(time.perf_counter() - started, 3), usage=meter.report())
+    reply.update(wall_s=round(time.perf_counter() - started, 3), usage=meter.report(), timeline=meter.timeline)
     Path(reply_path).write_text(json.dumps(reply, ensure_ascii=False), encoding="utf-8")
     return 0
 

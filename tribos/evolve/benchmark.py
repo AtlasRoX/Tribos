@@ -33,6 +33,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..evals.runner import Evaluator, RunConfig
 from ..evals.schema import CaseResult, EvalCase
+from ..utils.run_notices import missing_answer
 from .trace_store import SPLITS, Split, TaskTrace, build_trace, check_id, write_json
 
 SEED_SUITE = Path(__file__).parent / "benchmarks" / "seed"
@@ -309,6 +310,10 @@ def grade(task: BenchTask, raw: RawRollout) -> TaskResult:
     if raw.error or not str(raw.payload.get("response") or "").strip():
         return TaskResult(**base, outcome="failed", truth=False, verifier_status="not_evaluated",
                           reasons=[raw.error or "the run returned no answer"])
+    notice = missing_answer(str(raw.payload["response"]))
+    if notice:  # its numbers are limits and error codes, never a result
+        return TaskResult(**base, outcome="failed", truth=False, verifier_status="not_evaluated",
+                          reasons=[f"no answer was written: {notice}"[:500]])
     report = raw.payload.get("verification_report")
     report = report if isinstance(report, dict) else {}
     status = str(report.get("status") or "not_evaluated")

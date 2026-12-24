@@ -218,7 +218,8 @@ turned off automatically.
 noise causes easily. `confirmed` means that the 95% interval of the difference between them excludes 0 as well.
 
 A pair counts only when both sides have a result. Incomplete pairs are left out and counted. A run that the model service
-cut off is `infrastructure`: it is no result, keeps its cost and runs again on resume.
+cut off is `infrastructure`: it is no result, keeps its cost and runs again on resume. A run that used up its time before it
+wrote an answer is a `timeout`: a result that counts as not passed. The notice such a run shows is never read as its answer.
 
 ## Cost and resuming
 
@@ -236,6 +237,11 @@ cut off is `infrastructure`: it is no result, keeps its cost and runs again on r
   The tokens used are counted, so a run can go over its budget by that much on its last calls. Leave room in `--max-tokens`.
 - A retry inside the client after a dropped connection is not visible; the provider may charge for it.
 - After three failures of the service in a row the experiment stops.
+
+`answers/` in the experiment folder holds one file per run, to find out why it was graded as it was: the answer, the whole
+verifier report, the phases with their times, and a timeline of every model and tool call (start, length, time to the first
+output, tokens, how the reply ended). A call without `seconds` was still running when the run ended. Answers to `sealed_test`
+are not kept, because reading them would be tuning on them.
 
 An experiment is a folder in `.ablation_runs/` with `manifests.json`, `results.jsonl` and `attempts.jsonl`. Use the same
 command with its `--run-id` to continue it. A finished run is never repeated, and a run that never reported back is

@@ -66,7 +66,8 @@ Never commit `.env`. Tests must not need the network: use the fakes in `tests/fa
   - Web cards go in `web/src/components/artifacts/<Card>.tsx`, with one entry added to `web/src/components/artifacts/registry.tsx` (`{ key, Component }`). `MessageArtifacts.tsx` renders every registered card automatically.
 - **Verification.**
   - `tribos/verify/verifier.py` grounds citations and checks claims.
-  - `tribos/verify/math_claims.py` re-evaluates the answer's equations.
+  - `tribos/verify/math_claims.py` re-evaluates the answer's equations; `stated_units.py` tells a converted value from a
+    contradiction.
   - The math agent (`tribos/axiom/agent.py`) has a zero-false-accept gate in `tests/test_math_agent.py`, which must stay green.
   - The chemistry agent Chemeia (`tribos/agentic/chem_agent.py`, `TRIBOS_CHEM_AGENT`) runs on organic-chemistry
     questions:

@@ -56,6 +56,7 @@ from .latex_math import (
     tokenize,
 )
 from .result_record import ResultRecord, canonical_name
+from .stated_units import Quantity, factor, off_by_conversion, same_quantity, unit_after
 
 logger = logging.getLogger(__name__)
 
@@ -184,6 +185,7 @@ class _Statement:
     assumptions: list[str] = field(default_factory=list)
     quantifiers: list[str] = field(default_factory=list)
     case_id: str = ""
+    unit: str = ""  # the unit written after the last value ("8.2765 hp"), known to the parser or not
 
 
 def _heading_before(md: str, pos: int) -> str:
@@ -776,6 +778,8 @@ class _Env:
         self.defined: dict[str, dict[str, Any]] = {}
         self.bounds: dict[str, tuple[float | None, float | None]] = {}
         self.order: list[str] = []  # symbols in the order they were bound (case scopes are cut from this list)
+        # symbol -> (the bound value, that value as a quantity), when the answer stated a unit for it
+        self.quantities: dict[str, tuple[sp.Expr, Quantity]] = {}
 
     def apply_defined(self, e: Any) -> sp.Expr:
         from ..axiom.definitions import DefinitionError, apply_definition
@@ -1389,6 +1393,9 @@ class _Auditor:
                 # does not state. Not checkable as written, never a contradiction. Two sides that both state their
                 # units ("1 mm = 1 m") are compared as written.
                 return INCONCLUSIVE, "the two sides differ by a unit-prefix factor (a unit conversion)"
+            unit = self._converted_unit(a, b, lv, rv)
+            if unit:
+                return INCONCLUSIVE, f"the two sides differ by the conversion of a value stated in {unit}"
             case_info = f" (case: {self.current_case})" if self.current_case else ""
             used = {k: v for k, v in self.env.values.items() if (a.expr and sp.Symbol(k) in a.expr.free_symbols) or (b.expr and sp.Symbol(k) in b.expr.free_symbols)}
             substs = used if used else self.env.values
@@ -1794,6 +1801,8 @@ class _Auditor:
                 f"{_sentence_at(getattr(self, 'document', ''), claim.position)}"))
             quantified = self._quantified_compare(a, b, rel, st)
             status, detail = quantified if quantified is not None else self.compare(a, b, rel)
+            if status == FAILED and i == 1 and defined and defined[0] == "symbol" and rel in ("eq", "approx"):
+                status, detail = self._restated_in_another_unit(defined[1], b, st.unit) or (status, detail)
             if quantified is None and rel in ("lt", "gt", "le", "ge") and self._rounding_decides(terms, rels, i, status):
                 status, detail = INCONCLUSIVE, "true or false only because a computed value was rounded"
             if status == "equation":
@@ -1818,7 +1827,7 @@ class _Auditor:
             # the exact one (a later "x_p(t) = X cos(4t - phi)" with rounded X and phi, or a contradicted value, must
             # not replace it). An ansatz with unknown constants resolves as soon as the constants are stated.
             if not self._is_bound(defined):
-                self._bind(defined, terms, claim)
+                self._bind(defined, terms, claim, st.unit)
             elif not claim.defines:
                 claim.defines = defined[1]
         if not claim.links:
@@ -1988,6 +1997,60 @@ class _Auditor:
         names = {canonical_name(s.name) for t in (a, b) if t.expr is not None for s in t.expr.free_symbols}
         return bool(names & set(self.env.params)) and bool(_GIVEN_WITH_UNIT_RE.search(self.query or ""))
 
+    def _quantity(self, name: str) -> Quantity | None:
+        """The value bound to a symbol as the quantity the answer stated, while that binding still holds."""
+        c = canonical_name(name)
+        stated = self.env.quantities.get(c)
+        return stated[1] if stated is not None and self.env.values.get(c) == stated[0] else None
+
+    @staticmethod
+    def _as_quantity(expr: sp.Expr | None, unit: str, scaled: bool) -> Quantity | None:
+        """A numeric value with its unit. `scaled`: the parser knew the unit and already converted to base units."""
+        size = factor(unit) if unit else None
+        value = _as_complex(expr) if expr is not None and size is not None and not expr.free_symbols else None
+        if size is None or value is None or abs(value.imag) > 1e-12:
+            return None
+        return Quantity(value.real if scaled else value.real * size, unit)
+
+    def _converted_unit(self, a: _Term, b: _Term, lv: complex, rv: complex) -> str:
+        """The unit whose conversion explains why the two sides differ: "E = P t" with P in hp and E worked out in kW h.
+        Not checkable as written. Two sides that both state their units are compared as written."""
+        if (a.unit and b.unit) or abs(lv.imag) > 1e-12 or abs(rv.imag) > 1e-12:
+            return ""
+        for name in sorted({s.name for t in (a, b) if t.expr is not None for s in t.expr.free_symbols}):
+            stated = self._quantity(name)
+            if stated is not None and off_by_conversion(lv.real, rv.real, stated.unit):
+                return stated.unit
+        return ""
+
+    def _restated_in_another_unit(self, name: str, new: _Term, unit: str) -> tuple[str, str] | None:
+        """The verdict on a symbol restated with another number than before ("P = 8.2765 hp", then "P = 8.2765 x 0.7457
+        = 6.1718 kW"). The same quantity in another unit holds, and the symbol then stands for the new number. Without
+        a unit for the new number a conversion is only a guess. None: units do not explain the difference."""
+        c = canonical_name(name)
+        old = self._quantity(c)
+        if old is None or new.expr is None:
+            return None
+        try:
+            expr = self.env.resolve(new.expr)
+        except Unsupported:
+            return None
+        now = self._as_quantity(expr, unit, bool(new.unit))
+        if now is not None:
+            if not same_quantity(old, now):
+                return None
+            self.env.values[c] = expr
+            self.env.quantities[c] = (expr, now)
+            if new.ulp:
+                self.env.ulps[c] = new.ulp
+            else:
+                self.env.ulps.pop(c, None)
+            return PASSED, ""
+        before, after = _as_complex(self.env.values[c]), _as_complex(expr)
+        if unit or before is None or after is None or not off_by_conversion(before.real, after.real, old.unit):
+            return None
+        return INCONCLUSIVE, f"the two sides differ by the conversion of a value stated in {old.unit}"
+
     def _is_bound(self, head: tuple[str, str, tuple[sp.Symbol, ...]]) -> bool:
         kind, name, _ = head
         c = canonical_name(name)
@@ -2023,7 +2086,8 @@ class _Auditor:
         return {canonical_name(m.group(1)) for m in re.finditer(r"\b([A-Za-z])\s*\(\s*[A-Za-z]\w*(?:\s*,\s*[A-Za-z]\w*)*\s*\)\s*=",
                                                                     self.query or "")}
 
-    def _bind(self, head: tuple[str, str, tuple[sp.Symbol, ...]], terms: list[_Term], claim: MathClaim) -> None:
+    def _bind(self, head: tuple[str, str, tuple[sp.Symbol, ...]], terms: list[_Term], claim: MathClaim,
+              unit: str = "") -> None:
         kind, name, params = head
         if kind == "symbol" and canonical_name(name) in self._point_variables():
             return  # "x = 0.909": one point of several, not a binding (see _point_variables)
@@ -2047,6 +2111,9 @@ class _Auditor:
             except Unsupported:
                 return
             self.env.values[c] = expr
+            stated = self._as_quantity(expr, unit, bool(value.unit))
+            if stated is not None:
+                self.env.quantities[c] = (expr, stated)
             if c in self.env.order:
                 self.env.order.remove(c)
             self.env.order.append(c)
@@ -2538,15 +2605,15 @@ def audit_answer(
             for v in re.findall(r"\\(?:forall|exists)\s*([A-Za-z])", q):
                 auditor.unknowns.add(canonical_name(v))
 
-        for part in _depth_split(clean_tokens, _is_separator):
-            clean_part_tex = re.sub(r"^\s*#{1,6}\s*", "", _tex(part)).strip()
+        for piece in _depth_split(clean_tokens, _is_separator):
+            clean_part_tex = re.sub(r"^\s*#{1,6}\s*", "", _tex(piece)).strip()
             lead_num = re.match(r"\d+(?:\.\d+)?", clean_part_tex)
             if lead_num and re.search(
                     r"\\(?:text|mathrm|textrm)\s*\{[^{}]*\b(?:of|for|at|in|on|to|with|from|below|above)\s*\}\s*"
                     + re.escape(lead_num.group(0)) + r"(?!\d)", body):
                 continue  # "\text{partitions of }1000 = 28": a function of 1000 described in words, not 1000 = 28
             statements.append(_Statement(
-                part, clean_part_tex, heading, pos,
+                piece, clean_part_tex, heading, pos,
                 kind=kind,
                 source=body,
                 lead=prefix[-160:],
@@ -2556,6 +2623,7 @@ def audit_answer(
                 assumptions=list(assumptions),
                 quantifiers=list(quantifiers),
                 case_id=case_id,
+                unit=unit_after(clean_tokens, piece),
             ))
 
     row_items: list[tuple[int, str, list[tuple[float, float, str]], str, str]] = []

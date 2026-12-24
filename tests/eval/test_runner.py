@@ -11,6 +11,7 @@ import pytest
 from tribos.eval.ablation import runner
 from tribos.eval.ablation.config import CORE, LayerToggleConfig, ModelTier, harness_sha256
 from tribos.eval.ablation.runner import (
+    ANSWERS,
     ATTEMPTS,
     RESULTS,
     BrokenHarness,
@@ -28,6 +29,7 @@ from tribos.eval.ablation.runner import (
     subprocess_execute,
 )
 from tribos.evolve.benchmark import WORKER_GRACE_S
+from tribos.utils.run_notices import RUN_FAILED, RUN_INCOMPLETE, missing_answer
 
 from .fakes import (
     GAPS,
@@ -118,6 +120,75 @@ def test_a_failure_of_the_service_is_no_result_and_a_crash_is_one():
     assert score(cell(), outage, "m").outcome == "infrastructure"
     recovered = good_reply(cell(), outages=["RateLimitError"], last_call_failed=False)
     assert score(cell(), recovered, "m").outcome == "verified_pass"
+
+
+NOTICE = (
+    RUN_FAILED + "No answer could be produced. The writing model failed (RunDeadlineExceeded: time budget of 300s used), "
+    "and no tool produced a result for this question. No result is available from this run; please try again."
+)
+
+
+def notice_reply(text: str = NOTICE, exhausted: str = "time budget of 300s used", **usage) -> Reply:
+    return Reply(
+        wall_s=301.0,
+        usage={"prompt_tokens": 5, **usage},
+        payload={
+            "response": text,
+            "verification_report": {"status": "not_evaluated", "passed": False, "defects": []},
+            "execution_artifacts": {"agent_run": {"phases": [], "budget": {"exhausted_reason": exhausted}}},
+        },
+    )
+
+
+def test_a_run_out_of_time_is_a_timeout_and_its_limit_is_not_its_answer():
+    record = score(cell(), notice_reply(), "m")
+    assert (record.outcome, record.passed, record.scored) == ("timeout", False, True)
+    assert record.failed_checks == [] and "time budget of 300s used" in record.reasons[0]
+    assert record.limit_reached == "time budget of 300s used"
+    for error in ("the run did not finish within 360 s", "TimeoutError: "):
+        assert score(cell(), Reply(error=error), "m").outcome == "timeout"
+
+
+def test_the_notice_is_recognised_as_the_pipeline_stores_it():
+    from tribos.agents.authoritative_orchestrator import AuthoritativeOrchestrator
+
+    stored = AuthoritativeOrchestrator()._sanitize_answer(NOTICE)
+    assert "time budget of 300s used" in missing_answer(stored)
+    assert missing_answer("The pump needs 300 W.") == ""
+
+def test_a_missing_answer_for_another_reason_is_a_failure_with_that_reason():
+    text = RUN_INCOMPLETE + "The final answer could not be generated (token budget of 120000 used). Results: 4"
+    record = score(cell(), notice_reply(text, "token budget of 120000 used"), "m")
+    assert record.outcome == "failed" and "token budget of 120000 used" in record.reasons[0]
+
+
+def test_an_answer_written_before_the_time_ran_out_is_graded():
+    reply = good_reply(cell())
+    reply.payload["execution_artifacts"]["agent_run"]["budget"] = {"exhausted_reason": "time budget of 300s used"}
+    assert score(cell(), reply, "m").outcome == "verified_pass"
+
+
+def test_every_run_keeps_its_answer_the_verifier_report_and_its_timeline(tmp_path):
+    def make(c: Cell) -> Reply:
+        reply = good_reply(c)
+        reply.timeline = [{"kind": "model", "at": 0.1, "seconds": 2.0}]
+        return reply
+
+    exp = experiment(tmp_path, plan(task_ids=["abl_a01"]))
+    run_experiment(exp, TASKS, FakeExecute(make), PLENTY)
+    names = {f"model-a-medium__{config}__abl_a01__r0.json" for config in ("core", "core+gaps")}
+    assert {f.name for f in (tmp_path / ANSWERS).iterdir()} == names
+    kept = json.loads((tmp_path / ANSWERS / "model-a-medium__core__abl_a01__r0.json").read_text(encoding="utf-8"))
+    assert "boxed" in kept["response"] and kept["verification_report"]["status"] == "verified"
+    assert kept["timeline"][0]["seconds"] == 2.0 and kept["record"]["outcome"] == "verified_pass"
+    assert kept["question"] == BY_ID["abl_a01"].case.query and kept["phases"]
+
+
+def test_sealed_answers_are_not_kept(tmp_path):
+    sealed = TASKS.model_copy(update={"split": "sealed_test"})
+    exp = experiment(tmp_path, plan([CORE], ["abl_a01"]))
+    assert run_experiment(exp, sealed, FakeExecute(), PLENTY).made == 1
+    assert not (tmp_path / ANSWERS).exists()
 
 
 def test_a_layer_that_ran_while_it_was_off_stops_everything():
@@ -324,10 +395,10 @@ def test_a_worker_that_dies_or_hangs_is_charged_its_whole_budget(monkeypatch, tm
 
     monkeypatch.setattr(runner.subprocess, "run", hang)
     hung = subprocess_execute(tmp_path, base_env={})(cell(), spec)
-    for reply, text in ((died, "code 3: boom"), (hung, "did not finish")):
+    for reply, text, outcome in ((died, "code 3: boom", "failed"), (hung, "did not finish", "timeout")):
         assert text in str(reply.error)
         record = score(cell(), reply, "m")
-        assert record.outcome == "failed" and record.total_tokens == spec.max_tokens and record.tokens_estimated
+        assert record.outcome == outcome and record.total_tokens == spec.max_tokens and record.tokens_estimated
 
 
 def test_procedural_memory_without_a_store_does_not_run(tmp_path):

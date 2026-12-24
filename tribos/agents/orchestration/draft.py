@@ -14,6 +14,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from ...agentic.budget import BudgetExhausted, RunDeadlineExceeded
 from ...agentic.control import RunCancelled
+from ...utils.run_notices import RUN_FAILED, RUN_INCOMPLETE
 from ..evidence_need import (
     CLOSED_COMPUTATION_ANSWER_NOTE,
     PROOF_ATTEMPT_NOTE,
@@ -751,7 +752,7 @@ async def write_first_draft(run: RunContext) -> None:
         elif body.strip() or plugin_sections:
             # Computed results exist: clearly label that the run is incomplete and raw results are preserved for diagnostics
             candidate_response = (
-                f"> ⚠️ **Run Incomplete (Synthesis Error)**: The final answer could not be generated ({reason}). "
+                f"{RUN_INCOMPLETE}The final answer could not be generated ({reason}). "
                 "The computed results and evidence below are preserved for diagnostics only, not as a completed answer.\n\n"
                 f"{body}{''.join(plugin_sections)}"
                 "#### Evidence limitations\n"
@@ -763,7 +764,7 @@ async def write_first_draft(run: RunContext) -> None:
             failed = sorted({str(getattr(r, "tool_name", "") or k) for k, r in (tool_results or {}).items()
                              if r is not None and not getattr(r, "success", False)})
             candidate_response = (
-                f"> ⚠️ **Run Failed (Synthesis Error)**: No answer could be produced. The writing model failed ({reason})"
+                f"{RUN_FAILED}No answer could be produced. The writing model failed ({reason})"
                 + (f", and these tools returned no result: {', '.join(failed[:8])}" if failed else
                    ", and no tool produced a result for this question")
                 + ". No mathematical or evidence result is available from this run; please try again."
