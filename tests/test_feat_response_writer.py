@@ -198,16 +198,20 @@ def test_research_brief_never_shows_ids():
 
 # Pipeline -------------------------------------------------------------------------------------------------------------
 @pytest.mark.asyncio
-async def test_pipeline_computes_results_and_edits_a_badly_presented_draft(offline_orchestrator, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("copy_edit", [None, "1"], ids=["default", "copy-edit on"])
+async def test_pipeline_computes_results_and_edits_a_badly_presented_draft(offline_orchestrator, monkeypatch, copy_edit):  # noqa: F811
+    """The deterministic clean-up always runs; a model rewrites the draft only when TRIBOS_LLM_COPY_EDIT_ENABLED is on."""
     orch, _calls = offline_orchestrator
+    if copy_edit:
+        monkeypatch.setenv("TRIBOS_LLM_COPY_EDIT_ENABLED", copy_edit)
     prompts: list[str] = []
     draft = (
         "### Executive Summary\nEstablished background: the verified mathematics agent gives the result in evidence. "
         "Confidence: moderate.\n\n### [q1] Natural frequency\nThe value is 5 rad/s and 5*cos(4*t)/13 appears in evidence.\n"
     )
     edited = (
-        "### Executive Summary\nThe natural frequency is 5 rad/s and the damping ratio is 0.15. Confidence: high, "
-        "the solution satisfies the equation identically.\n\n### 1. Analytical solution\n$$x(t)$$ as computed.\n\n"
+        "### Executive Summary\nThe natural frequency is 5 rad/s and the damping ratio is 0.15. Confidence: moderate, "
+        "the solution satisfies the equation identically.\n\n### 1. Analytical solution\n$$\\frac{5\\cos(4t)}{13}$$ is the forced part.\n\n"
         "### 3. Natural frequency\n$\\omega_n = 5$ rad/s, $\\zeta = 0.15$.\n"
     )
 
@@ -229,8 +233,10 @@ async def test_pipeline_computes_results_and_edits_a_badly_presented_draft(offli
     res = await orch.execute_inquiry(FORCED, thread_id="t-writer", enable_web_search=False, event_callback=cb)
     synthesis = next(p for p in prompts if "<user_query" in p and "<evidence>" in p)
     assert "<computed_results" in synthesis and "<answer_outline" in synthesis
-    assert any("<presentation_issues>" in p for p in prompts)
-    assert "[q1]" not in res.response and "in evidence" not in res.response
+    assert any("<presentation_issues>" in p for p in prompts) is bool(copy_edit)
+    assert "[q1]" not in res.response  # removed by code in both cases
+    if copy_edit:
+        assert "in evidence" not in res.response
     assert any(e.get("type") == "content_reset" and e.get("reason") == "presentation" for e in events)
 
 

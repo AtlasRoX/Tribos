@@ -70,6 +70,30 @@ def test_the_default_model_belongs_to_the_provider_that_is_set_up(monkeypatch: p
     assert providers.default_model() == "grok-4.7"
 
 
+def test_a_provider_the_user_set_up_goes_before_a_key_that_lies_around(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GROQ_API_KEY", "gsk-a-real-looking-key")
+    monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-a-real-looking-key")
+    assert providers.default_model() == "groq:openai/gpt-oss-120b"
+    providers.set_models("nvidia", ["nvidia/nemotron-x"])
+    assert providers.default_model() == "nvidia/nemotron-x"
+
+
+def test_the_app_tells_its_own_keys_from_those_of_the_computer(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.backend.desktop import apply_env, note_app_keys
+
+    monkeypatch.setenv("GROQ_API_KEY", "gsk-a-real-looking-key")
+    groq = providers.get_provider("groq")
+    assert not providers.key_from_environment(groq)  # not the desktop app
+    monkeypatch.setattr(providers, "app_keys", None)
+    allowed = frozenset({"GROQ_API_KEY"})
+    note_app_keys([])
+    assert providers.key_from_environment(groq)
+    note_app_keys(apply_env({"GROQ_API_KEY": "gsk-typed-into-the-app"}, allowed))
+    assert not providers.key_from_environment(groq)
+    note_app_keys(apply_env({"GROQ_API_KEY": None}, allowed))
+    assert not providers.key_from_environment(groq) and providers.app_keys == set()
+
+
 def test_without_any_key_the_message_asks_for_any_provider(made: list[dict[str, Any]]) -> None:
     with pytest.raises(llm_factory.LLMUnavailableError, match="No AI provider is set up.*OpenAI, Anthropic, Google"):
         llm_factory.get_llm()

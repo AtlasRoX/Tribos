@@ -5,7 +5,7 @@ A textbook problem is written for readers who share its field's conventions: a b
 on semiannual coupons, "the one-month rate is 2%" is an annualised rate, a physical chemist's w is the work done on the
 system, "ordered subsets" are the blocks counted by the Lah numbers. A solver that does not share them reaches a
 correct answer to a different question. Each convention here is matched on the question's own words and passed to the
-writer (and to the independent cross-check) as a short note: the reading to use, and that it should be stated.
+writer as a short note: the reading to use, and that it should be stated.
 
 Every entry is a standard convention of its field, never a rule written for one problem: the notes give the
 definition and how to apply it, not any problem's answer.
@@ -162,8 +162,4 @@ def conventions_for(question: str) -> list[Convention]:
     return out
 
 
-def convention_notes(question: str) -> list[str]:
-    return [c.note for c in conventions_for(question)]
-
-
-__all__ = ["CONVENTIONS", "Convention", "convention_notes", "conventions_for"]
+__all__ = ["CONVENTIONS", "Convention", "conventions_for"]

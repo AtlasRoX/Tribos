@@ -18,6 +18,7 @@ every redirect hop), reads at most MAX_RESPONSE_BYTES, and parses HTML off the e
 """
 
 import asyncio
+import contextlib
 import ipaddress
 import logging
 import os
@@ -26,6 +27,7 @@ import socket
 import time
 import urllib.parse
 import urllib.request
+from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
@@ -156,6 +158,24 @@ def _check_connected_peer(resp: httpx.Response, url: str) -> None:
     if not public and not _proxy_configured(url):
         host = urllib.parse.urlsplit(url).hostname or url[:120]
         raise UnsafeURLError(f"{host} connected to a non-public address ({ip})")
+
+
+@contextlib.asynccontextmanager
+async def public_stream(client: httpx.AsyncClient, url: str, *, headers: dict[str, str] | None = None,
+                        max_redirects: int = MAX_REDIRECTS) -> AsyncIterator[httpx.Response]:
+    """The response to a GET of `url`, a URL taken from retrieved data, with redirects followed here: every hop must be
+    a public address before it is requested and once it is connected. Raises UnsafeURLError otherwise."""
+    current = url
+    for _hop in range(max_redirects + 1):
+        await _check_public_url(current)
+        async with client.stream("GET", current, headers=headers, follow_redirects=False) as resp:
+            _check_connected_peer(resp, current)
+            location = resp.headers.get("location")
+            if not (resp.is_redirect and location):
+                yield resp
+                return
+            current = urllib.parse.urljoin(current, location)
+    raise UnsafeURLError(f"too many redirects from {url[:120]}")
 
 
 def _looks_like_ip(host: str) -> bool:

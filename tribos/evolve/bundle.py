@@ -12,9 +12,10 @@ import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 
+from ..eval.ablation.stats import Decision
 from .archive import Archive, Entry
 from .benchmark import Metrics, Scorecard
-from .gate import CiReport, GateConfig, honesty_problems, regression_problems
+from .gate import CiReport, GateConfig, evidence, honesty_problems, regression_problems
 from .trace_store import write_json, write_text
 
 DRY_RUN_WARNING = (
@@ -36,6 +37,14 @@ def held_out_problems(winner: Scorecard, baseline: Scorecard) -> list[str]:
     out += [p.replace("regression split", "held-out split")
             for p in regression_problems(winner.metrics, baseline.metrics, GateConfig(), "the baseline")]
     return out
+
+
+def paired_decisions(baseline: Sequence[Scorecard], winner: Sequence[Scorecard]) -> dict[str, Decision]:
+    """The winner against the baseline on the splits it was chosen by, and on the held-out split by itself. The last
+    one is the evidence that no choice has touched; with few tasks it is often undecided."""
+    chosen = [[r for c in cards[:-1] for r in c.results] for cards in (winner, baseline)]
+    return {"train and regression": evidence(*chosen).verified,
+            "held-out": evidence(winner[-1].results, baseline[-1].results).verified}
 
 
 def _row(name: str, a: Metrics, b: Metrics) -> str:
@@ -70,6 +79,8 @@ def pull_request_text(archive: Archive, entry: Entry, ci: CiReport, baseline: Se
               "| Split (tasks) | Verified | Partial | Failed | Not evaluated | Critical defects | Median tokens | Median time |",
               "|---|---|---|---|---|---|---|---|"]
     lines += [_row(b.split.replace("_", "-"), a.metrics, b.metrics) for a, b in zip(baseline, winner, strict=True)]
+    lines += ["", "Verified answers, paired by task (exact McNemar test and 95% bootstrap interval):", ""]
+    lines += [f"- {name}: {d.verdict}, {d.text}" for name, d in paired_decisions(baseline, winner).items()]
     lines += ["", "An answer that the verifier did not evaluate never counts as verified. The proposer saw the train traces "
               "only; the held-out split was measured once, after the candidate had been chosen.", "",
               "## Checks", "",
@@ -111,6 +122,7 @@ def export_bundle(run_dir: Path, source: Path, archive: Archive, entry: Entry, p
     write_json(folder / "scorecards.json", {
         "dry_run": bool(archive.meta.get("dry_run")), "candidate": entry.id, "lineage": archive.lineage(entry.id),
         "held_out_confirms": not held_out, "held_out_problems": held_out, "patch_applies": error is None,
+        "paired": {k: d.model_dump() for k, d in paired_decisions(baseline, winner).items()},
         "gate": gate.model_dump(), "baseline": {c.split: c.model_dump() for c in baseline},
         "winner": {c.split: c.model_dump() for c in winner}})
     write_text(folder / "PULL_REQUEST.md", pull_request_text(archive, entry, ci, baseline, winner, held_out, error))

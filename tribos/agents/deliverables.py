@@ -449,6 +449,14 @@ def _passages(answer: str) -> list[str]:
     return out
 
 
+def _expression(text: str) -> Any:
+    """A formula from the question or the answer, read by the allowlist parser; ValueError on prose or anything else."""
+    from ..axiom.engine import safe_parse_expr
+    from ..axiom.safe_expr import EXPLICIT_PRODUCTS
+
+    return safe_parse_expr(text, transformations=EXPLICIT_PRODUCTS)
+
+
 def assess(
     question: str,
     answer: str,
@@ -689,10 +697,10 @@ def assess(
                     lhs_raw = re.sub(r"^(?:for\s+(?:integer|real|complex)\s+[a-z],?\s*|\s*solve\s+|\s*find\s+|\s*determine\s+)+", "", eq_parts[0].strip(), flags=re.I)
                     s_lhs = re.sub(r"([0-9])([a-z])", r"\1*\2", lhs_raw).replace("^", "**")
                     s_rhs = re.sub(r"([0-9])([a-z])", r"\1*\2", eq_parts[1].strip()).replace("^", "**") if len(eq_parts) > 1 and eq_parts[1].strip() else "0"
-                    syms = list(sp.sympify(s_lhs).free_symbols)
+                    syms = list(_expression(s_lhs).free_symbols)
                     if syms:
                         var_sym = syms[0]
-                        roots = sp.solve(sp.sympify(s_lhs) - sp.sympify(s_rhs), var_sym)
+                        roots = sp.solve(_expression(s_lhs) - _expression(s_rhs), var_sym)
                         if "integer" in q_lower:
                             roots = [r for r in roots if getattr(r, "is_integer", False)]
                         expected_roots = [str(r) for r in roots]
@@ -718,12 +726,12 @@ def assess(
                     lhs_raw = re.sub(r"^(?:for\s+(?:integer|real|complex)\s+[a-z],?\s*|\s*solve\s+|\s*find\s+|\s*determine\s+)+", "", eq_parts[0].strip(), flags=re.I)
                     s_lhs = re.sub(r"([0-9])([a-z])", r"\1*\2", lhs_raw).replace("^", "**")
                     s_rhs = re.sub(r"([0-9])([a-z])", r"\1*\2", eq_parts[1].strip()).replace("^", "**") if len(eq_parts) > 1 and eq_parts[1].strip() else "0"
-                    syms = list(sp.sympify(s_lhs).free_symbols)
+                    syms = list(_expression(s_lhs).free_symbols)
                     if syms:
                         var_sym = syms[0]
-                        poly = sp.Poly(sp.sympify(s_lhs) - sp.sympify(s_rhs), var_sym)
+                        poly = sp.Poly(_expression(s_lhs) - _expression(s_rhs), var_sym)
                         for r_val_str in expected_roots:
-                            r_val = sp.sympify(r_val_str)
+                            r_val = _expression(r_val_str)
                             terms = [int(coeff * (r_val ** (exp[0] if isinstance(exp, tuple) else exp))) for exp, coeff in poly.as_dict().items()]
                             poly_terms_for_root[str(r_val_str)] = terms
                 except Exception:
@@ -792,9 +800,9 @@ def assess(
                         try:
                             import sympy as sp
                             lhs_raw = re.sub(r"^(?:for\s+(?:integer|real|complex)\s+[a-z],?\s*|\s*solve\s+|\s*find\s+|\s*determine\s+)+", "", eq_str.split("=")[0].strip(), flags=re.I)
-                            poly_expr = sp.sympify(re.sub(r"([0-9])([a-z])", r"\1*\2", lhs_raw).replace("^", "**"))
+                            poly_expr = _expression(re.sub(r"([0-9])([a-z])", r"\1*\2", lhs_raw).replace("^", "**"))
                             for fm in factored_match:
-                                fm_expr = sp.sympify(re.sub(r"([0-9])([a-z])", r"\1*\2", fm).replace("^", "**"))
+                                fm_expr = _expression(re.sub(r"([0-9])([a-z])", r"\1*\2", fm).replace("^", "**"))
                                 if sp.simplify(poly_expr - fm_expr) == 0:
                                     factor_passed = True
                                     break

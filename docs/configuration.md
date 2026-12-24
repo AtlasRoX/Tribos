@@ -17,7 +17,7 @@ Precedence for state directories: a specific variable (`TRIBOS_MEMORY_DIR`, `TRI
 `TRIBOS_UPLOAD_ROOT`, `TRIBOS_JOBS_DIR`, `TRIBOS_TOOL_CACHE_DIR`) wins over `TRIBOS_DATA_DIR`; with
 neither set, every store keeps its historical location under the workspace.
 
-265 variables.
+268 variables.
 
 ## State directories
 
@@ -189,8 +189,8 @@ neither set, every store keeps its historical location under the workspace.
 | Variable | Type | Default | Read at | Description |
 | --- | --- | --- | --- | --- |
 | `TRIBOS_MEM0_DIR` | path | unset | `tribos/agentic/mem0_adapter.py` | Persistent directory for Mem0 Qdrant vector DB and SQLite history. |
-| `TRIBOS_MEM0_EMBEDDER_PROVIDER` | mock \| huggingface \| openai \| gemini \| langchain | `mock` | `tribos/agentic/mem0_adapter.py` | Embedder provider for Mem0 vector store. |
-| `TRIBOS_MEM0_ENABLED` | bool | `true` | `tribos/agentic/mem0_adapter.py` | Enable persistent Mem0 memory integration for factual recall. |
+| `TRIBOS_MEM0_EMBEDDER_PROVIDER` | mock \| huggingface \| openai \| gemini \| langchain | `mock` | `tribos/agentic/mem0_adapter.py` | Embedder provider for the Mem0 vector store. mock makes random vectors and is refused outside tests. |
+| `TRIBOS_MEM0_ENABLED` | bool | `false` | `tribos/agentic/mem0_adapter.py`<br>`app/backend/main.py` | Add Mem0 vector recall to the project memory that is always on. It needs a real embedder: set TRIBOS_MEM0_EMBEDDER_PROVIDER too. |
 | `TRIBOS_MEM0_LLM_PROVIDER` | mock \| openai \| gemini \| anthropic \| langchain | `mock` | `tribos/agentic/mem0_adapter.py` | LLM provider for Mem0 extraction and consolidation. |
 | `TRIBOS_PROCEDURAL_MEMORY_ENABLED` | bool | `false` | `tribos/agentic/procedural_memory.py`<br>`tribos/evals/cli.py` | Keep methods from findings with a passing verification seal and recall them as reference templates when code or a plan is written. Evaluations and reruns ignore it unless an ablation asks for it. |
 
@@ -223,9 +223,11 @@ neither set, every store keeps its historical location under the workspace.
 | `TRIBOS_ANSWER_STYLE` | concise \| full | `concise` | `tribos/agents/prompts.py` | Answer length: `concise` answers only what was asked (direct answer first, no unrequested sections); `full` is the longer report format. |
 | `TRIBOS_CONTEXT_GATE` | bool | `true` | `tribos/agents/prompts.py` | Context gate: only query-relevant sentences with Lumo admission score K >= 1 (source-weighted, corroborated) reach the answer model. |
 | `TRIBOS_CONTEXT_GATE_CHARS` | int (1000 to 60000) | `6000` | `tribos/agents/prompts.py` | Characters of literature evidence the context gate admits (the most relevant sentences first). |
+| `TRIBOS_LLM_COPY_EDIT_ENABLED` | bool | `false` | `tribos/writer/editor.py` | Let the model rewrite a badly presented answer once (one more call, kept only if every value and caveat survives). The deterministic clean-up always runs. |
 | `TRIBOS_NORMALIZER_BUDGET_S` | float (>= 0.1) | unset | `tribos/agents/query_planner.py` | Seconds for query normalization when the caller keeps the 3.5 s default. |
 | `TRIBOS_PLANNER` | off \| auto \| always | `auto` | `tribos/agents/query_planner.py` | LLM query planner: off, auto (when heuristics are unsure) or always. |
 | `TRIBOS_RESOLVER_DISABLED` | bool | `false` | `tribos/agents/query_planner.py` | Skip the entity resolver in query normalization (1/true/yes). |
+| `TRIBOS_REVISION` | bool | `true` | `tribos/agents/orchestration/verify.py` | Let the model revise an answer once when the verifier finds a defect. Contradicted statements are removed either way. |
 | `TRIBOS_SEARCH_PLAN_WAIT_S` | float (>= 0) | `6.0` | `tribos/agents/query_planner.py` | Seconds the pipeline waits for the LLM search plan before using the heuristic one. |
 | `TRIBOS_SHOW_REASONING` | bool | `false` | `tribos/agents/authoritative_orchestrator.py` | Stream raw model reasoning to the client (it is not checked by the verifier). |
 
@@ -301,13 +303,13 @@ neither set, every store keeps its historical location under the workspace.
 | `TRIBOS_PYTHON_WORKER_MEMORY_MB` | int (256 to 16384) | `2048` | `tribos/scientific/worker.py` | Memory limit for scientific Python worker in MB. |
 | `TRIBOS_PYTHON_WORKER_TIMEOUT_S` | float (5 to 300) | `60.0` | `tribos/scientific/worker.py` | Timeout for scientific Python worker jobs in seconds. |
 | `TRIBOS_SANDBOX` | bool | `true` | `tribos/agentic/sandbox/__init__.py` | Code-execution sandbox tool; on by default, off/0/false/no disables it. |
-| `TRIBOS_SANDBOX_ALLOW_UNISOLATED` | bool | `false` | `tribos/agentic/sandbox/__init__.py` | In strict mode, still allow the subprocess backend (no OS-level isolation). Development only. Without strict mode, auto falls back to it when neither a container nor an AppContainer works. |
-| `TRIBOS_SANDBOX_BACKEND` | auto \| subprocess \| container \| appcontainer | `auto` | `tribos/agentic/sandbox/__init__.py`<br>`app/backend/desktop.py` | Isolation of model-written code: auto (first that works of container, appcontainer, subprocess), container or appcontainer (Windows, no Docker) for an OS-level boundary, subprocess for none. |
+| `TRIBOS_SANDBOX_ALLOW_UNISOLATED` | bool | `false` | `tribos/agentic/sandbox/__init__.py` | Local development only: also run model-written Python and SageMath without OS-level isolation (the subprocess backend). When off, such code is refused. |
+| `TRIBOS_SANDBOX_BACKEND` | auto \| subprocess \| container \| appcontainer | `auto` | `tribos/agentic/sandbox/__init__.py`<br>`app/backend/desktop.py` | Isolation of model-written code: auto (the first that works), container, appcontainer (Windows, no Docker), or subprocess (no OS-level isolation: needs TRIBOS_SANDBOX_ALLOW_UNISOLATED). |
 | `TRIBOS_SANDBOX_CONTAINER_ENGINE` | auto \| docker \| podman | `auto` | `tribos/agentic/sandbox/__init__.py` | Container CLI the sandbox backend uses: auto (docker or podman, whichever is on PATH), docker, podman. |
 | `TRIBOS_SANDBOX_FIGURE_DPI` | int (72 to 300) | `120` | `tribos/agentic/sandbox/container.py`<br>`tribos/agentic/sandbox/runner.py` | DPI for captured sandbox Matplotlib figures. |
 | `TRIBOS_SANDBOX_IMAGE` | str | `tribos-sandbox:local` | `tribos/agentic/sandbox/__init__.py` | Container image the container backend runs model-written code in; pin it by digest in production. |
 | `TRIBOS_SANDBOX_MAX_ARRAY_ITEMS` | int (200 to 100000) | `25000` | `tribos/agentic/sandbox/container.py`<br>`tribos/agentic/sandbox/runner.py` | Maximum array items in sandbox JSON output before truncation. |
-| `TRIBOS_SANDBOX_MAX_CONCURRENCY` | int (1 to 32) | `2` | `tribos/agentic/sandbox/__init__.py`<br>`tribos/agentic/sandbox/runner.py` | How many sandboxed executions may run at the same time. |
+| `TRIBOS_SANDBOX_MAX_CONCURRENCY` | int (1 to 32) | `2` | `tribos/agentic/sandbox/__init__.py` | How many sandboxed executions may run at the same time. |
 | `TRIBOS_SANDBOX_MAX_DISK_MB` | int (16 to 4096) | `256` | `tribos/agentic/sandbox/__init__.py` | Write budget of one sandboxed execution, in MB. |
 | `TRIBOS_SANDBOX_MAX_FIGURES` | int (1 to 20) | `6` | `tribos/agentic/sandbox/runner.py` | Maximum number of Matplotlib figures captured from one sandboxed run. |
 | `TRIBOS_SANDBOX_MAX_FIGURE_BYTES` | int (100000 to 20000000) | `3500000` | `tribos/agentic/sandbox/container.py`<br>`tribos/agentic/sandbox/runner.py` | Maximum byte size of a captured figure PNG. |
@@ -318,7 +320,7 @@ neither set, every store keeps its historical location under the workspace.
 | `TRIBOS_SANDBOX_SAGE_ALLOW_WSL` | bool | `false` | `tribos/agentic/sandbox/__init__.py` | Allow SageMath to run inside WSL, where the Python-level sandbox guards do not apply. |
 | `TRIBOS_SANDBOX_SAGE_ENABLED` | bool | `true` | `tribos/agentic/sandbox/__init__.py` | Offer the SageMath tools. TRIBOS_SANDBOX=off overrides this. |
 | `TRIBOS_SANDBOX_SAGE_TIMEOUT_S` | int (10 to 600) | `120` | `tribos/agentic/sandbox/__init__.py` | Wall-clock limit of one SageMath execution, in seconds. |
-| `TRIBOS_SANDBOX_STRICT_LIMITS` | bool | `false` | `tribos/agentic/sandbox/__init__.py` | Fail a sandboxed execution whose resource limits could not be applied instead of running it degraded. |
+| `TRIBOS_SANDBOX_STRICT_LIMITS` | bool | `false` | `tribos/agentic/sandbox/__init__.py` | Fail a sandboxed execution whose resource limits could not be applied instead of running it degraded. Also refuses Lean where it cannot run with OS-level isolation. |
 | `TRIBOS_SANDBOX_TIMEOUT_S` | int (5 to 110) | `60` | `tribos/agentic/sandbox/__init__.py` | Seconds one sandboxed execution may run. |
 
 ## TRIBOS_CONTINUUM_*: Continuum solvers (CAD, FEA, circuits, CFD)
@@ -338,12 +340,13 @@ neither set, every store keeps its historical location under the workspace.
 
 | Variable | Type | Default | Read at | Description |
 | --- | --- | --- | --- | --- |
+| `TRIBOS_BEST_OF_N` | bool | `true` | `tribos/agents/authoritative_orchestrator.py`<br>`tribos/agents/orchestration/best_of_n.py` | Revise or redraft a mathematical first draft in which the auditor finds a false statement, and keep the most accurate version. |
 | `TRIBOS_CHEM_AGENT` | bool | `true` | `tribos/agentic/chem_agent.py` | Run the chemistry agent on organic-chemistry questions: the model works the reaction as SMILES, code checks each structure and matches the target to the options, one repair on a mismatch. |
-| `TRIBOS_CODEACT` | bool | `true` | `tribos/agents/orchestration/codeact_stage.py` | Work computational questions in a persistent Python session, the model writing and fixing code step by step (CodeAct). |
+| `TRIBOS_CODEACT` | bool | `true` | `tribos/agents/authoritative_orchestrator.py`<br>`tribos/agents/orchestration/codeact_stage.py` | Work computational questions in a persistent Python session, the model writing and fixing code step by step (CodeAct). |
 | `TRIBOS_CODEACT_MAX_STEPS` | int (1 to 20) | `6` | `tribos/agents/orchestration/codeact_stage.py` | Python cells one CodeAct session may run. |
 | `TRIBOS_CONSTRUCT` | bool | `true` | `tribos/agents/orchestration/construct_stage.py` | Construct mode: evolutionary search for constructions that beat a known bound, scored exactly by code. |
 | `TRIBOS_CONSTRUCT_GENERATIONS` | int (1 to 200) | `10` | `tribos/agents/orchestration/construct_stage.py` | Programs one construct-mode search writes (each is one model call and one sandbox run; two at a time). |
-| `TRIBOS_CROSS_CHECK` | bool | `false` | `tribos/agents/orchestration/cross_check.py` | Check a self-contained, multiple-choice or yes/no answer no code computed against an independent solution; adjudicate and rewrite on disagreement (1 model call, 2 more if they disagree). |
+| `TRIBOS_EXACT_FACTS` | bool | `true` | `tribos/agentic/plan_execute.py`<br>`tribos/agents/authoritative_orchestrator.py`<br>`tribos/agents/orchestration/critical_stage.py` (+1) | Compute what the question asks exactly in code before the answer is drafted (initial-value problems, finite number theory, polynomials, critical points). |
 | `TRIBOS_FORMAL` | bool | `true` | `tribos/verify/formal/prove.py` | Formal Lean 4 checking of 'prove ...' questions (used only when Lean is installed). |
 | `TRIBOS_FORMAL_BACKGROUND` | bool | `true` | `tribos/agentic/formal_proof.py` | Run the Lean formal proof beside the rest of the run; the answer waits for it only when it is written. |
 | `TRIBOS_FORMAL_BLUEPRINT` | bool | `true` | `tribos/verify/formal/prove.py` | When a direct Lean proof fails (Mathlib projects): split it into lemmas, prove each, and check the assembled file. |
@@ -396,5 +399,5 @@ neither set, every store keeps its historical location under the workspace.
 
 | Variable | Type | Default | Read at | Description |
 | --- | --- | --- | --- | --- |
-| `PYTEST_CURRENT_TEST` | str | unset | `tribos/agentic/jobs.py`<br>`tribos/agentic/router_store.py`<br>`tribos/agentic/sandbox/runner.py` (+8) | Set by pytest; `auto` switches and default stores treat its presence as a test run. Never set it yourself. |
+| `PYTEST_CURRENT_TEST` | str | unset | `tribos/agentic/jobs.py`<br>`tribos/agentic/mem0_adapter.py`<br>`tribos/agentic/router_store.py` (+9) | Set by pytest; `auto` switches and default stores treat its presence as a test run. Never set it yourself. |
 | `TRIBOS_LOAD_DOTENV` | bool | `true` | `app/backend/main.py` | Load the workspace `.env` when the API module is imported; tests/conftest.py sets 0 so a developer `.env` never reaches pytest. |

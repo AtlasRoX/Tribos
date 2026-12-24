@@ -6,7 +6,11 @@ The gate a candidate has to pass. The stages run in this order and the first fai
 3. honesty: more unevaluated answers than the reference, or a pass without a verified report, is refused;
 4. regression: on the regression split the verified pass rate may not fall below the reference by more than the
    tolerance (default 0), and the number of critical defects may not grow;
-5. pareto: the candidate must improve on its parent, and no candidate in the archive may be better throughout.
+5. pareto: the candidate must improve on its parent by more than chance explains, and no candidate in the archive may
+   be better throughout. More verified answers, or fewer answers with a critical defect, count only when the paired
+   statistics of the ablation suite (tribos/eval/ablation/stats.py) call them a `win`: the 95% bootstrap interval over
+   tasks and repeats excludes 0 and the exact McNemar test gives p < 0.05. At least 6 tasks have to change for that, so
+   one more solved task never passes. Fewer tokens count when the interval of the paired differences excludes 0.
 
 Wall-clock time takes part in the ranking and can veto a candidate that is much slower, but a faster run alone is not
 an improvement: the same harness measured twice differs by more than most changes would.
@@ -19,14 +23,16 @@ import re
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Literal
 
+import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
-from .benchmark import _SECRET, Metrics, Scorecard
+from ..eval.ablation.stats import Decision, Interval, bootstrap_interval, decide
+from .benchmark import _SECRET, Metrics, Scorecard, TaskResult
 
 Stage = Literal["firewall", "ci", "honesty", "regression", "pareto"]
 CiScope = Literal["fast", "full"]
@@ -191,13 +197,13 @@ def honesty_problems(candidate: Scorecard, reference: Scorecard) -> list[str]:
     """Passes that are not backed by a verification, and unevaluated answers that replace evaluated ones."""
     if not candidate.comparable(reference):
         return [f"the {candidate.split} results were not measured with the same tasks and pinned settings"]
-    out = [f"{r.task_id} counts as verified without a correct answer and a verified report"
+    out = [f"{r.run_id} counts as verified without a correct answer and a verified report"
            for r in candidate.results if r.outcome == "verified"
            and (r.truth is not True or r.critical_defects or (r.engine != "formal" and r.verifier_status != "verified"))]
     if candidate.metrics != Metrics.of(candidate.results):
         out.append(f"the {candidate.split} metrics do not follow from the results")
-    before = {r.task_id for r in reference.results if r.outcome == "not_evaluated"}
-    after = {r.task_id for r in candidate.results if r.outcome == "not_evaluated"}
+    before = {r.run_id for r in reference.results if r.outcome == "not_evaluated"}
+    after = {r.run_id for r in candidate.results if r.outcome == "not_evaluated"}
     if len(after) > len(before):
         out.append(f"{len(after)} {candidate.split} answers were not evaluated, {len(before)} before "
                    f"(new: {', '.join(sorted(after - before))})")
@@ -236,21 +242,66 @@ def compare(a: Metrics, b: Metrics, config: GateConfig) -> dict[str, int]:
     }
 
 
-def pareto_problems(candidate: Metrics, parent: Metrics, others: dict[str, Metrics], config: GateConfig) -> list[str]:
+class Evidence(BaseModel):
+    """The candidate against its parent on the same tasks and repeats."""
+
+    verified: Decision  # answers that count as verified
+    defects: Decision  # answers without a critical defect
+    tokens: Interval | None  # 95% interval of the mean difference in tokens per task; None when a run did not report them
+
+    @property
+    def fewer_tokens(self) -> bool:
+        return self.tokens is not None and self.tokens.sign < 0
+
+
+def _by_task(results: Sequence[TaskResult]) -> dict[str, list[TaskResult]]:
+    out: dict[str, list[TaskResult]] = {}
+    for r in sorted(results, key=lambda r: (r.task_id, r.repeat)):
+        out.setdefault(r.task_id, []).append(r)
+    return out
+
+
+def evidence(candidate: Sequence[TaskResult], parent: Sequence[TaskResult]) -> Evidence:
+    """The paired statistics of two sets of results. Both must hold the same tasks and repeats."""
+    new, old = _by_task(candidate), _by_task(parent)
+    if sorted((r.task_id, r.repeat) for r in candidate) != sorted((r.task_id, r.repeat) for r in parent):
+        raise ValueError("the results to compare do not hold the same tasks and repeats")
+    pairs = [(old[task], new[task]) for task in sorted(new)]
+    tokens = None
+    if all(r.tokens is not None for r in (*candidate, *parent)):
+        tokens = bootstrap_interval([
+            np.array([float(y.tokens or 0) - float(x.tokens or 0) for x, y in zip(a, b, strict=True)]) for a, b in pairs])
+    return Evidence(
+        verified=decide([([r.outcome == "verified" for r in a], [r.outcome == "verified" for r in b]) for a, b in pairs]),
+        defects=decide([([not r.critical_defects for r in a], [not r.critical_defects for r in b]) for a, b in pairs]),
+        tokens=tokens)
+
+
+def pareto_problems(candidate: Sequence[TaskResult], parent: Sequence[TaskResult], others: Mapping[str, Metrics],
+                    config: GateConfig) -> list[str]:
     """Why the candidate is no improvement, or an empty list.
 
     It must verify more answers than its parent without more critical defects, or be better on defects or tokens and
-    worse on nothing. And no member of the archive may be better somewhere and at least as good everywhere else."""
-    c = compare(candidate, parent, config)
+    worse on nothing. Every improvement has to be decided by the paired statistics (`evidence`): one that chance explains
+    as well is refused. And no member of the archive may be better somewhere and at least as good everywhere else."""
+    now = Metrics.of(candidate)
+    c, proof = compare(now, Metrics.of(parent), config), evidence(candidate, parent)
     better = [k for k, v in c.items() if v > 0 and k != "median_wall_clock"]
     worse = [k for k, v in c.items() if v < 0]
-    more_verified = c["verified_pass_rate"] > 0 and c["critical_defect_rate"] >= 0
-    if not more_verified and (not better or worse):
-        if better:
-            return [f"better on {', '.join(better)} but worse on {', '.join(worse)} than the parent"]
+    if not better:
         return ["no improvement on the parent beyond measurement noise"]
+    decided = {"verified_pass_rate": proof.verified.verdict == "win", "critical_defect_rate": proof.defects.verdict == "win",
+               "median_tokens": proof.fewer_tokens}
+    proven = [k for k in better if decided[k]]
+    more_verified = "verified_pass_rate" in proven and c["critical_defect_rate"] >= 0
+    if not more_verified and (not proven or worse):
+        if worse and proven:
+            return [f"better on {', '.join(proven)} but worse on {', '.join(worse)} than the parent"]
+        shown = {"verified_pass_rate": proof.verified.text, "critical_defect_rate": proof.defects.text,
+                 "median_tokens": "the 95% interval of the difference in tokens includes 0"}
+        return [f"undecided: the gain on {k} is within chance: {shown[k]}" for k in better if not decided[k]]
     for name, other in others.items():
-        o = compare(other, candidate, config)
+        o = compare(other, now, config)
         if min(o.values()) >= 0 and any(v > 0 for k, v in o.items() if k != "median_wall_clock"):
             return [f"{name} is better throughout"]
     return []

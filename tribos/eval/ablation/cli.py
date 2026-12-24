@@ -46,9 +46,14 @@ def parser() -> argparse.ArgumentParser:
         help="comma-separated: layers, leave-one-out, modes, or configurations such as core+gaps, full-nli, "
         f"core@debate. Layers: {', '.join(LAYERS)}. Modes: {', '.join(MODES)}. Core always takes part",
     )
-    run.add_argument("--smoke", action="store_true", help="the 10-task subset")
+    run.add_argument("--smoke", action="store_true", help="the 10-task subset of v1, or of the dev split of v2")
     run.add_argument(
         "--benchmark", default="v1", help="version of the pinned tasks: a folder of tribos/eval/ablation/tasks"
+    )
+    run.add_argument(
+        "--split",
+        choices=("dev", "sealed_test"),
+        help="for a benchmark with splits; dev if not given. sealed_test decides about a finished change: never tune on it",
     )
     run.add_argument("--tasks", default="", help="comma-separated task ids")
     run.add_argument("--repeats", type=int, default=1)
@@ -114,7 +119,7 @@ def _run(args: argparse.Namespace) -> int:
         raise ValueError("procedural_memory needs --skills: with an empty store the layer could not do anything")
     if args.skills is not None and not args.skills.is_file():
         raise ValueError(f"no skill store at {args.skills}")
-    tasks = load_tasks(args.benchmark)
+    tasks = load_tasks(args.benchmark, split=args.split)
     chosen = tasks.select(smoke=args.smoke, ids=[t.strip() for t in args.tasks.split(",") if t.strip()])
     plan = Plan(
         models=[ModelTier.parse(m) for m in args.model] or [ModelTier(model_id=MODEL_NAME)],
@@ -139,6 +144,12 @@ def _run(args: argparse.Namespace) -> int:
         f"{plan.repeats} repeat(s) = "
         f"{plan.runs} runs, at most {plan.most_tokens:,} tokens."
     )
+    print(f"Benchmark: {tasks.version}, {tasks.split} ({len(tasks.tasks)} tasks, sha256 {tasks.sha256[:12]})")
+    if tasks.split == "sealed_test":
+        print(
+            "These tasks are sealed: use them once, for a change that is finished. Prompts, conventions, rules and "
+            "settings must not be tuned on their questions or results."
+        )
     print("Configurations: " + ", ".join(c.name for c in configs))
     if not (args.live or args.dry_run):
         print("Nothing was run. Add --dry-run to rehearse without cost, or --live and --max-tokens to call the models.")

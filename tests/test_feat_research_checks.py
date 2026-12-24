@@ -781,7 +781,6 @@ def test_best_of_n_keeps_the_draft_with_fewest_false_statements(monkeypatch):
     from tribos.agents.orchestration import llm_call
 
     fake = SimpleNamespace(get_llm=lambda **k: Llm(), _edit_llm_kwargs=lambda m: {})
-    monkeypatch.setattr(bon, "orchestrator_module", lambda: fake)
     monkeypatch.setattr(llm_call, "orchestrator_module", lambda: fake)
     run = SimpleNamespace(candidate_response="Since $2 + 2 = 5$, the claim holds.", llm_ok=True, synthesis_prompt="p",
                           system_prompt="s", synthesis_model="m", model_name="m", api_key=None, tool_results={},
@@ -800,7 +799,7 @@ def test_best_of_n_keeps_the_draft_with_fewest_false_statements(monkeypatch):
     # A draft with no false statement is left alone and costs nothing.
     run2 = SimpleNamespace(**{**vars(run), "candidate_response": good, "execution_artifacts": {}})
     asyncio.run(bon.best_of_n(run2))
-    assert run2.execution_artifacts == {}
+    assert run2.execution_artifacts == {"pipeline_layers": {"best_of_n": "entered"}}
 
 
 def test_the_damped_double_pendulum_balances_energy_and_damping_work():

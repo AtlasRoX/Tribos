@@ -55,6 +55,7 @@ PROTECTED: tuple[str, ...] = (
     "tribos/writer/genui.py",
     "tribos/agents/prompts.py",
     "tribos/evals/*",
+    "tribos/eval/*",  # the gate decides with its statistics
     "tribos/evolve/*.py",
     "tribos/evolve/benchmarks/*",
     "tribos/config/*",

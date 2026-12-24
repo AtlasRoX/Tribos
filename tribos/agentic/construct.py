@@ -24,6 +24,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from .budget import BudgetExhausted
+
 CODE_RE = re.compile(r"```(?:python|py)?[ \t]*\n(.*?)```", re.S | re.I)
 RUN_TIMEOUT_S = 30.0
 BATCH = 2  # programs written and scored concurrently per generation
@@ -318,6 +320,8 @@ async def search(problem: Problem, ask: Callable[[str, str], Awaitable[str]], *,
                 history.append({"program": len(history), "best": best().value, "value": r.value, "valid": r.valid})
                 if on_progress is not None:
                     await on_progress(written, r, best())
+        if any(isinstance(r, BudgetExhausted) for r in results):
+            break  # the best program so far stands
     top = best()
     confirm = await asyncio.to_thread(rescore, problem, top.candidate) if top.valid else {"valid": False}
     return {"problem": problem, "best": top, "history": history, "programs": len(db), "valid_programs":

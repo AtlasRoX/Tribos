@@ -5,9 +5,13 @@ inside a Mathlib project when TRIBOS_LEAN_PROJECT points to one) with a timeout 
 status is one of:
 
 - "verified": a clean compile, and the code uses no `sorry`, `admit` or new `axiom`;
-- "failed": the compiler reported errors (the messages are parsed), or the code relies on sorry/admit/axioms;
+- "failed": the compiler reported errors (the messages are parsed), the code relies on sorry/admit/axioms, or it uses
+  a command that executes code, such as `#eval` (Lean is not started);
 - "timeout": the check ran past TRIBOS_FORMAL_TIMEOUT_S;
-- "unavailable": no Lean executable was found (TRIBOS_LEAN_PATH or PATH).
+- "unavailable": no Lean executable was found (TRIBOS_LEAN_PATH or PATH), or the sandbox settings require an
+  isolation Lean cannot have here.
+
+The code is model-written: isolation.py holds what confines it (the environment, the refused commands, the sandbox).
 
 Results are cached by the hash of (code, checker command), so the same proof is checked once.
 """
@@ -31,6 +35,8 @@ from collections import OrderedDict
 from typing import Any, cast
 
 from tribos.config.settings import get_bool, get_float, get_str
+
+from . import isolation
 
 STATUS_TITLES = {
     "verified": "formally verified (Lean)",
@@ -256,13 +262,15 @@ def _kill_tree(pid: int) -> None:
     # (possibly recycled) pid, which is how unrelated servers were killed.
 
 
-def _run_tree(argv: list[str], cwd: str, timeout: float) -> subprocess.CompletedProcess[str]:
-    """subprocess.run with capture, except that a timeout kills the whole process tree before reading the pipes."""
+def _run_tree(argv: list[str], cwd: str, timeout: float, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    """subprocess.run with capture, except that a timeout kills the whole process tree before reading the pipes. The
+    child gets `env`, by default the allowlist (isolation.lean_env): never the server's own environment."""
     # A fixed argv of the configured checker, no shell.
     with subprocess.Popen(  # nosec B603
         # Lean writes UTF-8; the platform default (cp1252 on Windows) would garble "ℕ" in its messages.
-        argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
-        errors="replace", preexec_fn=_limit_memory if os.name == "posix" else None,  # noqa: PLW1509
+        argv, cwd=cwd, env=env if env is not None else isolation.lean_env(cwd, cwd),
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
+        preexec_fn=_limit_memory if os.name == "posix" else None,  # noqa: PLW1509
     ) as proc:
         try:
             stdout, stderr = proc.communicate(timeout=timeout)
@@ -283,6 +291,15 @@ def check_lean(code: str, timeout_s: float | None = None) -> dict[str, Any]:
     if command is None:
         return {"status": "unavailable", "title": STATUS_TITLES["unavailable"], "messages": [], "cached": False,
                 "error": "Lean is not installed (set TRIBOS_LEAN_PATH, or put lean on PATH)."}
+    refused = isolation.runs_code(code)
+    if refused:
+        return {"status": "failed", "title": STATUS_TITLES["failed"], "messages": [], "cached": False, "refused": refused,
+                "error": f"Lean was not started: the code uses {', '.join(refused[:5])}, which can execute programs or "
+                         "read files while the proof is checked. Write the proof without it."}
+    confinement = isolation.choose(command)
+    if confinement.refused:
+        return {"status": "unavailable", "title": STATUS_TITLES["unavailable"], "messages": [], "cached": False,
+                "error": f"Lean was not started: {confinement.refused}."}
     timeout = float(timeout_s if timeout_s is not None else get_float("TRIBOS_FORMAL_TIMEOUT_S"))
     key = hashlib.sha256(("\0".join(command["argv"]) + "\0" + str(command["cwd"]) + "\0" + code).encode()).hexdigest()
     with _CACHE_LOCK:
@@ -307,7 +324,9 @@ def check_lean(code: str, timeout_s: float | None = None) -> dict[str, Any]:
                 # Lean then reported "failed to read file" for library files, which the repair loop took for a proof
                 # error.
                 with _LEAN_SLOTS:
-                    proc = _run_tree([*command["argv"], path], command["cwd"] or work, timeout)
+                    proc = (isolation.run_isolated(confinement, checked, timeout) if confinement.os_isolated else
+                            _run_tree([*command["argv"], path], command["cwd"] or work, timeout,
+                                      isolation.lean_env(work, work)))
             except subprocess.TimeoutExpired:
                 result: dict[str, Any] = {"status": "timeout", "title": STATUS_TITLES["timeout"], "messages": [],
                           "error": f"Lean did not finish within {timeout:g} s."}
@@ -357,7 +376,7 @@ def check_lean(code: str, timeout_s: float | None = None) -> dict[str, Any]:
     messages = [m for m in messages if m["line"] not in audit_lines or m["severity"] == "error"]
     result = {"status": status, "title": STATUS_TITLES[status], "messages": messages[:50], "error": error,
               "unproved": unproved, "axioms": reports, "output": output.replace(path, "Proof.lean")[-4000:],
-              "checker": command["kind"], "dropped_imports": dropped}
+              "checker": command["kind"], "isolation": confinement.name, "dropped_imports": dropped}
     with _CACHE_LOCK:
         _CACHE[key] = result
         while len(_CACHE) > _CACHE_SIZE:

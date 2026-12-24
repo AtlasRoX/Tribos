@@ -353,6 +353,17 @@ async def activity(project_id: str = ProjectIdPath, limit: int = Query(default=5
 # -- Mem0 Integration ---------------------------------------------------------------------------------------------
 
 
+def _writable_mem0() -> Any:
+    """The Mem0 adapter for a change, or 409 while Mem0 is off (its default)."""
+    from tribos.agentic.mem0_adapter import get_mem0_adapter
+
+    adapter = get_mem0_adapter()
+    if not adapter.enabled:
+        raise HTTPException(status_code=409, detail="Mem0 memory is off. Set TRIBOS_MEM0_ENABLED=1 and choose an "
+                                                    "embedder with TRIBOS_MEM0_EMBEDDER_PROVIDER.")
+    return adapter
+
+
 @router.get("/{project_id}/mem0")
 async def get_project_mem0(
     project_id: str = ProjectIdPath,
@@ -388,9 +399,9 @@ async def add_project_mem0(
     store = get_project_store()
     if not await asyncio.to_thread(store.is_member, project_id, user_id):
         raise HTTPException(status_code=404, detail="Project not found")
-    from tribos.agentic.mem0_adapter import Mem0Provenance, get_mem0_adapter
+    from tribos.agentic.mem0_adapter import Mem0Provenance
 
-    adapter = get_mem0_adapter()
+    adapter = _writable_mem0()
     prov = Mem0Provenance(
         memory_type=req.memory_type,
         origin="api_user",
@@ -416,9 +427,7 @@ async def patch_project_mem0(
     store = get_project_store()
     if not await asyncio.to_thread(store.is_member, project_id, user_id):
         raise HTTPException(status_code=404, detail="Project not found")
-    from tribos.agentic.mem0_adapter import get_mem0_adapter
-
-    adapter = get_mem0_adapter()
+    adapter = _writable_mem0()
     if req.invalidate:
         result = await asyncio.to_thread(
             adapter.invalidate, memory_id, reason=req.invalidation_reason or "invalidated by user",
@@ -444,8 +453,6 @@ async def delete_project_mem0(
     store = get_project_store()
     if not await asyncio.to_thread(store.is_member, project_id, user_id):
         raise HTTPException(status_code=404, detail="Project not found")
-    from tribos.agentic.mem0_adapter import get_mem0_adapter
-
-    adapter = get_mem0_adapter()
+    adapter = _writable_mem0()
     result = await asyncio.to_thread(adapter.delete, memory_id, user_id=user_id, project_id=project_id)
     return {"project_id": project_id, "memory_id": memory_id, "result": result}

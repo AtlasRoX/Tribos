@@ -227,7 +227,7 @@ def parse_ode_problem(question: str) -> OdeProblem | None:
             rhs = safe_parse_expr(rhs_s.strip(), local_dict=local)
         except Exception:  # noqa: BLE001 - not an equation this module can read
             continue
-        expr = sp.nsimplify(sp.sympify(lhs - rhs), rational=True)
+        expr = sp.nsimplify(lhs - rhs, rational=True)
         allowed = {sp.Symbol(ind), *(_derivative_symbol(k) for k in range(order + 1))}
         if not expr.free_symbols <= allowed or _derivative_symbol(order) not in expr.free_symbols:
             continue

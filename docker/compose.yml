@@ -9,8 +9,8 @@
 #
 # Model-written code never runs in the API container: the API holds the credentials. The container backend
 # starts the `sandbox-image` below with --network none, --read-only, no capabilities and a non-root user, so the
-# code cannot reach the API, the host or the internet. Set TRIBOS_SANDBOX_BACKEND=container to use it, and
-# TRIBOS_SANDBOX_STRICT_LIMITS=on to refuse to run without it.
+# code cannot reach the API, the host or the internet. Set TRIBOS_SANDBOX_BACKEND=container to use it.
+# Without it the code is refused.
 #
 # Both ports are published on 127.0.0.1 only, so the API and the web app are reachable from this machine and not
 # from the network. To expose them (behind a TLS proxy, with TRIBOS_API_TOKENS or TRIBOS_JWT_SECRET set and never
@@ -29,9 +29,9 @@ services:
         required: false
     environment:
       TRIBOS_DATA_DIR: /data
-      # This container holds the API credentials and has no container runtime, so the sandbox's auto mode would
-      # run model-written code here without an OS-level boundary. Strict mode refuses that (AUDIT-008); to enable
-      # code execution, give the sandbox a container runtime it can reach rather than lifting this.
+      # This container holds the API credentials and has no container runtime, so model-written code is refused here
+      # (AUDIT-008). To enable code execution, give the sandbox a container runtime it can reach; never set
+      # TRIBOS_SANDBOX_ALLOW_UNISOLATED in this container.
       TRIBOS_SANDBOX_STRICT_LIMITS: ${TRIBOS_SANDBOX_STRICT_LIMITS:-1}
       # The browser origin of the web service below; extend it if you publish the web app elsewhere.
       TRIBOS_CORS_ORIGINS: ${TRIBOS_CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}

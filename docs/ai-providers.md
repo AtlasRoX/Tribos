@@ -30,7 +30,13 @@ a model of another provider.
 
 **On a server:** set the key in `.env` and restart. Each provider with a key offers its models in the model menu.
 
+A key found in a Windows environment variable, such as `GROQ_API_KEY`, also makes its provider ready. Settings says so
+when a key comes from there.
+
 ## Choose the models
+
+The model in use is shown beside the question box. Click it to choose another one, or to add one: pick the provider,
+type the model id and press *Add and use*. The ids the provider serves are suggested while you type.
 
 Every provider starts with a few models. *Load all models* asks the provider for its own list; tick the ones you want in
 the menu. You can also type a model id. NVIDIA, Ollama and LM Studio start with an empty list, because what they serve
@@ -45,7 +51,10 @@ TRIBOS_LLM_MODEL=ollama:llama3:8b
 
 A bare id works when its name says whose model it is, such as `claude-opus-5-6` or `gemini-helium`. Any other bare id is
 taken as an OpenAI model. When no model is chosen, Tribos uses `TRIBOS_LLM_MODEL`, or else the first model of a provider
-that is set up.
+that is set up. A provider whose models you picked goes before one that only has a key.
+
+Some free plans allow only a few thousand tokens per minute, which is less than one research question needs. Tribos then
+says how much was needed and allowed: choose another model, or a lower effort.
 
 ## Add any other provider
 

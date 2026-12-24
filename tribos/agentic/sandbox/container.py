@@ -23,8 +23,8 @@ The container is started with:
 - a minimal environment    no API keys, no tokens, no host environment
 
 Container runtimes are a Linux feature. On macOS the Docker Desktop VM provides them; on Windows they need WSL2.
-Where no runtime is available the gateway falls back to the subprocess backend with a loud warning, unless strict
-isolation is configured, in which case it refuses to run at all.
+Where neither a runtime nor the Windows AppContainer is available the gateway refuses to run the code. Only
+TRIBOS_SANDBOX_ALLOW_UNISOLATED (local development) lets it fall back to the subprocess backend, with a loud warning.
 """
 
 from __future__ import annotations
@@ -45,6 +45,7 @@ from .process import (
     kill_tree,
     process_group_kwargs,
     read_capped,
+    read_result_file,
     rmtree,
 )
 
@@ -219,7 +220,7 @@ class ContainerBackend:
         return engine == "python"
 
     def run(self, request: Any) -> dict[str, Any]:
-        from .runner import _BOOTSTRAP, _empty
+        from .runner import _BOOTSTRAP, _empty, queue_wait_s, run_semaphore
 
         engine_path = _container_engine()
         if engine_path is None:
@@ -232,7 +233,15 @@ class ContainerBackend:
         max_disk_bytes = int(request.max_disk_mb or 256) * 1024 * 1024
         max_processes = int(request.max_processes or 64)
 
-        root = tempfile.mkdtemp(prefix=RUN_PREFIX)
+        # The slots are shared with the other backends: each concurrent run can take the full memory limit.
+        slots = run_semaphore()
+        if not slots.acquire(timeout=queue_wait_s(timeout_s)):
+            return _empty("busy", "the sandbox is busy; try again in a moment")
+        try:
+            root = tempfile.mkdtemp(prefix=RUN_PREFIX)
+        except OSError as exc:
+            slots.release()
+            return _empty("failed", f"no run directory could be created: {type(exc).__name__}")
         # Three directories with three different trust levels:
         #   inputs/  the uploaded files, mounted read-only into the container;
         #   io/      the bootstrap, the config and the code cell: read by the container, written by the host;
@@ -296,6 +305,7 @@ class ContainerBackend:
                 "max_table_rows": 50,
                 "allowed_modules": _allowed_modules(),
                 "banned_attributes": _banned("BANNED_ATTRIBUTES"),
+                "banned_modules": _banned("BANNED_MODULES"),
                 "banned_names": _banned("BANNED_NAMES"),
                 "banned_calls": _banned("BANNED_CALLS"),
                 "reader_functions": _banned("READER_FUNCTIONS"),
@@ -376,8 +386,7 @@ class ContainerBackend:
                 )
 
             try:
-                with open(out_path, encoding="utf-8") as fh:
-                    payload = json.load(fh)
+                payload = read_result_file(out_path, out_dir)
             except (OSError, ValueError):
                 tail = stderr.strip().splitlines()[-1:] if stderr.strip() else []
                 reason = tail[0][:300] if tail else f"the container exited with code {proc.returncode if proc else 'unknown'}"
@@ -408,6 +417,7 @@ class ContainerBackend:
             return _empty("failed", f"{type(exc).__name__}: {str(exc)[:200]}")
         finally:
             rmtree(root)
+            slots.release()
 
 
 def _stop_container(engine: str, name: str) -> None:

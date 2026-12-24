@@ -248,6 +248,7 @@ def subprocess_runner(workspace: Path, spec: RunSpec, tasks: Sequence[BenchTask]
 
 class TaskResult(BaseModel):
     task_id: str
+    repeat: int = 0
     engine: Engine
     outcome: Outcome
     truth: bool | None  # the deterministic ground-truth checks; None when there was nothing to compare
@@ -258,6 +259,11 @@ class TaskResult(BaseModel):
     failed_checks: list[str] = Field(default_factory=list)
     defects: list[str] = Field(default_factory=list)
     reasons: list[str] = Field(default_factory=list)
+
+    @property
+    def run_id(self) -> str:
+        """The name of this run among the repeats of its task; also the name of its trace folder."""
+        return f"{self.task_id}-r{self.repeat + 1}" if self.repeat else self.task_id
 
 
 class _StoredRun:
@@ -393,21 +399,24 @@ class Scorecard(BaseModel):
     metrics: Metrics
 
     def comparable(self, other: Scorecard) -> bool:
-        return (self.split, self.spec_fingerprint, self.suite_fingerprint, [r.task_id for r in self.results]) == (
-            other.split, other.spec_fingerprint, other.suite_fingerprint, [r.task_id for r in other.results])
+        return (self.split, self.spec_fingerprint, self.suite_fingerprint, [r.run_id for r in self.results]) == (
+            other.split, other.spec_fingerprint, other.suite_fingerprint, [r.run_id for r in other.results])
 
 
 def evaluate_split(candidate: str, split: Split, suite: Suite, spec: RunSpec, workspace: Path,
-                   runner: RolloutRunner) -> tuple[Scorecard, dict[str, TaskTrace]]:
-    """Run and grade every task of one split; returns the scorecard and the raw traces by task id."""
+                   runner: RolloutRunner, repeats: int = 1) -> tuple[Scorecard, dict[str, TaskTrace]]:
+    """Run and grade every task of one split `repeats` times; returns the scorecard and the raw traces by run id."""
     tasks = suite.split(split)
-    raw = {r.task_id: r for r in runner(workspace, spec, tasks)}
     results: list[TaskResult] = []
     traces: dict[str, TaskTrace] = {}
-    for task in tasks:
-        rollout = raw.get(task.id) or RawRollout(task_id=task.id, error="the runner returned nothing for this task")
-        results.append(grade(task, rollout))
-        traces[task.id] = build_trace(task.case.query, rollout.payload, tool_io=rollout.tool_io, error=rollout.error)
+    for repeat in range(repeats):
+        raw = {r.task_id: r for r in runner(workspace, spec, tasks)}
+        for task in tasks:
+            rollout = raw.get(task.id) or RawRollout(task_id=task.id, error="the runner returned nothing for this task")
+            result = grade(task, rollout).model_copy(update={"repeat": repeat})
+            results.append(result)
+            traces[result.run_id] = build_trace(task.case.query, rollout.payload, tool_io=rollout.tool_io,
+                                                error=rollout.error)
     card = Scorecard(candidate=candidate, split=split, spec_fingerprint=spec.fingerprint(),
                      suite_fingerprint=suite.fingerprint, results=results, metrics=Metrics.of(results))
     return card, traces

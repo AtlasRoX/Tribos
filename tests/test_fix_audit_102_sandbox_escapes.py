@@ -42,7 +42,7 @@ def test_sagemath_is_refused_under_strict_isolation(monkeypatch):
     monkeypatch.setenv("TRIBOS_SANDBOX_STRICT_LIMITS", "1")
     monkeypatch.delenv("TRIBOS_SANDBOX_ALLOW_UNISOLATED", raising=False)
     backend, reason = gateway._select_backend(gateway.ENGINE_SAGE)
-    assert backend is None and "strict isolation" in reason
+    assert backend is None and "without OS-level isolation" in reason
     monkeypatch.setenv("TRIBOS_SANDBOX_ALLOW_UNISOLATED", "1")
     backend, reason = gateway._select_backend(gateway.ENGINE_SAGE)
     assert backend is not None and reason is None

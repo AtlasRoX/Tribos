@@ -70,11 +70,15 @@ CI `sandbox-boundary` job does exactly this on every change under `docker/**`.
 |---|---|---|
 | `container` | Production. The code must not share a trust domain with the host. | The runtime or the image is missing: the run is refused. |
 | `appcontainer` | The Windows app, and Windows machines without a container runtime. No administrator rights needed. | Windows cannot isolate the child (checked by a real probe): the run is refused. |
-| `subprocess` | Local development on a machine without a container runtime. | Never fails, but **is not a boundary**. |
-| `auto` | The default. Container when usable, otherwise the subprocess backend. | Falls back silently to the subprocess backend. |
+| `subprocess` | Local development on a machine without a container runtime. | `TRIBOS_SANDBOX_ALLOW_UNISOLATED=1` is not set: the run is refused, because this backend **is not a boundary**. |
+| `auto` | The default. Container when usable, then the Windows AppContainer. | Neither works: the run is refused. With `TRIBOS_SANDBOX_ALLOW_UNISOLATED=1` it falls back to the subprocess backend with a warning in the log. |
 
-`auto` is a convenience, not a policy. **Set `TRIBOS_SANDBOX_BACKEND=container` in production** so that a
-missing runtime is a hard, visible failure instead of a quiet downgrade to an unisolated backend.
+**Set `TRIBOS_SANDBOX_BACKEND=container` in production**, so that the choice of boundary does not depend on what a
+host happens to have installed.
+
+**Local development without Docker (Linux, macOS).** Model-written code is refused there by default. To run it as a
+plain child process of the server, set `TRIBOS_SANDBOX_ALLOW_UNISOLATED=1` in your own `.env`. That code can then read
+what your user account can read: never set it on a shared server.
 
 ### gVisor
 
@@ -98,7 +102,7 @@ backend does not drive nsjail today. Use it behind a custom backend, not as a dr
 ### On macOS and Windows
 
 Container runtimes are a Linux feature. On macOS, Docker Desktop provides them through its VM. On Windows,
-they need WSL2. Where no runtime is available the subprocess backend is the fallback, and the SageMath WSL
+they need WSL2; without them the AppContainer backend is used. The SageMath WSL
 mode (`TRIBOS_SANDBOX_SAGE_ALLOW_WSL`) is a separate concern entirely — see the security page.
 
 ### SageMath through WSL
@@ -121,8 +125,11 @@ TRIBOS_SANDBOX_STRICT_LIMITS=1
 Two things change:
 
 1. A run whose resource limits could not be applied **fails** instead of continuing degraded.
-2. The subprocess backend is **refused**, unless `TRIBOS_SANDBOX_ALLOW_UNISOLATED=1` is set explicitly. That
-   override exists for development only; in production, treat it as a configuration error.
+2. Lean is **refused** where it cannot run with OS-level isolation.
+
+The subprocess backend and SageMath are refused with or without strict mode, unless
+`TRIBOS_SANDBOX_ALLOW_UNISOLATED=1` is set. That override exists for local development only; in production, treat it
+as a configuration error.
 
 ## 5. Reading the degraded flag
 
@@ -178,9 +185,10 @@ The order of response, from cheapest to most drastic:
    preview is already row- and column-bounded.
 4. **The disk budget trips.** The write budget is real: the code is producing more than it should. Raise
    `TRIBOS_SANDBOX_MAX_DISK_MB` only with a reason.
-5. **The concurrency ceiling is hit.** `TRIBOS_SANDBOX_MAX_CONCURRENCY` (default 2) bounds how many runs may be
-   in flight; the next one reports `busy` rather than queueing without bound. Raise it if the host has the
-   memory for it: each concurrent run can take the full `TRIBOS_SANDBOX_MEMORY_MB`.
+5. **The concurrency ceiling is hit.** `TRIBOS_SANDBOX_MAX_CONCURRENCY` (default 2) bounds how many Python runs may
+   be in flight in one server process, whichever backend runs them. The next one waits for a slot for 30 s or its own
+   time limit, whichever is longer, and then reports `busy`. A busy run leaves no files. Raise the setting if the host
+   has the memory for it: each concurrent run can take the full `TRIBOS_SANDBOX_MEMORY_MB`.
 
 The container backend enforces the memory, disk and process limits in the kernel, so those cannot be "failed"
 the way an in-process `setrlimit` can — the container simply dies, and the report says the run ended without a

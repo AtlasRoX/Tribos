@@ -263,3 +263,31 @@ def test_scenario_5_simple_self_contained_math_task_no_prohibited_tools_and_targ
     q_lower = q.lower()
     assert "do not search the web" in q_lower or "no search" in q_lower
     assert "formal prover" in q_lower
+
+
+def test_a_request_the_provider_finds_too_long_is_explained_and_not_sent_again() -> None:
+    from tribos.agents.orchestration.draft import fallback_reason, too_large
+
+    limit = Exception(
+        "Error code: 413 - {'error': {'message': 'Request too large for model `openai/gpt-oss-120b` in organization `org_1` "
+        "service tier `on_demand` on tokens per minute (TPM): Limit 8000, Requested 8500, please reduce your message size'}}")
+    reason = fallback_reason(limit)
+    assert too_large(limit) and "8,500 tokens" in reason and "8,000 tokens per minute" in reason
+    assert "choose another model" in reason and "openai" not in reason and "org_1" not in reason
+    window = Exception("Error code: 400 - {'error': {'code': 'context_length_exceeded'}}")
+    assert too_large(window) and "too long for this model" in fallback_reason(window)
+    assert not too_large(Exception("Error code: 429 - rate limit"))
+
+
+def test_a_company_name_is_a_leak_only_when_nobody_asked_about_it() -> None:
+    from tribos.tools.registry import ToolResult
+    from tribos.verify.verifier import TribosVerifier
+
+    def leaks(query: str, results: dict) -> bool:
+        report = TribosVerifier().verify_response(query=query, response_markdown="The NVIDIA H100 dissipates 700 W.", tool_results=results)
+        return any("internal provider" in d.description for d in report.defects)
+
+    source = ToolResult(success=True, tool_name="websurfer_search", data={"results": [{"title": "Nvidia H100 data sheet"}]})
+    assert leaks("How much heat does the card give off?", {})
+    assert not leaks("How much heat does an NVIDIA H100 give off?", {})
+    assert not leaks("How much heat does the card give off?", {"websurfer": source})

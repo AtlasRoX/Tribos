@@ -1400,6 +1400,8 @@ class AuthoritativeOrchestrator:
                                   "incomplete, revoked or expired. Check it in Settings, AI model, then ask again.")
 
     async def _run_stages(self, run: RunContext) -> AuthoritativeOrchestrationResult:
+        from ..config.settings import get_bool
+
         # Stage 0: greeting, query context and memory, agentic pre-evidence phases, source routing.
         result = await plan_stage.start(run)
         if result is None:
@@ -1429,7 +1431,8 @@ class AuthoritativeOrchestrator:
         # the writer's notes are assembled and before the plot, which marks exactly these points.
         from .orchestration.critical_stage import run_certified_critical
 
-        await run.timed("critical_points", run_certified_critical(run))
+        if get_bool("TRIBOS_EXACT_FACTS"):
+            await run.timed("critical_points", run_certified_critical(run))
         draft_stage.prepare_context(run)
         # A computational question no code module covered: the model works it in a persistent Python session.
         from .orchestration.codeact_stage import run_codeact
@@ -1438,7 +1441,9 @@ class AuthoritativeOrchestrator:
         # and the plot are independent tools, so they run at the same time.
         from .orchestration.plot_stage import run_plot
 
-        await asyncio.gather(run.timed("codeact", run_codeact(run)), run.timed("plot", run_plot(run)))
+        # A layer that is switched off is not a stage of the run: its record shows no such stage either.
+        tools = [run.timed("codeact", run_codeact(run))] if get_bool("TRIBOS_CODEACT") else []
+        await asyncio.gather(*tools, run.timed("plot", run_plot(run)))
         # A Lean proof started in the background joins here, before the answer is written (bounded by its budget).
         from ..agentic.formal_proof import await_formal_proof
 
@@ -1451,15 +1456,12 @@ class AuthoritativeOrchestrator:
         # A mathematical draft with a statement the auditor finds false: the best of a few audited alternatives.
         from .orchestration.best_of_n import best_of_n
 
-        await run.timed("best_of_n", best_of_n(run))
+        if get_bool("TRIBOS_BEST_OF_N"):
+            await run.timed("best_of_n", best_of_n(run))
         # A choose-one question: the majority option of several independent drafts (opt-in, TRIBOS_MC_VOTES).
         from .orchestration.mc_vote import mc_vote
 
         await run.timed("mc_vote", mc_vote(run))
-        # A problem with its own data that no code computed: its answer against an independent solution.
-        from .orchestration.cross_check import cross_check
-
-        await run.timed("cross_check", cross_check(run))
         await agent_rounds.draft_rounds(run)  # records rewrite_1, rewrite_2, ... itself
         await run.timed("presentation", presentation_stage.polish(run))
 

@@ -15,6 +15,7 @@ import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from .budget import BudgetExhausted
 from .sandbox.session import PythonSession
 
 CODE_RE = re.compile(r"```(?:python|py)?[ \t]*\n(.*?)```", re.S | re.I)
@@ -44,7 +45,11 @@ async def solve(question: str, ask: Callable[[str, list[tuple[str, str]]], Await
     messages: list[tuple[str, str]] = [("user", opening)]
     final, stopped = "", "step limit"
     for step in range(1, max_steps + 1):
-        reply = await ask(SYSTEM, messages)
+        try:
+            reply = await ask(SYSTEM, messages)
+        except BudgetExhausted as exc:  # what the earlier cells printed still counts
+            stopped = f"run budget used ({exc})"
+            break
         messages.append(("assistant", reply))
         code = CODE_RE.search(reply)
         if code is None:

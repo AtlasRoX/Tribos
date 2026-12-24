@@ -27,6 +27,15 @@ logger = logging.getLogger(__name__)
 
 MEM0_DEFAULT_COLLECTION = "tribos_memories"
 
+MOCK_EMBEDDER_ERROR = (
+    "The mock Mem0 embedder makes random vectors, so a search would recall unrelated memories. It is for tests only: "
+    "set TRIBOS_MEM0_EMBEDDER_PROVIDER to huggingface, openai, gemini or langchain."
+)
+
+
+class Mem0Unavailable(RuntimeError):
+    """Mem0 is switched off or not configured to recall anything meaningful."""
+
 
 @dataclass
 class Mem0Provenance:
@@ -80,12 +89,19 @@ class Mem0Adapter:
         self.embedder_provider = embedder_provider or get_str("TRIBOS_MEM0_EMBEDDER_PROVIDER") or "mock"
         self.llm_provider = llm_provider or get_str("TRIBOS_MEM0_LLM_PROVIDER") or "mock"
         self._custom_embedder = custom_embedder
+        if self.enabled and self._mock_refused():
+            logger.warning("Mem0 stays off. %s", MOCK_EMBEDDER_ERROR)
+            self.enabled = False
         self._custom_llm = custom_llm
         self._memory: Any = None
         self._lock = threading.Lock()
         self._is_available = True
 
         self._init_companion_db()
+
+    def _mock_refused(self) -> bool:
+        """The random embedder is chosen outside a test run (an embedder object passed in is the caller's own)."""
+        return self._custom_embedder is None and self.embedder_provider == "mock" and "PYTEST_CURRENT_TEST" not in os.environ
 
     def _init_companion_db(self) -> None:
         with sqlite3.connect(self.companion_db) as conn:
@@ -107,6 +123,8 @@ class Mem0Adapter:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_comp_owner ON memory_companion (user_id, project_id, status)")
 
     def _build_memory_instance(self) -> Any:
+        if self._mock_refused():
+            raise Mem0Unavailable(MOCK_EMBEDDER_ERROR)
         os.environ.setdefault("MEM0_DIR", str(self.storage_dir))  # read by mem0 at import (config.json location)
         from mem0 import Memory
 
@@ -284,7 +302,12 @@ class Mem0Adapter:
             if comp:
                 if not include_invalid and comp["status"] != "active":
                     continue
-                r["verification_status"] = comp["status"]
+                # The stored label (verified, unverified) says how far to trust the memory. The companion status only
+                # says whether it still stands, and replaces the label once it does not.
+                r["companion_status"] = comp["status"]
+                r["verification_status"] = (
+                    r_meta.get("verification_status") or "unverified" if comp["status"] == "active" else comp["status"]
+                )
                 r["invalidation_reason"] = comp["invalidation_reason"]
             elif not include_invalid and r_meta.get("verification_status") == "invalidated":
                 continue

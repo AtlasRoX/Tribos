@@ -261,9 +261,7 @@ def score(cell: Cell, reply: Reply, manifest: str) -> RunRecord:
     artifacts = artifacts if isinstance(artifacts, dict) else {}
     run = artifacts.get("agent_run") or {}
     own = run.get("budget") or {}  # the run's own budget; the classic pipeline has none
-    phases = [str(p.get("phase")) for p in run.get("phases") or [] if isinstance(p, dict)]
-    recalled = bool((artifacts.get("procedural_memory") or {}).get("recalled"))
-    worked, touched = layers_that_ran(phases, recalled)
+    worked, touched = layers_that_ran(artifacts)
     leaked = [layer for layer in touched if layer not in cell.config.enabled_layers]
     if leaked:
         raise BrokenHarness(f"{', '.join(leaked)} ran in {cell.config.name}, where it is switched off")
@@ -361,6 +359,7 @@ def build_manifests(plan: Plan, tasks: TaskSet, root: Path, *, skills: Path | No
             harness_sha256=code,
             tribos_version=package_version(root),
             benchmark_version=tasks.version,
+            benchmark_split=tasks.split,
             benchmark_sha256=tasks.sha256,
             model_id=tier.model_id,
             reasoning_effort=tier.reasoning_effort,

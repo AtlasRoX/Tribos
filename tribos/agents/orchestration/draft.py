@@ -86,9 +86,25 @@ def sanitize_error_message(err: BaseException | str) -> str:
     return msg
 
 
+_TOO_LARGE = re.compile(r"\b413\b|request too large|context_length_exceeded|maximum context length|prompt is too long", re.I)
+
+
+def too_large(err: BaseException) -> bool:
+    """The provider refused the request for its size: sending it again, or a longer one, cannot work."""
+    return bool(_TOO_LARGE.search(str(err)))
+
+
 def fallback_reason(err: BaseException) -> str:
     """Why the written answer is missing, for a reader: never an empty message."""
     name = type(err).__name__
+    if too_large(err):
+        found = re.search(r"tokens per minute.*?Limit ([\d,]+), Requested ([\d,]+)", str(err), re.I | re.S)
+        advice = "choose another model beside the question box, or ask with a lower effort"
+        if found:
+            limit, asked = (f"{int(n.replace(',', '')):,}" for n in found.groups())
+            return (f"the question with its evidence is {asked} tokens, and the AI provider allows your account {limit} "
+                    f"tokens per minute for this model; {advice}")
+        return f"the question with its evidence is too long for this model; {advice}"
     if "Timeout" in name:
         return "the model provider did not respond in time"
     if "InternalServerError" in name or "500" in str(err):
@@ -678,6 +694,7 @@ async def write_first_draft(run: RunContext) -> None:
         llm_ok = False
         reason = fallback_reason(err)
         fallback_error = reason
+        run.too_large = too_large(err)
         logger.warning("LLM synthesis error: %s. Generating deterministic evidence fallback.", err)
         if isinstance(err, DraftBudgetStop):
             title = "Agent budget used up before the answer could be written (partial run)"

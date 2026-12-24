@@ -519,7 +519,12 @@ def _new_package_files(path: str) -> Iterator[str]:
 
 def _grant_runtime() -> None:
     """Let the container read and execute the Python runtime: once per machine, then only what new packages add."""
-    for path in _runtime_dirs():
+    grant_read(_runtime_dirs())
+
+
+def grant_read(paths: Iterable[str]) -> None:
+    """Let the container read and execute everything below these directories (a runtime or toolchain, never user files)."""
+    for path in paths:
         try:
             dacl = _read_dacl(path)
             if ";;;AC)" in dacl and ";;;BU)" in dacl:
@@ -881,4 +886,5 @@ class AppContainerBackend:
         return run_python(request, spawn=spawn)
 
 
-__all__ = ["AppContainerBackend", "AppContainerProcess", "PROFILE_NAME", "appcontainer_available", "spawn"]
+__all__ = ["AppContainerBackend", "AppContainerProcess", "PROFILE_NAME", "appcontainer_available", "grant_read",
+           "spawn"]

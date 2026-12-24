@@ -26,14 +26,14 @@ Behaviour = Callable[[HarnessConfig, BenchTask, Path], dict[str, Any]]
 
 @pytest.fixture
 def suite() -> Suite:
-    tasks = [make_task(f"{split}_{i}", split, query=f"{split} question {i}") for split in SPLITS for i in range(4)]
+    tasks = [make_task(f"{split}_{i}", split, query=f"{split} question {i}") for split in SPLITS for i in range(10)]
     return Suite(tasks=tasks, fingerprint="suite")
 
 
 def better_with_less_llm_weight(config: HarnessConfig, task: BenchTask, _: Path) -> dict[str, Any]:
-    """Task 0 of each split passes always, task 1 only when the router trusts its model less."""
+    """Two tasks of each split pass always, four more only when the router trusts its model less."""
     n = int(task.id[-1])
-    good = n == 0 or (n == 1 and config.router.llm_weight < 0.6)
+    good = n in (0, 9) or (n <= 4 and config.router.llm_weight < 0.6)
     return payload() if good else payload("\\boxed{41}")
 
 
@@ -98,11 +98,13 @@ def test_an_improvement_ends_as_a_reviewable_patch_and_nothing_is_merged(harness
     git(harness.repo, "apply", "--check", str(patch))
     scores = json.loads((result.bundle / "scorecards.json").read_text(encoding="utf-8"))
     assert set(scores["winner"]) == set(scores["baseline"]) == {"train", "regression", "held_out"}
-    assert scores["winner"]["held_out"]["metrics"]["verified_pass_rate"] == 0.5
+    assert scores["winner"]["held_out"]["metrics"]["verified_pass_rate"] == 0.6
     assert scores["held_out_confirms"] is True and scores["patch_applies"] is True
     text = (result.bundle / "PULL_REQUEST.md").read_text(encoding="utf-8")
     assert "router.llm_weight: 0.65 -> 0.5" in text and "candidates/baseline/traces/train_1/final_answer.md" in text
-    assert "Nothing was merged" in text and "Dry run" in text and "25% → 50%" in text
+    assert "Nothing was merged" in text and "Dry run" in text and "20% → 60%" in text
+    assert scores["paired"]["train and regression"]["verdict"] == "win"
+    assert scores["paired"]["held-out"]["verdict"] == "undecided" and "- held-out: undecided, +0.400" in text
 
     after = git(harness.repo, "status", "--porcelain"), git(harness.repo, "rev-parse", "HEAD"), git(harness.repo, "branch")
     assert after == before
@@ -153,6 +155,30 @@ def test_a_regression_is_refused_however_good_the_train_split_looks(harness: Har
     result = harness(trade, {"router.llm_weight": 0.5})
     assert stage(result) == ("rejected", "regression") and result.winner is None and result.bundle is None
     assert not any(s == "held_out" for _, s in harness.rollouts)
+
+
+@pytest.mark.parametrize("repeats", [1, 3])
+def test_one_more_solved_task_is_noise_and_is_refused(harness: Harness, repeats: int) -> None:
+    """Before the paired statistics a candidate passed with a single lucky task."""
+    def lucky(config: HarnessConfig, task: BenchTask, _: Path) -> dict[str, Any]:
+        good = task.id[-1] in "09" or (task.id == "train_1" and config.version != "baseline")
+        return payload() if good else payload("\\boxed{41}")
+
+    result = harness(lucky, {"router.llm_weight": 0.5}, repeats=repeats)
+    entry = result.archive.entries["cand_001"]
+    assert stage(result) == ("rejected", "pareto") and result.winner is None and result.bundle is None
+    assert entry.combined is not None and entry.combined.verified_pass_rate == 0.25  # 0.2 for the baseline
+    assert "undecided" in entry.reasons[0] and "1 gained, 0 lost" in entry.reasons[0]
+    assert entry.evidence_of_gain is not None and entry.evidence_of_gain["verified"]["verdict"] == "undecided"
+
+
+def test_repeats_are_kept_apart_and_compared_in_pairs(harness: Harness) -> None:
+    result = harness(better_with_less_llm_weight, {"router.llm_weight": 0.5}, repeats=2)
+    assert stage(result) == ("accepted", "")
+    card = json.loads((result.run_dir / "sealed/cand_001/train.json").read_text(encoding="utf-8"))
+    assert [(r["task_id"], r["repeat"]) for r in card["results"]] == [(f"train_{i}", n) for n in (0, 1) for i in range(10)]
+    traces = {p.name for p in (result.run_dir / "candidates/cand_001/traces").iterdir()}
+    assert traces == {f"train_{i}{r}" for i in range(10) for r in ("", "-r2")}
 
 
 def test_swapping_failures_for_unevaluated_answers_is_refused(harness: Harness) -> None:

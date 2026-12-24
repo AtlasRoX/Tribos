@@ -244,7 +244,7 @@ def test_pdf_paragraphs_are_extracted_and_ranked(monkeypatch):
     monkeypatch.setenv("TRIBOS_ARCHIVON_PDF_FULLTEXT", "1")
     e = eng.ArchivonEngine(transport=httpx.MockTransport(handler), check_integrity=False)
     passages = [{"title": "Paper A", "passage_id": "p1", "score": 1.0}]
-    out = asyncio.run(e._pdf_passages(passages, ["navier", "stokes"], {"Paper A": "https://x.org/a.pdf"}))
+    out = asyncio.run(e._pdf_passages(passages, ["navier", "stokes"], {"Paper A": "https://93.184.216.34/a.pdf"}))
     assert len(out) == 1 and out[0]["section"] == "Full text (PDF)" and "blow-up" in out[0]["passage_text"]
 
 

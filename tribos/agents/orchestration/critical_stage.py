@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import re
 
-from .context import RunContext, logger
+from .context import RunContext, logger, mark_layer
 
 ARTIFACT = "critical_points"
 _ASKS_RE = re.compile(r"\b(?:critical|stationary)\s+points?\b|\bextrem(?:a|um)\b|\blocal\s+(?:min|max)", re.I)
@@ -27,13 +27,16 @@ def _summary(result: dict) -> str:
 async def run_certified_critical(run: RunContext) -> None:
     from ...axiom.certified_critical import certify_critical_points, extract_problem
 
+    from ...config.settings import get_bool
+
     question = run.clean_query or run.query or ""
-    if getattr(run.ctx, "scope", "research") != "research" or not _ASKS_RE.search(question):
+    if not get_bool("TRIBOS_EXACT_FACTS") or getattr(run.ctx, "scope", "research") != "research" or not _ASKS_RE.search(question):
         return
     problem = extract_problem(question)
     if problem is None:
         return
     expr, variables, bounds = problem
+    mark_layer(run, "exact_facts")
     try:
         result = await asyncio.to_thread(certify_critical_points, expr, variables, bounds)
     except Exception as exc:  # noqa: BLE001 - certification is extra assurance, never a blocker
@@ -43,6 +46,7 @@ async def run_certified_critical(run: RunContext) -> None:
         return
     result["function"] = str(expr)
     run.execution_artifacts[ARTIFACT] = result
+    mark_layer(run, "exact_facts", worked=True)
     domain = " × ".join(f"[{lo:g}, {hi:g}]" for lo, hi in bounds)
     found = _summary(result)
     if result["status"] == "complete":

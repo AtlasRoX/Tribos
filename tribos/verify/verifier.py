@@ -758,6 +758,12 @@ def _leaf_text(value: Any, depth: int = 0) -> str:
 _RECORD_NAME_FIELDS = ("name", "title", "symbol", "query_name", "formula", "id")
 
 
+def _in_evidence(word: str, tool_results: dict[str, Any]) -> bool:
+    """Whether a source that was found names this word."""
+    found = (r.data for r in tool_results.values() if r is not None and r.success and r.data)
+    return any(re.search(rf"\b{re.escape(word)}\b", _leaf_text(d), re.I) for d in found)
+
+
 def _record_items(data: Any, max_records: int = 200) -> list[tuple[str, dict[str, Any] | None]]:
     """(lowercased document, the record it came from) per tool record (each item of a list of dicts), per nested
     section of a record, per nested page with its own URL (a web search's fetched top page), plus one for the scalar
@@ -831,6 +837,66 @@ _SOURCE_NAME_KEYS: tuple[tuple[re.Pattern, tuple[str, ...]], ...] = (
     (re.compile(r"\b(?:sandbox|calcula|code\s+analysis|attached\s+dataset|uploaded\s+data|dataset\s+analysis)\b", re.I),
      ("calcula", "sandbox", "analyst", "dataset")),
 )
+
+
+# An answer that rests on outside evidence: it cites a source, or says that something was looked up, run or checked.
+_CITES_SOURCE_RE = re.compile(
+    r"https?://\S|\bdoi\s*:|\barxiv\b|\bpubmed\b|\bpmid\b|\bcodata\b|\boeis\b|\bmaterials\s+project\b|\bpubchem\b|"
+    r"\bet\s+al\b|"
+    # "(Smith, 2020)", "Smith and Lee (2020)", and a numbered citation after a word or a full stop: "… is higher [3]."
+    r"\(\s*[A-Z][\w'’-]+[^()\d]{0,60},?\s+(?:19|20)\d{2}[a-z]?\s*\)|\b[A-Z][\w'’-]{2,}\s+\((?:19|20)\d{2}[a-z]?\)|"
+    # Not an index or an interval ("a[1]", "the interval [1, 2]").
+    r"(?:(?<=[a-z.,;)])\s|(?<=[.,;)]))\[[1-9]\d{0,2}\](?!\s*\()|"
+    r"(?<!interval)(?<!range)(?<!\bon)(?<!\bin)(?<!over)(?<=[a-z.,;)])\s\[[1-9]\d{0,2}(?:\s*[,–-]\s*[1-9]\d{0,2})+\](?!\s*\()|"
+    r"(?im:^\W*(?:sources?|references?|bibliography)\W*(?:$|:))|"
+    r"(?i:\b(?:(?:recent|previous|prior|several|many|multiple|published|experimental|clinical|some|these|other)\s+)?"
+    r"(?:studies|papers|publications|researchers|authors|(?:the|published|recent|existing)\s+literature|"
+    r"(?:a|one|the|this)\s+(?:\w+\s+){0,2}(?:study|paper|review|survey|meta-?analysis))\s+"
+    r"(?:(?:have|has|also|consistently|recently|typically)\s+)*"
+    r"(?:show\w*|found|find|finds|report\w*|suggest\w*|demonstrate\w*|indicate\w*|confirm\w*|conclude\w*|measured|estimate\w*|"
+    r"observed|establish\w*|support\w*|prove\w*)\b)|"
+    r"(?i:\b(?:published|reported|described|documented)\s+(?:in|by)\s+(?:the\s+literature|(?:a|an|the|several|recent|many)\b|"
+    r"(?-i:[A-Z])))|"
+    r"(?i:\baccording\s+to\s+(?:\w+\s+){0,4}(?:stud(?:y|ies)|papers?|literature|reports?|reviews?|databases?|data|measurements?)\b)|"
+    r"(?i:\bin\s+the\s+(?:published\s+)?literature\b)",
+)
+_CHECK_VERBS = r"(?:verif(?:y|ied)|check(?:ed)?|confirm(?:ed)?|validated?|cross-?checked|tested|computed|calculated|solved|simulated|evaluated)"
+_CHECK_MEANS = (
+    r"(?:tools?|code|python|sympy|scipy|numpy|mathematica|matlab|wolfram\w*|lean|sandbox|solvers?|simulat\w+|software|program|"
+    r"script|databases?|search(?:es)?|literature|sources?|datasets?|experiments?|measurements?|computer|numerical\w*)"
+)
+_CLAIMS_CHECK_RE = re.compile(
+    rf"\b{_CHECK_VERBS}\s+(?:\w+\s+){{0,3}}?(?:with|by|using|via|in|against|through|from)\s+(?:\w+\s+){{0,3}}?{_CHECK_MEANS}\b|"
+    rf"\b{_CHECK_VERBS}\s+(?:\w+\s+){{0,2}}?(?:numerically|computationally|experimentally|independently)\b|"
+    r"\b(?:numerically|computationally|independently|experimentally|machine|formally)[\s-]+"
+    r"(?:verified|checked|confirmed|validated)\b|"
+    r"\b(?:has|have)\s+been\s+(?:verified|confirmed|validated|cross-?checked)\b|"
+    r"\b(?:the|our|my|a)\s+(?:\w+\s+)?(?:simulations?|numerical\s+(?:solution|integration|check|run)|tool\s+(?:results?|outputs?|calls?)|"
+    r"search(?:es)?|sandbox|solver|code\s+run)\s+(?:\w+\s+)?(?:show\w*|confirm\w*|return\w*|found|gave|gives|verif\w*|agree\w*|"
+    r"indicate\w*)\b|\b(?:I|we)\s+(?:ran|simulated|searched|looked\s+up|executed|queried|retrieved)\b",
+    re.IGNORECASE,
+)
+_NOT_CLAIMED_RE = re.compile(r"(?:\b(?:not|never|no|without|cannot|unable\s+to|nor)\b|n['’]t\b)[^.;]{0,40}$", re.IGNORECASE)
+
+
+def rests_on_evidence(answer: str) -> bool:
+    """Whether an answer cites a source or claims a lookup, a tool run or a check beyond its own reasoning ("studies
+    show", "[3]", "verified with SymPy"). "This was not checked numerically" claims nothing."""
+    text = answer or ""
+    if cited_keys(text) or _CITES_SOURCE_RE.search(text):
+        return True
+    return any(not _NOT_CLAIMED_RE.search(text[max(0, m.start() - 60):m.start()]) for m in _CLAIMS_CHECK_RE.finditer(text))
+
+
+def asks_for_sources(question: str, need: Any = None, *, explicit: bool = False) -> bool:
+    """Whether the question itself asks for sources or published work. With `explicit`, only in words that ask for
+    nothing else ("references", "papers", "literature"), not in ones that can narrate ("according to", "published")."""
+    from ..agents.evidence_need import _INCIDENTAL_LITERATURE_RE, assess_evidence_need
+
+    need = need if need is not None else assess_evidence_need(question or "")
+    if getattr(need, "kind", None) != "literature":
+        return False
+    return not explicit or not _INCIDENTAL_LITERATURE_RE.fullmatch(str(getattr(need, "signal", "") or ""))
 
 
 def names_a_source(text: str) -> bool:
@@ -1919,7 +1985,9 @@ class TribosVerifier:
 
         # Disallow forbidden vendor platform leaks
         for forbidden in ["langgraph", "openai", "nvidia"]:
-            if re.search(rf"\b{forbidden}\b", resp_lower):
+            # A question or a source about the company itself ("an NVIDIA H100 heat sink") is no leak.
+            asked = re.search(rf"\b{forbidden}\b", query or "", re.I)
+            if re.search(rf"\b{forbidden}\b", resp_lower) and not asked and not _in_evidence(forbidden, tool_results):
                 defects.append(
                     DefectItem(
                         category="INTEGRITY",
@@ -1955,7 +2023,14 @@ class TribosVerifier:
             or is_math
         )
         strict_form = extract_contract(query or "").strict_form
-        if not non_empty_tools and not self_contained:
+        # An ordinary question answered from established knowledge needs no tool: with nothing to check against, the
+        # report stays "not_evaluated". Silence about missing evidence is a defect only when the answer leans on
+        # evidence (a source, a tool check) or the question asked for it. A request for references stands even when a
+        # word such as "limit" makes the question read as mathematics.
+        if not non_empty_tools and (
+            asks_for_sources(query or "", need, explicit=True)
+            or (not self_contained and (rests_on_evidence(response_markdown) or asks_for_sources(query or "", need)))
+        ):
             # Response must state that evidence is unavailable
             if "unavailable" not in resp_lower and "insufficient" not in resp_lower and "no data" not in resp_lower:
                 defects.append(

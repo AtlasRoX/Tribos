@@ -21,7 +21,7 @@ _GAP_FEEDBACK_PREFIX = "Gap re-retrieval"
 _SECTION_EVIDENCE_CHARS = 8000
 
 
-def _configured_rewrite_cap() -> int:
+def configured_rewrite_cap() -> int:
     try:
         return max(1, int(os.getenv("TRIBOS_REWRITE_MAX_OUTPUT_TOKENS", "") or 8192))
     except ValueError:
@@ -32,7 +32,34 @@ def rewrite_output_cap(budget: object, prompt_chars: int) -> int:
     """Most output tokens one rewrite may produce: TRIBOS_REWRITE_MAX_OUTPUT_TOKENS (default 8192), never more than
     the run budget has left after the prompt (0 when nothing is left; there is no floor above what fits, audit F3)."""
     left = int(budget.remaining_tokens()) - max(1, estimate_tokens(prompt_chars))
-    return max(0, min(_configured_rewrite_cap(), left))
+    return max(0, min(configured_rewrite_cap(), left))
+
+
+def _whole_answer_tokens(draft_chars: int) -> int:
+    """The output tokens a text as long as the draft needs, with room for its edits."""
+    return min(configured_rewrite_cap(), max(512, int(estimate_tokens(draft_chars) * 1.1) + 128))
+
+
+def parallel_allocations(budget: Any, phase: str, prompt_chars: int, draft_chars: int, wanted: int,
+                         at_least: int = 1) -> list[Allocation]:
+    """Admit up to `wanted` whole-answer generations that run at the same time: as many as fit side by side, each with
+    room for a whole answer, sharing what optional work may still spend. Fewer are asked for instead of letting one be
+    refused, because a refused call ends all optional work of the run. None when fewer than `at_least` would fit."""
+    needed, prompt = _whole_answer_tokens(draft_chars), max(1, estimate_tokens(prompt_chars))
+    if budget.optional_exhausted():
+        return []
+    calls = budget.max_llm_calls - budget.final_reserve_calls - budget.llm_calls
+    count = min(wanted, calls, budget.optional_remaining_tokens() // (prompt + needed))
+    if count < max(1, at_least):
+        return []
+    cap = min(configured_rewrite_cap(), budget.optional_remaining_tokens() // count - prompt)
+    allocations: list[Allocation] = []
+    try:
+        for _ in range(count):
+            allocations.append(budget.admit(phase, prompt_chars, cap, min_output=needed))
+    except BudgetExhausted:
+        pass  # the stage's own share is spent: the admitted ones run
+    return allocations
 
 
 def generation_allocation(
@@ -44,8 +71,8 @@ def generation_allocation(
     smaller than the draft (plus room for its edits) would only buy a predictably truncated answer: then nothing is
     charged, the previous draft stays, and the reason is returned. "synthesis" rewrites are optional work and cannot
     use the finalization reserve; the "revision" may."""
-    configured = _configured_rewrite_cap()
-    needed = min(configured, max(512, int(estimate_tokens(draft_chars) * 1.1) + 128))
+    configured = configured_rewrite_cap()
+    needed = _whole_answer_tokens(draft_chars)
     try:
         return budget.admit(phase, prompt_chars, configured, min_output=needed), ""
     except BudgetExhausted as exc:
@@ -169,7 +196,7 @@ async def _try_section_repair(run: RunContext, feedback: list[str], draft: str, 
         budget.settle(alloc, output_chars=len(text or "".join(parts)) + len(reasoning or ""))
         return run.orch._sanitize_answer(text or "".join(parts))
 
-    per_section = min(1200, _configured_rewrite_cap())
+    per_section = min(1200, configured_rewrite_cap())
     new_md, report = await section_repair.repair_sections(
         draft, kept, generate, new_evidence_keys=new_keys, unsupported_claims=sentences, allowed_keys=allowed,
         evidence_excerpt=excerpt, max_parallel=2, per_section_max_tokens=per_section, version=version,

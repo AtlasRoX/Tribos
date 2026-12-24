@@ -54,12 +54,8 @@ def parse_polynomial(question: str, cue: re.Pattern[str] | None = None) -> tuple
     q = _normalise(question)
     if not (cue or _CUE_RE).search(q):
         return None
-    from sympy.parsing.sympy_parser import (
-        convert_xor,
-        implicit_multiplication_application,
-        parse_expr,
-        standard_transformations,
-    )
+    from ..axiom.engine import safe_parse_expr
+    from ..axiom.safe_expr import SPLIT_SYMBOLS
 
     for m in _DEF_RE.finditer(q):
         name, args, body = m.group(1), [a.strip() for a in m.group(2).split(",")], m.group(3).strip()
@@ -70,8 +66,7 @@ def parse_polynomial(question: str, cue: re.Pattern[str] | None = None) -> tuple
             continue
         syms = [sp.Symbol(a, real=True) for a in args]
         try:
-            expr = parse_expr(body, local_dict=dict(zip(args, syms, strict=True)),
-                              transformations=standard_transformations + (implicit_multiplication_application, convert_xor))
+            expr = safe_parse_expr(body, local_dict=dict(zip(args, syms, strict=True)), transformations=SPLIT_SYMBOLS)
         except Exception:  # noqa: BLE001 - not a polynomial the parser reads
             continue
         if not expr.free_symbols or not expr.free_symbols <= set(syms):

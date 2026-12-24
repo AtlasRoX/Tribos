@@ -3,10 +3,13 @@ Response stages around the draft (tribos.writer):
 
 - compute_results (before drafting): the user's task outline, and values computed by code for an initial-value
   problem (exact solution with checks, oscillator parameters, values at requested points, RK4 comparison), added as the
-  "computed_results" tool result so the writer, the verifier and the manifest all see them.
+  "computed_results" tool result so the writer, the verifier and the manifest all see them. The modules run in a
+  process that is stopped when their shared time budget (FACTS_TIMEOUT_S) is spent. TRIBOS_EXACT_FACTS switches the
+  modules off; the outline and the construction search do not depend on it.
 - polish (after drafting, and again after a correction): deterministic removal of internal ids and background tags,
-  then, when presentation issues remain, one copy-editor rewrite whose output is accepted only if it adds no number,
-  identifier or link and loses no citation. The final text replaces the streamed one.
+  then, when presentation issues remain and TRIBOS_LLM_COPY_EDIT_ENABLED is on, one copy-editor rewrite whose output is
+  accepted only if it adds no number, identifier or link and loses no citation. The final text replaces the streamed
+  one.
 """
 
 from __future__ import annotations
@@ -14,26 +17,22 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from typing import Any
 
+from ...config.settings import get_bool
 from ...tools.registry import ToolResult
-from ...writer.editor import EDITOR_SYSTEM_PROMPT, accept_edit, build_editor_request, guard_view
-from ...writer.facts import compute_ode_facts
+from ...writer import fact_worker
+from ...writer.editor import EDITOR_SYSTEM_PROMPT, accept_edit, build_editor_request, copy_edit_enabled, guard_view
 from ...writer.genui import build_answer_ui, sanitize_ui_blocks
 from ...writer.lint import clean_presentation, presentation_issues
-from ...writer.nbody_facts import compute_nbody_facts
-from ...writer.number_facts import compute_number_facts
 from ...writer.outline import outline_text, task_outline
-from ...writer.pde_facts import compute_pde_facts
-from ...writer.poly_facts import compute_poly_facts
-from ...writer.roots_facts import compute_roots_facts
-from ...writer.system_facts import compute_system_facts
 from ..result_keys import CHEMISTRY, COMPUTED_RESULTS
-from .context import RunContext, orchestrator_module
+from .context import RunContext, mark_layer, orchestrator_module
 
 logger = logging.getLogger(__name__)
 
-FACTS_TIMEOUT_S = 45.0
+FACTS_TIMEOUT_S = 45.0  # for all the exact-fact modules of one question together
 EDITOR_TIMEOUT_S = 180.0
 # Issue kinds that need a rewrite; ids and background tags are removed deterministically.
 _REWRITE_KINDS = frozenset({"jargon", "raw_math", "outline", "precision"})
@@ -78,13 +77,16 @@ def _question(run: RunContext) -> str:
     return run.clean_query or run.resolved_query or run.query or ""
 
 
-async def option_stereo(run: RunContext, question: str) -> None:
+async def _computed(module: str, question: str, deadline: float) -> dict[str, Any] | None:
+    """One exact-fact module's result, within what is left of the shared time budget."""
+    return await fact_worker.compute(module, question, deadline - time.monotonic())
+
+
+async def option_stereo(run: RunContext, question: str, deadline: float) -> None:
     """Answer options named with stereodescriptors, translated into geometry by code before drafting
     (tribos.physis.chemistry.compute_option_stereo). Planned tool calls wrote these structures unreliably."""
-    from ...physis.chemistry import compute_option_stereo
-
     try:
-        data = await asyncio.wait_for(asyncio.to_thread(compute_option_stereo, question), FACTS_TIMEOUT_S)
+        data = await _computed(fact_worker.STEREO_MODULE, question, deadline)
     except Exception as exc:  # noqa: BLE001 - a missing fact never blocks the answer
         logger.info("Option stereochemistry skipped: %s", exc)
         return
@@ -92,6 +94,7 @@ async def option_stereo(run: RunContext, question: str) -> None:
         return
     run.tool_results[CHEMISTRY] = ToolResult(success=True, tool_name="physis_stereo", data=data)
     run.execution_artifacts[CHEMISTRY] = data
+    mark_layer(run, "exact_facts", worked=True)
     built = sum(1 for c in data.get("configurations") or [] if c.get("labels"))
     await run.emit("computed_results", title="Translated the options' stereodescriptors into geometry",
                    text=f"{built} option structures built from their names; ring faces computed with the CIP rules")
@@ -101,27 +104,17 @@ async def compute_results(run: RunContext) -> None:
     """The user's outline and the code-computed results for the question, before the first draft."""
     question = _question(run)
     run.answer_outline = task_outline(question)
-    await option_stereo(run, question)
+    data: dict[str, Any] | None = None
     try:
-        # A gravitational N-body problem stated in full is integrated by code (tribos.writer.nbody_facts).
-        data = await asyncio.wait_for(asyncio.to_thread(compute_nbody_facts, question), FACTS_TIMEOUT_S)
-        if not data:
-            # The 1-D heat equation with a manufactured (sine) solution: two schemes and a grid refinement study.
-            data = await asyncio.wait_for(asyncio.to_thread(compute_pde_facts, question), FACTS_TIMEOUT_S)
-        if not data:
-            # Two or more stated (or named) first-order equations: integrated by two methods, invariants checked.
-            data = await asyncio.wait_for(asyncio.to_thread(compute_system_facts, question), FACTS_TIMEOUT_S)
-        if not data:
-            data = await asyncio.wait_for(asyncio.to_thread(compute_ode_facts, question), FACTS_TIMEOUT_S)
-        if not data:
-            # Finite number theory (Collatz orbits, Goldbach partitions, prime counts), run and verified by code.
-            data = await asyncio.wait_for(asyncio.to_thread(compute_number_facts, question), FACTS_TIMEOUT_S)
-        if not data:
-            # The real roots of a stated polynomial: exact Sturm count, rational isolating intervals, residuals.
-            data = await asyncio.wait_for(asyncio.to_thread(compute_roots_facts, question), FACTS_TIMEOUT_S)
-        if not data:
-            # A stated real polynomial (nonnegativity, minimum, sums of squares): sampled, minimised, checked exactly.
-            data = await asyncio.wait_for(asyncio.to_thread(compute_poly_facts, question), FACTS_TIMEOUT_S)
+        if get_bool("TRIBOS_EXACT_FACTS"):
+            mark_layer(run, "exact_facts")
+            deadline = time.monotonic() + FACTS_TIMEOUT_S
+            await option_stereo(run, question, deadline)
+            for module in fact_worker.FACT_MODULES:
+                data = await _computed(module, question, deadline)
+                if data:
+                    mark_layer(run, "exact_facts", worked=True)
+                    break
     except Exception as exc:  # noqa: BLE001 - a missing fact never blocks the answer
         logger.info("Computed results skipped: %s", exc)
         return
@@ -180,7 +173,7 @@ async def compute_results(run: RunContext) -> None:
 
 
 async def polish(run: RunContext, *, allow_rewrite: bool = True) -> None:
-    """Make the answer read as an answer: deterministic clean-up, then at most one guarded copy-edit."""
+    """Make the answer read as an answer: deterministic clean-up, then at most one guarded copy-edit (when it is on)."""
     draft = run.candidate_response or ""
     if not draft.strip():
         return
@@ -198,7 +191,9 @@ async def polish(run: RunContext, *, allow_rewrite: bool = True) -> None:
     record: dict[str, Any] = {"cleaned": text != draft, "issues_before": len(issues), "rewrite": "not needed",
                               "ui_blocks_removed": ui_removed}
     rewrite_issues = [i for i in issues if i.kind in _REWRITE_KINDS]
-    if rewrite_issues and allow_rewrite and run.synthesis_model not in _DETERMINISTIC_MODELS:
+    if rewrite_issues and not copy_edit_enabled():
+        record["rewrite"] = "skipped: the LLM copy-edit is off (TRIBOS_LLM_COPY_EDIT_ENABLED)"
+    elif rewrite_issues and allow_rewrite and run.synthesis_model not in _DETERMINISTIC_MODELS:
         edited, why = await _copy_edit(run, question, text, rewrite_issues, outline)
         if edited is not None:
             after = presentation_issues(edited, outline)
@@ -234,6 +229,7 @@ async def _copy_edit(run: RunContext, question: str, draft: str, issues: list[An
             return None, why or "no budget for the copy edit"
     from langchain_core.messages import HumanMessage, SystemMessage
 
+    mark_layer(run, "llm_copy_edit")
     await run.emit("presentation", title="Editing the answer for the reader", status="running")
     edited = ""
     try:
@@ -251,6 +247,7 @@ async def _copy_edit(run: RunContext, question: str, draft: str, issues: list[An
     finally:
         if alloc is not None and budget is not None:
             budget.settle(alloc, output_chars=len(edited) or None)
+    mark_layer(run, "llm_copy_edit", worked=True)
     ok, why = accept_edit(question, draft, edited, computed)
     await run.emit("presentation", title="Edited the answer for the reader" if ok else "Kept the answer as written",
                    text="" if ok else why[:200], status="done")

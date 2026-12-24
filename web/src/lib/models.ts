@@ -48,10 +48,21 @@ export function modelGroups(models: readonly ModelInfo[], keys: SessionKeys, cur
   return [...groups.values()];
 }
 
-/** After a provider changed: keep the model in use when it works, else take that provider's first model. A model that is
- *  no longer offered gives way to the server's default (""). */
-export function modelAfterSetup(models: readonly ModelInfo[], keys: SessionKeys, current: string, provider: string): string {
-  const now = models.find((m) => m.id === current);
-  if (now && isUsable(now, keys)) return current;
-  return models.find((m) => m.provider === provider && isUsable(m, keys))?.id ?? (now ? current : "");
+/** What to call a model: its name, or the last part of an id such as "nvidia/nemotron-3.5". */
+export function modelLabel(model: Pick<ModelInfo, "id"> & { name?: string }): string {
+  const name = model.name || model.id;
+  return name.split("/").pop() || name;
+}
+
+/** The id under which the server offers a provider's model: some carry the provider in front ("groq:llama-3"). */
+export function offeredId(models: readonly ModelInfo[], provider: string, model: string): string | undefined {
+  return models.find((m) => m.provider === provider && (m.id === model || m.id === `${provider}:${model}`))?.id;
+}
+
+/** The user's choice after they set up or changed a provider. A model they chose stays while it works. Without a choice
+ *  the provider they just set up is used, not one that happens to have a key on this computer. "": the server's default. */
+export function modelAfterSetup(models: readonly ModelInfo[], keys: SessionKeys, chosen: string, provider: string): string {
+  const now = models.find((m) => m.id === chosen);
+  if (now && isUsable(now, keys)) return chosen;
+  return models.find((m) => m.provider === provider && isUsable(m, keys))?.id ?? (now ? chosen : "");
 }

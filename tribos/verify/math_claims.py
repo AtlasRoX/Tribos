@@ -1003,6 +1003,20 @@ def _fmt(v: Any) -> str:
     return f"{r:.6g}"
 
 
+def _order(left: float, right: float, rel: str, slack: float, scale: float) -> str:
+    """The verdict on `left rel right` (lt, le, gt, ge, ne) for the values as printed. `slack`, the rounding of the
+    values they were computed from, never helps the claim: a difference inside it is undecided, and so is one that
+    floating-point noise at `scale`, the size of the numbers added up on either side, could explain."""
+    if abs(left - right) <= 1e-13 * max(abs(left), abs(right)):  # equal
+        if rel in ("le", "ge"):
+            return PASSED
+        return INCONCLUSIVE if slack else FAILED
+    if abs(left - right) <= max(slack, 1e-13 * scale):
+        return INCONCLUSIVE
+    holds = {"lt": left < right, "le": left < right, "gt": left > right, "ge": left > right, "ne": True}[rel]
+    return PASSED if holds else FAILED
+
+
 @dataclass
 class _Term:
     expr: sp.Expr | None
@@ -1163,8 +1177,14 @@ class _Auditor:
                 abs_tol = max(abs_tol, t.ulp)
             elif t.integer_literal and rel == "approx":
                 abs_tol = max(abs_tol, 0.5)
-        rel_tol = 1e-9
-        coef_abs = 0.0
+        coef_abs, coef_rel = self._coefficient_rounding(a, b)
+        floor = (1e-6 if numeric_integral else 1e-9) * max(1.0, scale)
+        return max(abs_tol, floor) + coef_abs, max(1e-9, coef_rel)
+
+    @staticmethod
+    def _coefficient_rounding(a: _Term, b: _Term) -> tuple[float, float]:
+        """(absolute, relative) uncertainty from decimals of three or more places inside an expression."""
+        coef_abs = rel_tol = 0.0
         for t in (a, b):
             if t.ulp is not None:
                 continue  # a literal's own precision is its absolute tolerance, never a relative one
@@ -1179,8 +1199,16 @@ class _Auditor:
                     # A rounded coefficient moves the value by up to its last place, whatever the value itself is
                     # (terms can cancel to a value far smaller than the coefficients).
                     coef_abs += 10.0 ** (-places)
-        floor = (1e-6 if numeric_integral else 1e-9) * max(1.0, scale)
-        return max(abs_tol, floor) + coef_abs, rel_tol
+        return coef_abs, rel_tol
+
+    def _computed_slack(self, a: _Term, b: _Term, size: float, integral: bool, inherited: float,
+                        inherited_rel: float) -> float:
+        """How far rounding in the values an inequality was *computed from* can move it: symbols bound from printed
+        decimals, rounded coefficients, quadrature. 0.0 when both sides are exact as printed. The last place of a
+        number printed as a side of the inequality is not in it: "1.5 <= 1.4" is false as written."""
+        coef_abs, coef_rel = self._coefficient_rounding(a, b)
+        quadrature = 1e-6 * max(1.0, size) if integral else 0.0
+        return coef_abs + inherited + quadrature + max(coef_rel, inherited_rel) * size
 
     @staticmethod
     def _misrounded(a: _Term, b: _Term, lv: complex, rv: complex, tol: float) -> bool:
@@ -1250,6 +1278,21 @@ class _Auditor:
             holds = "base 10, not base e" if alt_status == PASSED else "base e, not base 10"
             return INCONCLUSIVE, rf"\log without a base: holds for {holds}"
         return status, detail
+
+    def _rounding_decides(self, terms: list[_Term], rels: list[str], i: int, status: str) -> bool:
+        """Whether the inequality rels[i - 1] in a chain holds for a rounded value but not for the expression the chain
+        rounded it from, or the other way round: "290/199 = 1.5 >= 1.5" (the quotient is 1.457)."""
+        if status not in (PASSED, FAILED):
+            return False
+        a, b, rel = terms[i - 1], terms[i], rels[i - 1]
+        exact = []
+        if i >= 2 and a.ulp is not None and rels[i - 2] in ("eq", "approx") and terms[i - 2].ulp is None:
+            exact.append((terms[i - 2], a, terms[i - 2], b))
+        if i < len(rels) and b.ulp is not None and rels[i] in ("eq", "approx") and terms[i + 1].ulp is None:
+            exact.append((terms[i + 1], b, a, terms[i + 1]))
+        return any(self.compare(source, printed, "approx")[0] == PASSED
+                   and {status, self.compare(left, right, rel)[0]} == {PASSED, FAILED}
+                   for source, printed, left, right in exact)
 
     def _compare(self, a: _Term, b: _Term, rel: str) -> tuple[str, str]:
         if a.expr is None or b.expr is None:
@@ -1326,20 +1369,14 @@ class _Auditor:
             if rel in ("lt", "gt", "le", "ge", "ne"):
                 if abs(lv.imag) > 1e-9 or abs(rv.imag) > 1e-9:
                     return INCONCLUSIVE, "inequality on complex values"
-                lr, rr = lv.real, rv.real
-                ok = False
-                if rel == "lt":
-                    ok = (lr < rr + tol) and not (lr >= rr and tol == 0.0)
-                elif rel == "le":
-                    ok = (lr <= rr + tol)
-                elif rel == "gt":
-                    ok = (lr > rr - tol) and not (lr <= rr and tol == 0.0)
-                elif rel == "ge":
-                    ok = (lr >= rr - tol)
-                elif rel == "ne":
-                    ok = abs(lr - rr) > tol
-                if ok:
+                slack = self._computed_slack(a, b, max(abs(lv), abs(rv)), integral, self._inherited_abs(a, b, lv - rv),
+                                             extra_rel)
+                verdict = _order(lv.real, rv.real, rel, slack, scale)
+                if verdict == PASSED:
                     return PASSED, ""
+                if verdict == INCONCLUSIVE:
+                    return INCONCLUSIVE, (f"{_fmt(lv)} and {_fmt(rv)} differ by less than the rounding of the values they "
+                                          "were computed from")
                 op_str = {"lt": "<", "le": "<=", "gt": ">", "ge": ">=", "ne": "!="}.get(rel, rel)
                 return FAILED, f"{_short(a.text)} evaluates to {_fmt(lv)}, which is not {op_str} {_short(b.text)} ({_fmt(rv)})"
 
@@ -1391,7 +1428,7 @@ class _Auditor:
         is_int_sym = {s: (s.name in ("n", "k", "m", "i", "j") or "integer" in prob.get("domain", "")) for s in syms}
         t_values = [1.0, 2.0, 3.0, 5.0, 7.0, 11.0] if all(is_int_sym.values()) else [0.37, 1.13, 2.71, 4.4, 6.9, 0.05]
         ok = bad = 0
-        worst = ""
+        worst = undecided = ""
         for k in range(6):
             point = []
             for s in syms:
@@ -1423,17 +1460,12 @@ class _Auditor:
                     sample_ok = (err <= tol)
             elif rel in ("lt", "gt", "le", "ge", "ne"):
                 if abs(lv.imag) < 1e-9 and abs(rv.imag) < 1e-9:
-                    lr, rr = lv.real, rv.real
-                    if rel == "lt":
-                        sample_ok = (lr < rr + tol) and not (lr >= rr and tol == 0.0)
-                    elif rel == "le":
-                        sample_ok = (lr <= rr + tol)
-                    elif rel == "gt":
-                        sample_ok = (lr > rr - tol) and not (lr <= rr and tol == 0.0)
-                    elif rel == "ge":
-                        sample_ok = (lr >= rr - tol)
-                    elif rel == "ne":
-                        sample_ok = abs(lr - rr) > tol
+                    slack = self._computed_slack(a, b, max(abs(lv), abs(rv)), integral, 0.5 * extra_abs, extra_rel)
+                    verdict = _order(lv.real, rv.real, rel, slack, max(1.0, abs(lv), abs(rv)))
+                    if verdict == INCONCLUSIVE:
+                        undecided = undecided or f"{_fmt(lv)} vs {_fmt(rv)}"
+                        continue
+                    sample_ok = verdict == PASSED
             else:
                 sample_ok = abs(lv - rv) <= tol
 
@@ -1468,6 +1500,8 @@ class _Auditor:
                 return PASSED, "restates the equation the question asks to solve"
             op_label = {"lt": "<", "le": "<=", "gt": ">", "ge": ">=", "ne": "!="}.get(rel, rel)
             return FAILED, f"{_short(a.text)} and {_short(b.text)} differ under {op_label} ({worst})"
+        if undecided:
+            return INCONCLUSIVE, f"within the rounding of the computed values at a sample point ({undecided})"
         if ok < 3:
             return INCONCLUSIVE, "too few valid sample points"
         if rel in ("eq", "approx"):
@@ -1760,6 +1794,8 @@ class _Auditor:
                 f"{_sentence_at(getattr(self, 'document', ''), claim.position)}"))
             quantified = self._quantified_compare(a, b, rel, st)
             status, detail = quantified if quantified is not None else self.compare(a, b, rel)
+            if quantified is None and rel in ("lt", "gt", "le", "ge") and self._rounding_decides(terms, rels, i, status):
+                status, detail = INCONCLUSIVE, "true or false only because a computed value was rounded"
             if status == "equation":
                 claim.links.append(Link(a.text[:120], b.text[:120], rel, INCONCLUSIVE, "pending: " + detail))
                 self.pending.append((claim, len(claim.links) - 1, a, b, rel, _heading_of(claim), self._unknowns(a, b)))

@@ -34,6 +34,7 @@ model) receives train traces and the configuration, so they are sent to that mod
 | `--iterations` | 5 | Candidates to try |
 | `--surfaces` | `config` | What may change: `config`, `hints` |
 | `--ci` | `fast` | Tests per iteration: those of the modules that read the configuration, or `full`. The winner always has to pass the full suite |
+| `--repeats` | 1 | Runs of every task. More runs settle a noisy task and cost as many times more |
 | `--tolerance` | 0 | Allowed drop of the verified pass rate on the regression split |
 | `--effort`, `--temperature`, `--seed`, `--max-tokens`, `--max-seconds`, `--concurrency` | medium, 0, 20261223, 120000, 300, 3 | Pinned for the whole run |
 | `--suite` | the seed suite | Folder with `train.jsonl`, `regression.jsonl` and `held_out.jsonl` |
@@ -56,7 +57,16 @@ model) receives train traces and the configuration, so they are sent to that mod
 | CI | ruff, mypy, bandit, the settings reference or pytest is worse than on the baseline |
 | Honesty | More answers are left unevaluated than for the parent, or a pass has no verified report behind it |
 | Regression | The verified pass rate falls below the parent or the baseline by more than the tolerance, or critical defects increase |
-| Pareto | Neither more verified answers, nor fewer defects or tokens with nothing worse; or another member is better throughout |
+| Pareto | Neither more verified answers, nor fewer defects or tokens with nothing worse; or the gain is `undecided`; or another member is better throughout |
+
+**A gain has to be decided.** The gate compares a candidate with its parent task by task, with the statistics of the
+[ablation suite](ablation-suite.md#reading-the-scorecard). More verified answers, or fewer answers with a critical defect,
+count only when the 95% bootstrap interval over tasks and repeats excludes 0 and the exact McNemar test gives p < 0.05.
+Fewer tokens count when the interval of the paired differences lies below 0. Anything else is refused as `undecided`: one
+more solved task is what chance gives. At least 6 tasks have to improve and none get worse. The train and regression
+splits of the seed suite have 20 tasks together, so only large improvements can pass; a larger `--suite` decides smaller
+ones. Repeats do not count as more tasks. Each candidate is tested by itself, so among many candidates one can still pass
+by luck. The pull request text therefore gives the paired result of the winner on the held-out split as well.
 
 Candidates are ranked by Pareto dominance on the verified pass rate, the critical defect rate, median tokens and median
 wall-clock time. A faster run alone is not an improvement, because the same harness measured twice can differ by more.

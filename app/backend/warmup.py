@@ -92,8 +92,12 @@ def load_deferred(disabled: dict[str, str], *, strict: bool = False) -> list[str
 
 
 def prepare_first_question() -> bool:
-    """Build the tool registry with every extension, as the first question would; False when that failed (logged)."""
+    """Build the tool registry with every extension, as the first question would; False when that failed (logged). The
+    process that computes exact facts starts loading beside it."""
     try:
+        from tribos.writer import fact_worker
+
+        fact_worker.prepare()
         _timed("the tools", _load_tools)
         return True
     except Exception as exc:  # noqa: BLE001 - the question reports its own error

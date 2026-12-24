@@ -92,24 +92,26 @@ def _limits_for(engine: str, request: ExecutionRequest) -> dict[str, Any]:
 
 
 def _select_backend(engine: str) -> tuple[Any | None, str | None]:
-    """The backend that will run this engine, and why it cannot (None, reason)."""
-    from . import sandbox_allow_unisolated, sandbox_backend, sandbox_strict_limits
+    """The backend that will run this engine, and why it cannot (None, reason).
+
+    A backend without an OS-level boundary is refused unless TRIBOS_SANDBOX_ALLOW_UNISOLATED says that this is local
+    development: the AST policy and the guards in the interpreter are defence in depth, not a boundary."""
+    from . import sandbox_allow_unisolated, sandbox_backend
 
     if engine == ENGINE_SAGE:
         # SageMath has its own interpreter and command discovery; the container backend does not carry it yet, so it
-        # runs without an OS-level boundary and strict isolation refuses it like the subprocess backend (AUDIT-103).
-        if sandbox_strict_limits() and not sandbox_allow_unisolated():
-            return None, ("the sandbox is configured for strict isolation, and SageMath runs without an OS-level "
-                          "boundary (the container backend does not carry it); set TRIBOS_SANDBOX_ALLOW_UNISOLATED=1")
+        # runs without an OS-level boundary, like the subprocess backend (AUDIT-103).
+        if not sandbox_allow_unisolated():
+            return None, ("SageMath runs without OS-level isolation (the container backend does not carry it); for "
+                          "local development only, set TRIBOS_SANDBOX_ALLOW_UNISOLATED=1")
         return SageBackend(), None
 
     backend_name = sandbox_backend()
     if backend_name == "subprocess":
-        if sandbox_strict_limits() and not sandbox_allow_unisolated():
+        if not sandbox_allow_unisolated():
             return None, (
-                "the sandbox is configured for strict isolation, but the subprocess backend is not an "
-                "OS-level boundary; use the container or (on Windows) appcontainer backend, or set "
-                "TRIBOS_SANDBOX_ALLOW_UNISOLATED=1"
+                "the subprocess backend has no OS-level isolation; use the container or (on Windows) appcontainer "
+                "backend, or, for local development only, set TRIBOS_SANDBOX_ALLOW_UNISOLATED=1"
             )
         return SubprocessBackend(), None
 
@@ -129,17 +131,17 @@ def _select_backend(engine: str) -> tuple[Any | None, str | None]:
             return None, f"the appcontainer backend is not available: {reason}"
         return AppContainerBackend(), None
 
-    # auto: container when it is usable, then the Windows AppContainer, subprocess otherwise.
+    # auto: container when it is usable, then the Windows AppContainer; the subprocess only where that is allowed.
     ok, no_container = container_available()
     if ok:
         return ContainerBackend(), None
     ok, no_appcontainer = appcontainer_available()
     if ok:
         return AppContainerBackend(), None
-    if sandbox_strict_limits() and not sandbox_allow_unisolated():
+    if not sandbox_allow_unisolated():
         return None, (
-            "no OS-level isolation backend is available and the sandbox is configured for strict isolation; "
-            "install a container runtime or set TRIBOS_SANDBOX_ALLOW_UNISOLATED=1"
+            f"no OS-level isolation is available ({no_container}; {no_appcontainer}); install a container runtime, "
+            "or, for local development only, set TRIBOS_SANDBOX_ALLOW_UNISOLATED=1"
         )
     _warn_unisolated(f"{no_container}; {no_appcontainer}")
     return SubprocessBackend(), None
@@ -155,7 +157,8 @@ def _warn_unisolated(reason: str | None) -> None:
         _UNISOLATED_WARNED = True
         logger.warning(
             "Sandbox: no OS-level isolation is available (%s); model-written code runs in the subprocess backend, "
-            "which is NOT an OS-level isolation boundary. Set TRIBOS_SANDBOX_STRICT_LIMITS=1 to refuse execution instead.", reason
+            "which is NOT an OS-level isolation boundary. Unset TRIBOS_SANDBOX_ALLOW_UNISOLATED to refuse execution instead.",
+            reason,
         )
 
 

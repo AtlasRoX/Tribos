@@ -382,8 +382,9 @@ commented template.
   available:
   1. a container, with Docker or Podman;
   2. on Windows, an AppContainer without network access or access to your files;
-  3. a guarded subprocess (banned modules, no subprocesses, filesystem guards, resource limits). This is defence in
-     depth, not an OS isolation boundary, so set `TRIBOS_SANDBOX_BACKEND=container` for multi-user deployments.
+  3. for local development only, and only with `TRIBOS_SANDBOX_ALLOW_UNISOLATED=1`: a guarded subprocess (banned
+     modules, no subprocesses, filesystem guards, resource limits). This is defence in depth, not an OS isolation
+     boundary. Without that setting the code is refused.
 - Untrusted maths is only ever parsed with a safe expression parser, never `eval`.
 
 ## Documentation

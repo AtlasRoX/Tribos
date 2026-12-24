@@ -24,6 +24,7 @@ from sympy.parsing.sympy_parser import (
     convert_xor,
     eval_expr,
     implicit_multiplication,
+    implicit_multiplication_application,
     null,
     standard_transformations,
     stringify_expr,
@@ -33,6 +34,11 @@ TRANSFORMATIONS = standard_transformations + (
     implicit_multiplication,
     convert_xor,
 )
+# Other ways to read the same text; what may be evaluated is the same for all three (validate_code).
+# "2*x" but not "2 x": prose in front of a formula ("all roots of x^2") is an error, not a product of symbols.
+EXPLICIT_PRODUCTS = standard_transformations + (convert_xor,)
+# "2xy" is 2*x*y, not 2*xy: polynomials and right-hand sides in single-letter variables.
+SPLIT_SYMBOLS = standard_transformations + (implicit_multiplication_application, convert_xor)
 
 MAX_EXPRESSION_LENGTH = 8000
 
@@ -347,9 +353,11 @@ def parse_math(
 
 
 __all__ = [
+    "EXPLICIT_PRODUCTS",
     "FORBIDDEN_RE",
     "MAX_EXPRESSION_LENGTH",
     "SAFE_NAMES",
+    "SPLIT_SYMBOLS",
     "TRANSFORMATIONS",
     "check_math_text",
     "is_safe_identifier",

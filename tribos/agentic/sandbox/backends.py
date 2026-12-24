@@ -87,12 +87,14 @@ def empty_report(status: str, error: str | None, **extra: Any) -> dict[str, Any]
 
 def run_python(request: ExecutionRequest, **spawn: Any) -> dict[str, Any]:
     """Run the request in a runner.py child process, started by `spawn` when a backend brings its own."""
-    from .runner import run_code
+    from . import sandbox_strict_limits
+    from .runner import queue_wait_s, run_code, run_semaphore
 
+    timeout_s = float(request.timeout_s or 60)
     return run_code(
         request.code,
         input_files=dict(request.input_files),
-        timeout_s=float(request.timeout_s or 60),
+        timeout_s=timeout_s,
         max_output_kb=int(request.max_output_kb or 256),
         memory_mb=int(request.memory_mb or 2048),
         max_figures=int(request.max_figures if request.max_figures is not None else 6),
@@ -100,6 +102,9 @@ def run_python(request: ExecutionRequest, **spawn: Any) -> dict[str, Any]:
         on_spawn=request.on_spawn,
         max_disk_mb=int(request.max_disk_mb or 256),
         max_processes=int(request.max_processes or 64),
+        strict_limits=sandbox_strict_limits(),
+        semaphore=run_semaphore(),
+        queue_s=queue_wait_s(timeout_s),
         **spawn,
     )
 

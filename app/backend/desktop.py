@@ -60,6 +60,14 @@ def is_provider_key(name: Any) -> bool:
     return isinstance(name, str) and PROVIDER_KEY_RE.fullmatch(name) is not None
 
 
+def note_app_keys(names: list[str]) -> None:
+    """Which keys are the app's own: the settings page tells them from keys found in the computer's environment."""
+    from tribos.utils.llm import providers
+
+    kept = (providers.app_keys or set()) | set(names)
+    providers.app_keys = {n for n in kept if os.environ.get(n)}
+
+
 def apply_env(values: Any, allowed: frozenset[str]) -> list[str]:
     """Set (or, for null and blank values, remove) the allowed names; returns the names that changed."""
     changed: list[str] = []
@@ -147,7 +155,7 @@ def load_settings_file(path: Path) -> None:
 
 def require_isolation() -> None:
     """Model-written code runs behind the operating system's boundary or not at all: without this the sandbox would
-    fall back to an unisolated process (and look for a container engine first). A value already set wins; a blank one counts as not set."""
+    look for a container engine first. A value already set wins; a blank one counts as not set."""
     if sys.platform == "win32" and not os.environ.get("TRIBOS_SANDBOX_BACKEND", "").strip():
         os.environ["TRIBOS_SANDBOX_BACKEND"] = "appcontainer"
 
@@ -209,7 +217,7 @@ def main() -> int:
     load_settings_file(data_dir / "settings.env")
     require_isolation()
     allowed = settable_names()
-    apply_env((hello or {}).get("env"), allowed)
+    note_app_keys(apply_env((hello or {}).get("env"), allowed))
 
     import uvicorn
 
@@ -219,6 +227,7 @@ def main() -> int:
     def follow_shell() -> None:
         while (message := read_message(from_shell)) is not None:
             changed = apply_env(message.get("env"), allowed)
+            note_app_keys(changed)
             if changed:
                 logger.info("Keys updated: %s", ", ".join(changed))
         closing.set()
