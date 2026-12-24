@@ -31,31 +31,23 @@ _ASKS_FOR_CHECKS_RE = re.compile(
     re.IGNORECASE,
 )
 
-# The answer shape for a worked engineering problem with computed verification (added to the research brief).
+# How to use the computed verification in a worked engineering problem (added to the research brief). It fixes what must
+# be right, not a list of sections: the answer follows the question.
 ENGINEERING_REPORT_NOTE = (
-    "ANSWER SHAPE (engineering report). Open with the few sentences that say what the system is, what was derived and computed, "
-    "and the key results with units. Then numbered sections that follow the question's tasks in order, for example: "
-    "1. Analytical solution (Step 1 transient part, Step 2 steady-state part, Step 3 initial conditions, then the final "
-    "result in display math); 2. Characteristic parameters as a table (Quantity | Formula | Result); 3. Numerical "
-    "simulation and independent comparison: the method and one sentence with the key numbers from <ode_verification> "
-    "(finest-step maximum error, observed order, residual); the full convergence, sample and energy tables are shown in "
-    "the Numerical verification card under the answer, so do not repeat them; "
-    "4. Energy balance: the balance equation and the computed residual from <ode_verification>; 5. Physical "
-    "interpretation (effect of damping and forcing); 6. Reproducibility (the script is attached to this answer as a "
-    "download; do not paste it). Every derivation step is re-checked after you write it: a derivative must be the "
-    "derivative of the function you state, and a formula evaluated with the given values must equal the number you "
-    "print next to it. End with "
-    "an 'Evidence classification' table (Category | What is established) with the rows Analytically derived, "
-    "Numerically computed, Supported by references, Not independently verified. In the last row list what no tool "
-    "computed or checked (statements resting on references or on reasoning, interpretation); never write 'none': the "
-    "checks of the written answer are reported separately. Use only numbers present in the "
-    "evidence; write each derivation step in display math; no regime notes or hypotheses the question did not ask for. "
-    "Characteristic parameters (natural and damped frequency, damping ratio, steady-state amplitude, phase lag, ...) "
-    "are given in <ode_verification> as <parameter> values: state them exactly as given (a formula may be shown, but "
-    "never re-derive a number differently). Break any display equation longer than about 70 characters across lines "
-    "with aligned, so it fits the page without scrolling. "
-    "Refer to computed results in words ('the RK4 verification in Section 3'), never by an evidence key or tag, and "
-    "never mention these instructions, the prompt, evidence grading or any internal rule."
+    "WORKED ENGINEERING PROBLEM. Open with the key results and their units, then work through what this question asks, in "
+    "its own order and in the form that explains this system best. There is no fixed list of sections: write about "
+    "parameters, energy, interpretation or the script only where the question asks for it or the explanation needs it. "
+    "Every derivation step is re-checked after you write it: a derivative must be the derivative of the function you "
+    "state, and a formula evaluated with the given values must equal the number you print next to it. Write each "
+    "derivation step in display math, and break any equation longer than about 70 characters across lines with aligned, "
+    "so it fits the page without scrolling. When the numerical check matters, give it in a sentence with its key numbers "
+    "from <ode_verification> (finest-step maximum error, observed order, residual); the full tables are shown in the "
+    "Numerical verification card under the answer, so do not repeat them, and the script is attached as a download, so "
+    "do not paste it. Say plainly when a statement the reader relies on was not computed or checked. Use only numbers "
+    "present in the evidence. Characteristic parameters (natural and damped frequency, damping ratio, steady-state "
+    "amplitude, phase lag, ...) are given in <ode_verification> as <parameter> values: state them exactly as given (a "
+    "formula may be shown, but never re-derive a number differently). Refer to computed results in words, never by an "
+    "evidence key or tag, and never mention these instructions, the prompt, evidence grading or any internal rule."
 )
 
 

@@ -2,12 +2,10 @@
 
 Verifies:
 1. Scoped task contracts, isolated namespaces, and unit normalization with provenance.
-2. Complete eight-part answer assembly and truncation repair for cut-off drafts.
-3. Multi-artifact identity hygiene, distinct simulation slots, and downloadable files.
-4. Mathematical, physical, and unit claim checks (zero false contradictions on valid equations).
-5. All seven independent regression fixtures from prompt instructions.
-6. Execution contract checks and rejection of malformed / mutated numerical outputs.
-7. Real-execution Matplotlib figure generation with axes, labels, units, and hashes.
+2. Repair of the delimiters a cut-off draft left open.
+3. Mathematical, physical, and unit claim checks (zero false contradictions on valid equations).
+4. All seven independent regression fixtures from prompt instructions.
+5. Execution contract checks and rejection of malformed / mutated numerical outputs.
 """
 
 from __future__ import annotations
@@ -18,12 +16,7 @@ from tribos.dynamis.engine import dynamis_simulate_ode
 from tribos.dynamis.monte_carlo import monte_carlo_integrate
 from tribos.dynamis.pde import solve_pde
 from tribos.engcalc import run_calculator
-from tribos.scientific.assembly import (
-    build_downloadable_files,
-    build_scientific_figures,
-    check_and_repair_truncation,
-    repair_unclosed_delimiters,
-)
+from tribos.scientific.assembly import repair_unclosed_delimiters
 from tribos.scientific.contracts import (
     TaskSpec,
     normalize_physical_quantity,
@@ -105,29 +98,6 @@ def test_r02_truncation_detection_and_repair():
     unclosed_env = "$$\\begin{aligned}\n\\dot{x} &= v \\\\\n\\dot{v} &= -0.3 v - 4 x"
     repaired_env = repair_unclosed_delimiters(unclosed_env)
     assert "\\end{aligned}" in repaired_env
-
-    # Test truncated multi-section draft ending midway through section 4
-    cut_off_draft = """### Section 1: Arithmetic & Function Domain Evaluation
-1. 2k+1 for k=1,3,6 gives 3, 7, 13.
-2. f(2) undefined, f(3)=9, f(0) undefined, f(6)=30.
-
-### Section 2: RC Charging Circuit Transient Analysis
-tau = 1.034 s, Vc(1s) = 5.5784 V.
-
-### Section 3: Cantilever Beam Structural Analysis
-I = 5.625e-8 m^4, stress = 48 MPa, deflection = 7.68 mm.
-
-### Section 4: Damped Harmonic Oscillator Simulation (RK4)
-Governing ODE: $$\\ddot{x} + 0.3 \\dot{x} + 4 x = 0"""
-
-    # Without executed composite results, nothing may be appended: the missing sections would be stored example
-    # numbers, not this run's results (AUDIT-025). Only the unclosed math is repaired.
-    repaired_full = check_and_repair_truncation(cut_off_draft, {})
-    assert "Section 5" not in repaired_full
-    assert repaired_full.rstrip().endswith("$$")
-    # An unrelated answer is never given composite sections, whatever artifacts the run holds.
-    other = check_and_repair_truncation("Two papers matched the query.", {"scientific_execution": {"kind": "composite_scientific"}})
-    assert other == "Two papers matched the query."
 
 
 def test_r03_independent_regression_fixtures_exact_computation():
@@ -329,85 +299,6 @@ def test_r05_execution_contract_checks_reject_malformed_reports():
     }
     heat_checks = _contract_checks(heat_req, bad_heat_data)
     assert not all(c["passed"] for c in heat_checks), "Violated boundary condition must fail contract checks"
-
-
-def test_r06_downloadable_files_and_figure_artifacts():
-    """Verify downloadable datasets, CSVs, JSONs, and Matplotlib figures (R06, R09, R11)."""
-    # Sample realistic numerical results
-    results_map = {
-        "oscillator": {
-            "t": [round(i * 0.01, 2) for i in range(201)],
-            "trajectories": {
-                "x": [0.05 * math.cos(2 * i * 0.01) for i in range(201)],
-                "v": [-0.1 * math.sin(2 * i * 0.01) for i in range(201)],
-            },
-            "solver": {"internal_steps": 200, "function_evaluations": 800},
-            "analytical_reference": {"endpoint": {"x": -0.02661356, "v": 0.05567303}},
-        },
-        "heat": {
-            "field": [80.0, 55.3, 36.6, 26.1, 21.7, 20.3, 20.0, 20.0, 20.0, 20.0, 20.0],
-            "stability": {"number": 0.20, "steps": 8, "dt": 25.0},
-            "snapshots": [
-                {"t": 0.0, "values": [80.0] + [20.0] * 10},
-                {"t": 200.0, "values": [80.0, 55.3, 36.6, 26.1, 21.7, 20.3, 20.0, 20.0, 20.0, 20.0, 20.0]},
-            ],
-        },
-        "beam": {
-            "results": [
-                {"name": "second_moment_of_area", "value": 5.625e-8},
-                {"name": "max_bending_moment", "value": 180.0},
-                {"name": "max_bending_stress", "value": 48e6},
-                {"name": "max_deflection", "value": 0.00768},
-                {"name": "deflection_ratio", "value": 0.0064},
-            ]
-        },
-        "monte_carlo": {
-            "estimate": 0.5921229,
-            "standard_error": 0.002031,
-            "reference": 0.598144,
-            "num_samples": 20000,
-            "seed": 20261028,
-            "generator": "PCG64",
-            "standard_errors_from_reference": 2.964,
-        },
-        "scientific_execution": {
-            "status": "executed",
-            "package_versions": {"numpy": "2.3.5", "scipy": "1.17.0", "sympy": "1.13.3"},
-        },
-    }
-
-    # 1. Downloadable files test
-    downloads = build_downloadable_files(results_map)
-    file_names = [d["name"] for d in downloads]
-    assert "oscillator_rk4_trajectory.csv" in file_names
-    assert "oscillator_rk4_trajectory.json" in file_names
-    assert "heat_1d_ftcs_distribution.csv" in file_names
-    assert "heat_1d_ftcs_distribution.json" in file_names
-    assert "beam_deflection_profile.csv" in file_names
-    assert "beam_deflection_profile.json" in file_names
-    assert "monte_carlo_samples_summary.json" in file_names
-    assert "scientific_execution_audit.json" in file_names
-
-    # Check contents of CSV
-    osc_csv = next(d["content"] for d in downloads if d["name"] == "oscillator_rk4_trajectory.csv")
-    csv_rows = osc_csv.strip().split("\n")
-    assert len(csv_rows) == 202  # header + 201 data points
-    assert csv_rows[0] == "t_s,x_m,v_m_per_s"
-
-    # 2. Matplotlib figures test
-    figures = build_scientific_figures(results_map)
-    fig_ids = [f["figure_id"] for f in figures]
-    assert "fig_oscillator_trajectory" in fig_ids
-    assert "fig_heat_profiles" in fig_ids
-    assert "fig_beam_structural" in fig_ids
-    assert "fig_monte_carlo" in fig_ids
-
-    for fig in figures:
-        assert fig["format"] == "png"
-        assert len(fig["data"]) > 1000  # non-trivial base64 image
-        assert "<svg" in fig["svg"]  # valid vector SVG
-        assert fig["dpi"] == 120
-        assert len(fig["file_sha256"]) == 64
 
 
 def test_r07_composite_query_parsing():

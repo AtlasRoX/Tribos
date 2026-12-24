@@ -227,7 +227,7 @@ class FormalProofPhase(AgentPhase):
             state.evidence_sections.append(evidence_xml(art))
             if verified:
                 state.brief_notes.append(
-                    "The proof was formally verified by Lean 4 (see <formal_proof>). Say so in the Verification section, "
+                    "The proof was formally verified by Lean 4 (see <formal_proof>). Say so, "
                     "quote the Lean statement so the reader can check it says what the question asks, and keep the SymPy "
                     "checks as they are."
                 )

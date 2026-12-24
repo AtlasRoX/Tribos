@@ -13,12 +13,6 @@ import math
 import time
 from typing import Any
 
-from tribos.scientific.assembly import (
-    MissingScientificResult,
-    assemble_eight_part_answer,
-    build_downloadable_files,
-    build_scientific_figures,
-)
 from tribos.scientific.render import render
 from tribos.scientific.requests import (
     CompositeScientificRequest,
@@ -231,192 +225,6 @@ def _recipe(req: ScientificRequest) -> str:
     )
 
 
-async def _answer_composite_scientific(
-    run: RunContext, request: CompositeScientificRequest, registry: Any, ao: Any
-) -> Any:
-    started = time.perf_counter()
-    from ...agentic.config import AGENTIC
-
-    await run.emit(
-        "scientific_route",
-        "Executing multi-task scientific benchmark suite",
-        f"{len(request.tasks)} registered numerical tasks: direct validated execution, no unverified presets",
-        agent="Dynamis",
-    )
-    task_results: dict[str, Any] = {}
-    all_checks: list[dict[str, Any]] = []
-    exec_records: list[dict[str, Any]] = []
-    all_passed = True
-
-    for task in request.tasks:
-        agent_name = "Dynamis" if task.kind not in ("rc_charge", "beam") else "Physis"
-        sub_res = await run.tracked(
-            task.tool,
-            agent_name,
-            asyncio.wait_for(registry.execute(task.tool, **task.args), timeout=30.0),
-            running_title=f"Executing {task.kind}",
-        )
-        run.tool_results[f"{task.tool}_{task.kind}"] = sub_res
-        data_sub = sub_res.data if sub_res.success and isinstance(sub_res.data, dict) else {}
-        task_results[task.kind] = data_sub
-        checks_sub = _contract_checks(task, data_sub) if data_sub else []
-        all_checks.extend(checks_sub)
-        passed_sub = sub_res.success and bool(checks_sub) and all(c["passed"] for c in checks_sub)
-        if not passed_sub:
-            all_passed = False
-
-        record_sub = {
-            "status": "executed" if passed_sub else "failed",
-            "kind": task.kind,
-            "tool": task.tool,
-            "request": task.args,
-            "request_match": passed_sub,
-            "checks": checks_sub,
-            "result_sha256": hashlib.sha256(
-                json.dumps(data_sub, sort_keys=True, default=str).encode()
-            ).hexdigest() if data_sub else None,
-            "reproduction_script": _recipe(task) if task.args else None,
-            "reproduction_script_executed": False,
-        }
-        exec_records.append(record_sub)
-
-    # Disentangle task artifacts into explicit slots
-    if "ode_rk4" in task_results:
-        run.execution_artifacts["oscillator_simulation"] = task_results["ode_rk4"]
-        run.execution_artifacts["dynamis"] = task_results["ode_rk4"]
-    if "rc_charge" in task_results:
-        run.execution_artifacts["rc_charging_simulation"] = task_results["rc_charge"]
-    if "heat_ftcs" in task_results:
-        run.execution_artifacts["heat_diffusion_simulation"] = task_results["heat_ftcs"]
-        run.execution_artifacts["pde"] = task_results["heat_ftcs"]
-    if "beam" in task_results:
-        run.execution_artifacts["beam_structural_calculation"] = task_results["beam"]
-        run.execution_artifacts["engineering_calc"] = {"calculations": [task_results["beam"]]}
-    if "monte_carlo" in task_results:
-        run.execution_artifacts["monte_carlo_quadrature"] = task_results["monte_carlo"]
-        run.execution_artifacts["monte_carlo"] = task_results["monte_carlo"]
-
-    run.execution_artifacts["scientific_executions"] = exec_records
-
-    import numpy
-    import scipy
-    import sympy
-
-    audit_record = {
-        "status": "executed" if all_passed else "partial",
-        "kind": "composite_scientific",
-        "tool": "composite_scientific_suite",
-        "tasks_executed": len(exec_records),
-        "checks": all_checks,
-        "request_match": all_passed,
-        "elapsed_seconds": round(time.perf_counter() - started, 6),
-        "reproduction_script_executed": False,
-        "verification_scope": "Execution contracts and finite numerical results; no unverified presets.",
-        "package_versions": {
-            "numpy": numpy.__version__,
-            "scipy": scipy.__version__,
-            "sympy": sympy.__version__,
-        },
-    }
-    run.execution_artifacts["scientific_execution"] = audit_record
-    task_results["scientific_execution"] = audit_record
-
-    # Build downloadable datasets
-    files = build_downloadable_files(task_results)
-    run.execution_artifacts["downloads"] = files
-    run.execution_artifacts["files"] = files
-
-    # Build Matplotlib figures from actual arrays
-    figures = build_scientific_figures(task_results)
-    run.execution_artifacts["figures"] = figures
-
-    # Assemble response; a task that produced no result is reported, never filled from example numbers.
-    try:
-        response = assemble_eight_part_answer(task_results)
-    except MissingScientificResult as exc:
-        failed = [r.get("kind") or r.get("task") for r in exec_records if r.get("status") != "executed"]
-        response = (
-            "### Composite scientific computation incomplete\n\n"
-            f"The report was not assembled because {exc}. "
-            + (f"Tasks that did not execute successfully: {', '.join(map(str, failed))}. " if failed else "")
-            + "No values are reported for the missing results."
-        )
-    duration = round(time.perf_counter() - run.start_time, 6)
-
-    deliverable_labels = [
-        "Section 1: Arithmetic & Function Domain Evaluation",
-        "Section 2: RC Charging Circuit Transient Analysis",
-        "Section 3: Cantilever Beam Structural Analysis",
-        "Section 4: Damped Harmonic Oscillator Simulation (RK4)",
-        "Section 5: 1D Transient Heat Diffusion (FTCS)",
-        "Section 6: Monte Carlo Numerical Quadrature",
-        "Section 7: Scientific Execution Audit & Verification Ledger",
-        "Section 8: References and Primary Documentation",
-    ]
-    items = [
-        {
-            "id": f"req-{i}",
-            "item": label,
-            "status": "verified",
-            "answer_state": "answered",
-            "check_state": "checked",
-            "evidence": ["deterministic_scientific_compute"],
-            "where": f"Section {i}",
-        }
-        for i, label in enumerate(deliverable_labels, 1)
-    ]
-    run.execution_artifacts["deliverables"] = items
-
-    await run.emit(
-        "scientific_complete",
-        "Scientific computation completed",
-        f"{len(all_checks)} execution checks passed across {len(request.tasks)} tasks; {duration:g} s elapsed",
-        status="done" if all_passed else "partial",
-    )
-    await run.on_text(response)
-    run.record(
-        "set_synthesis",
-        origin="scientific_computation",
-        query=run.query,
-        synthesis_model="deterministic_scientific_compute",
-        llm_ok=True,
-        response_words=len(response.split()),
-    )
-    outcome = TaskOutcome(
-        task_status="completed" if all_passed else "partial",
-        requested_operation="composite_scientific_suite",
-        executed_operation="composite_scientific_suite",
-        request_match=all_passed,
-        reason="Computed and verified by registered scientific tools.",
-        grounding_status="supported",
-        incomplete_reasons=[],
-    )
-    task_dict = outcome.model_dump()
-    task_dict["deliverables"] = items
-    task_dict["requested_items"] = items
-    run.record("set_task_status", task_dict)
-
-    return ao.AuthoritativeOrchestrationResult(
-        thread_id=run.thread_id,
-        response=response,
-        thoughts=run.thoughts,
-        selected_agents=["Dynamis", "Physis"],
-        duration_seconds=duration,
-        model_used="deterministic_scientific_compute",
-        framework_used=AGENTIC,
-        verification_report={
-            "passed": all_passed,
-            "status": "checked",
-            "defects": [],
-            "claims": [],
-            "numerical_execution_checks": all_checks,
-        },
-        execution_artifacts=run.execution_artifacts,
-        task_status=task_dict,
-        run_manifest=await run.finalize_manifest(response, duration, framework=AGENTIC),
-    )
-
-
 async def answer_scientific_request(run: RunContext) -> Any | None:
     from ...agentic.config import AGENTIC, AUTO, CLASSIC
 
@@ -430,14 +238,12 @@ async def answer_scientific_request(run: RunContext) -> Any | None:
         if getattr(package, "user_instructions", None):
             return None
     request = parse_scientific_request(run.query)
-    if request is None:
+    if request is None or isinstance(request, CompositeScientificRequest):
+        # Several tasks in one question: the regular pipeline computes them and the writer answers the question asked.
         return None
     ao = orchestrator_module()
     ao.load_extensions()
     registry = ao.get_tool_registry()
-
-    if isinstance(request, CompositeScientificRequest):
-        return await _answer_composite_scientific(run, request, registry, ao)
 
     if registry.get_entry(request.tool) is None:
         return None

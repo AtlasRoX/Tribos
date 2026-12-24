@@ -17,6 +17,7 @@ from ...agentic.budget import BudgetExhausted, RunDeadlineExceeded
 from ...agentic.control import RunCancelled
 from ...utils.run_notices import RUN_FAILED, RUN_INCOMPLETE
 from ..evidence_need import (
+    CLOSED_CHECKS_SENTENCE,
     CLOSED_COMPUTATION_ANSWER_NOTE,
     PROOF_ATTEMPT_NOTE,
     is_closed_computation,
@@ -332,9 +333,8 @@ def prepare_context(run: RunContext) -> None:
 
         note = CLOSED_COMPUTATION_ANSWER_NOTE
         if answer_style() == "concise":
-            # The checks are shown beside the answer; a Verification section of checker names only repeats them.
-            note = note.replace("(3) a short Verification section naming the independent checks that agree.",
-                                "(3) no Verification section: the checks are shown beside the answer.")
+            # The checks are shown beside the answer; naming the checkers only repeats them.
+            note = note.replace(CLOSED_CHECKS_SENTENCE, "(3) no list of checks: they are shown beside the answer.")
         scope_notes.append(note)
     run.oderun_summary, run.celldata_summary = oderun_summary, celldata_summary
     run.papersearch_summary, run.targetgraph_summary = papersearch_summary, targetgraph_summary
@@ -430,18 +430,6 @@ def _verified_render(run: RunContext) -> str | None:
             if tr is not None and tr.success and isinstance(tr.data, dict) and tr.data.get("status") == "verified":
                 art = tr.data
                 break
-    if art is None and getattr(run, "execution_artifacts", None):
-        artifacts = run.execution_artifacts
-        if (
-            "scientific_executions" in artifacts
-            or "oscillator_simulation" in artifacts
-            or "scientific_execution" in artifacts
-        ):
-            try:
-                from ...scientific.assembly import assemble_eight_part_answer
-                return assemble_eight_part_answer(artifacts)
-            except Exception as exc:  # noqa: BLE001
-                logger.debug("Scientific assembly fallback skipped: %s", exc)
     try:
         return render_verified_answer(run.clean_query or run.query, art, getattr(run, "output_contract", None))
     except Exception as exc:  # noqa: BLE001 - the writer path remains
@@ -720,8 +708,8 @@ async def write_first_draft(run: RunContext) -> None:
             candidate_response = join_continuation(candidate_response, more)
         if candidate_response and getattr(run, "execution_artifacts", None):
             try:
-                from ...scientific.assembly import check_and_repair_truncation
-                candidate_response = check_and_repair_truncation(candidate_response, run.execution_artifacts)
+                from ...scientific.assembly import repair_unclosed_delimiters
+                candidate_response = repair_unclosed_delimiters(candidate_response.strip())
             except Exception as exc:  # noqa: BLE001
                 logger.debug("Truncation repair skipped: %s", exc)
         await emit(

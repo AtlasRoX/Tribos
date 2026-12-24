@@ -50,7 +50,7 @@ def _verification_request(passed: list[str]) -> str:
     if answer_style() == "concise":
         return (", and add no Verification section and no list of checks: the checks are shown beside the answer. "
                 "At most, end with one plain sentence such as 'Substituting back confirms it.'")
-    return (", and in the Verification section name the independent checks that "
+    return (", and name, in a sentence, the independent checks that "
             f"passed ({'; '.join(passed)[:300]}).")
 
 def _enabled(state: AgentState) -> bool:
