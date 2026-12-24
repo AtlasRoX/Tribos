@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
-from .prove import formal_enabled, formalise_and_check, lean_code, lean_statement, wants_proof
+from .prove import (
+    formal_enabled,
+    formalise_and_check,
+    lean_code,
+    lean_statement,
+    shown_statement,
+    wants_proof,
+)
 from .runner import STATUS_TITLES, check_lean, clear_cache, find_lean, parse_messages, uses_unproved
 
 __all__ = [
@@ -15,6 +22,7 @@ __all__ = [
     "lean_code",
     "lean_statement",
     "parse_messages",
+    "shown_statement",
     "uses_unproved",
     "wants_proof",
 ]

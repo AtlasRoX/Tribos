@@ -91,7 +91,9 @@ export interface Finding {
   figures?: { name: string; title?: string }[];
   checks?: { name: string; passed: boolean; detail?: string }[];
   replication?: { status: string; agree: number; disagree: number; missing: number; code?: string } | null;
-  proof?: { statement: string; text?: string; lean_status?: string; lean_code?: string; lean_error?: string | null };
+  proof?: {
+    statement: string; text?: string; lean_status?: string; lean_statement?: string; lean_code?: string; lean_error?: string | null;
+  };
   error?: string | null; seconds?: number;
 }
 

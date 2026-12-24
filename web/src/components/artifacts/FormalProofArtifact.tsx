@@ -35,6 +35,9 @@ export function FormalProofArtifact({ data }: { data: unknown }) {
               {d.question && <p className={ui.note}>Question: {d.question}</p>}
             </Section>
           )}
+          {d.status === "verified" && !d.statement && (
+            <p className={ui.warnNote}>The formal statement was not recorded; read it in the Lean code and compare it with the question.</p>
+          )}
           {d.error && d.status !== "verified" && <p className={ui.warnNote}>{d.error}</p>}
           {d.lean_code && (
             <Section title="Lean code" meta={d.repairs ? `${d.repairs} repair${d.repairs === 1 ? "" : "s"}` : undefined}>

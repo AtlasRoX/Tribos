@@ -64,6 +64,19 @@ function TierSeal({ tier }: { tier?: string }) {
   return <span className={`${styles.seal} ${tierClass(tier)}`}>{TIER_LABEL[tier || "none"] ?? tier}</span>;
 }
 
+/** The statement Lean checked, next to every Lean-verified label: the label holds for this statement and nothing more. */
+function LeanStatement({ f }: { f: Finding }) {
+  if (f.proof?.lean_status !== "verified") return null;
+  return (
+    <div className={styles.leanCode}>
+      <p className={styles.cardMeta}>What Lean checked (compare it with the claim)</p>
+      {f.proof.lean_statement
+        ? <pre><code>{f.proof.lean_statement}</code></pre>
+        : <p className={styles.dNote}>The formal statement was not recorded; read it in the Lean source.</p>}
+    </div>
+  );
+}
+
 function fmtValue(v: unknown): string {
   if (typeof v === "number") return Number.isInteger(v) ? String(v) : String(Number(v.toPrecision(10)));
   if (Array.isArray(v)) return v.slice(0, 8).map(fmtValue).join(", ") + (v.length > 8 ? " …" : "");
@@ -284,6 +297,7 @@ function FindingCard({ f, c, test, blocks, focus, backendUrl, authHeaders }: {
         <p className={styles.muted}><Loader2 className={styles.spin} /> running…</p>
       ) : (
         <>
+          <LeanStatement f={f} />
           {blocks.map((b, i) => <div key={i} className={styles.block}><UiBlockView block={b} /></div>)}
           {(f.figures ?? []).map((fig) => (
             <figure key={fig.name} className={styles.figure}>
@@ -371,6 +385,7 @@ function Proofs({ c }: { c: Campaign }) {
             <span className={styles.cardMeta}>{f.id} · {f.test_id} · Lean: {f.proof?.lean_status ?? "not run"}</span>
           </header>
           <div className={styles.statement}><MarkdownRenderer content={f.proof?.statement ?? ""} /></div>
+          <LeanStatement f={f} />
           {f.proof?.text && <details open className={styles.proofText}><summary>Proof</summary><MarkdownRenderer content={f.proof.text} /></details>}
           {f.proof?.lean_code && <details className={styles.leanCode}><summary>Lean 4 source</summary><pre><code>{f.proof.lean_code}</code></pre></details>}
           {f.proof?.lean_error && <p className={styles.dNote}>Lean: {f.proof.lean_error}</p>}
