@@ -33,3 +33,8 @@ test("a chosen option with no checkable statement counts as checked when a secon
 test("an answer without a single result reads as before", () => {
   assert.equal(verificationState(report("", { final_answer: null })).text, "1 of 2 claims checked and supported; 1 could not be checked");
 });
+
+test("a value that a simulation gave says so", () => {
+  const detail = "A simulation or script made for this question gave the result.";
+  assert.match(verificationState(report("calculated", { final_answer: { state: "calculated", detail } })).text, /simulation or script/);
+});

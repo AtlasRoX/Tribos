@@ -118,6 +118,109 @@ def _close_truncated(text: str) -> str | None:
     return text[start:pos].rstrip().rstrip(",") + "".join(reversed(open_stack))
 
 
+class _RepeatedKey(Exception):
+    pass
+
+
+def _unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    if len({k for k, _ in pairs}) != len(pairs):
+        raise _RepeatedKey  # the repair merged two objects
+    return dict(pairs)
+
+
+def _bracket_slip(text: str, start: int) -> tuple[int, list[tuple[str, int]], list[int], int] | int:
+    """The first bracket that does not fit, reading from start: (its position, the open brackets, the closing brackets
+    before it, the last comma at its level). A key inside an array counts too: the array or its last object was closed in
+    the wrong place. When every bracket fits: the end of the value, or -1 when it was cut off."""
+    stack: list[tuple[str, int]] = []
+    closers: list[int] = []
+    commas: list[int] = []
+    in_str = esc = False
+    for i in range(start, len(text)):
+        ch = text[i]
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+        elif ch in "{[":
+            stack.append((ch, i))
+            commas.append(-1)
+        elif ch in "}]":
+            if stack[-1][0] != ("{" if ch == "}" else "["):
+                return i, stack, closers, commas[-1]
+            stack.pop()
+            commas.pop()
+            closers.append(i)
+            if not stack:
+                return i + 1
+        elif ch == ",":
+            commas[-1] = i
+        elif ch == ":" and stack[-1][0] == "[":
+            return i, stack, closers, commas[-1]
+    return -1
+
+
+def _repair_brackets(text: str, edits: int = 2) -> Any:
+    """The object of a reply in which one or two closing brackets are missing, extra or misplaced; None when there is no
+    such reading. Only brackets change, never a key or a value, and a cut-off reply is left to _close_truncated."""
+    start = text.find("{")
+    if start < 0:
+        return None
+    level = [text]
+    for left in range(edits, -1, -1):
+        following: list[str] = []
+        for cand in level:
+            found = _bracket_slip(cand, start)
+            if isinstance(found, int):
+                # Text that goes on like JSON means the object was closed too early.
+                if found < 0 or cand[found:].lstrip("]} \r\n\t")[:1] in (",", ":"):
+                    continue
+                try:
+                    json.loads(_INVALID_ESCAPE_RE.sub(r"\\\\", cand[start:found]), strict=False, object_pairs_hook=_unique_keys)
+                    return _clean_and_load(cand[start:found])
+                except (ValueError, _RepeatedKey):
+                    continue
+            pos, stack, closers, comma = found
+            closer = "}" if stack[-1][0] == "{" else "]"
+            if cand[pos] == ":":
+                if comma >= 0:
+                    following.append(cand[:comma] + closer + cand[comma:])
+            else:
+                following += [cand[:pos] + closer + cand[pos:], cand[:pos] + cand[pos + 1:]]
+            following += [cand[:c] + cand[c + 1:] for c in reversed(closers[-4:])]
+        if not left:
+            break
+        level = list(dict.fromkeys(following))
+    return None
+
+
+def _json_fault(text: str) -> str:
+    """Where the first object of a reply stops being JSON, in words the model can act on."""
+    start = text.find("{")
+    if start < 0:
+        return "it has no JSON object"
+    found = _bracket_slip(text, start)
+    if isinstance(found, int):
+        if found < 0:
+            return "it ends before the JSON object is closed"
+        try:
+            json.loads(text[start:found], strict=False)
+        except ValueError as exc:
+            at = start + int(getattr(exc, "pos", 0))
+            return f"{getattr(exc, 'msg', 'not valid JSON')} after {text[max(start, at - 60):at]!r}"
+        return "not valid JSON"
+    pos, stack, _closers, _comma = found
+    near = text[max(start, pos - 60):pos + 1]
+    if text[pos] == ":":
+        return f"a key stands directly inside an array, so a bracket before it closes in the wrong place: {near!r}"
+    return f"'{text[pos]}' does not close the open '{stack[-1][0]}' at the end of {near!r}"
+
+
 def extract_json(text: str) -> Any:
     """The first JSON object or array in a model reply (fenced or bare); raises ValueError if there is none."""
     text = strip_reasoning(text)
@@ -129,6 +232,11 @@ def extract_json(text: str) -> Any:
         except ValueError:
             pass
         for open_ch, close_ch in (("{", "}"), ("[", "]")):
+            if open_ch == "[":  # an object with a misplaced bracket comes before a list inside it
+                repaired = _repair_brackets(cand)
+                if repaired is not None:
+                    logger.info("Model reply had a misplaced bracket; repaired (%d chars)", len(cand))
+                    return repaired
             start = cand.find(open_ch)
             if start < 0:
                 continue
@@ -164,7 +272,7 @@ def extract_json(text: str) -> Any:
                 continue
             logger.info("Model reply was cut off; parsed the complete part (%d of %d chars)", len(closed), len(cand))
             return value
-    raise ValueError("no JSON value found in the model reply")
+    raise ValueError(f"no JSON value found in the model reply: {_json_fault(candidates[0])}")
 
 
 def agent_model_kwargs(model_name: str) -> dict:

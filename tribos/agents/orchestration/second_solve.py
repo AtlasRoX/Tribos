@@ -11,7 +11,9 @@ questions answered twice (2026-12-25): where both agreed, the answer was right 2
 and each time one of the two was wrong.
 
 It starts together with the first draft, so it adds waiting time only when it takes longer than the draft and its
-checks, and at most WAIT_S. An answer whose result a built-in calculator gave needs no second solution.
+checks, and at most WAIT_S. An answer whose result a built-in calculator gave needs no second solution. Neither does a
+result that a simulation or script of this run gave: the second solution has no tools, so it is the weaker of the two
+(on 2026-12-25 it disagreed with both right simulation results of a live check).
 """
 
 from __future__ import annotations
@@ -98,10 +100,13 @@ async def finish(run: RunContext, task: asyncio.Task[str] | None) -> None:
             task.cancel()
         return
     from ...verify.answer_match import final_result, same_answer
+    from ...verify.run_claims import result_of_a_run
 
     record: dict[str, Any] = {"state": "not_confirmed", "detail": "No independent check of the final result finished."}
     if calculated(run) and any(str(c.claim_id).startswith("calc:") for c in run.verification_report.claims):
         record = {"state": "calculated", "detail": "A built-in calculator gave the result."}
+    elif result_of_a_run(run.candidate_response or "", question_of(run), run.tool_results):
+        record = {"state": "calculated", "detail": "A simulation or script made for this question gave the result."}
     elif task is not None:
         await run.emit("second_solve", "Solving the question a second time to check the result", status="running", agent="Verifier")
         text = ""

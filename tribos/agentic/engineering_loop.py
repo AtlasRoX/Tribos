@@ -269,6 +269,8 @@ class EngineeringLoopPhase(AgentPhase):
                     artifact["stopped"] = f"model reply unusable: {str(exc)[:160]}"
                     break
                 artifact["turns"] = turn
+                if isinstance(reply, list):  # the calls without the object around them
+                    reply = {"calls": reply}
                 reply = reply if isinstance(reply, dict) else {}
                 think = str(reply.get("think") or "")[:300]
                 plan["rationale"] = plan["rationale"] or think

@@ -18,18 +18,12 @@ Tribos can run each question through one of five orchestration frameworks. Choos
 
 An engineering question with given quantities runs `tribos/agentic/engineering_loop.py` in place of the up-front tool
 plan. The model calls a tool, reads the computed values (or the full error of a refused call) and decides the next step,
-for at most `TRIBOS_ENGINEERING_LOOP_STEPS` turns.
+for at most `TRIBOS_ENGINEERING_LOOP_STEPS` turns. A reply with a misplaced closing bracket is repaired
+(`extract_json` in `tribos/agentic/llm.py`); one that cannot be is asked for again with the place of the error.
 
 A question about a system that changes in time (an equation of motion, a population, transient heating), with the numbers
 to integrate it, runs the same loop: the model has it integrated by a simulation or a script. An answer that gives the
 result of a numerical run no tool made is reported by the answer check (`tribos/verify/run_claims.py`).
-
-## Checking the final result
-
-True steps do not make a result right, so the final result has a check of its own. A built-in calculator confirms it, or
-the model solves the question a second time without seeing the answer (`tribos/agents/orchestration/second_solve.py`) and
-code compares the two. A second result that differs is reported to the reader and never replaces the answer; a result
-nothing confirmed is said to be unconfirmed. `TRIBOS_SECOND_SOLVE=0` switches the second solution off.
 
 It may finish only with results that `tribos/harness/engineering_gates.py` confirms:
 
@@ -43,6 +37,16 @@ the tool plan.
 
 Values in the answer that equal a computed result count as checked statements (`tribos/verify/calculator_claims.py`). An
 answer that rests on a calculation and on no source document gets no support score: the card lists the compared values.
+
+## Checking the final result
+
+True steps do not make a result right, so the final result has a check of its own. A built-in calculator confirms it, or
+a simulation or script of the run gave it to the digits stated. Otherwise the model solves the question a second time
+without seeing the answer (`tribos/agents/orchestration/second_solve.py`) and code compares the two. A
+second result that differs is reported to the reader and never replaces the answer; a result nothing confirmed is said
+to be unconfirmed. `TRIBOS_SECOND_SOLVE=0` switches the second solution off.
+
+## More pages
 
 - Plan of the move from biomedicine to engineering, physics and mathematics: [`docs/plans/tribos-transformation.md`](../plans/tribos-transformation.md)
 - How Auto picks a framework for each question, and how well it does: [`auto-routing.md`](auto-routing.md)
