@@ -21,6 +21,7 @@ from tribos.agentic.engineering_loop import (
 from tribos.agentic.math_agent import MathAgentPhase
 from tribos.agentic.plan_execute import PlanExecutePhase
 from tribos.agentic.plan_graph import PlanNode
+from tribos.agents.evidence_need import assess_evidence_need
 from tribos.extensions.engcalc import register_tools
 from tribos.harness.engineering_gates import flags, review_finish, trace
 from tribos.tools.registry import ToolResult
@@ -136,6 +137,24 @@ def test_a_later_call_can_use_an_earlier_result():
 ])
 def test_engineering_questions_are_recognised(question, expected):
     assert is_engineering_question(question) is expected
+
+
+@pytest.mark.parametrize("question, expected", [
+    ("A counterflow heat exchanger has U = 280 W/(m²·K) and an area of 25 m². Oil enters at 105 °C with 2.8 kg/s, water "
+     "at 12 °C with 1.7 kg/s. At what temperature does the oil leave?", True),
+    ("Design a steel shaft to carry 200 N·m at 1500 rpm with a safety factor of 2.", True),
+    ("What pump power do I need to lift 20 l/s of water by 15 m?", True),
+    ("A rocket engine lifts a payload of 5.2 t with 210 t of propellant. What speed does it reach?", True),
+    ("Why do turbine blades fail at 1000 °C?", False),
+    ("Review recent papers on fatigue of welded steel joints at 10 Hz and 200 MPa.", False),
+])
+def test_a_sizing_question_gets_the_loop_and_a_literature_question_does_not(question, expected):
+    registry, _ = build_recording_registry()
+    register_tools(registry)
+    ctx = _ctx(question)
+    ctx.evidence_need = assess_evidence_need(question)
+    state, _, _ = make_state(registry, ctx=ctx, llm=ScriptedLLM({}))
+    assert EngineeringLoopPhase().applies(state) is expected
 
 
 def test_the_phases_it_replaces_stand_down():
