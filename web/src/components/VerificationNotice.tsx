@@ -138,7 +138,9 @@ export function VerificationNotice({ report }: VerificationNoticeProps) {
 
   let summary: string;
   let note = "";
-  if (claims.length) {
+  if (state.text) {
+    summary = state.text;
+  } else if (claims.length) {
     ({ summary, note } = claimSummary(counts, claims.length, defects.length));
   } else if (defects.length > 0) {
     summary = `${defects.length} verifier finding${defects.length === 1 ? "" : "s"}: parts of this answer could not be verified against the evidence`;
@@ -244,7 +246,7 @@ export function AnswerTrust({ report, outcome }: VerificationNoticeProps & { out
   const state = verificationState(report);
   const claims: ClaimCheck[] = (Array.isArray(report?.claims) ? report.claims : []).filter((c) => c.claim_type !== "operational");
   const problems = state.kind === "problems";
-  const text = !problems
+  const text = !problems || state.text
     ? state.text
     : claims.length
       ? claimSummary(claimCounts(claims), claims.length, report?.defects?.length ?? 0).summary

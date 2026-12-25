@@ -374,6 +374,8 @@ _SETTINGS: Sequence[Setting] = (
             "writing and fixing code step by step (CodeAct).", _MATH),
     Setting("TRIBOS_BEST_OF_N", "bool", True, "Revise or redraft a mathematical first draft in which the auditor finds "
             "a false statement, and keep the most accurate version.", _MATH),
+    Setting("TRIBOS_SECOND_SOLVE", "bool", True, "Solve a question with one definite result a second time, without seeing "
+            "the answer, and report when the results differ. One more model call; not used after a calculator.", _MATH),
     Setting("TRIBOS_EXACT_FACTS", "bool", True, "Compute what the question asks exactly in code before the answer is "
             "drafted (initial-value problems, finite number theory, polynomials, critical points).", _MATH),
     Setting("TRIBOS_CODEACT_MAX_STEPS", "int", 6, "Python cells one CodeAct session may run.", _MATH, min=1, max=20),

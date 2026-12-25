@@ -148,6 +148,9 @@ def _prepare_environment() -> Path:
     # The suite is local development, and a CI machine may have no container runtime. The refusal that is the default
     # everywhere else has tests of its own (tests/test_feat_sandbox_isolation_default.py).
     os.environ["TRIBOS_SANDBOX_ALLOW_UNISOLATED"] = "1"
+    # The scripted models of the pipeline tests expect the calls of one answer; a second solution in the background
+    # would take some of their replies. It has tests of its own (tests/test_feat_final_answer_check.py).
+    os.environ["TRIBOS_SECOND_SOLVE"] = "0"
     state_root = Path(tempfile.mkdtemp(prefix="tribos-pytest-state-"))
     os.environ["TRIBOS_DATA_DIR"] = str(state_root)
     atexit.register(shutil.rmtree, state_root, ignore_errors=True)
