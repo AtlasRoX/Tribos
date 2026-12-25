@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from functools import lru_cache
 
 # Sentence boundary: ., ! or ? followed by space and an upper-case letter, digit or opening bracket. Abbreviations
 # ("et al.", "Fig.", "e.g.") and decimals are not boundaries.
-_ABBREV = "".join(rf"(?<!\b{a}\.)" for a in (
-    r"et al", "Fig", "Figs", "Eq", "Eqs", r"e\.g", r"i\.e", "vs", "approx", "Ref", "Refs", "No", "Dr", "Prof", "Mr", "Mrs", "Ms",
-    "St", "Vol", "Sec", "Tab", "ca", "cf", "Inc", "Ltd", "Jr", "Sr"))
-_SENT_SPLIT = re.compile(_ABBREV + r"(?<=[.!?])\s+(?=[A-Z0-9(\[$\\])")
+_BOUNDARY = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9(\[$\\])")
+_ABBREV = re.compile(r"\b(?:et al|Figs?|Eqs?|e\.g|i\.e|vs|approx|Refs?|No|Dr|Prof|Mrs?|Ms|St|Vol|Sec|Tab|ca|cf|Inc|Ltd|Jr|Sr)\.$")
 _WORD = re.compile(r"[a-z][a-z0-9]+|\d+(?:\.\d+)?")
 
 STOP = frozenset(
@@ -26,6 +25,8 @@ _SUP_RUN = re.compile(r"[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺]+")
 
 def normalize(text: str) -> str:
     """One spelling for what looks the same: superscripts as ^n, one minus sign, no invisible characters."""
+    if (text or "").isascii():  # nothing to unify but the white space
+        return re.sub(r"\s+", " ", text or "").strip()
     text = _SUP_RUN.sub(lambda m: "^" + m.group(0).translate(_SUPERSCRIPT), text or "")
     text = unicodedata.normalize("NFKC", text)
     text = "".join(c for c in text if unicodedata.category(c) != "Cf")
@@ -35,7 +36,12 @@ def normalize(text: str) -> str:
 
 def split_sentences(text: str) -> list[str]:
     text = re.sub(r"\s+", " ", text or "").strip()
-    return [s.strip() for s in _SENT_SPLIT.split(text) if s.strip()] if text else []
+    out, start = [], 0
+    for m in _BOUNDARY.finditer(text):
+        if not _ABBREV.search(text, max(start, m.start() - 8), m.start()):
+            out.append(text[start:m.start()])
+            start = m.end()
+    return [*out, text[start:]] if text else []
 
 
 def tokens(text: str) -> list[str]:
@@ -57,9 +63,40 @@ _IRREGULAR = {"melts": "melt", "molten": "melt", "froze": "freez", "frozen": "fr
               "torn": "tear", "tore": "tear", "worn": "wear", "wore": "wear", "axes": "axi", "indices": "index", "vertices": "vertex"}
 
 
+_OUR = re.compile(r"^(col|vap|flav|lab|behavi|neighb|harb|od|tum|hum|rum|vig|arm|fav|hon|sav|rig)our")
+_ISE = re.compile(r"(?<![aeo])is(e|ed|es|ing|ation|ations|er|ers)$")
+_NOT_ISE = frozenset("wise rise rises rising risen likewise otherwise precise promise promised promises exercise exercises exercised enterprise surprise "
+                     "surprised expertise franchise premise premises concise revise revised revising advise advised supervise supervised comprise comprised "
+                     "comprises comprising compromise compromised disguise device improvise merchandise arise arises arising paradise demise excise "
+                     "televised televise raise iris bruise cruise raising visa vise miser advises advising revises".split())
+
+
+def _spelling(w: str) -> str:
+    """American and British spelling as one: vapor, fiber, sulfur, oxidize; aluminium, caesium."""
+    if len(w) < 4:
+        return w
+    w = _OUR.sub(r"\1or", w)
+    if len(w) >= 7 and w not in _NOT_ISE:
+        w = _ISE.sub(r"iz\1", w)
+    if w.startswith("sulph"):
+        w = "sulf" + w[5:]
+    return _SPELLINGS.get(w, w)
+
+
+_SPELLINGS = {"fibre": "fiber", "fibres": "fibers", "centre": "center", "centres": "centers", "centred": "centered", "metre": "meter", "metres": "meters",
+              "litre": "liter", "litres": "liters", "theatre": "theater", "calibre": "caliber", "grey": "gray", "mould": "mold", "moulds": "molds",
+              "moulded": "molded", "moulding": "molding", "cesium": "caesium", "hemoglobin": "haemoglobin", "analyse": "analyze", "analysed": "analyzed",
+              "catalyse": "catalyze", "catalysed": "catalyzed", "catalyses": "catalyzes", "tyre": "tire", "tyres": "tires", "oestrogen": "estrogen",
+              "anaemia": "anemia", "leukaemia": "leukemia", "oedema": "edema", "aluminum": "aluminium", "wolfram": "tungsten", "bacteria": "bacterium",
+              "fungi": "fungus", "nuclei": "nucleus", "plough": "plow", "kerb": "curb", "disc": "disk", "discs": "disks", "programme": "program",
+              "programmes": "programs", "modelling": "modeling", "modelled": "modeled", "travelling": "traveling", "travelled": "traveled"}
+
+
+@lru_cache(maxsize=65536)
 def stem(word: str) -> str:
     """A light stem: plural, -ed, -ing and -ly endings go, nothing else ("hydrogen" and "hydroxide" stay apart)."""
     w = word.lower()
+    w = _spelling(w)
     if w in _IRREGULAR:
         return _IRREGULAR[w]
     if len(w) <= 3 or not w.isalpha():

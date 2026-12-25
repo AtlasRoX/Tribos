@@ -539,7 +539,7 @@ def build_evidence_block(
                     f"withheld_contradicted=\"{summary['blocked']}\">Statements from unverified sources, or contradicted "
                     "by more reliable ones, were withheld. State nothing that the documents above do not support."
                     "</context_gate>")
-            parts.extend(_disagreements(gated, shown))
+            parts.extend(_disagreements(gated, shown) + _variants(gated))
             shown = []  # rendered
         for i, p in enumerate(shown, 1):
             full = str(p.get("passage_text", ""))
@@ -632,6 +632,17 @@ def _disagreements(gated: Any, shown: list[dict[str, Any]]) -> list[str]:
     if out:
         out.append("<note>Published sources contradict each other in the statements marked sources_disagree. If the answer depends on "
                    "one of them, say that the sources disagree, give both with their citations, and do not pick a side.</note>")
+    return out
+
+
+def _variants(gated: Any) -> list[str]:
+    """Admitted statements of two sources that say the same but for one detail. Both may be true, so nothing is withheld;
+    a model that reads them pages apart does not notice."""
+    out = [f"<sources_differ documents=\"{v.a.doc + 1} {v.b.doc + 1}\">{escape(v.says_a[:80])} / {escape(v.says_b[:80])}</sources_differ>"
+           for v in gated.variants if v.says_a and v.says_b][:MAX_DISAGREEMENTS]
+    if out:
+        out.append("<note>The documents named in sources_differ say almost the same but give different details. Both may be true. If "
+                   "the answer uses one of the details, check that it belongs to the case asked about, or give both.</note>")
     return out
 
 

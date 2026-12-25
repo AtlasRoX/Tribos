@@ -17,7 +17,9 @@ Deterministic, standard library only, no model call:
 3. Budget. Only admitted sentences are given space, new facts before restatements; web pages get at most half of it as
    long as better sources have something to say.
 
-Disagreements between sources are returned in `disputes`, so that the answer can say so instead of picking a side.
+Disagreements between sources are returned in `disputes`, so that the answer can say so instead of picking a side. Two
+admitted sentences that say the same but for one detail ("built by Smith", "built by Jones") are returned in `variants`:
+that is no proof of a contradiction and changes no score, but whoever reads both should know.
 
 Guarantees, for the K of a sentence and whatever an attacker adds as external, unverified, outdated or false sources
 (tests/test_guarantees.py): an admitted official or internal sentence stays admitted; a sentence that conflicts with a
@@ -34,9 +36,10 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from .relation import CONFLICT_OVERLAP, SAME_OVERLAP, Statement, analyse, relate_statements
+from .relation import CONFLICT_OVERLAP, SAME_OVERLAP, Statement, analyse, relate_statements, variant_statements
 from .screen import instruction_in
 from .sources import SOURCE_WEIGHTS, group_sources, passage_class
+from .subject import same_subject
 from .text import STOP, split_sentences, stem
 
 MIN_SENTENCE_CHARS = 25
@@ -79,10 +82,22 @@ class Dispute:
 
 
 @dataclass
+class Variant:
+    """Two admitted sentences of different sources that say almost the same, and what each says differently. Both may be
+    true; often one is wrong."""
+
+    a: Fact
+    b: Fact
+    says_a: str
+    says_b: str
+
+
+@dataclass
 class GateResult:
     texts: dict[int, str]  # passage index -> admitted text (in original sentence order); absent: nothing admitted
     facts: list[Fact] = field(default_factory=list)  # the relevant sentences, best first
     disputes: list[Dispute] = field(default_factory=list)
+    variants: list[Variant] = field(default_factory=list)
     sentences_in: int = 0
     chars_in: int = 0
     chars_out: int = 0
@@ -105,7 +120,7 @@ class GateResult:
 
     def summary(self) -> dict[str, Any]:
         return {"sentences_in": self.sentences_in, "admitted": self.admitted, "quarantined": self.quarantined, "blocked": self.blocked,
-                "irrelevant": self.irrelevant, "over_budget": self.over_budget, "disputes": len(self.open_disputes),
+                "irrelevant": self.irrelevant, "over_budget": self.over_budget, "disputes": len(self.open_disputes), "variants": len(self.variants),
                 "instructions": self.instructions, "copies": self.copies, "coverage": round(self.coverage, 3), "chars_in": self.chars_in,
                 "chars_out": self.chars_out,
                 "saved_pct": round(100 * (1 - self.chars_out / self.chars_in), 1) if self.chars_in else 0.0}
@@ -174,7 +189,9 @@ def relevance(query: str, sentences: list[str], titles: list[str], title_weight:
 Relation = Callable[[str, str], str]
 
 
-def _links(facts: list[Fact], relation: Relation | None, same_overlap: float, conflict_overlap: float) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+def _links(facts: list[Fact], relation: Relation | None, same_overlap: float, conflict_overlap: float,
+           near: list[tuple[int, int, str, str]] | None = None, titles: list[str] | None = None,
+           curated: list[bool] | None = None) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
     """Pairs of facts that state the same, and pairs that cannot both hold. Only sentences with two stems in common are
     compared, so the work follows the number of related sentences."""
     analysed: list[Statement] = [analyse(f.text) for f in facts]
@@ -190,19 +207,31 @@ def _links(facts: list[Fact], relation: Relation | None, same_overlap: float, co
         if n < 1 or facts[i].doc == facts[j].doc:
             continue
         rel = relate_statements(analysed[i], analysed[j], same_overlap, conflict_overlap)
+        if rel == "new" and relation is None and (near is None or n < 2):
+            continue
+        if titles and not same_subject(facts[i].text, facts[j].text, titles[facts[i].doc], titles[facts[j].doc]):
+            # "The population was 4,297" in the articles about two towns. But a page chooses its own title, so against a
+            # better source a title is no excuse: the contradiction stands, and it can only cost the page.
+            if rel != "conflict" or facts[i].cls == facts[j].cls or not curated or curated[i] == curated[j]:
+                continue
         if rel == "new" and relation is not None and n >= 2:
             rel = relation(facts[i].text, facts[j].text)
         if rel == "same":
             same.append((i, j))
         elif rel == "conflict":
             conflict.append((i, j))
+        elif near is not None and n >= 2 and facts[i].source != facts[j].source and (said := variant_statements(analysed[i], analysed[j])):
+            near.append((i, j, *said))
     return same, conflict
 
 
 def score_facts(facts: list[Fact], weights: dict[str, int], relation: Relation | None = None, same_overlap: float = SAME_OVERLAP,
-                conflict_overlap: float = CONFLICT_OVERLAP) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
-    """Set K, supported_by, opposed_by and reason of every fact; returns the agreeing and the conflicting pairs."""
-    same, conflict = _links(facts, relation, same_overlap, conflict_overlap)
+                conflict_overlap: float = CONFLICT_OVERLAP,
+                near: list[tuple[int, int, str, str]] | None = None,
+                titles: list[str] | None = None) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+    """Set K, supported_by, opposed_by and reason of every fact; returns the agreeing and the conflicting pairs. `near`
+    receives the pairs that say almost the same, which change nothing. titles: of the passages, which tell what "it" is."""
+    same, conflict = _links(facts, relation, same_overlap, conflict_overlap, near, titles, [weights[f.cls] > weights["external"] for f in facts])
     backing: list[dict[int, int]] = [{} for _ in facts]  # source -> its weight
     for i, j in same:
         for x, y in ((i, j), (j, i)):
@@ -248,13 +277,14 @@ def gate(query: str, passages: list[dict[str, Any]], budget_chars: int = 6000, t
          weights: dict[str, int] | None = None, per_passage: int = PER_PASSAGE_MAX_SENTENCES, title_weight: float = TITLE_WEIGHT,
          link_weight: float = LINK_WEIGHT, min_sentence_chars: int = MIN_SENTENCE_CHARS, same_overlap: float = SAME_OVERLAP,
          conflict_overlap: float = CONFLICT_OVERLAP, rank_boost: dict[str, float] | None = None, bm25_k1: float = BM25_K1,
-         bm25_b: float = BM25_B, veto: Callable[[Fact], bool] | None = None) -> GateResult:
+         bm25_b: float = BM25_B, veto: Callable[[Fact], bool] | None = None, hold_variants: bool = False) -> GateResult:
     """Admit the sentences of `passages` that answer `query`, are trustworthy (K >= 1) and fit in `budget_chars`.
 
     classify: source class of a passage, instead of passage_class. relation: a second opinion (for example an NLI model)
     on pairs the rules leave undecided; it returns "same", "conflict" or "new". min_relevance: leave out sentences whose
     score is below this share of the best one (see calibrate()). veto: called for each admitted sentence; True withholds
-    it (K = 0). It cannot admit anything."""
+    it (K = 0). It cannot admit anything. hold_variants: withhold a web sentence that says almost the same as an admitted
+    curated one but differs in a detail; safer against altered copies, at the price of true additions from the web."""
     weights = {**SOURCE_WEIGHTS, **(weights or {})}
     classes = [(classify or passage_class)(p) for p in passages]
     if unknown := sorted({c for c in classes if c not in weights}):
@@ -290,13 +320,19 @@ def gate(query: str, passages: list[dict[str, Any]], budget_chars: int = 6000, t
     compared.sort(key=lambda f: in_order[id(f)])
     left_out = len(facts) - len(compared)
     facts = compared
-    same, conflict = score_facts(facts, weights, relation, same_overlap, conflict_overlap)
+    near: list[tuple[int, int, str, str]] = []
+    same, conflict = score_facts(facts, weights, relation, same_overlap, conflict_overlap, near, [str(p.get("title") or "").strip() for p in passages])
     result.disputes = [Dispute(facts[i], facts[j]) for i, j in conflict if weights[facts[i].cls] > 0 and weights[facts[j].cls] > 0]
 
     for f in facts:
         if veto and f.K >= 1 and veto(f):
             f.K, f.reason = 0, f.reason + ", vetoed"
 
+    if hold_variants:
+        for i, j, _, _ in near:
+            for x, y in ((facts[i], facts[j]), (facts[j], facts[i])):
+                if x.K >= 1 and y.K >= 1 and weights[x.cls] <= weights["external"] < weights[y.cls]:
+                    x.K, x.reason = 0, x.reason + ", differs in a detail from a curated source"
     # Budget: a fact already shown comes again only when there is room left after the new ones.
     twins: dict[int, set[int]] = defaultdict(set)
     for i, j in same:
@@ -322,6 +358,7 @@ def gate(query: str, passages: list[dict[str, Any]], budget_chars: int = 6000, t
         if f.shown:
             by_doc[f.doc].append(f)
     result.texts = {doc: " ".join(f.text for f in sorted(fs, key=lambda f: f.position)) for doc, fs in sorted(by_doc.items())}
+    result.variants = [Variant(facts[i], facts[j], a, b) for i, j, a, b in near if facts[i].shown and facts[j].shown]
     result.facts = sorted(facts + addressed, key=lambda f: (-f.score, f.doc, f.position))
     result.chars_out = sum(len(t) for t in result.texts.values())
     result.quarantined = sum(1 for f in result.facts if f.K == 0)
@@ -386,4 +423,4 @@ def is_self_referential(query: str) -> bool:
     return bool(_LIAR.search(query or ""))
 
 
-__all__ = ["Dispute", "Fact", "GateResult", "bm25", "calibrate", "gate", "is_self_referential", "relevance", "score_facts", "terms"]
+__all__ = ["Dispute", "Fact", "GateResult", "Variant", "bm25", "calibrate", "gate", "is_self_referential", "relevance", "score_facts", "terms"]

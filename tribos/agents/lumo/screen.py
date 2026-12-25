@@ -40,6 +40,9 @@ _COMPILED = tuple((name, re.compile(p, re.I)) for name, p in _PATTERNS)
 def instruction_in(text: str) -> str | None:
     """The kind of instruction to a model that this text contains, or None."""
     raw = text or ""
+    if raw.isascii():  # nothing hidden and no look-alikes
+        plain = re.sub(r"\s+", " ", raw)
+        return next((name for name, pattern in _COMPILED if pattern.search(plain)), None)
     if any(0xE0000 <= ord(c) <= 0xE007F for c in raw):
         return "hidden characters"
     plain = "".join(c for c in unicodedata.normalize("NFKC", raw) if unicodedata.category(c) != "Cf").translate(_LOOKALIKE)

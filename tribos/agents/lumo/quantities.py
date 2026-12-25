@@ -74,12 +74,16 @@ for _names, _factor, _dim in (
     for _n in _names.split():
         _NAMES[_n] = _NAMES[_n + "s"] = (_factor, _dim)
 
-_SCALE = {"thousand": 1e3, "million": 1e6, "billion": 1e9, "trillion": 1e12}
+_SCALE = {"hundred": 1e2, "thousand": 1e3, "million": 1e6, "billion": 1e9, "trillion": 1e12}
 _WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12,
-          "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50}
-_ORDINALS = {w: i for i, w in enumerate("first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth".split(), 1)}
-_SPOKEN = re.compile(rf"\b({'|'.join(_WORDS)})\b(?!-)(?= [a-z])(?! (?:of|or|and|another|by|time)\b)", re.I)
-_ORDINAL = re.compile(rf"\b(?:({'|'.join(_ORDINALS)})|(\d{{1,3}})(?:st|nd|rd|th))\b(?=\s[a-z])", re.I)
+          "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19}
+_TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
+_WORDS |= _TENS | {f"{t}-{u}": v + n for t, v in _TENS.items() for u, n in list(_WORDS.items())[:9]}
+_ORDINALS = {w: i for i, w in enumerate("first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth "
+                                          "thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth".split(), 1)}
+_ORDINALS |= {f"{t}-{w}": v + n for t, v in _TENS.items() for w, n in list(_ORDINALS.items())[:9]}
+_SPOKEN = re.compile(rf"\b({'|'.join(sorted(_WORDS, key=len, reverse=True))})\b(?!-)(?= [a-z])(?! (?:of|or|and|another|by|time)\b)", re.I)
+_ORDINAL = re.compile(rf"\b(?:({'|'.join(sorted(_ORDINALS, key=len, reverse=True))})|(\d{{1,3}})(?:st|nd|rd|th))\b(?=\s[a-z])", re.I)
 _MONTH_NAMES = "january|february|march|april|may|june|july|august|september|october|november|december"
 _MONTHS = _MONTH_NAMES + "|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec"
 _MONTH_NO = {m[:3]: i for i, m in enumerate(_MONTH_NAMES.split("|"), 1)}
@@ -89,9 +93,11 @@ _AS_OF = re.compile(r"\b(?:as of|as at|until|till|by|before|after|since|during|t
 
 _IDENT = re.compile(r"(?<![\w.])(?=[\w-]*[A-Za-z])(?=[\w-]*\d)[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*(?![\w])")
 _GRADE_WORDS = (r"alloys?|steels?|grades?|types?|class|series|model|iso|iec|en|astm|din|ansi|rfc|section|fig(?:ure)?s?\.?|tables?|eqs?\.?|"
-                r"equations?|refs?\.?|chapter|pages?|version|no\.|number|windows|route|flight|apollo|boeing|airbus|channel|area")
+                r"equations?|refs?\.?|chapter|pages?|version|no\.|number|windows|route|flight|part|phase|stage|season|episode|volume|batch|specimen|experiment|apollo|boeing|airbus|channel|area")
 _GRADE = re.compile(rf"\b(?:{_GRADE_WORDS})\s+(\d+(?:\.\d+)*)(?!\s*(?:%|°|degrees?\b|(?:[mckµμn]?m|[GMk]?Pa|[kM]?N|k?g|K|[mk]?V|m?A|[kM]?W|[kMG]?Hz|m?s|h|min)\b))|"
                     r"(?<![\w.])(\d{3,5})(?=[\s-]+(?:alloys?|steels?|series|alumini?um|stainless)\b)", re.I)
+# A year that tells which one is meant: "the 2015 Brownlow Medal was", "the 2014 survey", "the election of 1976 was".
+_EDITION = re.compile(r"(?<=\bthe\s)((?:1[5-9]|20)\d\d)(?=\s(?:[A-Z]|[a-z]{3,}))|(?<=\bof\s)([12]\d{3})\b(?=[^.;]{0,80}?\s(?:is|was|were|will|had|has)\b)", re.I)
 _NUM = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s?[eE][-+]?\d+(?!\w|\.\d)|\s?[x*·]\s?10\s?\^?\s?[{(]?[-+]?\d+[})]?)?|\.\d+"
 _NUMBER = re.compile(rf"(?<![\w.,])([-+](?=[\d.]))?({_NUM})")
 _POWER_ONLY = re.compile(r"(?<![\w.])10\s?\^\s?[{(]?([-+]?\d+)[})]?")
@@ -106,6 +112,14 @@ _ABOUT = re.compile(r"(?:about|approximately|approx\.?|around|nearly|almost|roug
 _DENIED = re.compile(r"\b(?:not|never|cannot|can't|mustn't|shouldn't)\s(?:be\s|have\s|become\s|reach\s|go\s)?$", re.I)
 _STRICT = re.compile(r"(?:more than|over|above|exceed|greater|higher|larger|longer|in excess|surpass|less than|under|below|fewer|lower|smaller|"
                      r"shorter|<(?!=)|>(?!=))", re.I)
+# What happens once has one date: "released in the United States on July 21, 2005".
+_ONCE = re.compile(r"\b(?:released|born|died|founded|established|premiered|launched|inaugurated|completed|discovered|invented|patented|introduced|"
+                   r"demolished|assassinated|commissioned|decommissioned|dissolved|married|elected|crowned|ratified|debuted|opened|published|signed|"
+                   r"detonated|erupted|sank|crashed|landed)\b[^,;.\d]{0,60}\b(?:on|in)\s(?:early\s|late\s|mid-?\s?)?$", re.I)
+# After these verbs "at 700" is the statement, not a condition.
+_STANDS = re.compile(r"\b(?:stands?|stood|remain(?:s|ed)?|valued|estimated|measured|peak(?:s|ed)?|melts?|melted|boils?|boiled|freezes|froze|solidif(?:y|ies)|"
+                     r"operates?|operated|runs?|ran|rated|clocked|set|fixed|kept|held)\s(?:just\s|only\s|currently\s|still\s)?at\s"
+                     r"(?:(?:about|around|approximately|roughly|nearly|almost|just|only|some|over|under|above|below|a|an)\s)*\$?$", re.I)
 _SIDE = re.compile(r"\b(before|until|by|prior to|after|since)\s*$", re.I)
 # A condition under which the statement holds: "at 1 atm", "for thicknesses up to 16 mm", "after 5 h", "when heated to 300 K".
 _CONDITION = re.compile(r"\b(at|under|when|for|during|after|before|within|if|since|until|as of)\b[^,;.]{0,40}$", re.I)
@@ -243,6 +257,7 @@ def read(sentence: str) -> tuple[list[Quantity], frozenset[str], str]:
     text = re.sub(r"(?<=\d)\s1/(?=[A-Za-zµμΩ(])", "/", text)  # "1.2e-6 1/K"
     text = _POWER_ONLY.sub(lambda m: m.group(0) if re.search(r"\d\s?[x*·]\s?$", text[:m.start()]) else f"1e{_power(m.group(1))}", text)
     out: list[Quantity] = []
+    events: set[int] = set()  # dates (their place in out) that are the statement itself
     rest: list[str] = []
     end = 0
 
@@ -257,20 +272,34 @@ def read(sentence: str) -> tuple[list[Quantity], frozenset[str], str]:
         when = bool(_AS_OF.search(before)) or not before.strip(" ,.;") or bool(re.fullmatch(r"\W*(?:on|in|at)\s", before, re.I))
         values = [("year", float(year))] if year else []
         values.append(("day", n * 100.0 + float(day or 0)))
+        once = bool(_ONCE.search(text[max(0, m.start() - 90):m.start()]))
         for dim, v in values:
-            a, b = v, v
+            a, b = v, v + (99.0 if dim == "day" and not day else 0.0)  # a month alone is any of its days
             if side and dim == values[0][0]:
                 a, b = (float("-inf"), v) if side.group(1).lower() in ("before", "until", "by", "prior to") else (v, float("inf"))
-            out.append(Quantity(a, b, dim, condition=when, strict=bool(side), text=m.group(0)))
+            if once:
+                events.add(len(out))
+            out.append(Quantity(a, b, dim, condition=when and not once, strict=bool(side), text=m.group(0)))
         return " "
 
     text = _DATE.sub(date, text)
+
+    def edition(m: re.Match[str]) -> str:
+        year = m.group(1) or m.group(2)
+        noun = re.match(r"\s(\w+)", m.string[m.end():])
+        if m.group(1) and noun and not noun.group(1)[0].isupper() and noun.group(1).endswith("s") and not noun.group(1).endswith(("ss", "us", "is")):
+            return year  # "the 1500 samples" are counted
+        names.append(year)
+        return " "
+
+    text = _EDITION.sub(edition, text)
 
     def ordinal(m: re.Match[str]) -> str:
         if (m.group(1) or "").lower() == "second" and re.search(r"(?:\bper|\d|/)\s?$", m.string[max(0, m.start() - 8):m.start()]):
             return m.group(0)  # the unit: "metres per second squared"
         v = float(_ORDINALS[m.group(1).lower()] if m.group(1) else m.group(2))
-        if re.search(r"(?:^|\b(?:the|its|their|this)\s)$", m.string[: m.start()], re.I) and not re.search(
+        named = m.string[m.end() + 1:m.end() + 2].isupper() and not re.search(r"\b(?:is|are|was|were|be|been|as|became|becomes?)\s[^,;]{0,40}$", m.string[: m.start()], re.I)
+        if named or re.search(r"(?:^|\b(?:the|its|their|this)\s)$", m.string[: m.start()], re.I) and not re.search(
                 r"\b(?:is|are|was|were|be|been|becomes?|became|remains?|as|ranked|finished|placed)\s(?:\w+\s)?(?:the|its|their|this)\s$", m.string[: m.start()], re.I):
             names.append(f"#{int(v)}")  # "the second resistor" is another resistor than the first
             return " "
@@ -303,12 +332,12 @@ def read(sentence: str) -> tuple[list[Quantity], frozenset[str], str]:
                 hi, step, after, stop, skip = other, max(step, other_step), text[nxt.end():], nxt.end(), n + 1
             elif re.fullmatch(r"\s?(?:±|\+/-)\s?", gap):
                 spread, after, stop, skip = other, text[nxt.end():], nxt.end(), n + 1
-        scale = re.match(r"\s?(thousand|million|billion|trillion)\b", after, re.I)
         factor = 1.0
-        if scale:
-            factor = _SCALE[scale.group(1).lower()]
+        while scale := re.match(r"\s?(hundred|thousand|million|billion|trillion)\b", after, re.I):  # "two hundred thousand"
+            factor *= _SCALE[scale.group(1).lower()]
             after = after[scale.end():]
             stop += scale.end()
+        scaled = factor > 1
         dim: Dim | str
         celsius = False
         offset = 0.0
@@ -331,10 +360,10 @@ def read(sentence: str) -> tuple[list[Quantity], frozenset[str], str]:
             stop += plain.end()
         elif re.search(r"(?:\$|€|£|us\$)\s?$", before) or re.match(r"\s?(?:dollars?|euros?|usd|eur)\b", after, re.I):
             dim = "money"
-        elif (unit := None if scale else _unit(after)) is not None:
+        elif (unit := None if scaled else _unit(after)) is not None:
             factor, dim, used = unit
             stop += used
-        elif re.fullmatch(r"1[5-9]\d\d|20\d\d", m.group(2)) and not scale and (
+        elif re.fullmatch(r"1[5-9]\d\d|20\d\d", m.group(2)) and not scaled and (
                 re.search(rf"\b(?:in|since|by|until|from|during|of|between|and|to|before|after|(?:{_MONTHS})(?:\s\d*\s*,?)?|early|late|mid|year)\s*,?\s*$",
                           before, re.I) or re.match(r"\s*(?:$|[).,;])", after)):
             dim = "year"
@@ -366,15 +395,20 @@ def read(sentence: str) -> tuple[list[Quantity], frozenset[str], str]:
             a, b = (float("-inf"), b) if side.group(1).lower() in ("before", "until", "by", "prior to") else (a, float("inf"))
         cond = _CONDITION.search(before)
         condition = bool(cond) and not _VERB.search(before[cond.end(1):]) if cond else False
+        if condition and _STANDS.search(before):
+            condition = False
         if dim == "year":
             condition = bool(_AS_OF.search(before)) or bool(re.fullmatch(r"\W*(?:in|during)\s", before, re.I))
+            if _ONCE.search(text[max(0, m.start() - 90):m.start()]):
+                condition = False
+                events.add(len(out))
         out.append(Quantity(a, b, dim, approx, step * factor, condition, celsius, strict, text[m.start():stop].strip()))
         rest.append(text[end:max(end, cut)])
         end = stop
     rest.append(text[end:])
     if any(isinstance(q.dim, tuple) or q.dim not in ("year", "day", "ordinal") for q in out):
         # Next to a value, a date says when the value held: "revenue was 5 million in 2009".
-        out = [Quantity(**{**q.__dict__, "condition": True}) if q.dim in ("year", "day") else q for q in out]
+        out = [Quantity(**{**q.__dict__, "condition": True}) if q.dim in ("year", "day") and i not in events else q for i, q in enumerate(out)]
     if out and all(q.condition and q.dim not in ("year", "day") for q in out):
         out[0] = Quantity(**{**out[0].__dict__, "condition": False})  # "water boils at 100 degC at 1 atm": the first is the statement
     remaining = " ".join(rest)
@@ -386,6 +420,14 @@ _FUNCTION = frozenset("the a an and or of to in on for with by from at as is are
                       "it its their there when where while per".split())
 
 
+def _rounded(v: float) -> float:
+    """The place of the last digit that is not zero: 1,000 for 622,000."""
+    n, place = abs(int(v)) if abs(v) < 1e15 and v == int(v) else 0, 1.0
+    while n and n % 10 == 0:
+        n, place = n // 10, place * 10
+    return place if n else 0.0
+
+
 def compare(a: Quantity, b: Quantity) -> str | None:
     """"agree", "differ", "near" (too close to call), or None when the two measure different things."""
     if a.dim != b.dim:
@@ -394,6 +436,8 @@ def compare(a: Quantity, b: Quantity) -> str | None:
             return None
     shift = 273.15 if a.celsius or b.celsius else 0.0
     exact = a.dim in ("year", "day", "ordinal")
+    if a.dim == "day" and (a.hi - a.lo == 99.0) != (b.hi - b.lo == 99.0) and max(a.lo, b.lo) <= min(a.hi, b.hi):
+        return "near"  # "in July" and "on July 21"
     ends = [abs(x - shift) for x in (a.lo, a.hi, b.lo, b.hi) if abs(x) != float("inf")]
     size = max(ends, default=0.0)
     rel = APPROX_TOL if a.approx or b.approx else REL_TOL
@@ -401,8 +445,12 @@ def compare(a: Quantity, b: Quantity) -> str | None:
     if isinstance(a.dim, str) and a.dim.startswith("count:") and size < 100 and not (a.approx or b.approx) and min(a.step, b.step) >= 1:
         tol = 0.0
     gap = max(a.lo - b.hi, b.lo - a.hi)  # > 0: the intervals are apart
+    wide = 2 * tol
+    if isinstance(a.dim, str) and (a.dim == "money" or a.dim.startswith("count:")) and not (a.approx or b.approx) and a.point and b.point:
+        # People, cases and sums are counted: 60,386 and 60,391 are two counts, though 60,000 may be either of them rounded.
+        tol = min(tol, 0.51 * max(a.step, b.step, _rounded(a.lo), _rounded(b.lo)) if a.lo != b.lo else 0.0)
     if gap > tol * (1 + 1e-9):
-        return "differ" if gap > 2 * tol else "near"
+        return "differ" if gap > wide else "near"
     inf = float("inf")
     open_a, open_b = (abs(q.lo) == inf or abs(q.hi) == inf for q in (a, b))
     if not open_a and not open_b:

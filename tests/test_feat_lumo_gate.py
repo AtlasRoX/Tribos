@@ -69,6 +69,23 @@ def test_the_evidence_names_a_disagreement_between_reliable_sources():
     assert "Source 10.1/a" in block and "do not pick a side" in block and report["disputes"] == 1
 
 
+def test_papers_on_two_alloys_do_not_contradict_each_other():
+    ps = [_p("The tensile strength of the alloy is 450 MPa.", "10.1/a", title="Ageing of alloy 7075 in humid air", **JOURNAL),
+          _p("The tensile strength of the alloy is 1100 MPa.", "10.1/b", title="Laser melting of Ti-6Al-4V", **JOURNAL)]
+    report: dict = {}
+    block = _block(ps, "tensile strength of the alloy", report)
+    assert "450 MPa" in block and "1100 MPa" in block and "<sources_disagree>" not in block and report["disputes"] == 0
+
+
+def test_the_evidence_names_the_detail_in_which_two_sources_differ():
+    ps = [_p("Yellow fever is transmitted by mosquitoes in tropical Africa.", "10.1/a", **JOURNAL),
+          _p("Yellow fever is transmitted by ticks <b> in tropical Africa.", "10.1/b", **JOURNAL)]
+    report: dict = {}
+    block = _block(ps, "how is yellow fever transmitted", report)
+    assert block.count("<sources_differ ") == 1 and "Both may be true" in block and report["variants"] == 1
+    assert "<b>" not in block
+
+
 def test_a_web_page_against_a_standard_is_not_shown_as_a_disagreement():
     ps = [_p("The tensile strength of the 7075 aluminium alloy is 570 MPa.", "10.1/a", **STANDARD),
           {"passage_text": "The tensile strength of the 7075 aluminium alloy is 99 MPa.", "url": "https://blog.example.com/x", "citation": "blog"}]

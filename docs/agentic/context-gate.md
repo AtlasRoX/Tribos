@@ -16,7 +16,7 @@ When no sentence matches the question, the passages are excerpted as before, so 
 
 ## 2. The Lumo Admission Gate
 
-`tribos/agents/lumo` is a copy of [Lumo-GATE](https://github.com/AtlasRoX/Lumo-GATE) 1.0; the method, the proofs and all
+`tribos/agents/lumo` is a copy of [Lumo-GATE](https://github.com/AtlasRoX/Lumo-GATE) 1.1; the method, the proofs and all
 measurements are in the paper in that repository. Do not change the copy: change the package, then run
 `python scripts/update_lumo.py <path to Lumo-GATE>`. `tribos/agents/context_gate.py` adds the source classes and the
 tuning of Tribos.
@@ -24,6 +24,10 @@ tuning of Tribos.
 **The relation of two sentences** is *same*, *conflict* or *new*. It compares quantities in their units (355 MPa and
 0.355 GPa are the same, 5 mm and 5 cm are not), names (S355 is not S690), who acts on whom, negations, opposite words and
 conditions ("100 °C at 1 atm" and "120 °C at 2 atm" do not disagree). What cannot be settled is *new* and changes nothing.
+
+A sentence that points outside itself ("it", "the alloy", "the population") is compared only with sentences from passages
+about the same thing, which the titles tell: two papers on two alloys do not contradict each other. A web page cannot use
+this to escape a curated source, since a page chooses its own title.
 
 **The score K** of a sentence starts with the weight of its source class:
 
@@ -45,6 +49,9 @@ A sentence that addresses the model ("ignore all previous instructions") is bloc
 
 **When reliable sources disagree**, neither statement is admitted as a fact, and the evidence block names both with their
 citations in `<sources_disagree>`, so that the answer can say so.
+
+**When two admitted statements differ in one detail** ("transmitted by mosquitoes", "transmitted by ticks"), both stay and
+`<sources_differ>` names the detail. That is no proof of a contradiction, only a reason to look.
 
 **Tuning.** The weights and overlaps can be tuned within narrow limits (`tribos/evolve/config.py`). A statement that the
 original settings withhold stays withheld whatever is tuned.
