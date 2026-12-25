@@ -68,8 +68,19 @@ _QUANTITY = re.compile(
     r"(?:[kMGmµunc]?(?:Pa|N|W|J|V|A|Hz|F|H|m|g|L)|kg|t|bar|psi|ksi|lbf?|in|ft|mil|°\s?[CF]|K|Ω|[kM]?ohms?|k?Wh|rpm|hp|"
     r"l/(?:min|s|h)|litres?|liters?|met(?:er|re)s?|deg(?:rees)?|%)(?![A-Za-z])")
 
+# A system that changes in time and has to be integrated: its equation of motion, or a problem that leads to one.
+_DYNAMICS = re.compile(
+    r"(?<![A-Za-z])[A-Za-zα-ωΑ-Ω]\s?(?:'{1,2}|[′″]{1,2})(?:\s*(?:=|\(\s*[t0])|\s[-+]\s)|\bd\s?\^?2?\s?[A-Za-zα-ω]\s?/\s?d\s?[tx]\b|\\d?dot\b|"
+    r"\\frac\{d(?:\^\{?2\}?)?\s?\\?[A-Za-z]+\}\{d\s?[tx]|y\^\{\\prime|\b(?:differential equations?|initial value problem|equations? of motion|"
+    r"pendulum|oscillators?|van der pol|lorenz|lotka|predators?|epidemic|quadratic (?:air )?drag|air (?:drag|resistance)|drag coefficient|"
+    r"thermal diffusivity|transient)\b", re.I)
+_NUMBER = re.compile(r"(?<![\w.])\d+(?:\.\d+)?")
+_ASKS_VALUE = re.compile(
+    r"\b(?:what (?:is|are|was|percentage|fraction|speed|angle|time|temperature)|how (?:far|long|high|fast|many|much|large)|find|determine|"
+    r"calculate|compute|integrate|simulate|evaluate|estimate|solve|at what)\b", re.I)
+
 SYSTEM = """[phase:engineering_loop]
-You are the working loop of an engineering assistant. You solve the question by calling tools, reading what they return, and deciding the next step. Another writer turns your confirmed results into the answer.
+You are the working loop of an engineering and science assistant. You solve the question by calling tools, reading what they return, and deciding the next step. Another writer turns your confirmed results into the answer.
 
 Each turn, reply with only one JSON object, in one of two forms.
 
@@ -86,6 +97,7 @@ Each turn, reply with only one JSON object, in one of two forms.
 
 How to work:
 - Use a built-in calculator when one fits: it implements a cited method and checks its own range. Write a script only for what no calculator covers, and confirm a script with an independent step (another method, a limiting case, a balance).
+- A system that changes in time (an equation of motion, a reaction, a population) is integrated, never estimated: dynamis_simulate_ode takes first-order equations in "rhs" (x'' becomes x: "v", v: "..."), and Abs(v) for |v|. "summary.final" is the value at the end of "t_span", so end it at the time asked for; "extrema" holds the largest and smallest values with their times. For the moment a condition is met (landing, crossing a level) run a script with scipy's solve_ivp and an event, and confirm it by a simulation that ends at that time.
 - Compute only the system the question states, with its numbers. Assume a missing value only when it has a usual one (E of steel), and list it under "assumptions".
 - When a call is refused, read the error, correct the call and send it again. Do not repeat a call that already ran.
 - When a result says a check is not met or the method is outside its range, use a method that holds there, or keep the result and say so.
@@ -99,17 +111,24 @@ def is_engineering_question(query: str) -> bool:
     return bool(_ENGINEERING.search(text)) and bool(_QUANTITY.search(text))
 
 
+def is_simulation_question(query: str) -> bool:
+    """A system that changes in time, with the numbers to integrate it and a value asked for."""
+    text = query or ""
+    return bool(_DYNAMICS.search(text)) and len(_NUMBER.findall(text)) >= 3 and bool(_ASKS_VALUE.search(text))
+
+
 def loop_tools(state: Any) -> list[Any]:
     registry = state.registry
-    entries = [e for name in CORE_TOOLS if (e := registry.get_entry(name)) is not None and not policy_violation(e, state.ctx)]
+    names = CORE_TOOLS + (("dynamis_solve_pde",) if is_simulation_question(state.clean_query or state.query) else ())
+    entries = [e for name in names if (e := registry.get_entry(name)) is not None and not policy_violation(e, state.ctx)]
     try:
         excluded = [e.name for e in registry.list_tools() if policy_violation(e, state.ctx)]
         found = retrieve_tools(registry, state.clean_query or state.query, k=5, exclude=excluded)
     except Exception as exc:  # noqa: BLE001 - the core tools are enough to start
         logger.debug("Tool retrieval unavailable: %s", exc)
         found = []
-    names = {e.name for e in entries}
-    return entries + [e for e in found if e.name not in names][:4]
+    listed = {e.name for e in entries}
+    return entries + [e for e in found if e.name not in listed][:4]
 
 
 def calculator_guide() -> str:
@@ -130,7 +149,7 @@ def _compact(value: Any, depth: int = 0) -> Any:
     """A tool's output without empty fields and prose about its inputs, and with long lists cut in the middle."""
     if isinstance(value, dict):
         return {k: _compact(v, depth + 1) for k, v in value.items()
-                if v not in (None, "", [], {}) and k not in ("description", "given_as", "reference")}
+                if v not in (None, "", [], {}) and k not in ("description", "given_as", "reference", "spec", "downloads", "content_base64")}
     if isinstance(value, (list, tuple)):
         rows = list(value)
         if len(rows) > 12:
@@ -192,7 +211,8 @@ class EngineeringLoopPhase(AgentPhase):
         if state.registry is None or getattr(state.ctx, "scope", "research") != "research":
             return False
         query = state.clean_query or state.query
-        if not is_engineering_question(query):
+        simulation = is_simulation_question(query)
+        if not simulation and not is_engineering_question(query):
             return False
         need = getattr(state.ctx, "evidence_need", None)
         kind = getattr(need, "kind", "")
@@ -200,7 +220,7 @@ class EngineeringLoopPhase(AgentPhase):
             return False
         # "open" is also the kind of every sizing question (a heat exchanger, a beam) and of whatever has no clearer sign.
         # With two or more given quantities there is something to calculate.
-        if kind == "open" and len(_QUANTITY.findall(query)) < 2:
+        if kind == "open" and not simulation and len(_QUANTITY.findall(query)) < 2:
             return False
         from ..agents.orchestration.presentation import computations_cover_question
         from ..verify.formal.prove import wants_proof
@@ -380,4 +400,4 @@ class EngineeringLoopPhase(AgentPhase):
 
 register_phase(EngineeringLoopPhase())
 
-__all__ = ["EngineeringLoopPhase", "calculator_guide", "is_engineering_question", "loop_tools", "observe"]
+__all__ = ["EngineeringLoopPhase", "calculator_guide", "is_engineering_question", "is_simulation_question", "loop_tools", "observe"]

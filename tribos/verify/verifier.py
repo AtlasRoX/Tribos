@@ -1995,6 +1995,18 @@ class TribosVerifier:
                 ))
         except Exception as exc:  # noqa: BLE001 - the rest of the verification stands without it
             logger.warning("Calculated values were not compared with the answer: %s", exc)
+        # -------------------------------------------------------------
+        # 2d. A NUMERICAL RUN THE ANSWER REPORTS BUT NO TOOL MADE (tribos.verify.run_claims)
+        # -------------------------------------------------------------
+        from .run_claims import unrun_calculations
+
+        for sentence in unrun_calculations(response_markdown, tool_results):
+            defects.append(DefectItem(
+                category="INTEGRITY",
+                severity=DefectSeverity.MAJOR,
+                description=f"The answer gives the result of a numerical run that was not made: {sentence}",
+                suggested_correction="Say that the value was not computed, or give the result of a tool that computed it.",
+            ))
         failed_math = [re.sub(r"\s+", " ", c.source_text) for c in (math_audit.failed if math_audit is not None else [])]
 
         # Disallow forbidden vendor platform leaks
