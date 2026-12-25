@@ -65,8 +65,8 @@ _ENGINEERING = re.compile(
     r"hydraulic\w*|pneumatic\w*|actuators?|brakes?|clutch\w*|rotors?|machin(?:e|ing)|steel|alumini?um|titanium)\b", re.I)
 _QUANTITY = re.compile(
     r"(?<![\w.])\d+(?:[.,]\d+)?(?:\s*(?:[x×*]|\\times)\s*10\s*\^?\s*\{?[-−]?\d+\}?|[eE][-+]?\d+)?\s*"
-    r"(?:[kMGmµunc]?(?:Pa|N|W|J|V|A|Hz|F|H|m|g|L)|kg|bar|psi|ksi|lbf?|in|ft|mil|°\s?[CF]|K|Ω|[kM]?ohms?|k?Wh|rpm|hp|"
-    r"l/min|litres?|liters?|met(?:er|re)s?|deg(?:rees)?|%)(?![A-Za-z])")
+    r"(?:[kMGmµunc]?(?:Pa|N|W|J|V|A|Hz|F|H|m|g|L)|kg|t|bar|psi|ksi|lbf?|in|ft|mil|°\s?[CF]|K|Ω|[kM]?ohms?|k?Wh|rpm|hp|"
+    r"l/(?:min|s|h)|litres?|liters?|met(?:er|re)s?|deg(?:rees)?|%)(?![A-Za-z])")
 
 SYSTEM = """[phase:engineering_loop]
 You are the working loop of an engineering assistant. You solve the question by calling tools, reading what they return, and deciding the next step. Another writer turns your confirmed results into the answer.
@@ -195,7 +195,12 @@ class EngineeringLoopPhase(AgentPhase):
         if not is_engineering_question(query):
             return False
         need = getattr(state.ctx, "evidence_need", None)
-        if getattr(need, "kind", "") in ("literature", "open", "current", "format"):
+        kind = getattr(need, "kind", "")
+        if kind in ("literature", "current", "format"):
+            return False
+        # "open" is also the kind of every sizing question (a heat exchanger, a beam) and of whatever has no clearer sign.
+        # With two or more given quantities there is something to calculate.
+        if kind == "open" and len(_QUANTITY.findall(query)) < 2:
             return False
         from ..agents.orchestration.presentation import computations_cover_question
         from ..verify.formal.prove import wants_proof
