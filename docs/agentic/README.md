@@ -24,6 +24,13 @@ A question about a system that changes in time (an equation of motion, a populat
 to integrate it, runs the same loop: the model has it integrated by a simulation or a script. An answer that gives the
 result of a numerical run no tool made is reported by the answer check (`tribos/verify/run_claims.py`).
 
+## Checking the final result
+
+True steps do not make a result right, so the final result has a check of its own. A built-in calculator confirms it, or
+the model solves the question a second time without seeing the answer (`tribos/agents/orchestration/second_solve.py`) and
+code compares the two. A second result that differs is reported to the reader and never replaces the answer; a result
+nothing confirmed is said to be unconfirmed. `TRIBOS_SECOND_SOLVE=0` switches the second solution off.
+
 It may finish only with results that `tribos/harness/engineering_gates.py` confirms:
 
 - each value is in the output of the step it names, in the stated unit;

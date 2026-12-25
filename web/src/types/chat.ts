@@ -91,6 +91,8 @@ export interface VerificationReport {
   defects?: { description?: string; claim?: string; [k: string]: any }[];
   claims?: ClaimCheck[];
   coverage?: VerificationCoverage;
+  /** How the final result itself was confirmed: calculated | agrees | differs | not_confirmed. */
+  final_answer?: { state?: string; detail?: string; second_result?: string } | null;
   /** verified | checked | failed | not_evaluated (nothing in the answer could be checked) */
   status?: string;
   [k: string]: any;

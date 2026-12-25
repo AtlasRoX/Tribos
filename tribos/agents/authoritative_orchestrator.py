@@ -880,7 +880,12 @@ class AuthoritativeOrchestrator:
             if "contradicted" in statuses:
                 grounding = "contradicted"
             elif getattr(verification, "passed", False):
-                grounding = "partial" if "unsupported" in statuses else "supported"
+                # Correct steps do not confirm the result: with a final result no check confirmed, or one a second
+                # solution contradicts, the answer is supported only in part.
+                final = (getattr(verification, "final_answer", None) or {}).get("state", "")
+                decided = "inconclusive" not in statuses and "not_checked" not in statuses
+                open_result = final == "differs" or (final == "not_confirmed" and not decided)
+                grounding = "partial" if "unsupported" in statuses or open_result else "supported"
             else:
                 grounding = "unsupported" if float(getattr(verification, "verification_score", 0.0) or 0.0) < 0.5 else "partial"
 
@@ -1459,23 +1464,28 @@ class AuthoritativeOrchestrator:
             from .task_plan import writer_note
 
             run.scope_notes = [*run.scope_notes, writer_note(run.task_plan)]
-        await run.timed("first_draft", draft_stage.write_first_draft(run))
-        # A mathematical draft with a statement the auditor finds false: the best of a few audited alternatives.
-        from .orchestration.best_of_n import best_of_n
+        # A second solution of the same question, written without seeing the draft, to check the final result.
+        from .orchestration import second_solve
 
-        if get_bool("TRIBOS_BEST_OF_N"):
-            await run.timed("best_of_n", best_of_n(run))
-        # A choose-one question: the majority option of several independent drafts (opt-in, TRIBOS_MC_VOTES).
-        from .orchestration.mc_vote import mc_vote
+        with second_solve.alongside(run) as second:
+            await run.timed("first_draft", draft_stage.write_first_draft(run))
+            # A mathematical draft with a statement the auditor finds false: the best of a few audited alternatives.
+            from .orchestration.best_of_n import best_of_n
 
-        await run.timed("mc_vote", mc_vote(run))
-        await agent_rounds.draft_rounds(run)  # records rewrite_1, rewrite_2, ... itself
-        await run.timed("presentation", presentation_stage.polish(run))
+            if get_bool("TRIBOS_BEST_OF_N"):
+                await run.timed("best_of_n", best_of_n(run))
+            # A choose-one question: the majority option of several independent drafts (opt-in, TRIBOS_MC_VOTES).
+            from .orchestration.mc_vote import mc_vote
 
-        # Stage 5: verification and bounded correction, citations, agentic finalize phases, reported result. A
-        # corrected answer gets the deterministic presentation clean-up again (no second rewrite).
-        await run.timed("verification", verify_stage.check_and_correct(run))
-        await presentation_stage.polish(run, allow_rewrite=False)
+            await run.timed("mc_vote", mc_vote(run))
+            await agent_rounds.draft_rounds(run)  # records rewrite_1, rewrite_2, ... itself
+            await run.timed("presentation", presentation_stage.polish(run))
+
+            # Stage 5: verification and bounded correction, citations, agentic finalize phases, reported result. A
+            # corrected answer gets the deterministic presentation clean-up again (no second rewrite).
+            await run.timed("verification", verify_stage.check_and_correct(run))
+            await presentation_stage.polish(run, allow_rewrite=False)
+            await run.timed("second_solve", second_solve.finish(run, second))
         run.timed_sync("citations", lambda: verify_stage.build_citations(run))
         await agent_rounds.finalize_phases(run)
         await verify_stage.report_result(run)

@@ -130,6 +130,10 @@ class VerificationReport(BaseModel):
     # verified (every claim checked and supported) | checked (evaluated claims hold, some not checkable) |
     # failed | not_evaluated (nothing in the answer could be checked)
     status: str = "not_evaluated"
+    # How the final result itself was confirmed, apart from the statements on the way to it: {"state", "detail"} with
+    # calculated | agrees | differs | not_confirmed (tribos.agents.orchestration.second_solve). None: the question has no
+    # single result to confirm.
+    final_answer: dict[str, Any] | None = None
     # The deterministic audit of the answer's mathematical statements (tribos.verify.math_claims)
     math_audit: dict[str, Any] | None = None
     units: dict[str, Any] = Field(default_factory=dict)
