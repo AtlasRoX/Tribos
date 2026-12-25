@@ -761,6 +761,35 @@ def code_computation_confidence(facts: dict[str, Any], verification: Any = None)
     }
 
 
+def calculator_confidence(matched: list[Any], verification: Any) -> dict[str, Any]:
+    """The claim_confidence artifact of an answer whose values an engineering calculation of the run computed
+    (tribos.verify.calculator_claims) and that rests on no source document. How well documents support it says nothing
+    about it, so no score is given: the label says how many stated values equal the computed ones, and the other
+    written statements stay in `statement_checks`."""
+    coverage = dict(getattr(verification, "coverage", None) or {})
+    n = len(matched)
+    label = f"{n} stated value{'s' if n != 1 else ''} equal{'s' if n == 1 else ''} the calculated result{'s' if n != 1 else ''}"
+    if coverage.get("failed"):
+        label += "; some written statements contradicted"
+    return {
+        "answer_confidence": None,
+        "component_confidence": None,
+        "method": "calculation_match",
+        "label": label,
+        "statement_checks": coverage,
+        "calibration": {
+            "source": "engineering calculation", "status": "exact", "calibrated": False, "label": label,
+            "note": "Values in the answer were compared with the results of the calculation that was run. This confirms "
+                    "the numbers, not the choice of method or the assumed properties.",
+            "bands": {"high": HIGH_BAND, "medium": MEDIUM_BAND},
+        },
+        "basis": [f"{_get(c, 'claim_text', '')}: {_get(c, 'reason', '')}" for c in matched][:8],
+        "nli_backend": "none",
+        "supported_fraction": None,
+        "claims": [],
+    }
+
+
 async def compute_claim_confidence(
     state: AgentState, publish: Callable[[dict[str, Any]], None] | None = None
 ) -> dict[str, Any]:
@@ -786,6 +815,13 @@ async def compute_claim_confidence(
         # Solved exactly by code and checked by substitution and the initial conditions (tribos.writer.facts):
         # the same computational basis as a verified mathematics-agent answer, not literature support.
         artifact = code_computation_confidence(state.tool_results[COMPUTED_RESULTS].data, getattr(state, "verification", None))
+        if publish is not None:
+            publish(artifact)
+        return artifact
+    verification = getattr(state, "verification", None)
+    matched = [c for c in _get(verification, "claims", None) or [] if str(_get(c, "claim_id", "")).startswith("calc:")]
+    if matched and not any(not k.startswith("tool:") for k in documents_by_key(state.tool_results)):
+        artifact = calculator_confidence(matched, verification)
         if publish is not None:
             publish(artifact)
         return artifact

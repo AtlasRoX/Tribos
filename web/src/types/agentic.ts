@@ -456,8 +456,11 @@ export interface ClaimConfidenceRow {
 }
 
 export interface ClaimConfidenceArtifact {
-  answer_confidence?: number;
+  answer_confidence?: number | null;
   method?: string;
+  label?: string;
+  /** What a computed answer's check rests on, one line per value or check. */
+  basis?: string[];
   calibration?: { temperature?: number | null; conformal_threshold?: number | null; [k: string]: any };
   claims?: ClaimConfidenceRow[];
 }

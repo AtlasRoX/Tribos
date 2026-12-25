@@ -58,7 +58,9 @@ _ENGINEERING = re.compile(
     r"ducts?|pumps?|nozzles?|valves?|orifices?|weirs?|pressure (?:drop|loss)|head loss|flow rate|reynolds|laminar|turbulent|"
     r"drag|lift|heat (?:exchangers?|sinks?|loss|flux|transfer)|insulat\w+|radiators?|conduction|convection|"
     r"thermal resistance|fins?|motors?|generators?|transformers?|inverters?|batter(?:y|ies)|circuits?|resistors?|"
-    r"capacitors?|inductors?|op-?amps?|voltage (?:drop|divider)|cables?|filters?|turbines?|compressors?|refrigerat\w+|"
+    r"capacitors?|inductors?|op-?amps?|voltage (?:drop|divider)|cables?|filters?|(?:low|high|band)[- ]?pass|"
+    r"(?:rl?c|rl|lc)[- ](?:circuits?|networks?|ladders?|sections?|stages?|time constants?)|amplifiers?|impedances?|"
+    r"power factor|conductors?|turbines?|compressors?|refrigerat\w+|"
     r"heat pumps?|engines?|rankine|brayton|carnot|concrete|footings?|foundations?|retaining walls?|soil|dams?|cranes?|"
     r"hydraulic\w*|pneumatic\w*|actuators?|brakes?|clutch\w*|rotors?|machin(?:e|ing)|steel|alumini?um|titanium)\b", re.I)
 _QUANTITY = re.compile(

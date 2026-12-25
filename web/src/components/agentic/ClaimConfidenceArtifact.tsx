@@ -5,7 +5,7 @@ import { Gauge } from "lucide-react";
 import type { ClaimConfidenceArtifact as ConfidenceData, ClaimConfidenceRow } from "@/types/agentic";
 import { Card, Disclosure, arr, fmt, humanize, isNum, str, styles } from "./ui";
 import { decodeEntities } from "@/lib/entities";
-import { calibrationProvenance, scoreBand, supportScoreText } from "@/lib/confidenceDisplay";
+import { calculationCheck, calibrationProvenance, scoreBand, supportScoreText } from "@/lib/confidenceDisplay";
 
 type BandTone = "ok" | "warn" | "bad" | "info";
 
@@ -108,12 +108,37 @@ function ClaimItem({ claim }: { claim: ClaimConfidenceRow }) {
   );
 }
 
+/** The values of a computed answer that equal the calculator's results. */
+function CalculationCheck({ check }: { check: NonNullable<ReturnType<typeof calculationCheck>> }) {
+  return (
+    <Card
+      icon={<Gauge style={{ width: 15, height: 15 }} />}
+      title="Calculated values"
+      meta={check.label}
+      label="Values compared with the calculation"
+      collapsible
+      defaultOpen={false}
+    >
+      <ul className={styles.list}>
+        {check.basis.map((line, i) => (
+          <li key={i} className={styles.listItem}>
+            {line}
+          </li>
+        ))}
+      </ul>
+      {check.note && <p className={styles.note}>{check.note}</p>}
+    </Card>
+  );
+}
+
 /**
  * Per-claim evidence-support score (logistic features + temperature scaling; optional conformal back-off). Shown as a
  * 0-1 score with its band, with the "not a probability" caveat and calibration provenance visible (UI-004).
  */
 export function ClaimConfidenceArtifact({ data }: { data: ConfidenceData }) {
   if (!data || typeof data !== "object") return null;
+  const check = calculationCheck(data);
+  if (check) return <CalculationCheck check={check} />;
   const claims = arr<ClaimConfidenceRow>(data.claims).filter((c) => c && typeof c === "object");
   const cal = data.calibration || {};
   // The backend's bands (high >= 0.75, medium >= 0.45 by default), so the answer score matches the claim bands.

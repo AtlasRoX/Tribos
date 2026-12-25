@@ -62,7 +62,7 @@ def _tolerance(value: float) -> float:
     return min(max(half, 0.005 * size), 0.05 * size) if size else 1e-12
 
 
-def _convert(value: float, unit: str, to: str) -> float | None:
+def convert_unit(value: float, unit: str, to: str) -> float | None:
     """`value` in another unit; None when the units do not convert or cannot be read."""
     from ..engcalc.core import _normalise_unit_text, get_unit_registry
 
@@ -93,7 +93,7 @@ def trace(value: float, unit: str, data: Any) -> str | None:
         if i >= _MAX_NUMBERS:
             break
         if given and unit:
-            converted = _convert(number, given, unit)
+            converted = convert_unit(number, given, unit)
             if converted is not None and abs(converted - value) <= near:
                 return None
             if abs(number - value) <= near:
@@ -176,4 +176,4 @@ def review_finish(finish: Mapping[str, Any], steps: Mapping[str, tuple[str, Any]
     return out
 
 
-__all__ = ["OWN_CODE_TOOLS", "Review", "flags", "numbers_in", "review_finish", "trace"]
+__all__ = ["OWN_CODE_TOOLS", "Review", "convert_unit", "flags", "numbers_in", "review_finish", "trace"]

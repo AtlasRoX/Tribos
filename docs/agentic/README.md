@@ -30,6 +30,9 @@ A failed check, or a method used outside its range, is passed to the writer so t
 calculation that settles the question ends the loop without another model call. `TRIBOS_ENGINEERING_LOOP=off` returns to
 the tool plan.
 
+Values in the answer that equal a computed result count as checked statements (`tribos/verify/calculator_claims.py`). An
+answer that rests on a calculation and on no source document gets no support score: the card lists the compared values.
+
 - Plan of the move from biomedicine to engineering, physics and mathematics: [`docs/plans/tribos-transformation.md`](../plans/tribos-transformation.md)
 - How Auto picks a framework for each question, and how well it does: [`auto-routing.md`](auto-routing.md)
 - What reaches the answer model, and how long an answer is: [`context-gate.md`](context-gate.md)

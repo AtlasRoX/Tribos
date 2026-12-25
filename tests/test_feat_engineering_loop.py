@@ -127,6 +127,10 @@ def test_a_later_call_can_use_an_earlier_result():
     ("What current flows through a 220 ohm resistor at 5 V in this circuit?", True),
     ("Solve dy/dx + 2y = exp(-x) with y(0) = 1.", False),
     ("What is the Euler buckling formula?", False),  # nothing to calculate
+    ("A two-section RC ladder low-pass has R = 4.7 kohm and C = 10 nF. Find its -3 dB frequency.", True),
+    ("What is the time constant of an RL circuit with 2 mH and 50 ohm?", True),
+    ("What power factor does a 5 kW load drawing 25 A at 230 V have?", True),
+    ("How often is a C-section planned when the baby weighs 4 kg?", False),
     ("Factor x^4 - 5x^2 + 4.", False),
     ("Is there a path of length 3 in this graph?", False),
 ])
@@ -217,3 +221,18 @@ def test_a_simple_question_takes_two_model_calls(monkeypatch, tmp_path, framewor
     assert llm.phases() == ["engineering_loop", "synthesis"]
     assert 'display="28.125 mm"' in llm.prompts("synthesis")[0]
     assert res.response == answer and res.task_status["task_status"] == "completed"
+    # The stated value is checked against the calculation, and no document score is shown for it.
+    assert res.verification_report["coverage"]["passed"] == 1 and res.task_status["grounding_status"] == "supported"
+    confidence = res.execution_artifacts["claim_confidence"]
+    assert confidence["answer_confidence"] is None and confidence["label"] == "1 stated value equals the calculated result"
+    assert "equals the computed value 28.125 mm" in confidence["basis"][0]
+
+
+def test_a_wrong_value_is_not_reported_as_checked(monkeypatch, tmp_path):
+    orch, _, _ = make_agentic_orchestrator(
+        monkeypatch, tmp_path, responses={"engineering_loop": json.dumps(_call(last=True))},
+        default_synthesis="The tip deflects about 31 mm, taking E = 200 GPa for structural steel.")
+    register_tools(orch.registry)
+    res, _ = asyncio.run(collect_events(orch, query=QUESTION, thread_id="loop", framework="auto"))
+    assert res.task_status["grounding_status"] != "supported"
+    assert res.execution_artifacts["claim_confidence"]["method"] != "calculation_match"
