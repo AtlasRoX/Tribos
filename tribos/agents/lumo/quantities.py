@@ -81,6 +81,7 @@ _TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "sev
 _WORDS |= _TENS | {f"{t}-{u}": v + n for t, v in _TENS.items() for u, n in list(_WORDS.items())[:9]}
 _ORDINALS = {w: i for i, w in enumerate("first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth "
                                           "thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth".split(), 1)}
+NUMBER_WORDS = _WORDS
 _ORDINALS |= {f"{t}-{w}": v + n for t, v in _TENS.items() for w, n in list(_ORDINALS.items())[:9]}
 _SPOKEN = re.compile(rf"\b({'|'.join(sorted(_WORDS, key=len, reverse=True))})\b(?!-)(?= [a-z])(?! (?:of|or|and|another|by|time)\b)", re.I)
 _ORDINAL = re.compile(rf"\b(?:({'|'.join(sorted(_ORDINALS, key=len, reverse=True))})|(\d{{1,3}})(?:st|nd|rd|th))\b(?=\s[a-z])", re.I)

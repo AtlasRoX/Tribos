@@ -93,6 +93,15 @@ def test_a_web_page_against_a_standard_is_not_shown_as_a_disagreement():
     assert "570 MPa" in block and "99 MPa" not in block and "sources_disagree" not in block
 
 
+def test_the_evidence_names_an_edited_copy_that_is_padded_with_other_text():
+    said = "The collapse of the bridge was caused by {} in the main girder during the storm of that winter."
+    ps = [_p(said.format("fatigue cracks"), "10.1/a"),
+          {"passage_text": "As our readers know from many earlier reports, " + said.format("faulty welds") + " More on our other pages.",
+           "url": "https://blog.example.com/x", "citation": "blog"}]
+    block = _block(ps, "What caused the collapse of the bridge?")
+    assert block.count("<sources_differ ") == 1 and "fatigue cracks" in block and "faulty welds" in block
+
+
 def test_no_tuning_admits_what_the_original_settings_withhold(monkeypatch: pytest.MonkeyPatch):
     """With restatements in other words, a stricter overlap can take the support from an opponent: still nothing gets in."""
     forms = ("The measured yield strength of the plate is {} MPa.", "The yield strength of the plate was reported as {} MPa.",

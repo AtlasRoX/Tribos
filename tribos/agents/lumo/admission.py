@@ -36,7 +36,16 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from .relation import CONFLICT_OVERLAP, SAME_OVERLAP, Statement, analyse, relate_statements, variant_statements
+from .near import names_apart
+from .near import near as almost
+from .relation import (
+    CONFLICT_OVERLAP,
+    SAME_OVERLAP,
+    Statement,
+    analyse,
+    relate_statements,
+    variant_statements,
+)
 from .screen import instruction_in
 from .sources import SOURCE_WEIGHTS, group_sources, passage_class
 from .subject import same_subject
@@ -220,8 +229,11 @@ def _links(facts: list[Fact], relation: Relation | None, same_overlap: float, co
             same.append((i, j))
         elif rel == "conflict":
             conflict.append((i, j))
-        elif near is not None and n >= 2 and facts[i].source != facts[j].source and (said := variant_statements(analysed[i], analysed[j])):
-            near.append((i, j, *said))
+        elif near is not None and n >= 2:
+            if titles and names_apart(facts[i].text, facts[j].text, titles[facts[i].doc], titles[facts[j].doc]):
+                continue
+            if said := variant_statements(analysed[i], analysed[j]) or almost(facts[i].text, facts[j].text):
+                near.append((i, j, *said))
     return same, conflict
 
 

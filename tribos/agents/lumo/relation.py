@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 
 from .kinds import exclude, excluded_predicates, predicate, role
+from .near import near
 from .quantities import Quantity, compare, read
 from .text import STOP, stem
 
@@ -384,8 +385,8 @@ def variant_statements(a: Statement, b: Statement, overlap: float = VARIANT_OVER
 
 
 def variant(a: str, b: str) -> tuple[str, str] | None:
-    """What two almost equal sentences say differently, or None (see variant_statements)."""
-    return variant_statements(analyse(a), analyse(b))
+    """What two almost equal sentences say differently, or None (see variant_statements and near)."""
+    return variant_statements(analyse(a), analyse(b)) or near(a, b)
 
 
 def relate(a: str, b: str, same_overlap: float = SAME_OVERLAP, conflict_overlap: float = CONFLICT_OVERLAP) -> str:
