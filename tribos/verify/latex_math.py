@@ -79,6 +79,9 @@ class Tok:
     bare: bool = False  # a word written without \text or \mathrm: a run of letters before a bracket
 
 
+_ROW_SPACING = re.compile(r"\*?\s*\[\s*-?(?:\d+\.?\d*|\.\d+)\s*(?:pt|em|ex|mm|cm|in|pc|mu|bp|sp)\s*\]|\*")
+
+
 def tokenize(src: str) -> list[Tok]:
     """LaTeX source to tokens. Spacing commands become ("cmd", "quad"-like) only where they separate statements."""
     s = src
@@ -149,6 +152,11 @@ def tokenize(src: str) -> list[Tok]:
             nxt = s[i + 1:i + 2]
             if nxt == "\\":
                 out.append(Tok("sym", "\\\\"))
+                # The optional row spacing of a line break ("\\\\[4pt]", "\\\\*[1ex]") is layout, not a factor p t.
+                spacing = _ROW_SPACING.match(s, i + 2)
+                if spacing:
+                    i = spacing.end()
+                    continue
             elif nxt in "{}":
                 out.append(Tok("sym", nxt))
             elif nxt == "|":

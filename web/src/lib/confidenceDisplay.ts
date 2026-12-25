@@ -25,6 +25,22 @@ const SOURCE_TEXT: Record<string, string> = {
   env: "an environment override",
 };
 
+/**
+ * An answer whose values were compared with a calculation of the run (method "calculation_match") rests on no source,
+ * so it has no support score: what was compared is shown instead. Null for every other answer.
+ */
+export function calculationCheck(data: unknown): { label: string; basis: string[]; note: string } | null {
+  if (!data || typeof data !== "object") return null;
+  const d = data as Record<string, any>;
+  if (d.method !== "calculation_match") return null;
+  const text = (v: unknown) => (typeof v === "string" ? v : "");
+  return {
+    label: text(d.label) || "Stated values equal the calculated results",
+    basis: Array.isArray(d.basis) ? d.basis.filter((b: unknown): b is string => typeof b === "string" && b !== "") : [],
+    note: text(d.calibration?.note),
+  };
+}
+
 /** One visible sentence on where the temperature came from and on how many labelled claims it was fitted. */
 export function calibrationProvenance(cal: Record<string, unknown> | null | undefined): string {
   const c = cal || {};

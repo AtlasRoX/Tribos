@@ -1981,6 +1981,20 @@ class TribosVerifier:
                     description=item["description"], suggested_correction=item["suggested_correction"],
                     claim=item["claim"],
                 ))
+        # -------------------------------------------------------------
+        # 2c. VALUES A CALCULATION OF THIS RUN COMPUTED (tribos.verify.calculator_claims)
+        # -------------------------------------------------------------
+        try:
+            from .calculator_claims import calculator_claims
+
+            for n, cc in enumerate(calculator_claims(response_markdown, tool_results), 1):
+                claims.append(ClaimRecord(
+                    claim_id=f"calc:{n}", claim_type="computational", claim_text=cc["text"],
+                    evidence=[ClaimEvidence(source_key=cc["key"], passage=cc["reason"])],
+                    status="supported", reason=cc["reason"],
+                ))
+        except Exception as exc:  # noqa: BLE001 - the rest of the verification stands without it
+            logger.warning("Calculated values were not compared with the answer: %s", exc)
         failed_math = [re.sub(r"\s+", " ", c.source_text) for c in (math_audit.failed if math_audit is not None else [])]
 
         # Disallow forbidden vendor platform leaks

@@ -58,6 +58,7 @@ export const EVIDENCE_TIER_LABELS: Record<string, string> = {
 const PHASE_NAMES: Record<string, string> = {
   gaps: "gap search",
   plan_execute: "plan step",
+  engineering_loop: "engineering step",
   plan_join: "plan step",
   supervisor: "supervisor",
   swarm: "swarm",

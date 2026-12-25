@@ -1019,6 +1019,13 @@ class AuthoritativeOrchestrator:
         requested = "mathematical_answer" if mathematical else "evidence_synthesis"
         # ORC-007: nothing retrieved is "failed" whether or not the model was available (no raw evidence to show).
         if ran and n_ok == 0:
+            checked = bool(coverage.get("evaluated")) and bool(getattr(verification, "passed", False))
+            if mathematical and llm_ok and checked and grounding == "supported":
+                # The answer exists and its mathematics was evaluated and holds: the failed step is reported, but the
+                # request itself did not fail.
+                return out("completed_fallback", requested, requested,
+                           "The calculation tool did not run, so the answer was worked out directly; its checked "
+                           "statements hold.")
             what = "Every tool step failed." if mathematical else "Every evidence source failed."
             return out("failed", requested, None, what + ("" if llm_ok else " The writing model was also unavailable."),
                        match=False)

@@ -58,6 +58,10 @@ async def best_of_n(run: RunContext) -> None:
     first_score = _score(first)
     if first_score[0] == 0:
         return  # no false statement: nothing to choose between
+    # Kept with the run: which statements cost the extra drafts, so a false alarm of the checker can be found later.
+    judged_false = [{"text": c.text[:300], "detail": c.detail[:200]} for c in (first.failed or [])[:8]]
+    run.execution_artifacts["best_of_n_failed_statements"] = judged_false
+    logger.info("best-of-n: statements judged false in the first draft: %s", judged_false)
     effort = str((run.agent_options or {}).get("effort_level") or "medium")
     extra = EXTRA_DRAFTS.get(effort, 2)
     budget = getattr(run.agent_state, "budget", None) if run.agent_state is not None else None

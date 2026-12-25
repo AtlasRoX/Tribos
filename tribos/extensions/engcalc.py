@@ -43,7 +43,8 @@ class PhysisEngineeringCalcInput(BaseModel):
         default=None,
         description=(
             "Optional material that fills E, nu, yield and ultimate strength, density, k and CTE: s235, s355, a36, "
-            "ss304, ss316, al6061_t6, al7075_t6, ti6al4v, copper, concrete, peek (typical values, not allowables)."
+            "ss304, ss316, al6061_t6, al7075_t6, ti6al4v, copper, concrete, peek (typical values, not allowables). "
+            "When the question says only steel, use steel (structural steel); ss304 and ss316 are for stainless."
         ),
     )
 
