@@ -539,6 +539,7 @@ def build_evidence_block(
                     f"withheld_contradicted=\"{summary['blocked']}\">Statements from unverified sources, or contradicted "
                     "by more reliable ones, were withheld. State nothing that the documents above do not support."
                     "</context_gate>")
+            parts.extend(_disagreements(gated, shown))
             shown = []  # rendered
         for i, p in enumerate(shown, 1):
             full = str(p.get("passage_text", ""))
@@ -618,6 +619,25 @@ def _gate_on() -> bool:
     return (os.getenv("TRIBOS_CONTEXT_GATE") or "1").strip().lower() not in ("0", "false", "no", "off")
 
 
+def _disagreements(gated: Any, shown: list[dict[str, Any]]) -> list[str]:
+    """Statements of published sources that contradict each other. Neither is admitted as a fact, but the reader is told:
+    models answer conflicting evidence better when the conflict is named (Cattan et al., arXiv:2506.08500)."""
+    out = []
+    for d in gated.open_disputes:
+        published = all(f.cls in ("official", "internal") or shown[f.doc].get("doi") or shown[f.doc].get("arxiv_id") for f in (d.a, d.b))
+        if published and len(out) < MAX_DISAGREEMENTS:
+            sides = "".join(f"<statement index=\"{f.doc + 1}\" citation=\"{_attr(shown[f.doc].get('citation') or shown[f.doc].get('citation_label') or '')}\">"
+                            f"{escape(f.text)}</statement>" for f in (d.a, d.b))
+            out.append(f"<sources_disagree>{sides}</sources_disagree>")
+    if out:
+        out.append("<note>Published sources contradict each other in the statements marked sources_disagree. If the answer depends on "
+                   "one of them, say that the sources disagree, give both with their citations, and do not pick a side.</note>")
+    return out
+
+
+MAX_DISAGREEMENTS = 3
+
+
 def _gate_literature(query: str, shown: list[dict[str, Any]], report: dict[str, Any] | None) -> Any:
     """The gated literature passages (context_gate.gate), or None when the gate is off, has no question to rank by,
     or admits nothing relevant (then the passages are excerpted as before, so the answer still has evidence)."""
@@ -641,7 +661,7 @@ def _gate_literature(query: str, shown: list[dict[str, Any]], report: dict[str, 
         return None
     if report is not None:
         report.update(result.summary())
-    if not result.texts:
+    if not result.texts and not _disagreements(result, shown):
         if report is not None:
             report["fallback"] = "no relevant admitted sentence; passages excerpted"
         return None

@@ -453,11 +453,13 @@ async def write_first_draft(run: RunContext) -> None:
     gate = run.pending.get("context_gate")
     if gate and not gate.get("fallback"):
         withheld = gate.get("quarantined", 0) + gate.get("blocked", 0)
+        disputes = gate.get("disputes", 0)
         await emit(
             "context_gate",
             title=f"Context gate: kept {gate.get('admitted', 0)} relevant statements, {gate.get('saved_pct', 0):.0f}% less text",
             text=(f"{gate.get('admitted', 0)} of {gate.get('sentences_in', 0)} sentences admitted (Lumo K >= 1); "
-                  f"{withheld} withheld as unverified or contradicted"),
+                  f"{withheld} withheld as unverified or contradicted"
+                  + (f"; sources disagree on {disputes}" if disputes else "")),
             status="done",
             extra={"context_gate": gate},
         )
