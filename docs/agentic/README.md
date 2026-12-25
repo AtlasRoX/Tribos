@@ -20,6 +20,10 @@ An engineering question with given quantities runs `tribos/agentic/engineering_l
 plan. The model calls a tool, reads the computed values (or the full error of a refused call) and decides the next step,
 for at most `TRIBOS_ENGINEERING_LOOP_STEPS` turns.
 
+A question about a system that changes in time (an equation of motion, a population, transient heating), with the numbers
+to integrate it, runs the same loop: the model has it integrated by a simulation or a script. An answer that gives the
+result of a numerical run no tool made is reported by the answer check (`tribos/verify/run_claims.py`).
+
 It may finish only with results that `tribos/harness/engineering_gates.py` confirms:
 
 - each value is in the output of the step it names, in the stated unit;
