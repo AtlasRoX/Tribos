@@ -1,0 +1,376 @@
+"""
+Engineering tool loop: the model calls a tool, reads what it returned, and decides the next call itself, until the
+question is answered or a limit is reached (ReAct, Yao et al., ICLR 2023, arXiv:2210.03629).
+
+It takes the place of the up-front tool plan (plan_execute.py) for engineering questions with given quantities. The
+differences that matter there:
+
+- The model sees the computed values, not a summary of them, so a later step can build on an earlier result.
+- It sees every calculator's exact input names, and the full error of a refused call, so it can correct the call.
+- It may only finish with results that code confirms (tribos/harness/engineering_gates.py): each value is in the step
+  it names, a script of its own is checked by a second step, and every numbered part is answered or explained.
+- One calculation that settles the question ends the loop without another model call ("last": true).
+
+Tools run through PlanExecutor and AgentState.call_tool: the same policies, pre-flight checks, approvals, budget and
+live steps as a planned call. Settings: TRIBOS_ENGINEERING_LOOP=off|auto|on, TRIBOS_ENGINEERING_LOOP_STEPS.
+Writes execution_artifacts["engineering_loop"], and execution_artifacts["agent_plan"] for the plan card.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from typing import Any
+
+from ..agents.evidence_need import is_closed_computation
+from ..harness.engineering_gates import flags, review_finish
+from ..tools.registry import ToolResult
+from .budget import BudgetExhausted
+from .config import AGENTIC, DEBATE, env_flag, env_int
+from .executor import PlanExecutor
+from .guardrails import SPOTLIGHT_RULE, spotlight
+from .llm import AgentLLMUnavailable
+from .plan_execute import link_recoveries, prior_calls, request_dag_approval
+from .plan_graph import PlanNode, parse_plan, policy_violation, validate_plan
+from .planner import constraint_lines, pipeline_summary, steering_messages
+from .runtime import AgentPhase, PhaseOutcome, register_phase
+from .tool_retrieval import retrieve_tools, tool_card
+
+logger = logging.getLogger(__name__)
+
+PHASE_KEY = "engineering_loop"
+SUMMARY_TOOL = "engineering_loop"
+CALLS_PER_TURN = 4
+MAX_REVIEWS = 2  # how often a finish is sent back with what is wrong with it
+OBSERVATION_CHARS = 3000
+TRANSCRIPT_CHARS = 20_000
+
+CALCULATOR = "physis_engineering_calc"
+# Always offered when registered and allowed; tool retrieval adds what the question names (FEA, circuits, CFD, CAD).
+CORE_TOOLS = (CALCULATOR, "physis_fluid_properties", "substrate_material_lookup", "physis_units", "axiom_nsolve",
+              "dynamis_simulate_ode", "calcula_run_python")
+
+_ENGINEERING = re.compile(
+    r"\b(?:beams?|cantilever\w*|truss\w*|girders?|joists?|columns?|buckl\w+|deflect\w*|bending|torsion\w*|shafts?|gears?|"
+    r"bolts?|welds?|rivets?|springs?|bearings?|flywheels?|fatigue|yield(?:s|ing)?|(?:hoop|shear|normal|axial|thermal|von mises)"
+    r" stress\w*|stress concentration|safety factor|factor of safety|pressure vessels?|boilers?|tanks?|pipes?|pipelines?|"
+    r"ducts?|pumps?|nozzles?|valves?|orifices?|weirs?|pressure (?:drop|loss)|head loss|flow rate|reynolds|laminar|turbulent|"
+    r"drag|lift|heat (?:exchangers?|sinks?|loss|flux|transfer)|insulat\w+|radiators?|conduction|convection|"
+    r"thermal resistance|fins?|motors?|generators?|transformers?|inverters?|batter(?:y|ies)|circuits?|resistors?|"
+    r"capacitors?|inductors?|op-?amps?|voltage (?:drop|divider)|cables?|filters?|turbines?|compressors?|refrigerat\w+|"
+    r"heat pumps?|engines?|rankine|brayton|carnot|concrete|footings?|foundations?|retaining walls?|soil|dams?|cranes?|"
+    r"hydraulic\w*|pneumatic\w*|actuators?|brakes?|clutch\w*|rotors?|machin(?:e|ing)|steel|alumini?um|titanium)\b", re.I)
+_QUANTITY = re.compile(
+    r"(?<![\w.])\d+(?:[.,]\d+)?(?:\s*(?:[x×*]|\\times)\s*10\s*\^?\s*\{?[-−]?\d+\}?|[eE][-+]?\d+)?\s*"
+    r"(?:[kMGmµunc]?(?:Pa|N|W|J|V|A|Hz|F|H|m|g|L)|kg|bar|psi|ksi|lbf?|in|ft|mil|°\s?[CF]|K|Ω|[kM]?ohms?|k?Wh|rpm|hp|"
+    r"l/min|litres?|liters?|met(?:er|re)s?|deg(?:rees)?|%)(?![A-Za-z])")
+
+SYSTEM = """[phase:engineering_loop]
+You are the working loop of an engineering assistant. You solve the question by calling tools, reading what they return, and deciding the next step. Another writer turns your confirmed results into the answer.
+
+Each turn, reply with only one JSON object, in one of two forms.
+
+1. Call tools:
+{"think": "<one sentence: what you need next and why>", "calls": [{"id": "n1", "tool": "<name>", "args": {...}, "depends_on": [], "purpose": "<what it finds>"}], "last": false}
+- At most @CALLS@ calls a turn; calls that do not need each other go in the same turn and run in parallel. Number the ids on through the whole loop.
+- An argument may use an earlier result: "$n1.results[0].value".
+- Set "last": true when these calls give everything the question asks for. If they succeed, you are done.
+
+2. Finish:
+{"think": "<one sentence>", "finish": {"results": [{"quantity": "...", "value": <number>, "unit": "...", "from": "n2", "part": "1"}], "assumptions": ["<value or condition you assumed, and why>"], "check": "<which step confirms the results, by id, and how>", "not_done": [{"part": "2", "reason": "..."}]}}
+- Copy each value from the step it comes from, in a unit you state. Code compares them and sends a mismatch back.
+- "part" only when the question has numbered parts.
+
+How to work:
+- Use a built-in calculator when one fits: it implements a cited method and checks its own range. Write a script only for what no calculator covers, and confirm a script with an independent step (another method, a limiting case, a balance).
+- Compute only the system the question states, with its numbers. Assume a missing value only when it has a usual one (E of steel), and list it under "assumptions".
+- When a call is refused, read the error, correct the call and send it again. Do not repeat a call that already ran.
+- When a result says a check is not met or the method is outside its range, use a method that holds there, or keep the result and say so.
+- Finish as soon as the question is answered: no extra studies.
+@SPOTLIGHT_RULE@"""
+
+
+def is_engineering_question(query: str) -> bool:
+    """An engineering term together with a number that has a unit: something there to calculate."""
+    text = query or ""
+    return bool(_ENGINEERING.search(text)) and bool(_QUANTITY.search(text))
+
+
+def loop_tools(state: Any) -> list[Any]:
+    registry = state.registry
+    entries = [e for name in CORE_TOOLS if (e := registry.get_entry(name)) is not None and not policy_violation(e, state.ctx)]
+    try:
+        excluded = [e.name for e in registry.list_tools() if policy_violation(e, state.ctx)]
+        found = retrieve_tools(registry, state.clean_query or state.query, k=5, exclude=excluded)
+    except Exception as exc:  # noqa: BLE001 - the core tools are enough to start
+        logger.debug("Tool retrieval unavailable: %s", exc)
+        found = []
+    names = {e.name for e in entries}
+    return entries + [e for e in found if e.name not in names][:4]
+
+
+def calculator_guide() -> str:
+    """Every calculator's exact inputs; a tool card cuts this list short, and a guessed name is refused."""
+    from ..engcalc import CALCULATORS
+
+    lines = []
+    for c in CALCULATORS.values():
+        inputs = ", ".join(
+            f"{p.name} [{'|'.join(p.choices) if p.is_choice else p.unit or '1'}]"
+            + ("" if p.default is None and not p.optional and not p.material else "?")
+            for p in c.params)
+        lines.append(f"{c.id}: {inputs}")
+    return "\n".join(lines)
+
+
+def _compact(value: Any, depth: int = 0) -> Any:
+    """A tool's output without empty fields and prose about its inputs, and with long lists cut in the middle."""
+    if isinstance(value, dict):
+        return {k: _compact(v, depth + 1) for k, v in value.items()
+                if v not in (None, "", [], {}) and k not in ("description", "given_as", "reference")}
+    if isinstance(value, (list, tuple)):
+        rows = list(value)
+        if len(rows) > 12:
+            return [*(_compact(v, depth + 1) for v in rows[:4]), f"... {len(rows) - 8} more ...",
+                    *(_compact(v, depth + 1) for v in rows[-4:])]
+        return [_compact(v, depth + 1) for v in rows]
+    if isinstance(value, float):
+        return float(f"{value:.8g}")
+    return value
+
+
+def observe(node: PlanNode, result: Any) -> str:
+    """What the model reads about one finished call: its real output, or the whole reason it did not run."""
+    head = f"{node.id} {node.tool} ({node.purpose or 'no purpose given'}): "
+    if node.status == "done":
+        return head + json.dumps(_compact(getattr(result, "data", None)), ensure_ascii=False, default=str)
+    error = str(getattr(result, "error", "") or node.error or "did not run")
+    return head + f"{node.status.upper()}: {error[:1200]}"
+
+
+class _Transcript:
+    """The loop so far. The oldest outputs are shortened first when it grows past its limit."""
+
+    def __init__(self) -> None:
+        self.entries: list[tuple[str, str]] = []
+
+    def add(self, text: str, *, source: str = "", short: str = "") -> None:
+        full = spotlight(text, source, OBSERVATION_CHARS) if source else text
+        self.entries.append((full, spotlight(short, source, 400) if source and short else full))
+
+    def render(self) -> str:
+        total = sum(len(full) for full, _ in self.entries)
+        out = []
+        for full, short in self.entries:
+            if total > TRANSCRIPT_CHARS and len(short) < len(full):
+                total -= len(full) - len(short)
+                out.append(short)
+            else:
+                out.append(full)
+        return "\n".join(out)
+
+
+def _parts(query: str) -> list[str]:
+    from ..writer.outline import task_outline
+
+    return [re.sub(r"[^\w]", "", label) for label, _text in task_outline(query)]
+
+
+class EngineeringLoopPhase(AgentPhase):
+    key = PHASE_KEY
+    stage = "augment"
+    order = 8  # before the tool plan (10) and the mathematics agent (40), which it replaces when it succeeds
+    frameworks = (AGENTIC, DEBATE)
+    needs_llm = True
+
+    def applies(self, state: Any) -> bool:
+        if env_flag("TRIBOS_ENGINEERING_LOOP", "auto") == "off" or state.options.get("enable_plan") is False:
+            return False
+        if state.registry is None or getattr(state.ctx, "scope", "research") != "research":
+            return False
+        query = state.clean_query or state.query
+        if not is_engineering_question(query):
+            return False
+        need = getattr(state.ctx, "evidence_need", None)
+        if getattr(need, "kind", "") in ("literature", "open", "current", "format"):
+            return False
+        from ..agents.orchestration.presentation import computations_cover_question
+        from ..verify.formal.prove import wants_proof
+
+        # Code already computed and checked it, or the question wants a proof: no loop.
+        return not computations_cover_question(getattr(state, "tool_results", None) or {}) and not wants_proof(query)
+
+    async def run(self, state: Any) -> PhaseOutcome | None:
+        limit = env_int("TRIBOS_ENGINEERING_LOOP_STEPS", 8, 1, 20)
+        if state.effort_level == "low":
+            limit = min(limit, 4)
+        query = state.clean_query or state.query
+        tools, parts = loop_tools(state), _parts(query)
+        system = SYSTEM.replace("@CALLS@", str(CALLS_PER_TURN)).replace("@SPOTLIGHT_RULE@", SPOTLIGHT_RULE)
+        head = self._question(state, tools)
+        log = _Transcript()
+        nodes: list[PlanNode] = []
+        results: dict[str, Any] = {}
+        failed: set[str] = set()
+        artifact: dict[str, Any] = {"turns": 0, "reviews": [], "stopped": "", "results": [], "assumptions": [], "flags": []}
+        plan: dict[str, Any] = {"planner": "llm", "mode": "react", "rationale": "", "replans": 0, "nodes": [], "rejected": []}
+        finish: dict[str, Any] | None = None
+        idle = 0
+        await state.step("agent_engineering", "Working the problem step by step", "", status="running", agent="Engineer")
+        try:
+            for turn in range(1, limit + 1):
+                state.control.checkpoint()
+                if state.budget.exhausted():
+                    artifact["stopped"] = state.budget.exhausted_reason or "the agent budget is used up"
+                    break
+                left = limit - turn
+                steer = steering_messages(state)
+                user = "\n\n".join(p for p in (
+                    head, log.render(),
+                    "<researcher_instructions>\n" + "\n".join(f"- {m}" for m in steer[-6:]) + "\n</researcher_instructions>"
+                    if steer else "",
+                    "This is your last turn: finish now with what the steps confirm." if left == 0 and nodes
+                    else f"Your next id is n{len(nodes) + 1}. Turns left after this one: {left}. Reply with one JSON object.",
+                ) if p)
+                try:
+                    reply = await state.llm.json(system, user, phase=PHASE_KEY)
+                except (ValueError, BudgetExhausted, AgentLLMUnavailable) as exc:
+                    if not nodes:
+                        raise
+                    # What the finished steps computed still reaches the writer.
+                    artifact["stopped"] = f"model reply unusable: {str(exc)[:160]}"
+                    break
+                artifact["turns"] = turn
+                reply = reply if isinstance(reply, dict) else {}
+                think = str(reply.get("think") or "")[:300]
+                plan["rationale"] = plan["rationale"] or think
+                calls = reply.get("calls")
+                if not calls and isinstance(reply.get("finish"), dict):
+                    review = review_finish(reply["finish"], self._done(nodes, results), parts)
+                    artifact["reviews"].append(review.problems)
+                    finish = {**reply["finish"], "results": review.results, "unconfirmed": review.unconfirmed}
+                    if review.problems and len(artifact["reviews"]) <= MAX_REVIEWS and left:
+                        await state.step(f"agent_engineering_review_{turn}", "Checked the results: something to fix",
+                                         " ".join(review.problems)[:600], agent="Engineer")
+                        log.add("Your finish was sent back:\n" + "\n".join(f"- {p}" for p in review.problems))
+                        continue
+                    break
+                ran, rejected = await self._run_calls(state, calls, turn, nodes, results, failed, tools)
+                plan["rejected"].extend(rejected)
+                log.add(f"Turn {turn}. {think}")
+                for r in rejected:
+                    log.add(f"{r.get('node')}: NOT RUN: {r.get('reason')}")
+                for node in ran:
+                    res = results.get(node.id) or state.tool_results.get(node.result_key or "")
+                    text = observe(node, res)
+                    log.add(text, source=node.id, short=text[:380])
+                idle = 0 if any(n.status == "done" for n in ran) else idle + 1
+                if idle >= 3:
+                    artifact["stopped"] = "three turns in a row gave no result"
+                    break
+                if self._settled(reply, ran, rejected, results, parts):
+                    break
+            else:
+                artifact["stopped"] = f"the limit of {limit} turns was reached"
+        finally:
+            done = self._done(nodes, results)
+            recovered = link_recoveries(nodes, state.tool_results)
+            plan["nodes"] = [n.to_artifact() for n in nodes][:50]
+            plan["status"] = "ok"
+            if recovered:
+                plan["recovered"] = recovered
+            if nodes:
+                state.artifacts["agent_plan"] = plan
+                state.bag["agent_plan_results"] = {n.id: n.result_key for n in nodes if n.result_key}
+            artifact["flags"] = list(dict.fromkeys(f for _tool, data in done.values() for f in flags(data)))
+            state.artifacts[PHASE_KEY] = artifact
+        if not done:
+            state.mark_phase(self.key, "error", artifact["stopped"] or "no step gave a result")
+            await state.step("agent_engineering", "No step gave a result", artifact["stopped"], status="error", agent="Engineer")
+            return None
+        self._hand_over(state, finish, artifact)
+        state.bag["engineering_loop_done"] = True
+        state.bag.setdefault("not_needed_phases", {})["plan_execute"] = "the engineering loop ran the tools step by step"
+        summary = f"{len(done)} step(s) done in {artifact['turns']} turn(s)"
+        if len(nodes) > len(done):
+            summary += f" · {len(nodes) - len(done)} did not succeed"
+        await state.step("agent_engineering", "Worked the problem step by step",
+                         summary + (f" · stopped: {artifact['stopped']}" if artifact["stopped"] else ""), agent="Engineer")
+        return None
+
+    def _question(self, state: Any, tools: list[Any]) -> str:
+        query = state.clean_query or state.query
+        constraints = [c for c in constraint_lines(state.ctx, CALLS_PER_TURN) if not c.startswith("plan at most")]
+        parts = [f"<question>{query}</question>"]
+        if constraints:
+            parts.append("<constraints>\n" + "\n".join(f"- {c}" for c in constraints) + "\n</constraints>")
+        found = pipeline_summary(state.tool_results)
+        if found and not is_closed_computation(state.ctx):
+            parts.append("<already_searched>\n" + spotlight(json.dumps(found, ensure_ascii=False, default=str),
+                                                             "pipeline_results", 2000) + "\n</already_searched>")
+        parts.append("<tools>\n" + json.dumps([tool_card(e) for e in tools], ensure_ascii=False, default=str) + "\n</tools>")
+        if any(e.name == CALCULATOR for e in tools):
+            parts.append(f'<calculators note="the inputs of {CALCULATOR}; ? marks an optional one, [..] its unit or its '
+                         f'choices; a value may carry another unit as text, such as &quot;5 kN&quot;">\n{calculator_guide()}\n</calculators>')
+        return "\n\n".join(parts)
+
+    async def _run_calls(self, state: Any, calls: Any, turn: int, nodes: list[PlanNode], results: dict[str, Any],
+                         failed: set[str], tools: list[Any]) -> tuple[list[PlanNode], list[dict[str, Any]]]:
+        if not isinstance(calls, list) or not calls:
+            return [], [{"node": "-", "reason": "the reply had neither calls nor a finish"}]
+        graph = parse_plan({"nodes": calls[:CALLS_PER_TURN]}, round_no=turn, taken_ids={n.id for n in nodes})
+        offered = {e.name for e in tools}
+        validate_plan(graph, state.registry, state.ctx, max_nodes=CALLS_PER_TURN, prior_calls=prior_calls(state, nodes),
+                      external_ids=set(results))
+        for node in [n for n in graph.nodes if n.tool not in offered]:
+            graph.reject(node, f"'{node.tool}' is not one of the tools listed in <tools>")
+        rejected = list(graph.rejected)
+        graph.rejected = []
+        if graph.nodes:
+            await request_dag_approval(state, graph, turn)
+            rejected.extend(graph.rejected)
+        if not graph.nodes:
+            return [], rejected
+        ran = list(graph.nodes)
+        nodes.extend(ran)
+        executor = PlanExecutor(state, phase=PHASE_KEY, results=results, failed=failed,
+                                prior_calls=prior_calls(state, [n for n in nodes if n not in ran]))
+        await executor.run(graph)
+        return ran, rejected
+
+    @staticmethod
+    def _done(nodes: list[PlanNode], results: dict[str, Any]) -> dict[str, tuple[str, Any]]:
+        return {n.id: (n.tool, getattr(results[n.id], "data", None)) for n in nodes if n.status == "done" and n.id in results}
+
+    @staticmethod
+    def _settled(reply: dict[str, Any], ran: list[PlanNode], rejected: list[dict[str, Any]], results: dict[str, Any],
+                 parts: list[str]) -> bool:
+        """The model called these its last calls, and nothing is left to check: only built-in calculators ran, all of
+        them succeeded, and none of them objects to its own result."""
+        return (reply.get("last") is True and bool(ran) and not rejected and len(parts) <= 1
+                and all(n.tool == CALCULATOR and n.status == "done" for n in ran)
+                and not any(flags(getattr(results[n.id], "data", None)) for n in ran))
+
+    def _hand_over(self, state: Any, finish: dict[str, Any] | None, artifact: dict[str, Any]) -> None:
+        """The confirmed results and what the answer has to say about them, next to the steps' own outputs."""
+        finish = finish or {}
+        texts = lambda v: [str(x)[:300] for x in v[:12]] if isinstance(v, list) else []  # noqa: E731
+        artifact["results"] = finish.get("results") or []
+        artifact["assumptions"] = texts(finish.get("assumptions"))
+        data: dict[str, Any] = {
+            "confirmed_results": artifact["results"], "assumptions_to_state": artifact["assumptions"],
+            "check": str(finish.get("check") or "")[:400], "not_done": finish.get("not_done") or [],
+            "not_confirmed_by_any_step": finish.get("unconfirmed") or [], "warnings_to_state": artifact["flags"],
+            "stopped_early": artifact["stopped"],
+        }
+        data = {k: v for k, v in data.items() if v}
+        if data:
+            state.add_result(state.next_key(PHASE_KEY, "summary"),
+                             ToolResult(success=True, tool_name=SUMMARY_TOOL, data=data),
+                             phase=PHASE_KEY, purpose="the results the engineering steps confirm, and what to state with them")
+
+
+register_phase(EngineeringLoopPhase())
+
+__all__ = ["EngineeringLoopPhase", "calculator_guide", "is_engineering_question", "loop_tools", "observe"]

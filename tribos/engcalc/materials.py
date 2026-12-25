@@ -99,6 +99,7 @@ MATERIALS: dict[str, dict[str, Any]] = {
 
 ALIASES: dict[str, str] = {
     "s235jr": "s235", "s355jr": "s355", "s355j2": "s355", "astm a36": "a36", "a36 steel": "a36", "mild steel": "a36",
+    "steel": "a36", "structural steel": "a36", "carbon steel": "a36", "stainless": "ss304", "stainless steel": "ss304",
     "304": "ss304", "304 stainless": "ss304", "aisi 304": "ss304", "stainless 304": "ss304", "1.4301": "ss304",
     "316": "ss316", "316l": "ss316", "aisi 316": "ss316", "stainless 316": "ss316", "1.4401": "ss316",
     "6061": "al6061_t6", "6061-t6": "al6061_t6", "al 6061-t6": "al6061_t6", "aluminium 6061": "al6061_t6",

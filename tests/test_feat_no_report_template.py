@@ -18,8 +18,8 @@ from tribos.writer.lint import clean_presentation
 
 
 @pytest.mark.parametrize(("draft", "shown"), [
-    ("### Executive Summary\n\nThe oil leaves at 48.3 °C.\n\n### Calculation\n\nq = 3 kW",
-     "The oil leaves at 48.3 °C.\n\n### Calculation\n\nq = 3 kW"),
+    ("### Executive Summary\n\nThe oil leaves at 48.3 °C.\n\n### Heat balance\n\nq = 3 kW",
+     "The oil leaves at 48.3 °C.\n\n### Heat balance\n\nq = 3 kW"),
     ("It is 2.\n\n### Brief analysis\n\nBecause 1 + 1 = 2.", "It is 2.\n\nBecause 1 + 1 = 2."),
     ("It is 2.\n\n### Brief analysis\nBecause 1 + 1 = 2.", "It is 2.\n\nBecause 1 + 1 = 2."),
     ("**Executive Summary.** The system is damped.", "The system is damped."),

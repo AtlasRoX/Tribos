@@ -87,6 +87,16 @@ def _purpose_words(text: str) -> set[str]:
     return {w for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if len(w) > 2}
 
 
+_CALCULATOR_TOOL = "physis_engineering_calc"
+
+
+def _calculator_settled_it(state: Any, nodes: list[PlanNode], rejected: list[Any]) -> bool:
+    """Whether the plan was one engineering calculation, it ran, and the question has no further parts: the writer has
+    what it needs, and asking the planner whether to continue would only cost a model call."""
+    return (len(nodes) == 1 and nodes[0].tool == _CALCULATOR_TOOL and nodes[0].status == "done" and not rejected
+            and len(getattr(state, "sub_questions", None) or []) <= 1)
+
+
 def link_recoveries(nodes: list[PlanNode], tool_results: dict[str, Any]) -> list[dict[str, str]]:
     """Mark each failed node that a later successful node of the same tool and purpose replaced (typically the
     replanned call): `node.recovered_by`, and `metadata["recovered_by"]` on the failed result, so the task status
@@ -322,6 +332,8 @@ class PlanExecutePhase(AgentPhase):
     def applies(self, state: Any) -> bool:
         if env_flag("TRIBOS_AGENT_PLAN", "auto") == "off":
             return False
+        if state.bag.get("engineering_loop_done"):
+            return False  # the engineering loop already chose and ran the tools, step by step
         if state.options.get("enable_plan") is False:
             return False
         specialised = needs_specialised_tool(state)
@@ -440,6 +452,8 @@ class PlanExecutePhase(AgentPhase):
                         break
                     continue
                 if artifact["replans"] >= budget.max_replans or budget.exhausted():
+                    break
+                if _calculator_settled_it(state, all_nodes, artifact["rejected"]):
                     break
                 try:
                     jsys, juser = build_join_prompt(state, graph, results, all_nodes)

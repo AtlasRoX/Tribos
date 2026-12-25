@@ -261,7 +261,7 @@ def apply_deliverables(task_status: dict[str, Any], items: list[dict[str, Any]])
 _STAGE_KIND = {
     "plan": "planning", "route": "planning", "decompose": "planning", "clarify": "planning", "router": "planning",
     "evidence": "retrieval", "gaps": "retrieval", "counter_evidence": "retrieval",
-    "computations": "execution", "plan_execute": "execution", "math_agent": "execution",
+    "computations": "execution", "plan_execute": "execution", "engineering_loop": "execution", "math_agent": "execution",
     "ode_verification": "execution", "specialists": "execution", "analyst": "execution",
     "first_draft": "drafting", "best_of_n": "drafting", "codeact": "execution",
     "verification": "verification", "nli": "verification", "critique": "verification",

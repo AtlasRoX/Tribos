@@ -14,6 +14,22 @@ Tribos can run each question through one of five orchestration frameworks. Choos
 | `multi-agent-swarm` | Specialist agents hand control to each other until the task is done. |
 | `multi-agent-debate` | Gathers evidence with plan-and-execute, then critic agents debate the draft before the final answer (Du et al. 2023). |
 
+## Engineering loop
+
+An engineering question with given quantities runs `tribos/agentic/engineering_loop.py` in place of the up-front tool
+plan. The model calls a tool, reads the computed values (or the full error of a refused call) and decides the next step,
+for at most `TRIBOS_ENGINEERING_LOOP_STEPS` turns.
+
+It may finish only with results that `tribos/harness/engineering_gates.py` confirms:
+
+- each value is in the output of the step it names, in the stated unit;
+- a script the model wrote is checked by a second, independent step;
+- every numbered part of the question has a result, or a reason why it has none.
+
+A failed check, or a method used outside its range, is passed to the writer so that the answer states it. One built-in
+calculation that settles the question ends the loop without another model call. `TRIBOS_ENGINEERING_LOOP=off` returns to
+the tool plan.
+
 - Plan of the move from biomedicine to engineering, physics and mathematics: [`docs/plans/tribos-transformation.md`](../plans/tribos-transformation.md)
 - How Auto picks a framework for each question, and how well it does: [`auto-routing.md`](auto-routing.md)
 - What reaches the answer model, and how long an answer is: [`context-gate.md`](context-gate.md)

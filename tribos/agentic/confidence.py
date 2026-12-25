@@ -831,7 +831,8 @@ async def compute_claim_confidence(
     artifact = _summarise(rows, {}, cal, method, nli_backend)
     if publish is not None:
         publish(artifact)
-    if rows and _elicit_allowed(state):
+    # Without a source excerpt for any claim the model could only guess, so the call is not made.
+    if rows and excerpts and _elicit_allowed(state):
         try:
             stated = await stated_confidence(state, rows, excerpts)
         except (BudgetExhausted, AgentLLMUnavailable) as exc:

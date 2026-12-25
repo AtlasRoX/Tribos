@@ -17,7 +17,7 @@ Precedence for state directories: a specific variable (`TRIBOS_MEMORY_DIR`, `TRI
 `TRIBOS_UPLOAD_ROOT`, `TRIBOS_JOBS_DIR`, `TRIBOS_TOOL_CACHE_DIR`) wins over `TRIBOS_DATA_DIR`; with
 neither set, every store keeps its historical location under the workspace.
 
-268 variables.
+270 variables.
 
 ## State directories
 
@@ -173,6 +173,8 @@ neither set, every store keeps its historical location under the workspace.
 | `TRIBOS_CANCEL_GRACE_S` | float (>= 0) | `2.0` | `tribos/agents/orchestration/context.py` | Seconds a cancelled or deadline-expired model call is waited for before it is abandoned. |
 | `TRIBOS_COUNTER_EVIDENCE` | off \| auto \| on | `auto` | `tribos/agentic/counter_evidence.py` | Counter-evidence search for research answers: off disables it. |
 | `TRIBOS_DEFAULT_FRAMEWORK` | auto \| authoritative-react-compiler \| agentic-plan-execute \| multi-agent-supervisor \| multi-agent-swarm \| multi-agent-debate | unset | `tribos/agentic/config.py`<br>`app/backend/main.py` | Orchestration framework used when a request names none or an unknown one (default: auto routing for API requests; the classic pipeline for direct orchestrator calls). |
+| `TRIBOS_ENGINEERING_LOOP` | off \| auto \| on | `auto` | `tribos/agentic/engineering_loop.py` | Tool loop for engineering questions with given quantities (call a tool, read its result, decide the next step): off uses the up-front tool plan instead. |
+| `TRIBOS_ENGINEERING_LOOP_STEPS` | int (1 to 20) | `8` | `tribos/agentic/engineering_loop.py` | Maximum model turns of the engineering tool loop (at most 4 at low effort). |
 | `TRIBOS_ESCALATE_ON_WEAK_SIGNALS` | bool | `false` | `tribos/agentic/router.py` | Auto runs: also escalate to the critic debate on an uncertain route, a fallen-back core step or open sub-questions (off: only contradicting evidence or safety-critical questions do). |
 | `TRIBOS_FIRST_DRAFT_MAX_OUTPUT_TOKENS` | int (>= 256) | `16000` | `tribos/agents/orchestration/draft.py` | Output tokens (reasoning included) admitted for the first draft of an agentic run and sent as its max_tokens. |
 | `TRIBOS_PROGRESS_HEARTBEAT_S` | float (>= 0) | `5.0` | `tribos/agents/orchestration/context.py` | Seconds between liveness re-emits of a step waiting on a long model call (0 disables). |

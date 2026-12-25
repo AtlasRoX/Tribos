@@ -19,6 +19,7 @@ AGENT_PHASE_MODULES = (
     "tribos.agentic.procedural_memory",  # methods from verified findings: outcomes and distillation (finalize)
     "tribos.agentic.decompose",  # 3 question decomposition (before_evidence)
     "tribos.agentic.approval",  # 15 plan approval (approve)
+    "tribos.agentic.engineering_loop",  # tool loop for engineering questions: call, read, decide (augment; before the plan)
     "tribos.agentic.plan_execute",  # 1 LLM-planned tool DAG (augment; agentic + debate)
     "tribos.agentic.topologies",  # 4 supervisor / swarm (augment) and debate (after_draft)
     "tribos.agentic.router",  # Auto escalation to the critic debate (after_draft, before the debate)

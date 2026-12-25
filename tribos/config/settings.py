@@ -241,6 +241,8 @@ _SETTINGS: Sequence[Setting] = (
     Setting("TRIBOS_AGENT_PLAN_MODE", "str", "dag", "Plan execution: dag (one plan, parallel nodes) or react (step-by-step tool rounds).", _AGENT, choices=("dag", "react")),
     Setting("TRIBOS_AGENT_PLAN_CONCURRENCY", "int", 4, "Plan nodes executed in parallel.", _AGENT, min=1, max=16),
     Setting("TRIBOS_AGENT_REACT_STEPS", "int", 4, "Maximum tool rounds in react plan mode.", _AGENT, min=1, max=12),
+    Setting("TRIBOS_ENGINEERING_LOOP", "str", "auto", "Tool loop for engineering questions with given quantities (call a tool, read its result, decide the next step): off uses the up-front tool plan instead.", _AGENT, choices=FLAG),
+    Setting("TRIBOS_ENGINEERING_LOOP_STEPS", "int", 8, "Maximum model turns of the engineering tool loop (at most 4 at low effort).", _AGENT, min=1, max=20),
     Setting("TRIBOS_AGENT_DECOMPOSE", "str", "auto", "Sub-question decomposition: off, auto (complex questions only) or on (always).", _AGENT, choices=FLAG),
     Setting("TRIBOS_AGENT_APPROVAL_TIMEOUT", "float", 300.0, "Seconds a plan waits for the user's approval before running as proposed.", _AGENT, min=5.0, max=3600.0),
     Setting("TRIBOS_APPROVE_EXPENSIVE", "bool", False, "Ask before a simulation, parameter scan, calibration or sandboxed code run starts (interactive chats). Off: it runs at once; agent_options.require_plan_approval still asks.", _AGENT),

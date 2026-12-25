@@ -249,6 +249,63 @@ CHOICE_ALIASES: dict[str, dict[str, str]] = {
 }
 
 
+# A general key whose value says which choice it is ({"type": "cantilever"}, {"case": "udl"}).
+_KIND_KEYS = ("type", "kind", "case", "beam")
+# Words for the point-load position that name the calculator's default position for that support.
+_DEFAULT_POSITIONS: dict[str, frozenset[str]] = {
+    "cantilever": frozenset({"tip", "end", "free_end", "at_tip", "at_the_tip", "at_free_end", "at_the_free_end"}),
+    "simply_supported": frozenset({"mid", "middle", "midspan", "mid_span", "center", "centre", "at_midspan",
+                                   "at_center", "at_centre", "at_the_center", "at_the_centre"}),
+}
+
+
+def _choice_word(raw: Any) -> str:
+    return str(raw).strip().lower().replace(" ", "_").replace("-", "_")
+
+
+def _choice_value(name: str, raw: Any, choices: tuple[str, ...]) -> str | None:
+    """The choice a word or short description means ("fixed-free", "tip load"); None when it names none of them."""
+    word = _choice_word(raw)
+    word = CHOICE_ALIASES.get(name, {}).get(word, word)
+    if word in choices:
+        return word
+    # Safe normalization of unambiguous descriptions
+    guess = None
+    if name == "load":
+        if "point" in word or "tip" in word or "concentrat" in word:
+            guess = "point"
+        elif "udl" in word or "distribut" in word or "uniform" in word:
+            guess = "udl"
+    elif name == "support":
+        if "cantilever" in word or "fixed" in word:
+            guess = "cantilever"
+        elif "simply" in word or "pin" in word:
+            guess = "simply_supported"
+    return guess if guess in choices else None
+
+
+def _place_descriptions(calc: Calculator, inputs: dict[str, Any]) -> dict[str, Any]:
+    """Inputs given as words where the calculator has a named choice or a default: a general key ("type") goes to the
+    choices its value names, and a load position that names the default one ("tip") is left to the default. A word that
+    fits neither stays as it was, for the normal validation error."""
+    choices = {p.name: p.choices for p in calc.params if p.is_choice}
+    known = {p.name for p in calc.params}
+    out = dict(inputs)
+    for key in _KIND_KEYS:
+        if key in known or not isinstance(out.get(key), str):
+            continue
+        named = {n: v for n in ("support", "load") if n in choices
+                 and (v := _choice_value(n, out[key], choices[n])) is not None}
+        if named and all(n not in out or _choice_value(n, out[n], choices[n]) == v for n, v in named.items()):
+            out.pop(key)
+            out.update(named)
+    if "load_position" in known and "support" in choices and isinstance(out.get("load_position"), str):
+        support = _choice_value("support", out.get("support", "simply_supported"), choices["support"])
+        if _choice_word(out["load_position"]) in _DEFAULT_POSITIONS.get(support or "", frozenset()):
+            out.pop("load_position")
+    return out
+
+
 def _canonical_inputs(calc: Calculator, inputs: dict[str, Any]) -> dict[str, Any]:
     """The inputs keyed by the calculator's own names: an alias maps to its input when the calculator has it and the
     input was not also given under its own name."""
@@ -277,7 +334,7 @@ def _canonical_inputs(calc: Calculator, inputs: dict[str, Any]) -> dict[str, Any
         if target in known and target != key and target in inputs:
             target = key  # the input is also given under its own name; the alias is left as an unknown input
         out[target] = value
-    return out
+    return _place_descriptions(calc, out)
 
 
 def _is_quantity(value: Any) -> bool:
@@ -331,21 +388,8 @@ def _resolve_inputs(calc: Calculator, inputs: dict[str, Any], material: str | No
             missing.append(p.name)
             continue
         if p.is_choice:
-            choice = str(raw).strip().lower().replace(" ", "_").replace("-", "_")
-            choice = CHOICE_ALIASES.get(p.name, {}).get(choice, choice)
-            if choice not in p.choices:
-                # Safe normalization of unambiguous descriptions
-                if p.name == "load":
-                    if "point" in choice or "tip" in choice or "concentrat" in choice:
-                        choice = "point"
-                    elif "udl" in choice or "distribut" in choice or "uniform" in choice:
-                        choice = "udl"
-                elif p.name == "support":
-                    if "cantilever" in choice or "fixed" in choice:
-                        choice = "cantilever"
-                    elif "simply" in choice or "pin" in choice:
-                        choice = "simply_supported"
-            if choice not in p.choices:
+            choice = _choice_value(p.name, raw, p.choices)
+            if choice is None:
                 raise ValueError(f"Input {p.name!r} must be one of {', '.join(p.choices)}, got {raw!r}.")
             values[p.name] = choice
             table.append({"name": p.name, "value": choice, "unit": "", "source": source, "description": p.description})

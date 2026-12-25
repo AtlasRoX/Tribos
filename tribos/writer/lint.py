@@ -155,7 +155,8 @@ def clean_presentation(answer: str, question: str = "") -> str:
         lines.append(line)
     text = "\n".join(lines)
     text = _tidy_evidence_labels(text)
-    return _drop_stock_headings(text, question)
+    text = _drop_stock_headings(text, question)
+    return _drop_closing_box(_drop_step_headings(text, question), question)
 
 
 _PAREN_RE = re.compile(r"\s?\(([^()\n]{0,240})\)")
@@ -199,6 +200,60 @@ _STOCK = r"(?:Executive Summary|Bottom line|Direct answer|Brief analysis)"
 _STOCK_LINE = re.compile(rf"^[ \t]*(?:#{{1,6}}[ \t]*)?(?:\*\*|__)?{_STOCK}[ \t]*[:.]?(?:\*\*|__)?[ \t]*[:.]?[ \t]*$", re.I)
 _STOCK_LABEL = re.compile(
     rf"^[ \t]*(?:#{{1,6}}[ \t]*)?(?:\*\*|__)?{_STOCK}(?:[ \t]*[:.—–](?:\*\*|__)?|(?:\*\*|__)[ \t]*[:.—–]?)[ \t]*(?=\S)", re.I)
+
+
+# Headings that name a step of any calculation. A long answer may need them; a short one reads as a filled-in form.
+_STEP_HEADING = re.compile(
+    r"^[ \t]*(?:#{1,6}[ \t]*)?(?:\*\*|__)?(?:Derivation|Calculation|Solution|Explanation|Answer|Final answer|Result|"
+    r"Given|Substituting|Substitution)[ \t]*:?(?:\*\*|__)?[ \t]*:?[ \t]*$", re.I)
+_HEADING_MARK = re.compile(r"^[ \t]*(?:#{1,6}[ \t]+\S|(?:\*\*|__)[^*_]+(?:\*\*|__)[ \t]*:?[ \t]*$)")
+_SHORT_ANSWER = 1500  # characters
+
+# A last paragraph that only puts the result in a box: "Thus \[ \boxed{...} \]".
+_CLOSING_BOX = re.compile(
+    r"\n\s*\n(?:(?:Thus|Hence|So|Therefore|Finally)\b[^\n\\$]{0,60}\n?\s*)?(?:\\\[|\$\$)\s*\\boxed\s*\{(?P<box>[^\n]*)\}"
+    r"\s*[.,]?\s*(?:\\\]|\$\$)\s*[.]?\s*$")
+_BOX_NUMBER = re.compile(r"(?<![\d.])\d+(?:\.\d+)?")
+
+
+def _drop_step_headings(text: str, question: str) -> str:
+    """A short answer without headings such as "**Derivation**", when it has no other kind of heading."""
+    if len(text) > _SHORT_ANSWER or "```" in text:
+        return text
+    lines = text.split("\n")
+    marks = [i for i, line in enumerate(lines) if _STEP_HEADING.match(line) and _HEADING_MARK.match(line)]
+    if not marks or any(_HEADING_MARK.match(line) for i, line in enumerate(lines) if i not in marks):
+        return text
+    if any(re.search(rf"\b{re.escape(re.sub(r'[^A-Za-z ]', '', lines[i]).strip())}\b", question or "", re.I) for i in marks):
+        return text  # the question names that part itself
+    kept = "\n".join(line for i, line in enumerate(lines) if i not in marks)
+    return re.sub(r"\n{3,}", "\n\n", kept).strip("\n")
+
+
+def _drop_closing_box(text: str, question: str) -> str:
+    """The answer without a last line that only repeats, in a box, the value its first paragraph gives. A box with a
+    number the opening does not have, or with a formula, is kept."""
+    if re.search(r"\bbox", question or "", re.I):
+        return text
+    m = _CLOSING_BOX.search(text)
+    if not m:
+        return text
+    opening = text[:m.start()].lstrip().split("\n\n", 1)
+    if len(opening) < 2:
+        return text
+    box = m.group("box")
+    sides = re.split(r"=|\\approx|\\simeq|≈", box)
+    values = [s for s in sides if re.match(r"[\s\\,;:!~]*[-+]?\d", s)]
+    # One symbol on the left, then only values: a formula in the box is a result of its own.
+    if not values or len(sides) - len(values) > 1:
+        return text
+    if any(re.search(r"\\(?:frac|sqrt|sin|cos|tan|exp|ln|log|pi|pm)\b|\be\^", v) for v in values):
+        return text
+    shown = set(_BOX_NUMBER.findall(opening[0]))
+    last = _BOX_NUMBER.search(values[-1])
+    if last is None or last.group(0) not in shown or r"\times" in values[-1]:
+        return text
+    return text[:m.start()].rstrip()
 
 
 def _drop_stock_headings(text: str, question: str) -> str:

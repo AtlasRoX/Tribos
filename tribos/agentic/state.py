@@ -38,6 +38,7 @@ SendFn = Callable[[dict[str, Any]], Awaitable[None]]
 _PHASE_LABELS: dict[str, str] = {
     "gaps": "gap search",
     "plan_execute": "plan step",
+    "engineering_loop": "engineering step",
     "plan_join": "plan step",
     "supervisor": "supervisor",
     "swarm": "swarm",
