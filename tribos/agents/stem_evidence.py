@@ -133,6 +133,8 @@ def _dynamis_time_course(tool: str, d: dict[str, Any]) -> list[str]:
     if final:
         at = f' at_time="{_attr(num(float(t_span[1])))}"' if len(t_span) == 2 else ""
         out.append(f"<final_state{at}>{_json(final, RESULT_DIGITS)}</final_state>")
+    if isinstance(d.get("stopped"), dict):
+        out.append(f"<stopped>{_json(d['stopped'], RESULT_DIGITS)}</stopped>")
     ranges: dict[str, dict[str, Any]] = {}
     for s, v in summary.items():
         if not isinstance(v, dict):

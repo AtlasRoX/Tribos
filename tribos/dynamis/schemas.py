@@ -45,6 +45,14 @@ class DynamisSimulateOdeInput(BaseModel):
         le=10000,
         description="Number of time evaluation points across t_span",
     )
+    definitions: dict[str, str] | None = Field(
+        default=None,
+        description="Helper quantities worked out from the states, usable in rhs and stop_when, e.g. {'speed': 'sqrt(vx**2 + vy**2)'}. They are no states and need no initial value.",
+    )
+    stop_when: str | None = Field(
+        default=None,
+        description="End the run at the first time after the start at which this expression of the states becomes zero, e.g. 'y' for landing or 'T - 40' for reaching 40. The final values are those at that moment. t_span has to be long enough.",
+    )
     model_name: str | None = Field(
         default=None,
         description="Optional built-in preset name (harmonic_oscillator, damped_oscillator, lorenz, lotka_volterra, van_der_pol, sir, pendulum, rc_circuit, rlc_circuit)",

@@ -50,11 +50,15 @@ PROGRAM_SYSTEM = (
     "time with scipy.integrate.solve_ivp (rtol 1e-9, atol 1e-11, and an event for the moment a condition is met). Its last output "
     "is one line print(\"RESULT:\", value, \"unit\") in the unit the question asks for, or print(\"RESULT:\", \"B\") with the letter "
     "of the option that the computed value picks. Print one such line per value when the question asks for several.\n"
+    "Use the exact relation, not one that holds only for a dilute, small or slow case, unless the question asks for it. Stop with an "
+    "error when a list of roots or terms that the result needs is empty.\n"
     "Only when there is nothing to compute, write no program: work it out in words and end with one line \"Answer: <letter>\" for a "
     "multiple-choice question, otherwise \\boxed{<result with its unit>}."
 )
 PROGRAM_TIMEOUT_S = 45.0
 HINT = "This is a hint, not proof."
+CONTRADICTED_SCORE = 0.5  # of 25 saved answers that a second solution contradicted, 8 were right (2026-12-26)
+CLOSE = 0.1  # results this near to each other differ by an approximation more often than by a mistake
 _CODE = re.compile(r"```(?:python|py)?[ \t]*\n(.*?)```", re.S | re.I)
 _RESULT = re.compile(r"^[ \t]*RESULT:[ \t]*(\S.*?)[ \t]*$", re.M)
 _ASKS_RESULT = re.compile(
@@ -119,6 +123,19 @@ def run_program(code: str, letters: str = "") -> tuple[str, str]:
     return "\\boxed{" + "; ".join(lines[:6]) + "}", ""
 
 
+def _given_back(question: str, result: str) -> str:
+    """The quantity of the question that a program returned as its result; "" when the result is none of them. The plate
+    programs of 2026-12-26 found no root of their equation, summed nothing and returned the 35 °C of the fluid."""
+    from ...harness.engineering_gates import given_quantities
+    from ...verify.answer_match import _same_value, values
+
+    found = values(result)
+    if len(found) != 1:
+        return ""
+    return next((text for text, value, unit in given_quantities(question)
+                 if unit and value == found[0][0] and _same_value((value, unit), found[0])), "")
+
+
 async def solve_from_question(run: RunContext) -> Second:
     """Solve the question without seeing the answer: by a program that is run here, or in words where no code may run."""
     from ...agentic.sandbox import execution_permitted_now, sandbox_enabled
@@ -138,8 +155,12 @@ async def solve_from_question(run: RunContext) -> Second:
         if code is None:
             return Second(text, problem="the model wrote no program")
         result, problem = await asyncio.to_thread(run_program, code.group(1), letters)
-        if result:
+        back = "" if letters or attempt or not result else _given_back(question, result)
+        if result and not back:
             return Second(result, code.group(1).strip())
+        if back:  # once: a result may equal a given number, and then the second program says so too
+            problem = (f"the program returned {back}, which the question gives. Check that every list of roots or terms holds what the "
+                       "result needs; if the result is right all the same, send the program again")
         logger.info("the program of the second solution failed: %s", problem[:200])
         if attempt or not budget_admits(run, 1):
             why = (problem.strip().splitlines() or ["no output"])[-1][:200]
@@ -176,6 +197,19 @@ def alongside(run: RunContext) -> Iterator[asyncio.Task[Second] | None]:
 def _short(value: str) -> str:
     """The numbers of a program's output with six digits: "159.59291522735685 °C" is 159.593 °C."""
     return re.sub(r"(?<![\w.])-?\d+\.\d+(?:[eE][-+]?\d+)?", lambda m: f"{float(m[0]):.6g}", value)
+
+
+def _gap(answer: str, second: str) -> float:
+    """How far the two single results are apart, relative to the answer; 0.0 when they are not close or cannot be compared."""
+    from ...harness.engineering_gates import convert_unit
+    from ...verify.answer_match import values
+
+    a, b = values(answer), values(second)
+    if len(a) != 1 or len(b) != 1 or not a[0][0]:
+        return 0.0
+    other = b[0][0] if a[0][1] == b[0][1] or not (a[0][1] and b[0][1]) else convert_unit(b[0][0], b[0][1], a[0][1])
+    gap = abs(other - a[0][0]) / abs(a[0][0]) if other is not None else 0.0
+    return gap if gap <= CLOSE else 0.0
 
 
 async def _leave_open(run: RunContext, halved: list[str], second: str, given: dict[str, Any]) -> None:
@@ -246,7 +280,9 @@ async def finish(run: RunContext, task: asyncio.Task[Second] | None) -> None:
             elif same is True:
                 record = {"state": "agrees", "detail": f"{who} gives the same result. {HINT}"}
             elif same is False:
-                record = {"state": "differs", "detail": f"{who} gives another result: {other}. One of the two is wrong."}
+                gap = _gap(run.candidate_response or "", second.text)
+                record = {"state": "differs", "detail": f"{who} gives another result: {other}. " + (
+                    f"The two differ by {gap:.1%}, which one approximation more or less can explain." if gap else "At least one of the two is wrong.")}
                 contradicted = bool(halved and second.program and uses_all_quantities(question_of(run), [second.program]))
                 if contradicted:
                     record["detail"] = (f"The answer may rest on a misread number: it uses {' and '.join(halved)} that the question gives. "
@@ -276,6 +312,10 @@ async def finish(run: RunContext, task: asyncio.Task[Second] | None) -> None:
     against = doubts(run.tool_results, run.candidate_response or "")
     if against and record["state"] != "differs":
         record.update(state="differs", detail=against[0])
+    if record["state"] == "differs":
+        # Correct statements do not make a result right that another solution contradicts.
+        run.verification_report.fully_verified = False
+        run.verification_report.verification_score = min(run.verification_report.verification_score, CONTRADICTED_SCORE)
     run.verification_report.final_answer = record
 
 

@@ -138,6 +138,7 @@ def cells_print_a_number(data: dict[str, Any]) -> bool:
 def simulation_note(run: RunContext) -> list[str]:
     """What the writer is told about the value a simulation question asks for: which one was computed, or that none was."""
     from ...verify.run_claims import confirmed_values, lengths_used, value_as_given
+    from ...verify.run_equations import systems_that_ran
 
     record = _loop(run)
     if not record:
@@ -156,7 +157,10 @@ def simulation_note(run: RunContext) -> list[str]:
         read = " and ".join(f'"{r["the_question_says"]}" as {r["in_the_calculation"]}' for r in lengths_used(run.tool_results))
         with_length = (f"The calculation takes {read}. The question's words say so: write every equation, the domain and every number that "
                        "depends on this length with that value. ") if read else ""
-        return [f"COMPUTED RESULT: the tools computed {given}. {with_length}That is the final result of the answer, rounded sensibly. Do not "
+        solved = systems_that_ran(run.tool_results)[:1]
+        with_equations = (f"The run solved {solved[0].text()[:900]}. Equations of motion in the answer are these, in the question's symbols "
+                          "and with these numbers. Call a quantity conserved only if these equations conserve it. ") if solved else ""
+        return [f"COMPUTED RESULT: the tools computed {given}. {with_length}{with_equations}That is the final result of the answer, rounded sensibly. Do not "
                 "work it out again by hand: show the equations with their numbers and say how they were solved. If you find that the "
                 "computation used other numbers than the question gives, say which, and give no final value instead of another one."]
     if session_answered(run):

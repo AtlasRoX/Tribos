@@ -126,6 +126,7 @@ class Link:
     status: str
     detail: str = ""
     source: str = "answer"
+    slight: bool = False  # failed by less than 0.5%, on values with units
 
 
 @dataclass
@@ -1029,6 +1030,60 @@ def _rounded_decimals(tokens: list[Tok]) -> dict[int, int]:
     return found
 
 
+_TRIGONOMETRIC = frozenset({"sin", "cos", "tan", "cot", "sec", "csc", "arcsin", "arccos", "arctan"})
+
+
+def _angles_in_radians(tokens: list[Tok]) -> list[Tok]:
+    """Tokens of a term with a trigonometric function, each number of degrees ("28^\\circ", "28°") as "(28 pi/180)"."""
+    if not any(t.kind == "cmd" and t.value in _TRIGONOMETRIC for t in tokens):
+        return tokens
+    out: list[Tok] = []
+    i = 0
+    while i < len(tokens):
+        following = [t.value for t in tokens[i + 1:i + 5]]
+        sign = next((n for n, form in ((1, ["°"]), (2, ["^", "circ"]), (4, ["^", "{", "circ", "}"])) if following[:n] == form), 0)
+        after = tokens[i + 1 + sign] if sign and i + 1 + sign < len(tokens) else None
+        if tokens[i].kind == "num" and sign and not (after is not None and after.value.strip() in ("C", "F")):
+            out += [Tok("sym", "("), tokens[i], Tok("cmd", "pi"), Tok("sym", "/"), Tok("num", "180"), Tok("sym", ")")]
+            i += 1 + sign
+        else:
+            out.append(tokens[i])
+            i += 1
+    return out
+
+
+def _unit_exponents(tokens: list[Tok]) -> list[Tok]:
+    """"\\text{m/s}^2" is m/s², as it is printed, and not (m/s)²: the exponent joins the last unit of the word."""
+    out: list[Tok] = []
+    i = 0
+    while i < len(tokens):
+        tok, rest = tokens[i], [t.value for t in tokens[i + 1:i + 6]]
+        i += 1
+        if tok.kind == "word" and re.search(r"[/·*]\s*[A-Za-zµμΩ]+\s*$", tok.value) and rest[:1] == ["^"] and unit_expr(tok.value.strip()) is not None:
+            end = rest.index("}") if rest[1:2] == ["{"] and "}" in rest else 1
+            power = "".join(rest[2:end] if end > 1 else rest[1:2])
+            if re.fullmatch(r"-?[1-9]", power):
+                tok = replace(tok, value=f"{tok.value.strip()}^{power}")
+                i += end + 1
+        out.append(tok)
+    return out
+
+
+def _powers_of_ten(tokens: list[Tok]) -> dict[str, int]:
+    """The power of ten that follows each decimal: {"2.018": -3} for "2.018 x 10^-3". The largest, where one is repeated."""
+    found: dict[str, int] = {}
+    for i, tok in enumerate(tokens):
+        if tok.kind != "num":
+            continue
+        power = 0
+        rest = [t.value for t in tokens[i + 1:i + 8] if t.value not in ("{", "}")]
+        if rest[1:3] == ["10", "^"] and rest[0] in ("times", "cdot", "*", "×", "·"):
+            digits = "".join(rest[3:5]) if rest[3:4] in (["-"], ["+"]) else "".join(rest[3:4])
+            power = int(digits) if re.fullmatch(r"[-+]?\d{1,3}", digits) else 0
+        found[tok.value] = max(power, found.get(tok.value, power))
+    return found
+
+
 def _worked_out(left: _Term, right: _Term) -> dict[int, int]:
     """Position and places of the short decimals in `right` that are results of the calculation on the left, and so
     rounded: "105 - (0.6093)(105 - 12) = 105 - 56.66". They have three digits or more and are not on the left."""
@@ -1194,7 +1249,10 @@ class _Auditor:
     def term(self, toks: list[Tok]) -> _Term:
         """One side of a relation. A numeric term with units is also read as a quantity; where that is the only way to
         read it ("(1.7 kg/s)(4180 J/(kg K))"), its value is the number in base units."""
+        written, toks = toks, _unit_exponents(_angles_in_radians(toks))
         term = self._written_term(toks)
+        if len(toks) != len(written):
+            term.text = _tex(written)
         term.source = toks
         term.celsius = any(t.kind == "word" and t.value == CELSIUS for t in toks)
         term.size, decimals = self._size(toks)
@@ -1411,8 +1469,10 @@ class _Auditor:
         for t in terms:
             if t.ulp is not None:
                 continue  # a literal's own precision is its absolute tolerance, never a relative one
+            powers = _powers_of_ten(t.source)
             for d in t.decimals:
                 places = len(d.split(".")[1]) if "." in d else 0
+                power = powers.get(d, 0)
                 try:
                     v = abs(float(d))
                 except ValueError:
@@ -1421,7 +1481,7 @@ class _Auditor:
                     rel_tol = max(rel_tol, 10.0 ** (-places) / v)
                     # A rounded coefficient moves the value by up to its last place, whatever the value itself is
                     # (terms can cancel to a value far smaller than the coefficients).
-                    coef_abs += 10.0 ** (-places)
+                    coef_abs += 10.0 ** (power - places)
         return coef_abs, rel_tol
 
     def _computed_slack(self, a: _Term, b: _Term, size: float, integral: bool, inherited: float,
@@ -1493,7 +1553,7 @@ class _Auditor:
         was never stated."""
         status, detail = self._compare(a, b, rel)
         if rel in ("eq", "approx"):
-            status, detail = self._compare_sizes(a, b, status, detail)
+            status, detail = self._compare_sizes(a, b, rel, status, detail)
         if status == FAILED:
             status, detail = self._other_scale(a, b, rel, detail)
         if a.log10_expr is None and b.log10_expr is None:
@@ -1664,10 +1724,11 @@ class _Auditor:
             if held:
                 claim.links[idx].status, claim.links[idx].detail = PASSED, f"with {held}"
 
-    def _compare_sizes(self, a: _Term, b: _Term, status: str, detail: str) -> tuple[str, str]:
+    def _compare_sizes(self, a: _Term, b: _Term, rel: str, status: str, detail: str) -> tuple[str, str]:
         """A second look at a relation that did not hold, or could not be checked, as plain numbers. Two values with
         units are compared as quantities. A term that was converted to base units contradicts nothing whose unit is not
         stated: "(2 ft)(3 ft) = 6" leaves out the unit, it is not wrong."""
+        restated = rel == "approx" and a.ulp is not None and b.ulp is not None  # "251.267 fm ≈ 251.271": nothing is worked out
         if a.size is not None and b.size is not None and sp.simplify(a.size[1] / b.size[1]) == 1:
             left, right = float(a.size[0]), float(b.size[0])
             largest = max(abs(left), abs(right))
@@ -1676,8 +1737,11 @@ class _Auditor:
                            and t.expr != 0), default=0.0)
             if status == PASSED or abs(left - right) <= max(printed, 1e-9 * largest):
                 return PASSED, ""
-            if abs(left - right) <= 5e-3 * largest:  # could be the rounding of the numbers it was worked out from
-                return INCONCLUSIVE, "the two quantities differ by less than 0.5%"
+            rounding = None if restated else self._rounding_of_sizes(a, b)
+            if rounding is not None and abs(left - right) <= printed + rounding:
+                return PASSED, ""
+            if abs(left - right) <= (5e-3 * largest if rounding is None else printed + rounding + self._maybe_rounded(a, b, False)):
+                return INCONCLUSIVE, "the two quantities differ by less than 0.5%"  # could be rounding, or a unit's own size
             return FAILED, f"{_short(a.text)} is {_fmt(a.size[0])}, {_short(b.text)} is {_fmt(b.size[0])} in base units"
         if status == PASSED:
             unlike = a.size is not None and b.size is not None and "base units" in (a.unit, b.unit)
@@ -1687,10 +1751,49 @@ class _Auditor:
             if a.converted or b.converted or used & self.converted:
                 return INCONCLUSIVE, "a unit is not stated on both sides"
             left_value, right_value = self._value(a), self._value(b)
-            if ("base units" in (a.unit, b.unit) and left_value is not None and right_value is not None
+            if ("base units" in (a.unit, b.unit) and (restated or not (self._exact_units(a) and self._exact_units(b)))
+                    and left_value is not None and right_value is not None
                     and abs(left_value - right_value) <= 5e-3 * max(abs(left_value), abs(right_value))):
                 return INCONCLUSIVE, "the two sides differ by less than 0.5%"
         return status, detail
+
+    def _slight(self, a: _Term, b: _Term, rel: str) -> bool:
+        """A slip in the last digits of a value with units: one line to correct, no wrong result."""
+        left, right = self._value(a), self._value(b)
+        return bool(rel in ("eq", "approx") and (a.unit or b.unit or a.size or b.size) and left is not None and right is not None
+                    and abs(left - right) <= 5e-3 * max(abs(left), abs(right)))
+
+    @staticmethod
+    def _exact_units(t: _Term) -> bool:
+        """Whether the units of a term have an exact size (kg, mm, h), unlike a calorie or a foot, for which an answer may use a
+        rounded factor, and unlike a temperature in degrees Celsius (273 for 273.15)."""
+        if t.celsius:
+            return False
+        for tok in t.source:
+            unit = unit_expr(tok.value.strip()) if tok.kind == "word" else None
+            if unit is None:
+                continue
+            size = float(unit.xreplace({s: sp.Integer(1) for s in unit.free_symbols}))
+            minutes = [size * n for n in (1, 60, 1 / 60, 3600, 1 / 3600)]
+            if size <= 0 or not any(math.isclose(math.log10(m), round(math.log10(m)), abs_tol=1e-9) for m in minutes):
+                return False
+        return True
+
+    def _rounding_of_sizes(self, a: _Term, b: _Term) -> float | None:
+        """How far the decimals printed inside two quantities can move them, in base units; None when it cannot be told."""
+        if not (self._exact_units(a) and self._exact_units(b)):
+            return None
+        total = 0.0
+        for t, results in ((a, {}), (b, _worked_out(a, b))):
+            if t.ulp is not None:
+                continue
+            if t.size is None or t.expr is None or not t.expr.is_number or t.expr == 0:
+                return None
+            moved = self._moved_by_decimals(t, results)
+            if moved is None:
+                return None
+            total += moved * abs(float(t.size[0] / t.expr))
+        return total
 
     def _rounding_decides(self, terms: list[_Term], rels: list[str], i: int, status: str) -> bool:
         """Whether the inequality rels[i - 1] in a chain holds for a rounded value but not for the expression the chain
@@ -2254,7 +2357,7 @@ class _Auditor:
                 if not _ROOT_CUE_RE.search(f"{st.lead[-90:]} {st.after}"):
                     self.failed_unless_solved[(claim.claim_id, len(claim.links) - 1)] = detail
                 continue
-            claim.links.append(Link(a.text[:120], b.text[:120], rel, status, detail))
+            claim.links.append(Link(a.text[:120], b.text[:120], rel, status, detail, slight=status == FAILED and self._slight(a, b, rel)))
         if defined is not None and is_def_rel:
             # A restatement is checked against the earlier binding, never rebinds it: the first statement is usually
             # the exact one (a later "x_p(t) = X cos(4t - phi)" with rounded X and phi, or a contradicted value, must
@@ -3214,11 +3317,25 @@ def _strip_unit_tail(toks: list[Tok]) -> list[Tok]:
     return out
 
 
-def claim_defects(audit: MathAudit, limit: int = 12) -> list[dict[str, Any]]:
-    """Verifier defects for the failed claims (one per claim), with what the checker computed."""
+def claim_defects(audit: MathAudit, limit: int = 12, answer: str = "") -> list[dict[str, Any]]:
+    """Verifier defects for the failed claims (one per claim), with what the checker computed. A slight slip weighs less,
+    unless its value is the one in the box of `answer`."""
+    from .answer_match import boxed
+
+    final = set(re.findall(r"\d+(?:\.\d+)?", boxed(answer)))
     out: list[dict[str, Any]] = []
     for c in audit.failed[:limit]:
         where = f" ({c.context})" if c.context else ""
+        failed = [k for k in c.links if k.status == FAILED]
+        if failed and all(k.slight and not final & set(re.findall(r"\d+(?:\.\d+)?", k.right)) for k in failed):
+            out.append({
+                "category": "MATH_CONSISTENCY",
+                "severity": "MAJOR",
+                "description": f"A number in the working{where} is slightly wrong: {c.detail}"[:600],
+                "suggested_correction": f"Correct this line and every number that was worked out from it; the check found: {c.detail}"[:600],
+                "claim": c.text[:300],
+            })
+            continue
         out.append({
             "category": "MATH_CONSISTENCY",
             "severity": "CRITICAL",

@@ -35,6 +35,7 @@ _NOT_A_RESULT = {
     "spec", "parameters", "initial_state", "initial", "t_span", "args", "inputs", "code", "solver", "rtol", "atol", "units", "t",
     "trajectories", "conserved_check", "runtime_manifest", "reproducibility_bundle", "downloads", "figures", "validation",
     "exit_code", "seconds", "cross_check", "second_run", "steps", "ok_cells", "stderr", "error", "job_id", "canonical_id",
+    "equations", "lengths",
     "question", "final",  # of a Python session: the question's own numbers, and the model's words about the output
 }
 _PRINTED = re.compile(r"(?<![\w.])[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?(?![\w.]*\w)")
