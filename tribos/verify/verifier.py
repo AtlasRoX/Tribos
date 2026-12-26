@@ -2028,7 +2028,7 @@ class TribosVerifier:
                 description=f"The final result is not the computed one: {replaced}",
                 suggested_correction="Give the computed value as the final result, and correct the working that leads to another number.",
             ))
-        for doubt in doubts(tool_results):
+        for doubt in doubts(tool_results, response_markdown):
             defects.append(DefectItem(
                 category="INTEGRITY",
                 severity=DefectSeverity.MAJOR,

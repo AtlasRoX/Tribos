@@ -43,6 +43,10 @@ Each simulation is run twice, without a model call:
 - the model is told as soon as a calculation leaves out a number that the question gives, or uses half or twice of it
   (0.02 where the question gives 40 mm). If another step used the number itself and gave another value, the finish goes
   back; a result handed over all the same is reported by the answer check.
+- where the question's own words rule out the half or the double ("40 mm thick on each side of its mid-plane", a
+  half-thickness, a radius; a diameter or a total), the same calculation is run again with the length as given, without
+  a model call, and the model sees both values. "40 mm thick, cooled on both faces" may rightly be halved, so nothing is
+  run there.
 
 A difference goes back to the model, and one that stays is stated in the answer. Two runs of the same equations agree on
 a wrong equation too, so this shows that the numbers are computed correctly, not that the model of the problem is right.
@@ -78,9 +82,11 @@ script of the run.
 
 Agreement is reported as a hint, not proof: the same model can misread a question twice in the same way. A second result
 that differs is reported to the reader and never replaces the answer; a result nothing confirmed is said to be
-unconfirmed. One case changes the answer's text: its value rests on half or twice of a length the question gives, and a
-program that uses every number as given finds another value. The answer then opens by saying that the result is open,
-shows both values, and has no boxed result. `TRIBOS_SECOND_SOLVE=0` switches the second solution off.
+unconfirmed. The report also says why a second program gave no result.
+
+One case changes the answer's text: its value rests on half or twice of a length the question gives, and either a second
+program that uses every number as given or the loop's own rerun with the length as given finds another value. The answer
+then opens by saying that the result is open, shows the values, and has no boxed result. `TRIBOS_SECOND_SOLVE=0` switches the second solution off.
 
 ## More pages
 

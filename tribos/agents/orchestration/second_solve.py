@@ -68,6 +68,7 @@ class Second:
 
     text: str
     program: str = ""
+    problem: str = ""  # why no program gave a result
 
 
 def question_of(run: RunContext) -> str:
@@ -135,16 +136,17 @@ async def solve_from_question(run: RunContext) -> Second:
     for attempt in range(2):
         code = _CODE.search(text)
         if code is None:
-            return Second(text)
+            return Second(text, problem="the model wrote no program")
         result, problem = await asyncio.to_thread(run_program, code.group(1), letters)
         if result:
             return Second(result, code.group(1).strip())
         logger.info("the program of the second solution failed: %s", problem[:200])
         if attempt or not budget_admits(run, 1):
-            break
+            why = (problem.strip().splitlines() or ["no output"])[-1][:200]
+            return Second("", problem=f"the program failed{' twice' if attempt else ''}: {why}")
         messages += [("assistant", text), ("user", f"The program failed:\n{problem}\n\nSend the whole corrected program in one ```python block.")]
         text = await reply(PROGRAM_SYSTEM, messages)
-    return Second("")
+    return Second("", problem="no program gave a result")
 
 
 def start(run: RunContext) -> asyncio.Task[Second] | None:
@@ -176,9 +178,10 @@ def _short(value: str) -> str:
     return re.sub(r"(?<![\w.])-?\d+\.\d+(?:[eE][-+]?\d+)?", lambda m: f"{float(m[0]):.6g}", value)
 
 
-async def _leave_open(run: RunContext, halved: list[str], other: str) -> None:
-    """Rewrite the opening of an answer whose value rests on half or twice of a given length, when a program that uses every
-    number as given finds another value. No model call: neither value is called final, and both are shown."""
+async def _leave_open(run: RunContext, halved: list[str], second: str, given: dict[str, Any]) -> None:
+    """Rewrite the opening of an answer whose value rests on half or twice of a given length, when a calculation that uses it
+    as given finds another value: the second program (`second`), or the same calculation run again (`given`). No model call:
+    neither value is called final, and both are shown."""
     from ...verify.answer_match import boxed, unboxed
     from ...verify.run_claims import confirmed_values
 
@@ -186,13 +189,18 @@ async def _leave_open(run: RunContext, halved: list[str], other: str) -> None:
     if contract is not None and contract.strict_form:
         return  # the reader fixed the exact form of the answer; the check beside it carries the finding
     computed = [f"{value:.6g} {unit}".strip() for _name, value, unit in confirmed_values(run.tool_results)[:3]]
+    words = " and ".join(f'"{w}"' for w in given.get("words") or [])
     first = "; ".join(computed) or (f"${boxed(run.candidate_response)}$" if boxed(run.candidate_response) else "the value stated there")
     run.candidate_response = (
         "**The result is open: this answer may rest on a misread number.**\n\n"
         f"- The calculation below uses {' and '.join(halved)} that the question gives (lengths in metres). It finds {first}.\n"
-        f"- A second program, which uses every number as the question gives it, finds {other}.\n\n"
-        "If the question means the length as it is written, the second value is the right one. The working below holds only for "
-        f"the first reading.\n\n{unboxed(run.candidate_response)}")
+        + (f"- The same calculation with the length as the question gives it finds {given['value']:.6g} {given['unit']}".rstrip() + ".\n"
+           if given else "")
+        + (f"- A second program, {'written from the question alone' if given else 'which uses every number as the question gives it'}, "
+           f"finds {second}.\n" if second else "")
+        + (f"\nThe question says {words}, which speaks for the second value." if words
+           else "\nIf the question means the length as it is written, the second value is the right one.")
+        + f" The working below holds only for the first reading.\n\n{unboxed(run.candidate_response)}")
     run.streamed_draft = run.candidate_response
     await run.send({"type": "content_reset", "reason": "result_open"})
     await run.send({"type": "content_delta", "delta": run.candidate_response})
@@ -206,7 +214,7 @@ async def finish(run: RunContext, task: asyncio.Task[Second] | None) -> None:
         return
     from ...verify.answer_match import final_result, same_answer
     from ...harness.engineering_gates import uses_all_quantities
-    from ...verify.run_claims import doubts, result_of_a_run
+    from ...verify.run_claims import doubts, result_of_a_run, states_value_as_given, value_as_given
     from .codeact_stage import halved_lengths
 
     record: dict[str, Any] = {"state": "not_confirmed", "detail": "No independent check of the final result finished."}
@@ -215,15 +223,18 @@ async def finish(run: RunContext, task: asyncio.Task[Second] | None) -> None:
         run.verification_report.final_answer = record
         return
     simulated = result_of_a_run(run.candidate_response or "", question_of(run), run.tool_results)
-    halved = halved_lengths(run) if simulated else []
+    halved = halved_lengths(run) if simulated and not states_value_as_given(run.candidate_response or "", run.tool_results) else []
+    given = value_as_given(run.tool_results) if halved else {}
+    contradicted = False  # by the second program, which uses the length as given
     if simulated:
         record = {"state": "calculated", "detail": "A simulation or script made for this question gave the result."}
     if task is not None:
         await run.emit("second_solve", "Solving the question a second time to check the result", status="running", agent="Verifier")
-        second = Second("")
+        second = Second("", problem="it gave no result")
         try:
             second = await asyncio.wait_for(task, WAIT_S)
         except Exception as exc:  # noqa: BLE001 - without a second solution the result stays unconfirmed
+            second = Second("", problem=f"it did not finish ({type(exc).__name__})")
             logger.info("second solution: %s: %s", type(exc).__name__, exc)
         if second.text and (second.program or not simulated):
             letters = option_letters(question_of(run))
@@ -236,22 +247,33 @@ async def finish(run: RunContext, task: asyncio.Task[Second] | None) -> None:
                 record = {"state": "agrees", "detail": f"{who} gives the same result. {HINT}"}
             elif same is False:
                 record = {"state": "differs", "detail": f"{who} gives another result: {other}. One of the two is wrong."}
-                if halved and second.program and uses_all_quantities(question_of(run), [second.program]):
+                contradicted = bool(halved and second.program and uses_all_quantities(question_of(run), [second.program]))
+                if contradicted:
                     record["detail"] = (f"The answer may rest on a misread number: it uses {' and '.join(halved)} that the question gives. "
                                         f"{who} uses the number as given and finds {_short(other)}.")
-                    await _leave_open(run, halved, _short(other))
             elif not simulated:
                 record = {"state": "not_confirmed", "detail": "A second solution could not be compared with the answer."}
             record["second_result"] = other
             if second.program:
                 record["program"] = second.program[:4000]
+        if second.problem and not second.program and (simulated or not second.text):
+            record["second_problem"] = second.problem
+            record["detail"] += f" A second program gave no result: {second.problem}."
         await run.emit("second_solve", {"agrees": "A second solution agrees", "differs": "A second solution disagrees",
                                         "calculated": "The result was computed"}.get(
             record["state"], "The final result was not confirmed"), record["detail"], agent="Verifier",
             status="error" if record["state"] == "differs" else "done")
+    if given:
+        record["state"] = "differs"
+        record["detail"] = (f"The answer may rest on a misread number: it uses {' and '.join(halved)} that the question gives. The same "
+                            f"calculation with the length as given finds {given['value']:.6g} {given['unit']}".rstrip() + "."
+                            + (f" A second program finds {_short(record['second_result'])}." if record.get("second_result") else "")
+                            + (f" A second program gave no result: {record['second_problem']}." if record.get("second_problem") else ""))
+    if given or contradicted:
+        await _leave_open(run, halved, _short(str(record.get("second_result") or "")), given)
     if halved and record["state"] != "differs":
         record["detail"] += f" It uses {' and '.join(halved)} that the question gives: read that part of the question again."
-    against = doubts(run.tool_results)
+    against = doubts(run.tool_results, run.candidate_response or "")
     if against and record["state"] != "differs":
         record.update(state="differs", detail=against[0])
     run.verification_report.final_answer = record

@@ -108,9 +108,29 @@ def confirmed_values(tool_results: Mapping[str, Any] | None) -> list[tuple[str, 
     return out
 
 
-def doubts(tool_results: Mapping[str, Any] | None) -> list[str]:
+def value_as_given(tool_results: Mapping[str, Any] | None) -> dict[str, Any]:
+    """{value, unit, step, words}: the result with a length as the question gives it, where the confirmed one rests on half or
+    twice of it against the question's own words; {} otherwise."""
+    for _key, name, data in _succeeded(tool_results):
+        row = data.get("with_the_length_as_given") if name == "engineering_loop" and isinstance(data, Mapping) else None
+        if isinstance(row, Mapping) and isinstance(row.get("value"), (int, float)):
+            return dict(row)
+    return {}
+
+
+def states_value_as_given(answer: str, tool_results: Mapping[str, Any] | None) -> bool:
+    """The answer already gives the result that reads the question's length as it is written."""
+    from .answer_match import _same_value, boxed, values
+
+    row = value_as_given(tool_results)
+    return bool(row) and any(_same_value(v, (float(row["value"]), str(row.get("unit") or ""))) is True for v in values(boxed(answer)))
+
+
+def doubts(tool_results: Mapping[str, Any] | None, answer: str = "") -> list[str]:
     """What the engineering loop or the Python session holds against its own result: it rests on half or twice of a number
-    that the question gives."""
+    that the question gives. An answer that gives the value for the number as given instead is not concerned."""
+    if answer and states_value_as_given(answer, tool_results):
+        return []
     return [str(d)[:400] for _key, name, data in _succeeded(tool_results) if name in ("engineering_loop", "codeact") and isinstance(data, Mapping)
             for d in data.get("doubts") or []]
 
@@ -189,4 +209,5 @@ def unrun_calculations(answer: str, tool_results: Mapping[str, Any] | None) -> l
     return out[:3]
 
 
-__all__ = ["confirmed_values", "doubts", "replaced_results", "result_of_a_run", "unrun_calculations", "value_without_a_run"]
+__all__ = ["confirmed_values", "doubts", "replaced_results", "result_of_a_run", "states_value_as_given", "unrun_calculations",
+           "value_as_given", "value_without_a_run"]

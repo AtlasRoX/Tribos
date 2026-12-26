@@ -41,10 +41,12 @@ from ..harness.engineering_gates import (
     OWN_CODE_TOOLS,
     flags,
     halved_quantities,
+    misread_lengths,
     review_finish,
     trace,
     unused_quantities,
     uses_all_quantities,
+    with_number,
 )
 from ..harness.second_run import compare, run_again
 from ..tools.registry import ToolResult
@@ -278,6 +280,7 @@ class EngineeringLoopPhase(AgentPhase):
         extended = False
         best: tuple[Any, ...] | None = None  # a finish that was sent back although a step confirms its results
         repeated: dict[str, Any] = {}  # step -> the output of its second run
+        as_given: dict[str, str] = {}  # a step that misread a length -> the same calculation with the length as given
         await state.step("agent_engineering", "Working the problem step by step", "", status="running", agent="Engineer")
         try:
             for turn in range(1, limit + 2):
@@ -322,7 +325,7 @@ class EngineeringLoopPhase(AgentPhase):
                         disputed = [*review.unagreed, *differing]
                         sources = {str(r.get("from")) for r in review.results}
                         halved, unused = self._inputs(query, [n for n in nodes if n.id in sources], nodes)
-                        others = self._others(query, review.results, nodes, results) if halved else []
+                        others = self._others(query, review.results, nodes, results, as_given) if halved else []
                         artifact["doubts"] = []
                         if others:
                             halved += f" {' and '.join(others)} used the number itself and gave another value."
@@ -362,6 +365,9 @@ class EngineeringLoopPhase(AgentPhase):
                     if noticed:
                         asked_about_inputs = True
                         log.add(noticed + INPUT_ADVICE)
+                    for n in fresh:
+                        for line in await self._run_as_given(state, query, n, turn, nodes, results, failed, tools, as_given):
+                            log.add(line)
                 idle = 0 if any(n.status == "done" for n in ran) else idle + 1
                 if idle >= 3:
                     artifact["stopped"] = "three turns in a row gave no result"
@@ -378,6 +384,7 @@ class EngineeringLoopPhase(AgentPhase):
             if simulation:
                 sources = {str(r.get("from")) for r in (finish or {}).get("results") or [] if isinstance(r, dict)}
                 artifact["halved"] = halved_quantities(query, self._used([n for n in nodes if n.id in sources], nodes))
+                artifact["as_given"] = self._value_as_given(query, finish, nodes, results, as_given) if artifact["halved"] else {}
             recovered = link_recoveries(nodes, state.tool_results)
             plan["nodes"] = [n.to_artifact() for n in nodes][:50]
             plan["status"] = "ok"
@@ -505,15 +512,59 @@ class EngineeringLoopPhase(AgentPhase):
                 f"gives {row['again']:.6g} {row['unit']}").strip()
 
     @classmethod
-    def _others(cls, query: str, rows: list[dict[str, Any]], nodes: list[PlanNode], results: dict[str, Any]) -> list[str]:
+    def _others(cls, query: str, rows: list[dict[str, Any]], nodes: list[PlanNode], results: dict[str, Any],
+                as_given: dict[str, str]) -> list[str]:
         """The steps that used every number of the question as it is given and give another value than the first result."""
         try:
             value, unit = float(rows[0]["value"]), str(rows[0].get("unit") or "")
         except (IndexError, KeyError, TypeError, ValueError):
             return []
         used_all = [n for n in nodes if n.status == "done" and n.tool not in LOOKUP_TOOLS and n.tool != CALCULATOR
-                    and uses_all_quantities(query, [n.resolved_args or n.args])]
+                    and (n.id in as_given.values() or uses_all_quantities(query, [n.resolved_args or n.args]))]
         return [n.id for n in used_all if trace(value, unit, getattr(results.get(n.id), "data", None)) is not None]
+
+    async def _run_as_given(self, state: Any, query: str, node: PlanNode, turn: int, nodes: list[PlanNode], results: dict[str, Any],
+                            failed: set[str], tools: list[Any], as_given: dict[str, str]) -> list[str]:
+        """The same calculation once more with the length as the question gives it, when the question's own words rule out
+        the half or the double that this step uses. No model call; what the model is told about it, or nothing."""
+        args = node.resolved_args or node.args
+        misread = misread_lengths(query, [args])
+        if not misread or node.id in as_given or len(as_given) >= 2:
+            return []
+        for _words, length, other in misread:
+            args = with_number(args, other, length)
+        call = {"id": f"n{len(nodes) + 1}", "tool": node.tool, "args": args, "purpose": "the same calculation with the length as given"}
+        ran, _rejected = await self._run_calls(state, [call], turn, nodes, results, failed, tools)
+        if not ran or ran[0].status != "done":
+            return []
+        as_given[node.id] = ran[0].id
+        res = results.get(ran[0].id) or state.tool_results.get(ran[0].result_key or "")
+        words = " and ".join(f'"{w}"' for w, _length, _other in misread)
+        numbers = " and ".join(f"{length:g} m" for _words, length, _other in misread)
+        return [observe(ran[0], res),
+                f"The question says {words}, so {node.id} misread it. {ran[0].id} is the same calculation, run for you with {numbers}. "
+                f"Take the result from {ran[0].id}, unless other words of the question rule that out."]
+
+    @staticmethod
+    def _value_as_given(query: str, finish: dict[str, Any] | None, nodes: list[PlanNode], results: dict[str, Any],
+                        as_given: dict[str, str]) -> dict[str, Any]:
+        """What the first result becomes with the length as the question gives it: {value, unit, step, words}, or {}."""
+        row = next((r for r in (finish or {}).get("results") or [] if isinstance(r, dict)), {})
+        step = str(row.get("from") or "")
+        first, second = (getattr(results.get(s), "data", None) for s in (step, as_given.get(step, "")))
+        node = next((n for n in nodes if n.id == step), None)
+        if node is None or not isinstance(first, dict) or not isinstance(second, dict):
+            return {}
+        if node.tool not in OWN_CODE_TOOLS:
+            first, second = {"result": first}, {"result": second}
+        try:
+            found = compare(float(row["value"]), str(row.get("unit") or ""), first, second)
+        except (KeyError, TypeError, ValueError):
+            return {}
+        if found is None or found["agrees"]:
+            return {}
+        return {"value": found["again"], "unit": str(row.get("unit") or ""), "step": as_given[step],
+                "words": [w for w, _length, _other in misread_lengths(query, [node.resolved_args or node.args])]}
 
     @staticmethod
     def _used(steps: list[PlanNode], nodes: list[PlanNode]) -> list[Any]:
@@ -566,6 +617,7 @@ class EngineeringLoopPhase(AgentPhase):
             "check": str(finish.get("check") or "")[:400], "not_done": artifact["not_done"],
             "not_confirmed_by_any_step": finish.get("unconfirmed") or [], "warnings_to_state": artifact["flags"],
             "stopped_early": artifact["stopped"], "doubts": artifact.get("doubts") or [],
+            "with_the_length_as_given": artifact.get("as_given") or {},
             "run_twice_with_the_same_result": [f"{r['quantity']} ({r['step']}, second run: {r['method']})" for r in artifact["second_run"]
                                                if r["agrees"]],
         }
