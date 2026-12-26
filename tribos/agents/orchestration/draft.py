@@ -31,6 +31,7 @@ from ..result_keys import (
     DYNAMIS_SCAN,
     distinct_results,
 )
+from .codeact_stage import nothing_left_to_work_out
 from .context import RunContext, logger, orchestrator_module
 
 
@@ -604,6 +605,10 @@ async def write_first_draft(run: RunContext) -> None:
             # The mathematics agent computed and checked the answer: the writer only presents it (10 s at "low" for a
             # two-line answer). Nothing is left to reason about.
             reasoning_effort = "minimal"
+        elif reasoning_effort == "medium" and nothing_left_to_work_out(run):
+            # A tool computed the result, or none did and the answer gives no value: thinking would only repeat the
+            # calculation by hand. A user who asked for high effort keeps it.
+            reasoning_effort = "low"
         llm = ao.get_llm(
             model_name=synthesis_model,
             api_key=api_key,

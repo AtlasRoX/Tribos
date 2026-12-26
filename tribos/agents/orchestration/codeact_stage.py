@@ -9,6 +9,7 @@ summary) goes into the evidence under CODEACT; the draft cites the printed value
 
 from __future__ import annotations
 
+import asyncio
 import re
 from typing import Any
 
@@ -23,12 +24,34 @@ _COMPUTE_RE = re.compile(
 )
 
 
-def _loop(run: RunContext) -> dict[str, Any]:
-    """What the engineering loop of this run recorded; {} when it did not run on a simulation question."""
+def _record(run: RunContext) -> dict[str, Any]:
+    """What the engineering loop of this run recorded; {} when it did not run."""
     record = (run.execution_artifacts or {}).get("engineering_loop")
     if not isinstance(record, dict) and run.agent_state is not None:
         record = (getattr(run.agent_state, "artifacts", None) or {}).get("engineering_loop")
-    return record if isinstance(record, dict) and record.get("simulation") else {}
+    return record if isinstance(record, dict) else {}
+
+
+def _loop(run: RunContext) -> dict[str, Any]:
+    """The same, for a simulation question only."""
+    record = _record(run)
+    return record if record.get("simulation") else {}
+
+
+def nothing_left_to_work_out(run: RunContext) -> bool:
+    """The writer only has to present: the tools computed the whole result and nothing speaks against it, or no tool did and
+    the answer may give no value. Without this the writer worked the integration out by hand first, for 35 to 226 s (live
+    runs of 2026-12-25)."""
+    record = _record(run)
+    if not record:
+        return False
+    if record.get("answered"):
+        return not (record.get("flags") or record.get("stopped") or record.get("not_done"))
+    if not record.get("simulation"):
+        return False
+    if session_answered(run):
+        return (run.tool_results[CODEACT].data.get("second_run") or {}).get("agrees") is not False
+    return True
 
 
 def simulation_open(run: RunContext) -> bool:
@@ -124,6 +147,12 @@ def simulation_note(run: RunContext) -> list[str]:
                 "work it out again by hand: show the equations with their numbers and say how they were solved. If you find that the "
                 "computation used other numbers than the question gives, say which, and give no final value instead of another one."]
     if session_answered(run):
+        twice = run.tool_results[CODEACT].data.get("second_run") or {}
+        differ = [f"{v['value']:.6g} and then {v['again']:.6g}" for v in twice.get("values") or [] if not v["agrees"]]
+        if differ:
+            return ["COMPUTED TWICE, WITH DIFFERENT RESULTS: the Python session in the evidence computed the value asked for, and the same "
+                    f"code run again with {twice.get('method')} gave another one: {'; '.join(differ[:4])}. Say so in the answer, and state "
+                    "only the digits that both share."]
         return ["COMPUTED RESULT: the Python session in the evidence computed the value asked for. Its printed value is the final "
                 "result of the answer. Do not work it out again by hand."]
     return ["NOT COMPUTED: no tool of this run computed the value asked for. Say so in the first sentence, set up the equations "
@@ -158,6 +187,13 @@ async def run_codeact(run: RunContext) -> None:
         await run.emit("codeact", "Python session failed", str(exc)[:200], status="error")
         return
     ok = data["ok_cells"] > 0
+    if ok and simulation_open(run):
+        from ...harness.second_run import session_second_run
+
+        try:
+            data["second_run"] = await asyncio.to_thread(session_second_run, data["cells"], data["final"])
+        except Exception as exc:  # noqa: BLE001 - without a second run the result stands unchecked
+            logger.info("second run of the Python session skipped: %s", exc)
     run.tool_results[CODEACT] = ToolResult(success=ok, tool_name=CODEACT, data=data,
                                            error=None if ok else "no Python cell ran successfully")
     run.execution_artifacts[CODEACT] = data
@@ -166,4 +202,4 @@ async def run_codeact(run: RunContext) -> None:
                    f"{data['ok_cells']} of {data['steps']} cells ran; {data['stopped']}", status="done" if ok else "error")
 
 
-__all__ = ["run_codeact", "simulation_note", "simulation_open", "wants_codeact"]
+__all__ = ["nothing_left_to_work_out", "run_codeact", "simulation_note", "simulation_open", "wants_codeact"]

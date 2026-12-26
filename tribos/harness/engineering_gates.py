@@ -6,11 +6,15 @@ the writer. No model is involved.
 - Independent check: a value from a script the model wrote itself is confirmed by another step. The built-in
   calculators implement cited methods and need none.
 - Completeness: each numbered part of the question has a result, or a reason why it has none.
-- Flags: a failed utilisation check or a method used outside its validity is passed on, so the answer states it.
+- Agreement: for a simulation, the step named as the check gives the same value, and the numbers of the question are the
+  ones that were used.
+- Flags: a failed utilisation check, a method used outside its validity or a second run that gives another value is passed on, so
+  the answer states it.
 """
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from collections.abc import Iterator, Mapping, Sequence
@@ -24,6 +28,14 @@ OWN_CODE_TOOLS = frozenset({"calcula_run_python", "analysis_run_python", "calcul
 LOOKUP_TOOLS = frozenset({"physis_units", "physis_fluid_properties", "substrate_material_lookup"})
 _NUMBER = re.compile(r"(?<![\w.])[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 _MAX_NUMBERS = 4000
+# What a simulation repeats from its input or says about the run itself: no independent value.
+_INPUT_KEYS = frozenset({"spec", "initial_state", "solver", "code", "runtime_manifest", "timings", "validation", "job_id",
+                         "reproducibility_bundle", "canonical_id", "exit_code", "seconds", "cross_check"})
+# A number of the question that carries a unit or is set equal to something.
+_GIVEN = re.compile(
+    r"(?P<head>=\s*)?(?<![\w.^])(?P<value>\d+(?:\.\d+)?)(?:\s*(?:[x×·*]|\\times)\s*10\s*\^?\s*\{?(?P<power>[-−]?\d+)\}?)?"
+    r"(?P<unit>\s?(?:%|°\s?[CF]?|(?:mm|cm|km|m|kg|mg|g|t|s|ms|h|min|K|N|kN|W|kW|V|A|J|kJ|Pa|kPa|MPa|GPa|bar|Hz|rpm|"
+    r"seconds?|minutes?|hours?|days?|deg(?:rees)?)(?![A-Za-z])(?:/\S+)?))?")
 
 
 @dataclass
@@ -31,6 +43,7 @@ class Review:
     problems: list[str] = field(default_factory=list)  # what the model has to fix before it may finish
     results: list[dict[str, Any]] = field(default_factory=list)  # the results a step confirms
     unconfirmed: list[str] = field(default_factory=list)  # quantities left out because no step gives them
+    unagreed: list[str] = field(default_factory=list)  # what the answer has to say about a check that gives another value
 
 
 def numbers_in(value: Any, unit: str | None = None) -> Iterator[tuple[float, str | None]]:
@@ -48,7 +61,7 @@ def numbers_in(value: Any, unit: str | None = None) -> Iterator[tuple[float, str
         own = value.get("unit") if isinstance(value.get("unit"), str) else None
         shown = value.get("display_unit") if isinstance(value.get("display_unit"), str) else None
         for key, item in value.items():
-            if key in ("inputs", "parameters", "unit", "display_unit"):
+            if key in ("inputs", "parameters", "unit", "display_unit", "cross_check"):
                 continue
             yield from numbers_in(item, shown if key == "display_value" else own if key == "value" else None)
     elif isinstance(value, (list, tuple)):
@@ -110,11 +123,52 @@ def trace(value: float, unit: str, data: Any) -> str | None:
     return f"{value:g} {unit}".strip() + " is not in that step's output"
 
 
+def unused_quantities(question: str, used: Sequence[Any]) -> list[str]:
+    """The quantities of the question that a calculation did not use, as the question writes them. used: the arguments and
+    scripts of its steps. Only a gap in an otherwise complete set is reported: one or two are missing and the others are
+    there. A number may appear in another unit (40 mm as 0.04), and a diameter as a radius; half of any other number does
+    not count as that number."""
+    there = [abs(float(n)) for item in used for n in _NUMBER.findall(item if isinstance(item, str) else json.dumps(item, default=str))]
+    missing, found = [], 0
+    for m in _GIVEN.finditer(question or ""):
+        if not m["unit"] and not m["head"] or not float(m["value"]):
+            continue
+        unit = (m["unit"] or "").strip()
+        mantissa = float(m["value"])
+        value = mantissa * 10.0 ** int((m["power"] or "0").replace("−", "-"))
+        forms = [value, mantissa, *(value * 10.0 ** p for p in (-9, -6, -3, -2, 2, 3, 6, 9))]
+        if unit.startswith(("deg", "°")):
+            forms += [math.radians(value), value + 273.15]
+        if unit.startswith(("min", "h", "d")):
+            forms += [value * f for f in (60.0, 3600.0, 86400.0)]
+        if re.search(r"\bdiameter\b[^.,;]{0,25}$", question[max(0, m.start() - 40):m.start()], re.I):
+            forms += [f / 2 for f in forms]
+        if any(abs(n - f) <= 2e-3 * f for f in forms for n in there):
+            found += 1
+        else:
+            missing.append(m.group(0).lstrip("= ").strip())
+    return missing if 1 <= len(missing) <= 2 and found >= 2 else []
+
+
+def _second_run_flags(data: Mapping[str, Any]) -> list[str]:
+    """What a simulator's own second run, or its mesh study, says against the result."""
+    out = []
+    check = data.get("cross_check")
+    if isinstance(check, Mapping) and check.get("agrees") is False:
+        rows = [f"{r.get('state')} ({r.get('what')}) {r.get('first'):.6g} and then {r.get('second'):.6g}" for r in _rows(check.get("differences"))[:3]]
+        out.append(f"The simulation was run a second time with {check.get('method')} at tighter tolerances and gave another result: "
+                   + "; ".join(rows) + ". Only the digits that both share are reliable")
+    if data.get("equation") and isinstance(data.get("convergence"), Mapping):
+        out += [str(w) for w in data.get("warnings") or []]
+    return out
+
+
 def flags(data: Any) -> list[str]:
-    """What a calculation says against its own result: a failed check, or a method outside its range."""
+    """What a calculation says against its own result: a failed check, a method outside its range, a second run that
+    gives another value."""
     if not isinstance(data, Mapping):
         return []
-    out = []
+    out = _second_run_flags(data)
     for row in data.get("validity") or []:
         if isinstance(row, Mapping) and row.get("ok") is False:
             out.append(f"Outside the method's range: {row.get('detail') or row.get('name')}")
@@ -122,6 +176,17 @@ def flags(data: Any) -> list[str]:
         if isinstance(row, Mapping) and row.get("ok") is False:
             out.append(f"Check not met: {row.get('name')}: {row.get('detail')}".rstrip(": "))
     return [str(f)[:300] for f in out]
+
+
+def _gives(value: float, unit: str, data: Any) -> bool:
+    """Another step computed this value. For a moment in time it is enough that a simulation was run up to it."""
+    if not isinstance(data, Mapping):
+        return trace(value, unit, data) is None
+    outputs = {k: v for k, v in data.items() if k not in _INPUT_KEYS and not (k in ("t_span", "t") and unit not in _TIME_UNITS)}
+    return trace(value, unit, outputs) is None
+
+
+_TIME_UNITS = frozenset({"s", "ms", "min", "h", "d", "day", "days", "second", "seconds", "minutes", "hours", "hr"})
 
 
 def _rows(value: Any) -> list[dict[str, Any]]:
@@ -141,6 +206,7 @@ def review_finish(finish: Mapping[str, Any], steps: Mapping[str, tuple[str, Any]
     if not rows:
         out.problems.append("The finish lists no results: give each requested quantity with its value, unit and step.")
     own_code: set[str] = set()
+    scripted: list[tuple[str, float, str, str]] = []  # (quantity, value, unit, step) from the model's own scripts
     for row in rows:
         name = str(row.get("quantity") or "result")[:120]
         step = str(row.get("from") or "")
@@ -172,11 +238,21 @@ def review_finish(finish: Mapping[str, Any], steps: Mapping[str, tuple[str, Any]
         out.results.append(dict(row))
         if tool in OWN_CODE_TOOLS:
             own_code.add(step)
+            scripted.append((name, value, unit, step))
     checked_by = set(re.findall(r"\b[A-Za-z]\w*\b", str(finish.get("check") or ""))) & set(steps)
     if own_code and not checked_by - own_code and not (len(own_code) > 1 and checked_by):
         out.problems.append(
             f"{', '.join(sorted(own_code))} is your own script and nothing confirms its formula: run one independent "
             "check (another method, a limiting case, a force, energy or mass balance) and name that step in \"check\".")
+    elif simulation and scripted:
+        # The first result is the one asked for. A check that gives another number, or none, confirms nothing.
+        name, value, unit, step = scripted[0]
+        others = sorted(checked_by - {step})
+        if others and not any(_gives(value, unit, steps[o][1]) for o in others):
+            said = f"{name}: {step} gives {f'{value:g} {unit}'.strip()}, and the check ({', '.join(others)}) does not give this value"
+            out.unagreed.append(said)
+            out.problems.append(said + ". Compute the same quantity by the other method. If the two differ, find out which one is "
+                                       "wrong: read the equations and the question's numbers again.")
     answered = {str(r.get("part") or "") for r in out.results} | {str(r.get("part") or "") for r in _rows(finish.get("not_done"))}
     missing = [p for p in parts if p not in answered]
     if len(parts) > 1 and missing:
@@ -184,4 +260,4 @@ def review_finish(finish: Mapping[str, Any], steps: Mapping[str, tuple[str, Any]
     return out
 
 
-__all__ = ["LOOKUP_TOOLS", "OWN_CODE_TOOLS", "Review", "convert_unit", "flags", "numbers_in", "review_finish", "trace"]
+__all__ = ["LOOKUP_TOOLS", "OWN_CODE_TOOLS", "Review", "convert_unit", "flags", "numbers_in", "review_finish", "trace", "unused_quantities"]

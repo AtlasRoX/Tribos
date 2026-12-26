@@ -27,6 +27,22 @@ the value asked for was computed; a property lookup or a unit conversion does no
 Python session (`tribos/agentic/codeact.py`) tries the question, and is told which calls were refused and why. If that
 gives no value either, the writer is told to say that the result was not computed and to give no number for it.
 
+Each simulation is run twice, without a model call:
+
+- the simulator integrates the equations again with another method and tighter tolerances
+  (`tribos/dynamis/cross_check.py`); the PDE solver has its mesh study instead;
+- a script the model wrote is run again with another integrator and tight tolerances, or half its time step
+  (`tribos/harness/second_run.py`); an exact formula or a series has no such setting and is not repeated;
+- the step named as the check of a script has to give the same value;
+- a finish is sent back once when the calculation leaves out a number that the question gives.
+
+A difference goes back to the model, and one that stays is stated in the answer. Two runs of the same equations agree on
+a wrong equation too, so this shows that the numbers are computed correctly, not that the model of the problem is right.
+
+At medium effort the writer does not think at length when a tool computed the whole result and nothing speaks against it,
+or when nothing computed it and the answer gives no value: it would only repeat the calculation by hand. High and ultra
+effort keep their thinking.
+
 The answer check (`tribos/verify/run_claims.py`) reports an answer that gives the result of a numerical run no tool made,
 and a final result that differs from the computed one.
 
@@ -45,11 +61,15 @@ answer that rests on a calculation and on no source document gets no support sco
 
 ## Checking the final result
 
-True steps do not make a result right, so the final result has a check of its own. A built-in calculator confirms it, or
-a simulation or script of the run gave it to the digits stated. Otherwise the model solves the question a second time
-without seeing the answer (`tribos/agents/orchestration/second_solve.py`) and code compares the two. A
-second result that differs is reported to the reader and never replaces the answer; a result nothing confirmed is said
-to be unconfirmed. `TRIBOS_SECOND_SOLVE=0` switches the second solution off.
+True steps do not make a result right, so the final result has a check of its own. A built-in calculator confirms it.
+Otherwise the model writes a program from the question alone, without seeing the answer, Tribos runs it, and code
+compares the two results (`tribos/agents/orchestration/second_solve.py`). A question with nothing to compute, or a server
+that runs no code, gets a second solution in words instead; that one is never held against the result of a simulation or
+script of the run.
+
+Agreement is reported as a hint, not proof: the same model can misread a question twice in the same way. A second result
+that differs is reported to the reader and never replaces the answer; a result nothing confirmed is said to be
+unconfirmed. `TRIBOS_SECOND_SOLVE=0` switches the second solution off.
 
 ## More pages
 
