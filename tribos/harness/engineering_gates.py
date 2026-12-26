@@ -123,10 +123,12 @@ def trace(value: float, unit: str, data: Any) -> str | None:
     return f"{value:g} {unit}".strip() + " is not in that step's output"
 
 
-def _quantities(question: str, used: Sequence[Any]) -> tuple[int, list[str]]:
-    """(how many quantities of the question a calculation used, the ones it did not use)."""
-    there = [abs(float(n)) for item in used for n in _NUMBER.findall(item if isinstance(item, str) else json.dumps(item, default=str))]
-    missing, found = [], 0
+def _numbers_of(used: Sequence[Any]) -> list[float]:
+    return [abs(float(n)) for item in used for n in _NUMBER.findall(item if isinstance(item, str) else json.dumps(item, default=str))]
+
+
+def _given(question: str) -> Iterator[tuple[str, float, list[float]]]:
+    """(as written, value, the forms it may take in a calculation) of each quantity of the question."""
     for m in _GIVEN.finditer(question or ""):
         if not m["unit"] and not m["head"] or not float(m["value"]):
             continue
@@ -140,25 +142,51 @@ def _quantities(question: str, used: Sequence[Any]) -> tuple[int, list[str]]:
             forms += [value * f for f in (60.0, 3600.0, 86400.0)]
         if re.search(r"\bdiameter\b[^.,;]{0,25}$", question[max(0, m.start() - 40):m.start()], re.I):
             forms += [f / 2 for f in forms]
-        if any(abs(n - f) <= 2e-3 * f for f in forms for n in there):
-            found += 1
-        else:
-            missing.append(m.group(0).lstrip("= ").strip())
-    return found, missing
+        # "3.5×10^-6 m²/s" is no length: the rest of its unit belongs to it.
+        rest = re.match(r"[²³⁴⁻¹^·*/][^\s,;]*", question[m.end():])
+        yield (m.group(0) + (rest.group(0) if rest and unit else "")).lstrip("= ").strip(" ."), value, forms
+
+
+def _among(form: float, numbers: Sequence[float]) -> bool:
+    return any(abs(n - form) <= 2e-3 * form for n in numbers)
 
 
 def uses_all_quantities(question: str, used: Sequence[Any]) -> bool:
-    found, missing = _quantities(question, used)
-    return found >= 3 and not missing
+    there, given = _numbers_of(used), list(_given(question))
+    return len(given) >= 3 and all(any(_among(f, there) for f in forms) for _text, _value, forms in given)
 
 
 def unused_quantities(question: str, used: Sequence[Any]) -> list[str]:
-    """The quantities of the question that a calculation did not use, as the question writes them. used: the arguments and
-    scripts of its steps. Only a gap in an otherwise complete set is reported: one or two are missing and the others are
-    there. A number may appear in another unit (40 mm as 0.04), and a diameter as a radius; half of any other number does
-    not count as that number."""
-    found, missing = _quantities(question, used)
-    return missing if 1 <= len(missing) <= 2 and found >= 2 else []
+    """The one quantity of the question that a calculation did not use, as the question writes it. used: the arguments and
+    scripts of its steps. A number may appear in another unit (40 mm as 0.04), and a diameter as a radius. Two or more
+    missing numbers say nothing: they were combined beforehand (450 and 12 in Bi = 1.5)."""
+    there, found, missing = _numbers_of(used), 0, []
+    for text, _value, forms in _given(question):
+        if any(_among(f, there) for f in forms):
+            found += 1
+        else:
+            missing.append(text)
+    return missing if len(missing) == 1 and found >= 2 else []
+
+
+_METRES = {"mm": 1e-3, "cm": 1e-2, "m": 1.0, "km": 1e3}
+
+
+def halved_quantities(question: str, used: Sequence[Any]) -> list[str]:
+    """Where a calculation uses half or twice a length and never the length itself: "0.02, half of the 40 mm". That is how
+    "40 mm on each side" is misread as 40 mm in all, or a radius as a diameter. Only lengths, in metres: other quantities
+    are not misread this way, and a mesh of 20 points is not half of 40 mm."""
+    there, given, out = _numbers_of(used), list(_given(question)), []
+    for text, value, forms in given:
+        unit = re.sub(r"^[\d.\s]+", "", text)
+        if unit not in _METRES or any(_among(f, there) for f in forms):
+            continue
+        for word, factor in (("half", 0.5), ("twice", 2.0)):
+            other = value * _METRES[unit] * factor
+            if _among(other, there) and not any(_among(f, [other]) for name, _v, fs in given if name != text for f in fs):
+                out.append(f"{other:g}, {word} of the {text}")
+                break
+    return out
 
 
 def _second_run_flags(data: Mapping[str, Any]) -> list[str]:
@@ -242,6 +270,12 @@ def review_finish(finish: Mapping[str, Any], steps: Mapping[str, tuple[str, Any]
             out.unconfirmed.append(name)
             continue
         wrong = trace(value, unit, data) if math.isfinite(value) else "the value is not a finite number"
+        if wrong and math.isfinite(value) and len(re.sub(r"\D", "", repr(value)).strip("0")) >= 4:
+            # The right value under the wrong id. Four digits do not agree with another step by chance.
+            source = next((s for s, (t, d) in steps.items() if t not in LOOKUP_TOOLS and _gives(value, unit, d)), None)
+            if source is not None:
+                step, wrong, row = source, None, {**row, "from": source}
+                tool = steps[step][0]
         if wrong:
             out.problems.append(f"{name}: {wrong} ({step}).")
             out.unconfirmed.append(name)
@@ -271,5 +305,5 @@ def review_finish(finish: Mapping[str, Any], steps: Mapping[str, tuple[str, Any]
     return out
 
 
-__all__ = ["LOOKUP_TOOLS", "OWN_CODE_TOOLS", "Review", "convert_unit", "flags", "numbers_in", "review_finish", "trace", "unused_quantities",
+__all__ = ["LOOKUP_TOOLS", "OWN_CODE_TOOLS", "Review", "convert_unit", "flags", "numbers_in", "review_finish", "halved_quantities", "trace", "unused_quantities",
            "uses_all_quantities"]

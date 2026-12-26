@@ -17,7 +17,13 @@ from tribos.agents.stem_evidence import render_codeact, render_dynamis
 from tribos.dynamis import cross_check
 from tribos.dynamis.engine import dynamis_simulate_ode
 from tribos.harness import second_run
-from tribos.harness.engineering_gates import flags, review_finish, unused_quantities
+from tribos.harness.engineering_gates import (
+    flags,
+    halved_quantities,
+    review_finish,
+    unused_quantities,
+    uses_all_quantities,
+)
 from tribos.tools.registry import ToolResult
 
 PENDULUM = ("A pendulum of length 0.7 m is released from rest at 130 degrees from the vertical. It obeys θ'' = -(g/L) sin θ - c θ'|θ'| with "
@@ -123,6 +129,25 @@ def test_the_same_quantity_is_compared(value, unit, first, second, agrees):
 
 
 # The numbers of the question -----------------------------------------------------------------------------------------
+# The first script of the live run of 2026-12-26 in the evening: right, with h and k already combined in Bi.
+COMBINED = "Bi = 1.5; lam = 0.98824; L = 0.04; alpha = 3.5e-6; t = 300.0; T = 35.0 + (240.0-35.0)*ratio"
+
+
+@pytest.mark.parametrize("used, halved", [
+    ({"code": PLATE_SCRIPT}, ["0.02, half of the 40 mm"]),
+    ({"code": PLATE_SCRIPT.replace("0.020", "0.080")}, ["0.08, twice of the 40 mm"]),
+    ({"code": COMBINED}, []),
+    ({"equation": "tan(x) = 1.5/x", "lower": 0.01, "upper": 1.5, "samples": 20}, []),  # neither twice 5 minutes nor half of 40 mm
+])
+def test_only_half_or_twice_a_length_is_a_sign_of_a_misreading(used, halved):
+    assert halved_quantities(PLATE, [used]) == halved
+
+
+def test_numbers_that_were_combined_beforehand_are_not_missing():
+    assert unused_quantities(PLATE, [{"code": COMBINED}]) == [] and not uses_all_quantities(PLATE, [{"code": COMBINED}])
+    assert halved_quantities(THROW, [{"code": "r = 0.06"}]) == []  # the radius of a given diameter
+
+
 def test_half_of_a_given_thickness_is_noticed():
     assert unused_quantities(PLATE, [{"code": PLATE_SCRIPT}]) == ["40 mm"]
     assert unused_quantities(PLATE, [{"code": PLATE_SCRIPT.replace("0.020", "0.040")}]) == []
@@ -230,14 +255,14 @@ def test_a_misread_number_is_named_right_after_the_first_calculation(monkeypatch
     right = PLATE_SCRIPT.replace("0.020", "0.040")
     state, seen, _calls, _ = _run(monkeypatch, [{"calls": [_plate(82.16)]}, {"calls": [_plate(159.58, right), _plate(159.58, right)]},
                                                 _finish(159.58, "n2", "n3")], question=PLATE)
-    assert "The question gives 40 mm, and n1 does not use it" in seen[1] and len(seen) == 3
+    assert "n1 uses 0.02, half of the 40 mm that the question gives" in seen[1] and len(seen) == 3
     assert "warnings_to_state" not in _handed(state)
 
 
 def test_a_misread_number_that_stays_is_a_warning_for_the_answer(monkeypatch):
     # The live run of 2026-12-26: another problem was open at the finish, so the 40 mm were never mentioned.
     state, seen, _calls, _ = _run(monkeypatch, [{"calls": [_plate(82.16)]}, _finish(82.16, "n1", "")], question=PLATE)
-    assert sum("The question gives 40 mm" in s for s in seen[-1:]) == 1 and seen[-1].count("The question gives 40 mm") == 1
+    assert seen[-1].count("half of the 40 mm") == 1
     assert "misread number" in _handed(state)["warnings_to_state"][0]
     assert state.artifacts[loop.PHASE_KEY]["reviews"][0]  # the other problem was still sent back
 
@@ -267,7 +292,7 @@ def test_the_step_that_used_every_number_is_named(monkeypatch):
     # The live runs of 2026-12-26: the first script read 40 mm rightly, and a later one with 20 mm was handed over.
     monkeypatch.setenv("TRIBOS_ENGINEERING_LOOP_STEPS", "3")
     state, seen, _calls, _ = _run(monkeypatch, [*CHANGED_MIND, _finish(159.58, "n1", "")], question=PLATE)
-    assert len(seen) == 4 and "n1 used every number of the question and did not give this value" in seen[3]
+    assert len(seen) == 4 and "n1 used the number itself and gave another value" in seen[3]
     handed = _handed(state)
     assert handed["confirmed_results"][0]["value"] == 159.58 and "doubts" not in handed
 
@@ -287,3 +312,53 @@ def test_a_result_that_is_kept_all_the_same_is_reported(monkeypatch):
                           verification_report=VerificationReport(passed=True, verification_score=1.0))
     asyncio.run(second_solve.finish(run, None))
     assert run.verification_report.final_answer["state"] == "differs" and "40 mm" in run.verification_report.final_answer["detail"]
+
+
+def _simulated_plate(value, script):
+    return {"tool": "calcula_run_python", "args": {"code": script}, "data": {"result": {"T_mid_C": value}}}
+
+
+def test_a_right_result_is_not_traded_for_a_broken_script(monkeypatch):
+    # The live run of 2026-12-26 in the evening. n1 is right (159.59) and n2, the check, is broken (25382). An earlier rule
+    # preferred n2 because it names every number; the model then gave the right value under the wrong id and lost it.
+    state, seen, _calls, _ = _run(monkeypatch, [
+        {"calls": [_simulated_plate(159.5929152, COMBINED), _simulated_plate(25381.83, RIGHT_SCRIPT)]},
+        _finish(159.59, "n1", ""), _finish(159.59, "n2", ""),
+    ], question=PLATE)
+    assert "used the number itself" not in "".join(seen) and "does not use it" not in "".join(seen)
+    handed = _handed(state)
+    assert (handed["confirmed_results"][0]["value"], handed["confirmed_results"][0]["from"]) == (159.59, "n1")
+    assert "doubts" not in handed and state.artifacts[loop.PHASE_KEY]["answered"]
+
+
+def test_a_confirmed_result_survives_a_worse_finish(monkeypatch):
+    state, _seen, _calls, _ = _run(monkeypatch, [{"calls": [_simulated_plate(159.5929, RIGHT_SCRIPT)]}, _finish(159.59, "n1", ""),
+                                                 _finish(77.7, "n1", "")], question=PLATE)
+    assert _handed(state)["confirmed_results"][0]["value"] == 159.59 and state.artifacts[loop.PHASE_KEY]["answered"]
+
+
+def test_the_session_is_told_about_a_half(monkeypatch):
+    from tribos.agentic import codeact
+    from tribos.verify.run_claims import doubts
+
+    cell = f"```python\n{PLATE_SCRIPT}print('T_mid = 82.16')\n```"
+    seen: list[str] = []
+
+    async def ask(_run, _system, messages, **_kw):
+        seen.append(messages[-1][1])
+        return cell if len(seen) == 1 else "FINAL ANSWER: 82.16 °C"
+
+    async def emit(*_a, **_k):
+        return None
+
+    monkeypatch.setattr("tribos.agents.orchestration.llm_call.ask", ask)
+    monkeypatch.setattr("tribos.agents.orchestration.llm_call.budget_admits", lambda *_a: True)
+    monkeypatch.setattr(codeact, "session_available", lambda: True)
+    run = SimpleNamespace(tool_results={}, agent_state=None, clean_query=PLATE, query=PLATE, agent_options={}, emit=emit, pipeline_phases=[],
+                          layers={}, ctx=SimpleNamespace(scope="research", suppress_simulation=False),
+                          execution_artifacts={"engineering_loop": {"simulation": True, "answered": False}})
+    monkeypatch.setattr(stage, "mark_layer", lambda *_a, **_k: None)
+    asyncio.run(stage.run_codeact(run))
+    assert "This uses 0.02, half of the 40 mm" in seen[1]
+    assert "misread number" in doubts(run.tool_results)[0] and stage.simulation_note(run)[0].startswith("COMPUTED, WITH A DOUBT")
+    assert not stage.nothing_left_to_work_out(run)

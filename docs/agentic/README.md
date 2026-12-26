@@ -34,9 +34,9 @@ Each simulation is run twice, without a model call:
 - a script the model wrote is run again with another integrator and tight tolerances, or half its time step
   (`tribos/harness/second_run.py`); an exact formula or a series has no such setting and is not repeated;
 - the step named as the check of a script has to give the same value;
-- the model is told as soon as a calculation leaves out a number that the question gives; when the final one still does,
-  the answer is warned that it may rest on a misread number. If another step used all the numbers and gave another value,
-  the finish goes back with that step named, and a result handed over all the same is reported by the answer check.
+- the model is told as soon as a calculation leaves out a number that the question gives, or uses half or twice of it
+  (0.02 where the question gives 40 mm). If another step used the number itself and gave another value, the finish goes
+  back; a result handed over all the same is reported by the answer check.
 
 A difference goes back to the model, and one that stays is stated in the answer. Two runs of the same equations agree on
 a wrong equation too, so this shows that the numbers are computed correctly, not that the model of the problem is right.

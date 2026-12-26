@@ -13,6 +13,7 @@ import asyncio
 import re
 from typing import Any
 
+from ...harness.engineering_gates import halved_quantities
 from ..result_keys import CODEACT
 from .context import RunContext, logger, mark_layer
 
@@ -50,7 +51,8 @@ def nothing_left_to_work_out(run: RunContext) -> bool:
     if not record.get("simulation"):
         return False
     if session_answered(run):
-        return (run.tool_results[CODEACT].data.get("second_run") or {}).get("agrees") is not False
+        data = run.tool_results[CODEACT].data
+        return not data.get("doubts") and (data.get("second_run") or {}).get("agrees") is not False
     return True
 
 
@@ -149,6 +151,11 @@ def simulation_note(run: RunContext) -> list[str]:
     if session_answered(run):
         twice = run.tool_results[CODEACT].data.get("second_run") or {}
         differ = [f"{v['value']:.6g} and then {v['again']:.6g}" for v in twice.get("values") or [] if not v["agrees"]]
+        doubts = run.tool_results[CODEACT].data.get("doubts")
+        if doubts:
+            return [f"COMPUTED, WITH A DOUBT: the Python session in the evidence computed a value, but {doubts[0][0].lower()}{doubts[0][1:]} "
+                    "Read that part of the question word by word. Unless it is clear that the session is right, say that the result is open "
+                    "and why."]
         if differ:
             return ["COMPUTED TWICE, WITH DIFFERENT RESULTS: the Python session in the evidence computed the value asked for, and the same "
                     f"code run again with {twice.get('method')} gave another one: {'; '.join(differ[:4])}. Say so in the answer, and state "
@@ -179,15 +186,27 @@ async def run_codeact(run: RunContext) -> None:
         await run.emit("codeact", f"Python cell {n}: {cell['status']}", (first[0] if first else "")[:200],
                        status="running")
 
+    def misread(code: str) -> str:
+        halved = halved_quantities(run.clean_query or run.query or "", [code])
+        return f"This uses {' and '.join(halved)} that the question gives." if halved else ""
+
+    def remark(code: str) -> str:
+        said = misread(code)
+        return said and (f"{said} Read that part of the question again, word by word. If the number was misread, correct it and run the "
+                         "calculation again. If it is right, say why in the final answer.")
+
     try:
         data = await solve(run.clean_query or run.query, lambda s, m: ask(run, s, m, phase="codeact"), max_steps=steps,
-                           context=_context(run), on_cell=on_cell)
+                           context=_context(run), on_cell=on_cell, remark=remark if simulation_open(run) else None)
     except Exception as exc:  # noqa: BLE001 - a failed session never blocks the answer
         logger.info("codeact skipped: %s", exc)
         await run.emit("codeact", "Python session failed", str(exc)[:200], status="error")
         return
     ok = data["ok_cells"] > 0
     if ok and simulation_open(run):
+        said = misread("\n".join(c["code"] for c in data["cells"] if c["status"] == "ok"))
+        if said:
+            data["doubts"] = [f"The result may rest on a misread number. {said}"]
         from ...harness.second_run import session_second_run
 
         try:

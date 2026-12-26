@@ -106,9 +106,9 @@ def confirmed_values(tool_results: Mapping[str, Any] | None) -> list[tuple[str, 
 
 
 def doubts(tool_results: Mapping[str, Any] | None) -> list[str]:
-    """What the engineering loop holds against its own result: another step of the run used all the numbers of the question
-    and gave another value."""
-    return [str(d)[:400] for _key, name, data in _succeeded(tool_results) if name == "engineering_loop" and isinstance(data, Mapping)
+    """What the engineering loop or the Python session holds against its own result: it rests on half or twice of a number
+    that the question gives."""
+    return [str(d)[:400] for _key, name, data in _succeeded(tool_results) if name in ("engineering_loop", "codeact") and isinstance(data, Mapping)
             for d in data.get("doubts") or []]
 
 
