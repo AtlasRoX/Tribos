@@ -89,6 +89,24 @@ ODE_PRESETS: dict[str, dict[str, Any]] = {
 }
 
 
+def refuse_unused_names(model_name: str, rhs: dict[str, str], parameters: dict[str, Any] | None,
+                        initial_state: dict[str, Any] | None) -> None:
+    """A preset called with names its equations do not hold ("damped_oscillator" with m, c, k) is refused. It used to run with
+    its defaults: a correct solution of another system, which the answer then quoted. A note beside the values would not
+    do, since models report values they were warned about (SilentGuard, arXiv 2611.20595)."""
+    used = {w for text in rhs.values() for w in re.findall(r"[A-Za-z_]\w*", str(text))}
+    preset = ODE_PRESETS[model_name]
+    problems = []
+    if unknown := sorted(set(map(str, parameters or {})) - used):
+        problems.append(f"parameter(s) {', '.join(unknown)} (it takes {', '.join(preset.get('parameters') or {}) or 'none'})")
+    if unknown := sorted(set(map(str, initial_state or {})) - set(rhs)):
+        problems.append(f"initial value(s) {', '.join(unknown)} (its states are {', '.join(rhs)})")
+    if problems:
+        equations = ", ".join(f"d{s}/dt = {e}" for s, e in rhs.items())
+        raise ValueError(f"The preset {model_name!r} does not use {' or '.join(problems)}. It solves {equations}. Nothing was run. "
+                         "Convert the values to the preset's parameters, or leave out model_name and give your own rhs.")
+
+
 def _canonical_id(tool: str, payload: Any) -> str:
     raw = json.dumps(payload, sort_keys=True, default=str)
     digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:10]
@@ -237,12 +255,15 @@ def dynamis_simulate_ode(
     definitions: helper quantities worked out from the states, usable in rhs and stop_when. stop_when: an expression of the
     states; the run ends at the first time after the start at which it becomes zero, and the final values are those there."""
     invariant_expr_str: str | None = None
+    preset_defaults: dict[str, float] = {}
+    given_state = dict(initial_state or {})
     if model_name:
         key = str(model_name).strip().lower()
         if key not in ODE_PRESETS:
             raise ValueError(f"Unknown ODE preset {model_name!r}. Available presets: {sorted(ODE_PRESETS)}")
         preset = ODE_PRESETS[key]
         rhs = dict(rhs) if rhs is not None else dict(preset["rhs"])
+        refuse_unused_names(key, inline_definitions(rhs, definitions), parameters, initial_state)
         base_init = dict(preset["initial_state"])
         if initial_state:
             base_init.update(initial_state)
@@ -250,6 +271,9 @@ def dynamis_simulate_ode(
         base_params = dict(preset.get("parameters") or {})
         if parameters:
             base_params.update(parameters)
+        if parameters or given_state:
+            preset_defaults = {n: v for n, v in {**base_params, **base_init}.items()
+                               if n not in (parameters or {}) and n not in (given_state or {})}
         parameters = base_params
         # t_span is an execution contract. An explicit (0, 10) must not become a preset's (0, 15).
         invariant_expr_str = preset.get("invariant")
@@ -387,6 +411,7 @@ def dynamis_simulate_ode(
                  "t_span": [t0, tf], "method": str(method), "model_name": model_name,
                  **({"step_size": (tf - t0) / (n_pts - 1), "num_steps": n_pts - 1} if fixed else {})},
         "state_variables": state_names,
+        **({"preset_defaults": preset_defaults} if preset_defaults else {}),
         **({"stopped": stopped} if stopped else {}),
         "t_span": [t0, tf],
         "method": method,
@@ -516,6 +541,8 @@ def dynamis_parameter_scan(
     n_pts = max(2, min(200, int(num_points)))
     param_values = np.linspace(p_min, p_max, n_pts)
     base_params = dict(base_parameters or {})
+    if not any(re.search(rf"(?<!\w){re.escape(parameter)}(?!\w)", str(text)) for text in rhs.values()):
+        raise ValueError(f"The parameter {parameter!r} is in no equation, so a scan over it would change nothing.")
 
     scan_results: list[dict[str, Any]] = []
     for pval in param_values:

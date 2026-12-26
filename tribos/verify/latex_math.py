@@ -19,6 +19,8 @@ from typing import Any
 
 import sympy as sp
 
+from .digit_groups import read_number
+
 
 class Unsupported(ValueError):
     """The LaTeX uses notation this parser does not read; the statement is not checkable, not wrong."""
@@ -178,10 +180,10 @@ def tokenize(src: str) -> list[Tok]:
             continue
         # ASCII digits only: other Unicode digits (superscripts, other scripts) are handled above or are symbols.
         if (c.isascii() and c.isdigit()) or (c == "." and i + 1 < n and s[i + 1].isascii() and s[i + 1].isdigit()):
-            m = re.match(r"\d*\.?\d+", s[i:])
-            assert m is not None
-            out.append(Tok("num", m.group(0)))
-            i += len(m.group(0))
+            number = read_number(s, i)
+            assert number is not None
+            out.append(Tok("num", number[0]))
+            i = number[1]
             continue
         if c in _SUPERSCRIPTS:
             out.extend([Tok("sym", "^"), Tok("num", _SUPERSCRIPTS[c])])
@@ -272,6 +274,7 @@ class ParseContext:
     log_base: int | None = None
     bare_log: bool = False
     names: frozenset[str] = frozenset()  # quantities with a name of several letters (NTU, Re): a factor before "("
+    riemann_zeta: bool = False  # "\\zeta(3)" is the zeta function's value, not a damping ratio times 3
     deltas: bool = False  # "\\Delta P" is one symbol, the difference of P, as in physics; else a product
     # Reads a word as a unit (its size times its dimensions), or None. Without it a unit inside a term is not read.
     unit: Callable[[str], sp.Expr | None] | None = None
@@ -690,6 +693,11 @@ class _Parser:
             if v == "Delta" and self.ctx.deltas and of is not None and (of.kind == "letter" or of.value in GREEK):
                 self.next()
                 return self.name_atom(v + of.value)
+            if v == "zeta" and self.ctx.riemann_zeta and self._value_application():
+                at = self.args()[0]
+                if at.is_number and at > 1:
+                    return sp.zeta(at)
+                raise Unsupported("the zeta function outside its series")
             if v in GREEK or v in GREEK_ALIASES:
                 return self.name_atom(GREEK_ALIASES.get(v, v))
             if v == "int":

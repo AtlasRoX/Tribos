@@ -81,6 +81,7 @@ def resolve_parameters(equation: str, parameters: dict[str, Any] | None) -> dict
     """The equation's parameters: the caller's values (under any alias) over the defaults, plus any extra ones."""
     aliases = PARAMETER_ALIASES.get(equation, {})
     out = dict(DEFAULT_PARAMETERS[equation])
+    given: dict[str, str] = {}
     for name, value in (parameters or {}).items():
         try:
             number = float(value)
@@ -88,7 +89,11 @@ def resolve_parameters(equation: str, parameters: dict[str, Any] | None) -> dict
             raise ValueError(f"Parameter {name!r} must be a number, got {value!r}.") from exc
         if not math.isfinite(number):
             raise ValueError(f"Parameter {name!r} must be finite, got {value!r}.")
-        out[aliases.get(str(name), str(name))] = number
+        target = aliases.get(str(name), str(name))
+        if target in given:
+            raise ValueError(f"Parameters {given[target]!r} and {name!r} both mean {target}; give one of them.")
+        given[target] = str(name)
+        out[target] = number
     for name in ("alpha", "D", "nu"):
         if name in DEFAULT_PARAMETERS[equation] and out[name] <= 0.0:
             raise ValueError(f"The diffusion coefficient {name} must be positive, got {out[name]}.")
