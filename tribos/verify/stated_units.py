@@ -121,6 +121,29 @@ def unit_expr(text: str) -> sp.Expr | None:
     return out
 
 
+def same_dimensions(a: sp.Expr, b: sp.Expr) -> bool:
+    """Whether two dimensions of `dimensions` agree. An angle and a count are plain numbers: 2 pi (60 Hz) is 377 rad/s,
+    and (5 rad/s)(2 m) is 10 m/s."""
+    ratio = sp.simplify(a / b)
+    return bool(ratio.xreplace({sp.Symbol(DIMENSION + name, positive=True): sp.Integer(1) for name in ("radian", "count")}) == 1)
+
+
+# A term as signs: "#" a number, "!" the number 1, "~" the number 10, "@" a unit; the rest as written.
+_POWER = r"\^(?:\{-?[#!~]\}|-?[#!~])"
+_NEEDS_NO_UNIT_RE = re.compile(rf"(?:times|cdot)~{_POWER}|{_POWER}|frac\{{!\}}\{{#\}}|[#!](?=pi)")
+_WITHOUT_UNIT_RE = re.compile(r"[#!~](?!@)")
+
+
+def states_every_unit(tokens: list[Tok]) -> bool:
+    """Whether each number of a term has its unit, so that the units of the term are the ones its author means. In
+    "2 x 3 m/s^2 = 6 N" and "2 kg x 9.81 = 19.6 N" one is left out, which is no error. Exponents, powers of ten, a factor
+    1/2 and the 2 of 2 pi need none. A single number has its unit after the formula."""
+    signs = "".join({"1": "!", "10": "~"}.get(t.value, "#") if t.kind == "num" else "@" if t.kind == "word" else t.value
+                    for t in tokens)
+    signs = _NEEDS_NO_UNIT_RE.sub("", signs)
+    return signs in ("#", "!", "~") or not _WITHOUT_UNIT_RE.search(signs)
+
+
 def dimensions(value: sp.Expr) -> tuple[sp.Expr, sp.Expr] | None:
     """(number, dimensions) of a value read with `unit_expr`; None when it is a sum of unlike terms or has a variable.
     The dimensions are 1 when the units cancel."""

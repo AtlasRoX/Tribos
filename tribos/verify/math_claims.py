@@ -71,7 +71,9 @@ from .stated_units import (
     dimensions,
     factor,
     off_by_conversion,
+    same_dimensions,
     same_quantity,
+    states_every_unit,
     unit_after,
     unit_expr,
 )
@@ -1801,6 +1803,10 @@ class _Auditor:
             # can be an equivalence (9.11e-31 kg and 511 keV) and are judged above as numbers only.
             left, right = float(a.size[0]), float(b.size[0])
             if abs(left - right) <= 5e-3 * max(abs(left), abs(right)):
+                if same_dimensions(a.size[1], b.size[1]):
+                    return PASSED, ""
+                if not (states_every_unit(a.source) and states_every_unit(b.source)):
+                    return INCONCLUSIVE, "a unit is left out"
                 return FAILED, f"{_short(a.text)} and {_short(b.text)} have different units"
             return (INCONCLUSIVE, "the two sides have different units") if "base units" in (a.unit, b.unit) else (status, detail)
         if status == FAILED:

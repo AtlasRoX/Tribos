@@ -2,6 +2,132 @@
 
 <!-- version list -->
 
+## v1.6.0 (2026-12-26)
+
+### Bug Fixes
+
+- A radian is a plain number, and a missing value is named first
+
+- A misread length is not computed with again, and its value is always compared
+
+- A result built on a misread length stays open, and a time step is not the time
+
+- A result built on a misread number goes back, or is reported
+
+- A value at one moment is not used at others, and nouns are no requests
+
+- A writing call that ran out while thinking keeps its working
+
+- A wrong conclusion fails the check, and tools refuse arguments they do not know
+
+- Allow for rounding in the unit check, and grade the value after the name
+
+- Check calculator answers against the calculation, not against sources
+
+- Grouped digits are one number, and a solver refuses values it would ignore
+
+- Let the model write answers that came from a stored report
+
+- Only half or twice a given length counts as a misread number
+
+- Read unit conversions, record timeouts, keep the answers of an ablation run
+
+- Sandbox isolation gap, file replacement on Windows and the CI failures
+
+- Say plainly when an AI provider refuses the key
+
+- Show what Lean checked, and keep results in the evidence
+
+- Simulations start despite a misplaced bracket, and invented runs are caught
+
+- Small errors in the working are reported, and a box that is there is found
+
+- Start the engineering loop for sizing questions
+
+- Stop endless thinking in time to write the answer
+
+- The working in the answer uses the length the result was computed with
+
+- **ci**: Ask for more memory than the sandbox allows when checking its limit
+
+- **ci**: Create the venv the sandbox image copies, allow the macOS encoding variable
+
+- **ci**: Recorded evals, package metadata and vulnerable dependencies
+
+- **sandbox**: Make the container backend run, stop its container on a timeout, and test the real
+  boundary
+
+- **verify**: A short decimal worked out in a step is rounded
+
+- **verify**: Calculate with units inside terms, read names such as NTU as factors
+
+- **verify**: Check equations with temperatures in degrees Celsius
+
+- **verify**: Read values only the question states, scale the rounding tolerance
+
+### Continuous Integration
+
+- **deps**: Bump the actions group across 1 directory with 2 updates
+
+### Documentation
+
+- Bring the READMEs up to date with the code
+
+- Correct claims that no longer match the code
+
+- Update the test baseline in AGENTS.md
+
+### Features
+
+- **desktop**: Sign the app and the installer
+
+- A misread length is computed again as the question gives it
+
+- A simulation is computed, or the answer says it was not
+
+- Answers open with the answer, not with a report template
+
+- Check the final result with an independent second solution
+
+- Compound names are read by OPSIN, and starting materials are counted
+
+- Continuum and circuit solvers, and a research loop with bounded state
+
+- Convection edges in the PDE solver, and no value without a run
+
+- Engineering loop with calculators, and plainer, faster answers
+
+- Free web search and page reading, without a key
+
+- Harden verification and the sandbox, pinned v2 benchmark, ablation switches
+
+- Lumo 1.0 decides which evidence the answer may use
+
+- Lumo 1.1, fewer false contradictions and named near-duplicates
+
+- Lumo 1.2, edited copies are named to the model
+
+- Simulate systems that change in time, and catch runs nobody made
+
+- Simulations are run twice, and computed results are written faster
+
+- The equations in the answer are compared with those the run solved
+
+- The second check is a program that Tribos runs
+
+- Use any AI provider, and add your own
+
+- **eval**: Live-model ablation suite with paired exact statistics
+
+### Refactoring
+
+- Remove code that nothing uses
+
+### Testing
+
+- Do not race with the end of the process the Lean timeout kills
+
+
 ## v1.5.0 (2026-12-23)
 
 ### Bug Fixes

@@ -310,14 +310,16 @@ searches to the sources they use.
 - **Safe to upgrade.** A new version replaces the program and leaves your work alone. Removing the app keeps your work
   too, unless you tick the box that deletes it.
 
-There is no published download yet, so build the installer from a checkout with PowerShell 7:
+Download the installer from the [releases](https://github.com/AtlasRoX/Tribos/releases), or build it from a checkout with
+PowerShell 7:
 
 ```powershell
 desktop/build.ps1
 ```
 
 The installer, about 210 MB, is written to `.desktop-build/target/release/bundle/nsis/`. Run it, open **Settings** in
-Tribos and add the key of your AI provider. It is not signed yet, so Windows SmartScreen warns before the first start. The
+Tribos and add the key of your AI provider. The releases are signed with a
+self-signed certificate, which Windows does not trust, so SmartScreen warns before the first start. The
 first start also downloads the text-recognition models for photos, about 96 MB.
 
 What the build needs, its stages and where the app keeps its data are in [desktop/README.md](desktop/README.md).

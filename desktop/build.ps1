@@ -13,6 +13,8 @@
   desktop/build.ps1
 .EXAMPLE
   desktop/build.ps1 -SkipUi -SkipRuntime     # after a change in app/, tribos/ or desktop/
+.EXAMPLE
+  desktop/build.ps1 -CertificateThumbprint 0123...   # signs the app and the installer (README.md, "Sign the installer")
 #>
 [CmdletBinding()]
 param(
@@ -20,7 +22,8 @@ param(
     [switch]$SkipRuntime, # use the staged runtime as it is
     [switch]$SkipCheck,   # do not test the staged runtime
     [switch]$StageOnly,   # stop before the Tauri build
-    [ValidateRange(1, 64)][int]$Jobs = [Math]::Min(6, [Environment]::ProcessorCount)
+    [ValidateRange(1, 64)][int]$Jobs = [Math]::Min(6, [Environment]::ProcessorCount),
+    [ValidatePattern('^([0-9A-Fa-f]{40})?$')][string]$CertificateThumbprint = '' # in Cert:\CurrentUser\My; none: unsigned
 )
 Set-StrictMode -Version 3
 $ErrorActionPreference = 'Stop'
@@ -242,13 +245,30 @@ function Build-Installer {
     $output = Join-Path $env:CARGO_TARGET_DIR 'release/bundle/nsis'
     # Cargo also copies the resources beside the executable, but never deletes there what is gone from the stage.
     Remove-Tree $output, "$env:CARGO_TARGET_DIR/release/runtime", "$env:CARGO_TARGET_DIR/release/backend"
-    Invoke-Native npx @('tauri', 'build', '--config', 'src-tauri/tauri.bundle.conf.json') $PSScriptRoot
+    $arguments = @('tauri', 'build', '--config', 'src-tauri/tauri.bundle.conf.json')
+    if ($CertificateThumbprint) {
+        # The time stamp keeps the signature valid after the certificate has expired. Only a hash is sent for it.
+        $signing = Join-Path $build 'signing.conf.json'
+        @{ bundle = @{ windows = @{ certificateThumbprint = $CertificateThumbprint; digestAlgorithm = 'sha256'
+                    timestampUrl = 'http://timestamp.digicert.com'; tsp = $true } } } | ConvertTo-Json -Depth 5 | Set-Content $signing
+        $arguments += '--config', $signing
+    }
+    Invoke-Native npx $arguments $PSScriptRoot
     foreach ($file in Get-ChildItem $output -Filter *.exe) {
+        if ($CertificateThumbprint) {
+            $signature = Get-AuthenticodeSignature $file.FullName
+            if ($signature.SignerCertificate.Thumbprint -ne $CertificateThumbprint -or -not $signature.TimeStamperCertificate -or
+                $signature.Status -in 'NotSigned', 'HashMismatch') { throw "$($file.Name) is not signed as asked: $($signature.StatusMessage)" }
+        }
         Write-Host ("`n{0}`n{1:n1} MB, SHA-256 {2}" -f $file.FullName, ($file.Length / 1e6), (Get-FileHash $file).Hash) -ForegroundColor Green
     }
 }
 
 $total = [Diagnostics.Stopwatch]::StartNew()
+if ($CertificateThumbprint -and -not (Get-ChildItem Cert:\CurrentUser\My |
+            Where-Object { $_.Thumbprint -eq $CertificateThumbprint -and $_.HasPrivateKey })) {
+    throw "Cert:\CurrentUser\My has no certificate $CertificateThumbprint with a private key"
+}
 foreach ($tool in 'git', 'uv', 'npx', 'cargo') {
     if (-not (Get-Command $tool -ErrorAction Ignore)) { throw "$tool is not on the PATH (see desktop/README.md)" }
 }

@@ -112,6 +112,8 @@ the answer to the intended one.
 (measured coefficients, a table, a property to use), compute with them even if a standing assumption ("assume perfect gases") \
 would make the effect vanish. A result that is exactly zero, undefined or unchanged for a quantity the question explicitly \
 asks you to calculate usually means the wrong model: re-check it before you state it.
+12. If the question leaves out a value its answer needs (friction on a "rough" surface), open with that and give a \
+formula in it; an assumed value comes after.
 </grounding_rules>
 
 <handling_gaps>
