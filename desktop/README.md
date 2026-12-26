@@ -100,8 +100,21 @@ conversations in the web view's storage). Neither an upgrade nor removing the ap
 "Delete the application data" while removing the app. The OCR models are in the Hugging Face cache of the user profile
 (`%USERPROFILE%\.cache\huggingface`) and stay there.
 
-The installer is not signed, so Windows SmartScreen warns about it until a code-signing certificate is configured
-(`bundle.windows.signCommand` or `certificateThumbprint` in the Tauri configuration).
+## Sign the installer
+
+```powershell
+desktop/build.ps1 -CertificateThumbprint <thumbprint>
+```
+
+The certificate must be in `Cert:\CurrentUser\My` with its private key. The app, the uninstaller and the installer are
+signed (SHA-256) and time-stamped, and the build stops if the installer's signature is missing. Without the parameter
+nothing is signed.
+
+The releases are signed with a self-signed certificate. It shows that a file comes from the holder of the same key and was
+not changed since. It does not prove who that is to Windows: SmartScreen still warns and names an unknown publisher.
+Only a certificate from a certificate authority that Windows trusts changes that. Compare the thumbprint and the SHA-256 in the
+release notes with `Get-AuthenticodeSignature` and `Get-FileHash`. Do not ask users to install the certificate as a trusted
+root.
 
 ## Read more
 
