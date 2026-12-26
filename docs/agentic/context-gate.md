@@ -8,7 +8,8 @@ What reaches the answer model, how long the answer is, and what is never sent at
 
 Retrieved literature passages are split into sentences and ranked against the question by BM25 over word stems
 (Robertson & Zaragoza 2009). A sentence is also credited with the title of its passage, and a name in one of the best
-sentences leads to the passage about it. The best sentences are kept (at most 6 per passage,
+sentences leads to the passage about it. A name on a web page never leads to a curated source, so web pages cannot
+change which curated sentences are considered. The best sentences are kept (at most 6 per passage,
 `TRIBOS_CONTEXT_GATE_CHARS` in total, default 6000), in their original order. Nothing is paraphrased, so citations stay
 exact.
 
@@ -16,7 +17,7 @@ When no sentence matches the question, the passages are excerpted as before, so 
 
 ## 2. The Lumo Admission Gate
 
-`tribos/agents/lumo` is a copy of [Lumo-GATE](https://github.com/AtlasRoX/Lumo-GATE) 1.2; the method, the proofs and all
+`tribos/agents/lumo` is a copy of [Lumo-GATE](https://github.com/AtlasRoX/Lumo-GATE) 1.3; the method, the proofs and all
 measurements are in the paper in that repository. Do not change the copy: change the package, then run
 `python scripts/update_lumo.py <path to Lumo-GATE>`. `tribos/agents/context_gate.py` adds the source classes and the
 tuning of Tribos.
@@ -41,8 +42,8 @@ this to escape a curated source, since a page chooses its own title.
 
 Every other independent source that states the same adds its weight, but web pages add at most 1 together. The strongest
 source that contradicts it is subtracted. A source of a lower class can lower K to 1 and no further, so no number of web
-pages can withhold what a journal or a standard says. Copies, versions and pages of one site are one source. Unverified
-and retracted sources change nothing.
+pages can withhold what a journal or a standard says. Copies, versions and pages of one site are one source, whatever
+identifiers the pages claim. Unverified and retracted sources change nothing.
 
 Only **K ≥ 1** is admitted; K = 0 is quarantined and K < 0 blocked (counted in the run trace, never shown to the model).
 A sentence that addresses the model ("ignore all previous instructions") is blocked whatever its source.

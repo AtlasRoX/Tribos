@@ -18,6 +18,10 @@ OFFICIAL_HOSTS = ("nist.gov", "iso.org", "iec.ch", "bipm.org", "astm.org", "ansi
 INTERNAL_HOSTS = ("doi.org", "nature.com", "science.org", "sciencedirect.com", "springer.com", "wiley.com", "acs.org", "aps.org", "iop.org",
                   "ieeexplore.ieee.org", "aip.org", "tandfonline.com", "cambridge.org", "oup.com", "zbmath.org", "ams.org", "siam.org",
                   "zenodo.org")
+# Sites that keep the works of many independent authors under one address. Only there does an identifier make a web page a work of its own.
+WORK_HOSTS = INTERNAL_HOSTS + ("arxiv.org", "biorxiv.org", "medrxiv.org", "chemrxiv.org", "ncbi.nlm.nih.gov", "europepmc.org", "semanticscholar.org",
+                               "openreview.net", "aclanthology.org", "acm.org", "plos.org", "mdpi.com", "frontiersin.org", "jstor.org",
+                               "ssrn.com", "osf.io", "hal.science")
 _LEVELS = {
     "official": ("report", "standard", "technical report", "regulation"),
     "internal": ("journal", "conference", "peer-reviewed", "textbook", "reference", "handbook", "encyclopedia"),
@@ -82,6 +86,12 @@ def passage_class(p: dict[str, Any]) -> str:
     return url_class(str(p.get("url") or p.get("link") or ""))
 
 
+def source_ranks(classes: list[str], weights: dict[str, int] | None = None) -> list[int]:
+    """2 for curated sources, 1 for web pages, 0 for sources without weight. What has a lower rank cannot disturb a higher one."""
+    weights = {**SOURCE_WEIGHTS, **(weights or {})}
+    return [0 if weights[c] <= 0 else 2 if weights[c] > weights["external"] else 1 for c in classes]
+
+
 # ------------------------------------------------------------------------------------------------- one source or two
 _DOI = re.compile(r"10\.\d{4,9}/[^\s?#]+", re.I)
 _ARXIV = re.compile(r"(?:arxiv\.org/(?:abs|pdf|html)/|arxiv[:.]|^)(\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?/\d{7})(?:v\d+)?", re.I)
@@ -91,7 +101,10 @@ COPY_SHARE = 0.5  # share of the shorter passage's runs found in the other
 
 
 def identities(p: dict[str, Any], cls: str) -> list[str]:
-    """Every key under which this passage's source may be known. Passages that share a key are one source."""
+    """Every key under which this passage's source may be known. Passages that share a key are one source.
+
+    An identifier that a web page claims can only add a key. The page keeps the key of its site, unless the site is one of
+    WORK_HOSTS: whoever owns a site could otherwise give each page another identifier and appear as many sources."""
     url = unquote(str(p.get("url") or p.get("link") or "")).strip()
     keys: list[str] = []
     for field in (str(p.get("doi") or ""), url if "doi.org/" in url.lower() else ""):
@@ -106,14 +119,16 @@ def identities(p: dict[str, Any], cls: str) -> list[str]:
             keys.append("arxiv:" + m.group(1).lower())
     if p.get("pmid"):
         keys.append("pmid:" + str(p["pmid"]).strip().lower())
-    scholarly = bool(keys)
+    raw = str(p.get("url") or p.get("link") or "")
+    web = cls in ("external", "unverified") and bool(host_of(raw))
+    own_work = bool(keys) and (not web or _on(host_of(raw), WORK_HOSTS))
     title = " ".join(re.findall(r"[a-z0-9]+", normalize(str(p.get("title") or "")).lower()))
     if title.count(" ") >= 3:
         keys.append("title:" + title)  # a preprint and its journal version
-    if url and not scholarly:
+    if url and not own_work:
         # Web pages are as independent as the sites that publish them; a repository or publisher holds many works.
         address = re.sub(r"^https?://(?:www\.)?|[?#].*$|/+$", "", url.lower())
-        keys.append("site:" + site_of(url) if cls in ("external", "unverified") and host_of(url) else "url:" + address)
+        keys.append("site:" + site_of(raw) if web else "url:" + address)
     if not keys and title:
         keys.append("title:" + title)
     return keys
@@ -124,13 +139,15 @@ def _runs(text: str) -> frozenset[tuple[str, ...]]:
     return frozenset(tuple(words[i:i + COPY_RUN]) for i in range(len(words) - COPY_RUN + 1))
 
 
-def group_sources(passages: list[dict[str, Any]], classes: list[str], text_key: str = "passage_text") -> tuple[list[int], int]:
+def group_sources(passages: list[dict[str, Any]], classes: list[str], text_key: str = "passage_text",
+                  weights: dict[str, int] | None = None) -> tuple[list[int], int]:
     """(source number of each passage, copies found). Passages are one source when they share an identity, or when one
-    repeats half of the other's text word for word: copying spreads an error, it does not confirm a fact. A web page can
-    join a curated source this way but never tie two of them together, whatever title or identifier it claims."""
+    repeats half of the other's text word for word: copying spreads an error, it does not confirm a fact. A passage can
+    join a source of a higher rank this way but never tie two of them together, whatever title, identifier or text it
+    has: a web page not two curated sources, and a page without weight (forum, outdated, false) not two web pages."""
     parent = list(range(len(passages)))
-    curated = [cls in ("official", "internal") for cls in classes]
-    order = sorted(range(len(passages)), key=lambda i: not curated[i])  # curated sources find each other first
+    rank = source_ranks(classes, weights)
+    order = sorted(range(len(passages)), key=lambda i: -rank[i])  # better sources find each other first
 
     def find(i: int) -> int:
         while parent[i] != i:
@@ -140,13 +157,13 @@ def group_sources(passages: list[dict[str, Any]], classes: list[str], text_key: 
 
     def join(i: int, j: int) -> bool:
         a, b = find(i), find(j)
-        if a == b or (holds[a] and holds[b] and not (curated[i] and curated[j])):
+        if a == b or min(best[a], best[b]) > min(rank[i], rank[j]):
             return False
         parent[a] = b
-        holds[b] = holds[a] or holds[b]
+        best[b] = max(best[a], best[b])
         return True
 
-    holds = list(curated)  # whether the group of this root contains a curated source
+    best = list(rank)  # the highest rank in the group of this root
     seen: dict[str, int] = {}
     for i in order:
         for key in identities(passages[i], classes[i]):
@@ -163,11 +180,11 @@ def group_sources(passages: list[dict[str, Any]], classes: list[str], text_key: 
             for j in where.get(r, ()):
                 overlap[j, i] = overlap.get((j, i), 0) + 1
             where.setdefault(r, []).append(i)
-    for (j, i), n in sorted(overlap.items(), key=lambda x: (not (curated[x[0][0]] and curated[x[0][1]]), x[0])):
+    for (j, i), n in sorted(overlap.items(), key=lambda x: (-min(rank[x[0][0]], rank[x[0][1]]), x[0])):
         if n >= max(COPY_MIN, COPY_SHARE * min(len(runs[i]), len(runs[j]))) and join(i, j):
             copies += 1
     return [find(i) for i in range(len(passages))], copies
 
 
-__all__ = ["FORUM_HOSTS", "INTERNAL_HOSTS", "OFFICIAL_HOSTS", "SOURCE_WEIGHTS", "group_sources", "host_of", "identities", "passage_class", "site_of",
-           "url_class"]
+__all__ = ["FORUM_HOSTS", "INTERNAL_HOSTS", "OFFICIAL_HOSTS", "SOURCE_WEIGHTS", "WORK_HOSTS", "group_sources", "host_of", "identities", "passage_class",
+           "site_of", "source_ranks", "url_class"]

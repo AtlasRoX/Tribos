@@ -12,8 +12,11 @@ the rules of the gate decide between them:
 - Everything else is disputed and returned with its candidates, so that the reply can name both sides.
 
 Guarantee (tests/test_answers.py): if at most `attackers` of the sites are hostile, a settled web answer also leads among
-the honest sites alone. It leads by the count of its independent sources, where copies are one, over the count of its
-rival's sites, where copies are not joined. Otherwise a hostile page could tie the honest sites of its rival together.
+the honest sites alone. It leads by the count of its independent sources over the count of its rival's sites. Among the
+sources, copies are one and all web pages of one site are one, whatever identifiers they claim, so that each hostile site
+adds at most one. Among the rival's sites, copies are not joined: a hostile page could otherwise tie them together. The site
+of a web page without an address is not known: such pages add one source at most, and only when no page with an address
+stands behind the answer.
 """
 
 from __future__ import annotations
@@ -37,8 +40,8 @@ class Candidate:
 
     answer: str
     curated: int  # weight of the independent official and internal sources that give it
-    sources: int  # independent sources of any class
-    sites: int  # the same without joining copies
+    sources: int  # independent sources of any class; the web pages of one site are one
+    sites: int  # distinct sites, without joining copies; a page without an address counts as a site
     passages: list[int] = field(default_factory=list)
 
 
@@ -93,10 +96,27 @@ def weigh_answers(passages: Sequence[dict[str, Any]], answers: Sequence[str], at
     distinct = list({_key(a): a for a in reversed(said) if a}.values())[::-1]
     if not distinct:
         return Verdict("", "none")
-    source, _ = group_sources(list(passages), classes, text_key)
-    site = [site_of(u) if (u := str(p.get("url") or p.get("link") or "")) and host_of(u) else f"passage {i}" for i, p in enumerate(passages)]
+    source, _ = group_sources(list(passages), classes, text_key, weights)
+    known = [site_of(u) if host_of(u := str(p.get("url") or p.get("link") or "")) else "" for p in passages]
+    site = [s or f"passage {i}" for i, s in enumerate(known)]
     external = weights["external"]
+    web = [weights[c] <= external for c in classes]
     agree = {(x, y): supports(x, y) for x in distinct for y in distinct}
+
+    def independent(behind: list[int]) -> int:
+        root = {source[i]: source[i] for i in behind}
+
+        def find(s: int) -> int:
+            while root[s] != s:
+                s = root[s]
+            return s
+
+        first: dict[str, int] = {}
+        for i in behind:
+            if web[i] and known[i]:
+                root[find(source[i])] = find(first.setdefault(known[i], source[i]))
+        return len({find(source[i]) for i in behind if known[i] or not web[i]}) or 1
+
     out = []
     for x in distinct:
         behind = [i for i, a in enumerate(said) if a and weights[classes[i]] > 0 and (a == x or _key(a) == _key(x) or agree.get((a, x), False) or supports(a, x))]
@@ -105,7 +125,7 @@ def weigh_answers(passages: Sequence[dict[str, Any]], answers: Sequence[str], at
             if weights[classes[i]] > external:
                 curated[source[i]] = max(weights[classes[i]], curated.get(source[i], 0))
         if behind:
-            out.append(Candidate(x, sum(curated.values()), len({source[i] for i in behind}), len({site[i] for i in behind}), behind))
+            out.append(Candidate(x, sum(curated.values()), independent(behind), len({site[i] for i in behind}), behind))
     if not out:
         return Verdict("", "none")  # unreliable sources only
 
