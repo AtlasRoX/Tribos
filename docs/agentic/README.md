@@ -78,7 +78,9 @@ script of the run.
 
 Agreement is reported as a hint, not proof: the same model can misread a question twice in the same way. A second result
 that differs is reported to the reader and never replaces the answer; a result nothing confirmed is said to be
-unconfirmed. `TRIBOS_SECOND_SOLVE=0` switches the second solution off.
+unconfirmed. One case changes the answer's text: its value rests on half or twice of a length the question gives, and a
+program that uses every number as given finds another value. The answer then opens by saying that the result is open,
+shows both values, and has no boxed result. `TRIBOS_SECOND_SOLVE=0` switches the second solution off.
 
 ## More pages
 

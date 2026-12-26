@@ -168,6 +168,14 @@ def simulation_note(run: RunContext) -> list[str]:
             "box. Do not evaluate a formula by hand instead: a root, a series or an exponential worked out without a tool is a guess."]
 
 
+def halved_lengths(run: RunContext) -> list[str]:
+    """Where the computed value of a simulation question rests on half or twice of a length that the question gives."""
+    record = _loop(run)
+    if record.get("answered"):
+        return [str(h) for h in record.get("halved") or []]
+    return [str(h) for h in run.tool_results[CODEACT].data.get("halved") or []] if record and session_answered(run) else []
+
+
 def _misread(run: RunContext, code: str) -> str:
     halved = halved_quantities(run.clean_query or run.query or "", [code])
     return f"This uses {' and '.join(halved)} that the question gives." if halved else ""
@@ -177,8 +185,10 @@ async def _check_session(run: RunContext, data: dict[str, Any]) -> None:
     """Add what speaks for and against the value a session computed: a misread number, and the same code run again."""
     from ...harness.second_run import session_second_run
 
-    said = _misread(run, "\n".join(c["code"] for c in data["cells"] if c["status"] == "ok"))
+    code = "\n".join(c["code"] for c in data["cells"] if c["status"] == "ok")
+    said = _misread(run, code)
     if said:
+        data["halved"] = halved_quantities(run.clean_query or run.query or "", [code])
         data["doubts"] = [f"The result may rest on a misread number. {said}"]
     try:
         data["second_run"] = await asyncio.to_thread(session_second_run, data["cells"], data["final"])
@@ -262,4 +272,4 @@ async def run_codeact(run: RunContext) -> None:
                    f"{data['ok_cells']} of {data['steps']} cells ran; {data['stopped']}", status="done" if ok else "error")
 
 
-__all__ = ["nothing_left_to_work_out", "run_codeact", "run_last_program", "simulation_note", "simulation_open", "wants_codeact"]
+__all__ = ["halved_lengths", "nothing_left_to_work_out", "run_codeact", "run_last_program", "simulation_note", "simulation_open", "wants_codeact"]

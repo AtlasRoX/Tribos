@@ -48,7 +48,7 @@ def _run(monkeypatch, replies, answer, question=PLATE, tools=None, permitted=Tru
     monkeypatch.setattr(llm_call, "ask", ask)
     monkeypatch.setattr(llm_call, "budget_admits", lambda _run, _n: admits or not asked)
     run = SimpleNamespace(
-        query=question, clean_query=question, resolved_query=question, agent_options={}, llm_ok=True, agent_state=None,
+        query=question, clean_query=question, resolved_query=question, agent_options={}, llm_ok=True, agent_state=None, execution_artifacts={},
         ctx=SimpleNamespace(evidence_need=SimpleNamespace(kind="self_contained"), scope="research"), tool_results=tools or {},
         synthesis_model="m", candidate_response=answer, emit=emit, verification_report=VerificationReport(passed=True, verification_score=1.0))
 

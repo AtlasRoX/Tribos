@@ -36,6 +36,20 @@ def boxed(text: str) -> str:
     return ""
 
 
+def unboxed(text: str) -> str:
+    """The text with each \\boxed{...} replaced by what it holds: the value stays, the claim that it is final goes."""
+    out = text or ""
+    while (start := out.rfind("\\boxed")) >= 0:
+        held = boxed(out)
+        whole = re.match(r"\\boxed\s*\{\s*", out[start:])
+        end = start + (whole.end() if whole else 0) + len(held)
+        close = out.find("}", end)
+        if not whole or not held or close < 0:
+            break
+        out = out[:start] + held + out[close + 1:]
+    return out
+
+
 def _last_line(text: str) -> str:
     lines = [x.strip() for x in (text or "").splitlines() if x.strip()]
     return lines[-1] if lines else ""
@@ -136,4 +150,4 @@ def final_result(text: str, letters: str = "") -> str:
     return boxed(text) or _last_line(text)
 
 
-__all__ = ["boxed", "final_result", "results", "same_answer", "values"]
+__all__ = ["boxed", "final_result", "results", "same_answer", "unboxed", "values"]

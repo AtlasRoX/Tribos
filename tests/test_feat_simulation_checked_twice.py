@@ -263,6 +263,7 @@ def test_a_misread_number_that_stays_is_a_warning_for_the_answer(monkeypatch):
     # The live run of 2026-12-26: another problem was open at the finish, so the 40 mm were never mentioned.
     state, seen, _calls, _ = _run(monkeypatch, [{"calls": [_plate(82.16)]}, _finish(82.16, "n1", "")], question=PLATE)
     assert seen[-1].count("half of the 40 mm") == 1
+    assert state.artifacts[loop.PHASE_KEY]["halved"] == ["0.02, half of the 40 mm"]
     assert "misread number" in _handed(state)["warnings_to_state"][0]
     assert state.artifacts[loop.PHASE_KEY]["reviews"][0]  # the other problem was still sent back
 

@@ -375,6 +375,9 @@ class EngineeringLoopPhase(AgentPhase):
             if best is not None and not (finish or {}).get("results"):
                 finish, disputed, artifact["second_run"], artifact["doubts"] = best
             done = self._done(nodes, results)
+            if simulation:
+                sources = {str(r.get("from")) for r in (finish or {}).get("results") or [] if isinstance(r, dict)}
+                artifact["halved"] = halved_quantities(query, self._used([n for n in nodes if n.id in sources], nodes))
             recovered = link_recoveries(nodes, state.tool_results)
             plan["nodes"] = [n.to_artifact() for n in nodes][:50]
             plan["status"] = "ok"
@@ -513,12 +516,16 @@ class EngineeringLoopPhase(AgentPhase):
         return [n.id for n in used_all if trace(value, unit, getattr(results.get(n.id), "data", None)) is not None]
 
     @staticmethod
-    def _inputs(query: str, steps: list[PlanNode], nodes: list[PlanNode]) -> tuple[str, str]:
+    def _used(steps: list[PlanNode], nodes: list[PlanNode]) -> list[Any]:
+        """The arguments of these steps and of the steps they take values from."""
+        by_id = {n.id: n for n in nodes}
+        return [n.resolved_args or n.args for n in steps + [by_id[d] for n in steps for d in n.depends_on if d in by_id]]
+
+    @classmethod
+    def _inputs(cls, query: str, steps: list[PlanNode], nodes: list[PlanNode]) -> tuple[str, str]:
         """What is odd about the numbers these steps use: (half or twice of a given one, a given one that is missing); "" each
         when nothing is. The second is a question to the model only: a number may be left out for a reason."""
-        by_id = {n.id: n for n in nodes}
-        behind = steps + [by_id[d] for n in steps for d in n.depends_on if d in by_id]
-        used, names = [n.resolved_args or n.args for n in behind], ", ".join(n.id for n in steps)
+        used, names = cls._used(steps, nodes), ", ".join(n.id for n in steps)
         halved, missing = halved_quantities(query, used), unused_quantities(query, used)
         return (f"{names} uses {' and '.join(halved)} that the question gives." if halved else "",
                 f"The question gives {missing[0]}, and {names} does not use it." if missing and not halved else "")

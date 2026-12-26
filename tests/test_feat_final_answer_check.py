@@ -55,7 +55,7 @@ def _run(monkeypatch, reply, question=NUMBER, answer=r"\boxed{87.8\ \text{g/mol}
 
     monkeypatch.setattr(llm_call, "ask", ask)
     run = SimpleNamespace(
-        query=question, clean_query=question, resolved_query=question, agent_options={}, llm_ok=True, agent_state=None,
+        query=question, clean_query=question, resolved_query=question, agent_options={}, llm_ok=True, agent_state=None, execution_artifacts={},
         ctx=SimpleNamespace(evidence_need=SimpleNamespace(kind=kind), scope="research"), tool_results=tools or {},
         synthesis_model="m", candidate_response=answer, emit=emit,
         verification_report=VerificationReport(passed=True, verification_score=1.0, claims=list(claims)))
