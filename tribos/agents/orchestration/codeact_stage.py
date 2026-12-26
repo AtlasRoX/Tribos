@@ -137,7 +137,7 @@ def cells_print_a_number(data: dict[str, Any]) -> bool:
 
 def simulation_note(run: RunContext) -> list[str]:
     """What the writer is told about the value a simulation question asks for: which one was computed, or that none was."""
-    from ...verify.run_claims import confirmed_values, value_as_given
+    from ...verify.run_claims import confirmed_values, lengths_used, value_as_given
 
     record = _loop(run)
     if not record:
@@ -153,7 +153,10 @@ def simulation_note(run: RunContext) -> list[str]:
                     f"With the length as the question gives it, the same calculation gives {other['value']:.8g} {other['unit']}. The question "
                     f"says {words}. Give the value that reads these words as they are written as the final result, show the equations with "
                     "that length, and do not work the value out again by hand."]
-        return [f"COMPUTED RESULT: the tools computed {given}. That is the final result of the answer, rounded sensibly. Do not "
+        read = " and ".join(f'"{r["the_question_says"]}" as {r["in_the_calculation"]}' for r in lengths_used(run.tool_results))
+        with_length = (f"The calculation takes {read}. The question's words say so: write every equation, the domain and every number that "
+                       "depends on this length with that value. ") if read else ""
+        return [f"COMPUTED RESULT: the tools computed {given}. {with_length}That is the final result of the answer, rounded sensibly. Do not "
                 "work it out again by hand: show the equations with their numbers and say how they were solved. If you find that the "
                 "computation used other numbers than the question gives, say which, and give no final value instead of another one."]
     if session_answered(run):

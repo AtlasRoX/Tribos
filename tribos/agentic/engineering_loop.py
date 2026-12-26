@@ -41,6 +41,7 @@ from ..harness.engineering_gates import (
     OWN_CODE_TOOLS,
     flags,
     halved_quantities,
+    lengths_as_worded,
     misread_lengths,
     review_finish,
     trace,
@@ -385,6 +386,10 @@ class EngineeringLoopPhase(AgentPhase):
                 sources = {str(r.get("from")) for r in (finish or {}).get("results") or [] if isinstance(r, dict)}
                 artifact["halved"] = halved_quantities(query, self._used([n for n in nodes if n.id in sources], nodes))
                 artifact["as_given"] = self._value_as_given(query, finish, nodes, results, as_given) if artifact["halved"] else {}
+                behind = self._used([n for n in nodes if n.id in sources], nodes)
+                artifact["lengths"] = [] if artifact["halved"] else [
+                    {"the_question_says": words, "in_the_calculation": f"{length:g} m"} for words, length, _other in lengths_as_worded(query, behind)]
+                artifact["replaced"] = self._drop_replaced(state, query, nodes, sources) if artifact["lengths"] else []
             recovered = link_recoveries(nodes, state.tool_results)
             plan["nodes"] = [n.to_artifact() for n in nodes][:50]
             plan["status"] = "ok"
@@ -546,6 +551,19 @@ class EngineeringLoopPhase(AgentPhase):
                 f"Take the result from {ran[0].id}, unless other words of the question rule that out."]
 
     @staticmethod
+    def _drop_replaced(state: Any, query: str, nodes: list[PlanNode], sources: set[str]) -> list[str]:
+        """Keep a calculation that misread a length out of the writer's evidence once another one gave the result. In both live
+        runs of 2026-12-26 the writer described the replaced 20 mm calculation next to the value for 40 mm. The step stays in
+        the record of the run."""
+        dropped = []
+        for node in nodes:
+            label = state.evidence_labels.get(node.result_key or "")
+            if node.id not in sources and label is not None and misread_lengths(query, [node.resolved_args or node.args]):
+                label["render"] = ""
+                dropped.append(node.id)
+        return dropped
+
+    @staticmethod
     def _value_as_given(query: str, finish: dict[str, Any] | None, nodes: list[PlanNode], results: dict[str, Any],
                         as_given: dict[str, str]) -> dict[str, Any]:
         """What the first result becomes with the length as the question gives it: {value, unit, step, words}, or {}."""
@@ -617,7 +635,7 @@ class EngineeringLoopPhase(AgentPhase):
             "check": str(finish.get("check") or "")[:400], "not_done": artifact["not_done"],
             "not_confirmed_by_any_step": finish.get("unconfirmed") or [], "warnings_to_state": artifact["flags"],
             "stopped_early": artifact["stopped"], "doubts": artifact.get("doubts") or [],
-            "with_the_length_as_given": artifact.get("as_given") or {},
+            "with_the_length_as_given": artifact.get("as_given") or {}, "lengths": artifact.get("lengths") or [],
             "run_twice_with_the_same_result": [f"{r['quantity']} ({r['step']}, second run: {r['method']})" for r in artifact["second_run"]
                                                if r["agrees"]],
         }

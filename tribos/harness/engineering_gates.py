@@ -195,10 +195,11 @@ def _halved(question: str, used: Sequence[Any]) -> list[tuple[str, float, float,
 
 
 # The question's own words against taking half of a length, or twice of it. "40 mm thick on each side of its mid-plane" is no
-# total; "40 mm thick, cooled on both faces" may well be halved, so nothing is said there.
+# total; "40 mm thick, cooled on both faces" may well be halved, so nothing is said there. Nor is a radius: half of it is the
+# volume of a cylinder over its surface, a length that heat transfer uses.
 _NOT_HALVED_AFTER = re.compile(r"\s*(?:thick|wide|long|deep|high)?,?\s*(?:(?:on|to) (?:each|either) side\b|per side\b|"
                                r"(?:away )?from (?:its|the) (?:mid|cent))[-\w]*(?: of (?:its|the) [-\w]+)?", re.I)
-_NOT_HALVED_BEFORE = re.compile(r"\b(?:half[- ](?:thickness|width|length|height)|radius)\b[^.,;\d]{0,20}$", re.I)
+_NOT_HALVED_BEFORE = re.compile(r"\bhalf[- ](?:thickness|width|length|height)\b[^.,;\d]{0,20}$", re.I)
 _NOT_DOUBLED_AFTER = re.compile(r"\s*(?:thick|wide|long|deep|high)?,?\s*(?:in total|in all|overall|in diameter)\b", re.I)
 _NOT_DOUBLED_BEFORE = re.compile(r"\b(?:diameter|(?:total|overall|full) (?:thickness|width|length|height))\b[^.,;\d]{0,20}$", re.I)
 _SETTINGS = frozenset({"dt", "rtol", "atol", "max_step"})
@@ -206,15 +207,36 @@ _SETTINGS = frozenset({"dt", "rtol", "atol", "max_step"})
 
 def misread_lengths(question: str, used: Sequence[Any]) -> list[tuple[str, float, float]]:
     """(the question's words, the length in metres, the number used instead) where the words rule out the half or the double."""
-    out = []
-    for text, length, other, word in _halved(question, used):
-        before, after = (_NOT_HALVED_BEFORE, _NOT_HALVED_AFTER) if word == "half" else (_NOT_DOUBLED_BEFORE, _NOT_DOUBLED_AFTER)
-        for m in re.finditer(rf"(?<![\d.]){re.escape(text)}(?!\w)", question):
-            lead, tail = before.search(question[max(0, m.start() - 40):m.start()]), after.match(question[m.end():])
-            if lead or tail:
-                out.append((f"{lead[0] if lead else ''}{text}{tail[0] if tail else ''}", length, other))
-                break
+    return [(words, length, other) for text, length, other, word in _halved(question, used) if (words := _ruled_out(question, text, word))]
+
+
+def _ruled_out(question: str, text: str, word: str) -> str:
+    """The question's words around a length that rule out its half or its double; "" when they do not."""
+    before, after = (_NOT_HALVED_BEFORE, _NOT_HALVED_AFTER) if word == "half" else (_NOT_DOUBLED_BEFORE, _NOT_DOUBLED_AFTER)
+    for m in re.finditer(rf"(?<![\d.]){re.escape(text)}(?!\w)", question):
+        lead, tail = before.search(question[max(0, m.start() - 40):m.start()]), after.match(question[m.end():])
+        if lead or tail:
+            return f"{lead[0] if lead else ''}{text}{tail[0] if tail else ''}"
+    return ""
+
+
+def worded_lengths(question: str) -> list[tuple[str, float, float]]:
+    """(the question's words, the length in metres, the half or double that these words rule out)."""
+    out, given = [], list(_given(question))
+    for text, value, _forms in given:
+        unit = re.sub(r"^[\d.\s]+", "", text)
+        for word, factor in (("half", 0.5), ("twice", 2.0)) if unit in _METRES else ():
+            other, words = value * _METRES[unit] * factor, _ruled_out(question, text, word)
+            if words and not any(_among(f, [other]) for name, _v, forms in given if name != text for f in forms):
+                out.append((words, value * _METRES[unit], other))
     return out
+
+
+def lengths_as_worded(question: str, used: Sequence[Any]) -> list[tuple[str, float, float]]:
+    """The same, for the lengths that a calculation did use as the question gives them."""
+    there = _numbers_of(used)
+    return [row for row in worded_lengths(question) if any(_among(row[1] * f, there) for f in (1.0, 1e2, 1e3))
+            and not misread_lengths(question, used)]
 
 
 def with_number(args: Any, old: float, new: float) -> Any:

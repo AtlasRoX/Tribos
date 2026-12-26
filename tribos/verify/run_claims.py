@@ -39,6 +39,11 @@ _NOT_A_RESULT = {
 }
 _PRINTED = re.compile(r"(?<![\w.])[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?(?![\w.]*\w)")
 _MAX_LIST, _MAX_PRINTED = 12, 40  # a longer series holds a number near almost any value
+_TO_METRES = {"m": 1.0, "cm": 1e-2, "mm": 1e-3}
+_LENGTH = re.compile(r"(?<![\w.])(?P<value>\d+(?:\.\d+)?)\s*\$?\s*(?P<unit>mm|cm|m)(?![\w/^²³·*]|\s*[\^/])")
+# A length that is named only to say that it is another one: a point on the way, or the reading that was not taken.
+_OTHER_LENGTH = re.compile(r"\b(?:not|instead|rather|misread\w*|halfway|midway|quarter)\b", re.I)
+_POINT = re.compile(r"(?:(?<![\w\\])[xyzr]\s*=|\bat)\s*\$?\s*$")  # "at x = 0.02 m the plate is at 144.7 °C"
 _FORMULA = re.compile(r"\\(?:sum|int|exp|sqrt|sin|cos|tan|ln|log|lambda|d?frac)\b|\be\s*\^|\bexp\b")
 _CONVERSIONS = (1.0, 60.0, 3600.0, 1 / 60.0, 1 / 3600.0, *(10.0 ** n for n in (-9, -6, -3, -2, -1, 1, 2, 3, 6, 9)))
 _MIN_DIGITS = 3  # fewer digits agree with some number of a run by chance
@@ -116,6 +121,31 @@ def value_as_given(tool_results: Mapping[str, Any] | None) -> dict[str, Any]:
         if isinstance(row, Mapping) and isinstance(row.get("value"), (int, float)):
             return dict(row)
     return {}
+
+
+def lengths_used(tool_results: Mapping[str, Any] | None) -> list[dict[str, str]]:
+    """The lengths of the question that the confirmed result rests on, with the question's words for them."""
+    return [dict(row) for _key, name, data in _succeeded(tool_results) if name == "engineering_loop" and isinstance(data, Mapping)
+            for row in data.get("lengths") or [] if isinstance(row, Mapping)]
+
+
+def working_with_another_length(answer: str, question: str, tool_results: Mapping[str, Any] | None) -> list[tuple[str, str, str]]:
+    """(what the working states, the question's words, the length of the calculation) where the answer's working uses half or
+    twice of a length and its result does not: the result is then right and the way to it is wrong."""
+    from ..harness.engineering_gates import worded_lengths
+
+    used, out = {row.get("the_question_says"): str(row.get("in_the_calculation")) for row in lengths_used(tool_results)}, []
+    text = re.sub(r"\\(?:mathrm|text|textrm|rm|operatorname)\s*\{\s*([^{}]*?)\s*\}", r" \1 ", answer or "")
+    text = re.sub(r"\\[,;:! ]|~|[{}]", " ", text)
+    for words, _length, other in worded_lengths(question):
+        for m in _LENGTH.finditer(text) if words in used else ():
+            if not math.isclose(float(m["value"]) * _TO_METRES[m["unit"]], other, rel_tol=1e-6):
+                continue
+            start = max(text.rfind(end, 0, m.start()) for end in ("\n\n", ". ", "; "))
+            if not _POINT.search(text[:m.start()][-20:]) and not _OTHER_LENGTH.search(text[start + 1:m.end() + 40]):
+                out.append((re.sub(r"\s+", " ", text[max(0, m.start() - 25):m.end()]).strip(), words, used[words]))
+                break
+    return out
 
 
 def states_value_as_given(answer: str, tool_results: Mapping[str, Any] | None) -> bool:
@@ -209,5 +239,5 @@ def unrun_calculations(answer: str, tool_results: Mapping[str, Any] | None) -> l
     return out[:3]
 
 
-__all__ = ["confirmed_values", "doubts", "replaced_results", "result_of_a_run", "states_value_as_given", "unrun_calculations",
-           "value_as_given", "value_without_a_run"]
+__all__ = ["confirmed_values", "doubts", "lengths_used", "replaced_results", "result_of_a_run", "states_value_as_given", "unrun_calculations",
+           "value_as_given", "value_without_a_run", "working_with_another_length"]

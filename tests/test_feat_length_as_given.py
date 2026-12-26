@@ -37,7 +37,7 @@ def _finish(value, step):
     ("It is 40 mm thick on each side of its mid-plane.", 0.02, "40 mm thick on each side of its mid-plane"),
     ("A wall reaches 40 mm on either side of the centre.", 0.02, "40 mm on either side of the centre"),
     ("A plate with a half-thickness of 40 mm cools.", 0.02, "half-thickness of 40 mm"),
-    ("A rod with a radius of 40 mm cools.", 0.02, "radius of 40 mm"),
+    ("A rod with a radius of 40 mm cools.", 0.02, ""),
     ("A rod with a diameter of 40 mm cools.", 0.08, "diameter of 40 mm"),
     ("A slab 40 mm thick in total cools.", 0.08, "40 mm thick in total"),
     ("A plate 40 mm thick is cooled on both faces.", 0.02, ""),

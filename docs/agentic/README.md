@@ -44,9 +44,11 @@ Each simulation is run twice, without a model call:
   (0.02 where the question gives 40 mm). If another step used the number itself and gave another value, the finish goes
   back; a result handed over all the same is reported by the answer check.
 - where the question's own words rule out the half or the double ("40 mm thick on each side of its mid-plane", a
-  half-thickness, a radius; a diameter or a total), the same calculation is run again with the length as given, without
-  a model call, and the model sees both values. "40 mm thick, cooled on both faces" may rightly be halved, so nothing is
-  run there.
+  half-thickness; a diameter or a total), the same calculation is run again with the length as given, without a model
+  call, and the model sees both values. "40 mm thick, cooled on both faces" may rightly be halved, and so may a radius
+  (volume over surface of a cylinder), so nothing is run there.
+- once a calculation with the length as given supplies the result, the replaced one is kept out of the writer's evidence
+  and stays in the record of the run. The writer is told which length the calculation takes.
 
 A difference goes back to the model, and one that stays is stated in the answer. Two runs of the same equations agree on
 a wrong equation too, so this shows that the numbers are computed correctly, not that the model of the problem is right.
@@ -56,8 +58,9 @@ or when nothing computed it and the answer gives no value: it would only repeat 
 effort keep their thinking.
 
 The answer check (`tribos/verify/run_claims.py`) reports an answer that gives the result of a numerical run no tool made,
-a final value that no tool computed when the value asked for stayed open, and a final result that differs from the
-computed one.
+a final value that no tool computed when the value asked for stayed open, a final result that differs from the computed
+one, and a working that states half or twice of the length the result was computed with. That last answer has the right
+value and a wrong way to it; it goes back once for correction.
 
 It may finish only with results that `tribos/harness/engineering_gates.py` confirms:
 

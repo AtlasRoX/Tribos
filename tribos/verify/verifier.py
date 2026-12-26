@@ -2002,7 +2002,7 @@ class TribosVerifier:
         # -------------------------------------------------------------
         # 2d. A NUMERICAL RUN THE ANSWER REPORTS BUT NO TOOL MADE (tribos.verify.run_claims)
         # -------------------------------------------------------------
-        from .run_claims import doubts, replaced_results, unrun_calculations, value_without_a_run
+        from .run_claims import doubts, replaced_results, unrun_calculations, value_without_a_run, working_with_another_length
 
         for sentence in unrun_calculations(response_markdown, tool_results):
             defects.append(DefectItem(
@@ -2021,6 +2021,15 @@ class TribosVerifier:
                                          "the first sentence that the value was not computed, and keep the equations with the question's "
                                          "numbers and how they can be solved.",
                 ))
+        for stated, words, length in working_with_another_length(response_markdown, query or "", tool_results):
+            defects.append(DefectItem(
+                category="INTEGRITY",
+                severity=DefectSeverity.MAJOR,
+                description=f"The working does not lead to the result: it states \"{stated}\", but the result was computed with {length} "
+                            f"for \"{words}\"",
+                suggested_correction=f"Keep the result. Write the working with {length}, and work out again every number that depends on "
+                                     "this length, such as a Biot or Fourier number.",
+            ))
         for replaced in replaced_results(response_markdown, query or "", tool_results):
             defects.append(DefectItem(
                 category="INTEGRITY",
