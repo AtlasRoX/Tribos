@@ -1987,7 +1987,7 @@ class TribosVerifier:
                     status=status_map.get(mc.status, "inconclusive"),
                     reason=mc.detail[:400],
                 ))
-            for item in math_claims_mod.claim_defects(math_audit):
+            for item in math_claims_mod.claim_defects(math_audit, answer=response_markdown):
                 defects.append(DefectItem(
                     category=item["category"], severity=DefectSeverity(item["severity"]),
                     description=item["description"], suggested_correction=item["suggested_correction"],

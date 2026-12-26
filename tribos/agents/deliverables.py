@@ -17,6 +17,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from ..verify.answer_match import boxed
+
 _COMPOUND_VERBS = (
     "prove or disprove", "show or disprove", "prove/disprove",
 )
@@ -72,6 +74,7 @@ _STATUS_RE = re.compile(
 )
 
 _LINK_ITEM_RE = re.compile(r"(?i)\b(?:url|urls|link|links|web\s*page|website|hyperlink)\b")
+_BOX_RE = re.compile(r"\\boxed\b|(?i:\b(?:in|inside|within) (?:a|the) box\b)")
 _URL_RE = re.compile(r"https?://[^\s)\]>\"']+")
 
 
@@ -480,6 +483,7 @@ def assess(
                 tool_map[str(t["tool"])] = t
 
     req_list = requested_items(mask_instructions(question))
+    quantities_asked = sum(r["verb"] in _QUANTITY_VERBS and not _BOX_RE.search(r["item"]) for r in req_list)
 
     for req in req_list:
         item_id = req.get("id") or f"req-{len(results)+1}"
@@ -502,6 +506,13 @@ def assess(
                 "quantity": False,
                 "evidence": evidence,
             })
+            continue
+
+        if _BOX_RE.search(item) and boxed(answer or ""):
+            # "state the final value in \\boxed{}": the box is what is asked for, whatever words the answer uses.
+            results.append({"id": item_id, "item": item, "verb": verb, "status": "addressed", "answer_state": "answered",
+                            "check_state": "unverified", "where": f"\\boxed{{{boxed(answer)}}}"[:160], "quantity": True,
+                            "evidence": evidence})
             continue
 
         proof_item = re.search(r"(?i)\b(?:proof|justification|argument|demonstration|refutation)\b", item)
@@ -587,6 +598,10 @@ def assess(
                             "check_state": "checked", "where": "", "quantity": verb in _QUANTITY_VERBS,
                             "evidence": [*evidence, "computed_results"]})
             continue
+
+        needs_work = is_point_eval or is_verdict_query or is_derivation_item or is_subst_item or is_num_checks_item
+        if is_missing and quantities_asked == 1 and verb in _QUANTITY_VERBS and not needs_work and boxed(answer or ""):
+            is_missing = False  # the one value that is asked for is in the box ("\\boxed{16}" for "the value of t")
 
         if is_missing:
             results.append({
