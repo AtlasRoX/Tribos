@@ -211,7 +211,8 @@ def solve_pde(
     """Solve a PDE on a rectangle and return the field with its verification (see the module docstring).
 
     The initial condition, initial velocity (wave), source and exact solution are expressions in x, y and t. A
-    Dirichlet edge's value or a Neumann edge's outward normal derivative goes in `boundary_values` by edge name. An
+    Dirichlet edge's value, a Neumann edge's outward normal derivative or a Robin (convection) edge's
+    {"h", "k", "u_inf"} goes in `boundary_values` by edge name. An
     explicit step `dt` above the stability limit is reduced (`on_unstable="adapt"`) or refused ("refuse").
     """
     started = time.monotonic()

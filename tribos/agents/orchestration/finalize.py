@@ -263,7 +263,7 @@ _STAGE_KIND = {
     "evidence": "retrieval", "gaps": "retrieval", "counter_evidence": "retrieval",
     "computations": "execution", "plan_execute": "execution", "engineering_loop": "execution", "math_agent": "execution",
     "ode_verification": "execution", "specialists": "execution", "analyst": "execution",
-    "first_draft": "drafting", "best_of_n": "drafting", "codeact": "execution",
+    "first_draft": "drafting", "best_of_n": "drafting", "codeact": "execution", "last_program": "execution",
     "verification": "verification", "nli": "verification", "critique": "verification",
     "confidence": "verification", "memory": "memory",
 }

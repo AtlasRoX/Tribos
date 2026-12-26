@@ -138,16 +138,20 @@ class Problem:
 # -- Operators ---------------------------------------------------------------------------------------------------
 
 
-def _second_difference(n: int, h: float, periodic: bool, left: str, right: str) -> sparse.csr_matrix:
-    """The 1D second difference on n nodes: periodic wrap, a Neumann ghost row, or a (later overwritten) Dirichlet row."""
+def _second_difference(n: int, h: float, periodic: bool, left: str, right: str,
+                       transfer: tuple[float, float] = (0.0, 0.0)) -> sparse.csr_matrix:
+    """The 1D second difference on n nodes: periodic wrap, a Neumann or Robin ghost row, or a (later overwritten)
+    Dirichlet row. `transfer` is h/k of the two edges, zero where no fluid exchanges heat."""
     main = np.full(n, -2.0)
     upper = np.ones(n - 1)
     lower = np.ones(n - 1)
     if not periodic:
-        if left == "neumann":
+        if left in ("neumann", "robin"):
             upper[0] = 2.0
-        if right == "neumann":
+            main[0] -= 2.0 * h * transfer[0]
+        if right in ("neumann", "robin"):
             lower[-1] = 2.0
+            main[-1] -= 2.0 * h * transfer[1]
     matrix = sparse.diags([lower, main, upper], [-1, 0, 1], shape=(n, n), format="lil")
     if periodic:
         matrix[0, n - 1] = 1.0
@@ -155,10 +159,12 @@ def _second_difference(n: int, h: float, periodic: bool, left: str, right: str) 
     return (matrix.tocsr() / h**2).tocsr()
 
 
-def laplacian(grid: Grid, boundary: dict[str, str]) -> sparse.csr_matrix:
+def laplacian(grid: Grid, boundary: dict[str, str], transfer: dict[str, float] | None = None) -> sparse.csr_matrix:
     """The discrete Laplacian on the full grid (a Kronecker sum in 2D), rows ordered like `field.ravel()`."""
+    edge = transfer or {}
     ops = [
-        _second_difference(n, h, p, boundary[f"{axis}0"], boundary[f"{axis}1"])
+        _second_difference(n, h, p, boundary[f"{axis}0"], boundary[f"{axis}1"],
+                           (edge.get(f"{axis}0", 0.0), edge.get(f"{axis}1", 0.0)))
         for n, h, p, axis in zip(grid.shape, grid.spacing, grid.periodic, ("x", "y"), strict=False)
     ]
     if grid.dimension == 1:
@@ -230,9 +236,9 @@ def solve_heat(problem: Problem) -> dict[str, Any]:
     if problem.method == "bdf":
         return _solve_method_of_lines(problem, lambda u, lap, _t: problem.parameters["alpha"] * lap)
     grid, alpha = problem.grid, problem.parameters["alpha"]
-    lap = laplacian(grid, problem.boundary)
+    lap = laplacian(grid, problem.boundary, problem.data.transfer)
     mask = dirichlet_mask(grid, problem.boundary)
-    inv_h2 = sum(1.0 / h**2 for h in grid.spacing)
+    inv_h2 = problem.data.inverse_h2()
     number = lambda dt: alpha * dt * inv_h2  # noqa: E731
     length = max(b - a for a, b in grid.domain)
 
@@ -290,9 +296,9 @@ def solve_wave(problem: Problem) -> dict[str, Any]:
     invariant of leapfrog with homogeneous boundary data and no source: its drift measures round-off only.
     """
     grid, c = problem.grid, problem.parameters["c"]
-    lap = laplacian(grid, problem.boundary)
+    lap = laplacian(grid, problem.boundary, problem.data.transfer)
     mask = dirichlet_mask(grid, problem.boundary)
-    inv_h = math.sqrt(sum(1.0 / h**2 for h in grid.spacing))
+    inv_h = math.sqrt(problem.data.inverse_h2())
     per, dt, stability = _explicit_step(
         problem, lambda s: c * s * inv_h, 1.0, "Courant number c*dt*sqrt(sum(1/h^2))", "leapfrog", 0.5 / (c * inv_h)
     )
@@ -340,18 +346,19 @@ def solve_wave(problem: Problem) -> dict[str, Any]:
 def solve_poisson(problem: Problem) -> dict[str, Any]:
     """-Laplacian(u) = f by one sparse direct solve.
 
-    Dirichlet nodes take the identity row. Without any Dirichlet edge the solution is fixed only up to a constant:
+    Dirichlet nodes take the identity row. Without any Dirichlet or Robin edge the solution is fixed only up to a constant:
     the data must then be compatible (the source integrates to the outward flux), and the zero-mean solution is
     returned, bordered with one Lagrange multiplier.
     """
     grid = problem.grid
-    lap = laplacian(grid, problem.boundary)
+    lap = laplacian(grid, problem.boundary, problem.data.transfer)
     mask = dirichlet_mask(grid, problem.boundary)
     rhs = problem.f(0.0) + neumann_forcing(problem.data, 0.0)
     rhs[mask] = _boundary_field(problem, 0.0)[mask]
     matrix = _with_dirichlet_rows(-lap, mask, 1.0)
     notes: list[str] = []
-    if not mask.any():
+    determined = bool(mask.any()) or problem.data.exchanges
+    if not determined:
         weights = grid.weights().ravel()
         imbalance = float(weights @ rhs.ravel())
         scale = float(weights @ np.abs(rhs.ravel())) or 1.0
@@ -371,7 +378,7 @@ def solve_poisson(problem: Problem) -> dict[str, Any]:
     solution = np.asarray(solution, dtype=float)
     if not np.all(np.isfinite(solution)):
         raise ConvergenceError("The sparse Poisson solve did not produce a finite solution.")
-    residual = float(np.max(np.abs(matrix @ solution - rhs.ravel()))) if mask.any() else None
+    residual = float(np.max(np.abs(matrix @ solution - rhs.ravel()))) if determined else None
     problem.notes.extend(notes)
     return {
         "snapshots": [solution.reshape(grid.shape)],
@@ -399,13 +406,13 @@ def _solve_method_of_lines(
     RK45 otherwise. The Jacobian is sparse with the Laplacian's pattern, which BDF uses to stay cheap.
     """
     grid = problem.grid
-    lap = laplacian(grid, problem.boundary)
+    lap = laplacian(grid, problem.boundary, problem.data.transfer)
     mask = dirichlet_mask(grid, problem.boundary)
     free = ~mask.ravel()
     span = float(problem.times[-1] - problem.times[0])
     rho = spectral_radius if spectral_radius is not None else 4.0 * max(
         problem.parameters.get("alpha", 0.0), problem.parameters.get("D", 0.0), problem.parameters.get("nu", 0.0)
-    ) * sum(1.0 / h**2 for h in grid.spacing)
+    ) * problem.data.inverse_h2()
     method = problem.method
     if method in ("auto", "bdf"):
         method = "bdf" if problem.method == "bdf" or rho * span > 500.0 else "rk45"
@@ -453,7 +460,7 @@ def _solve_method_of_lines(
 def _gradient_1d(u: np.ndarray, problem: Problem, t: float, upwind_speed: float | None = None) -> np.ndarray:
     """du/dx on a 1D grid: centred, or first-order upwind for the given sign of the speed.
 
-    At a Neumann edge the derivative is the prescribed one (the outward derivative is -du/dx on the left edge).
+    At a Neumann or Robin edge the derivative is the prescribed one (the outward derivative is -du/dx on the left edge).
     """
     h = problem.grid.spacing[0]
     if problem.grid.periodic[0]:
@@ -469,8 +476,8 @@ def _gradient_1d(u: np.ndarray, problem: Problem, t: float, upwind_speed: float 
         du = (right - u) / h
     if not problem.grid.periodic[0]:
         for edge, index, sign in (("x0", 0, -1.0), ("x1", -1, 1.0)):
-            if problem.boundary[edge] == "neumann":
-                du[index] = sign * float(problem.data.values(edge, t)[0])
+            if problem.boundary[edge] in ("neumann", "robin"):
+                du[index] = sign * float(problem.data.outward_derivative(edge, t, u[index])[0])
     return du
 
 
@@ -532,8 +539,11 @@ def solve_burgers(problem: Problem) -> dict[str, Any]:
     def ghosts(u: np.ndarray, t: float) -> np.ndarray:
         if grid.periodic[0]:
             return np.concatenate(([u[-1]], u, [u[0]]))
-        left = u[1] + 2.0 * h * float(problem.data.values("x0", t)[0]) if problem.boundary["x0"] == "neumann" else u[0]
-        right = u[-2] + 2.0 * h * float(problem.data.values("x1", t)[0]) if problem.boundary["x1"] == "neumann" else u[-1]
+        left, right = u[0], u[-1]
+        if problem.boundary["x0"] in ("neumann", "robin"):
+            left = u[1] + 2.0 * h * float(problem.data.outward_derivative("x0", t, u[0])[0])
+        if problem.boundary["x1"] in ("neumann", "robin"):
+            right = u[-2] + 2.0 * h * float(problem.data.outward_derivative("x1", t, u[-1])[0])
         return np.concatenate(([left], u, [right]))
 
     def rate(u: np.ndarray, lap_u: np.ndarray, t: float) -> np.ndarray:

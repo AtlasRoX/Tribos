@@ -215,6 +215,8 @@ class QueryContext:
     system_name: str | None = None
     sim_duration: float = 60.0
     suppress_simulation: bool = False
+    # The question asks for a value of a system that changes in time, and no tool of the run computed it.
+    value_open: bool = False
     is_simulation_intent: bool = False
     wants_steady_state: bool = False
     simulation_plan: SimulationPlan | None = None

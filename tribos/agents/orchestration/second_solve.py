@@ -118,7 +118,8 @@ def run_program(code: str, letters: str = "") -> tuple[str, str]:
     return "\\boxed{" + "; ".join(lines[:6]) + "}", ""
 
 
-async def _solve(run: RunContext) -> Second:
+async def solve_from_question(run: RunContext) -> Second:
+    """Solve the question without seeing the answer: by a program that is run here, or in words where no code may run."""
     from ...agentic.sandbox import execution_permitted_now, sandbox_enabled
     from .llm_call import ask, budget_admits
 
@@ -156,7 +157,7 @@ def start(run: RunContext) -> asyncio.Task[Second] | None:
         return None
     if not has_one_result(run) or calculated(run) or not budget_admits(run, 1):
         return None
-    return asyncio.create_task(_solve(run))
+    return asyncio.create_task(solve_from_question(run))
 
 
 @contextmanager
@@ -220,4 +221,4 @@ async def finish(run: RunContext, task: asyncio.Task[Second] | None) -> None:
     run.verification_report.final_answer = record
 
 
-__all__ = ["Second", "alongside", "finish", "has_one_result", "run_program", "start"]
+__all__ = ["Second", "alongside", "finish", "has_one_result", "option_letters", "question_of", "run_program", "solve_from_question", "start"]

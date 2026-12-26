@@ -6,13 +6,16 @@ duplicated node. Boundary conditions are named per edge ("x0", "x1", "y0", "y1")
 
 - dirichlet: the value u = g is prescribed;
 - neumann: the outward normal derivative du/dn = g is prescribed (0 is an insulated or reflecting edge);
+- robin: a surface cooled or heated by a fluid, -k du/dn = h (u - u_inf), given as {"h": h, "k": k, "u_inf": u_inf};
 - periodic: the field wraps around (both edges of the axis must be periodic).
 
-A prescribed g is a number or an expression in x, y and t, parsed through the safe parser.
+A prescribed g (or u_inf) is a number or an expression in x, y and t, parsed through the safe parser.
 """
 
 from __future__ import annotations
 
+import math
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -23,7 +26,11 @@ from .expressions import evaluate_points, parse_field
 # The edges of a domain, in the order they are used.
 EDGE_NAMES: tuple[str, ...] = ("x0", "x1", "y0", "y1")
 AXIS_NAMES: tuple[str, ...] = ("x", "y")
-BOUNDARY_KINDS: tuple[str, ...] = ("dirichlet", "neumann", "periodic")
+BOUNDARY_KINDS: tuple[str, ...] = ("dirichlet", "neumann", "robin", "periodic")
+_KIND_ALIASES = {"convection": "robin", "convective": "robin"}
+# The names a convection edge's values may carry.
+_ROBIN_KEYS = {"h": "h", "k": "k", **dict.fromkeys(("u_inf", "t_inf", "t_fluid", "u_ref"), "u_inf")}
+ROBIN_FORM = '{"h": 25, "k": 0.6, "u_inf": 20}'
 
 
 @dataclass(frozen=True)
@@ -111,6 +118,7 @@ def normalise_boundary(boundary: dict[str, Any] | str | None, dimension: int) ->
     out: dict[str, str] = {}
     for name in names:
         kind = str(raw.get(name, "dirichlet")).strip().lower()
+        kind = _KIND_ALIASES.get(kind, kind)
         if kind not in BOUNDARY_KINDS:
             raise ValueError(
                 f"Unknown boundary condition {raw.get(name)!r} on edge {name!r}; expected one of {', '.join(BOUNDARY_KINDS)}."
@@ -126,17 +134,60 @@ def periodic_axes(boundary: dict[str, str], dimension: int) -> tuple[bool, ...]:
     return tuple(boundary[f"{axis}0"] == "periodic" for axis in AXIS_NAMES[:dimension])
 
 
+def _robin_edge(edge: str, value: Any) -> tuple[float, Any]:
+    """h/k and u_inf of a convection edge.
+
+    Only the named form is read. An expression such as "25*(20 - u)" does not say whether it is the heat flux or the
+    derivative du/dn, and the two differ by the factor k.
+    """
+    if not isinstance(value, dict):
+        raise ValueError(
+            f"Edge {edge!r} exchanges heat with a fluid (-k du/dn = h (u - u_inf)): give its boundary value as "
+            f"{ROBIN_FORM} with the question's h, k and fluid temperature, not as {value!r}."
+        )
+    given: dict[str, Any] = {}
+    for key, entry in value.items():
+        name = _ROBIN_KEYS.get(str(key).strip().lower())
+        if name is None or name in given:
+            raise ValueError(f"Edge {edge!r}: {key!r} is unknown or given twice; the values are {ROBIN_FORM}.")
+        given[name] = entry
+    missing = [name for name in ("h", "k", "u_inf") if given.get(name) in (None, "")]
+    if missing:
+        raise ValueError(f"Edge {edge!r} exchanges heat with a fluid and lacks {', '.join(missing)}; give {ROBIN_FORM}.")
+    try:
+        h, k = float(given["h"]), float(given["k"])
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Edge {edge!r}: h and k must be numbers, got {given['h']!r} and {given['k']!r}.") from exc
+    if not (math.isfinite(h) and h >= 0.0 and math.isfinite(k) and k > 0.0):
+        raise ValueError(f"Edge {edge!r}: h must be zero or more and k positive, got h = {h:g} and k = {k:g}.")
+    return h / k, given["u_inf"]
+
+
 class BoundaryData:
-    """The prescribed values g on the Dirichlet and Neumann edges, parsed once and evaluated at any time."""
+    """The prescribed values on the edges, parsed once and evaluated at any time: g on a Dirichlet or Neumann edge,
+    u_inf on a Robin edge, whose h/k is in `transfer`."""
 
     def __init__(self, grid: Grid, boundary: dict[str, str], values: dict[str, Any] | None, parameters: dict[str, float]):
         self.grid = grid
         self.boundary = boundary
         self._exprs: dict[str, Any] = {}
         self._numbers: dict[str, float] = {}
+        self.transfer: dict[str, float] = {}
         symbols = (*AXIS_NAMES[: grid.dimension], "t")
-        for edge, value in (values or {}).items():
-            edge = str(edge).strip().lower()
+        given = {str(edge).strip().lower(): value for edge, value in (values or {}).items()}
+        for axis in AXIS_NAMES[: grid.dimension]:
+            if axis in given:  # one value for both edges of an axis, as for the boundary kinds
+                both = given.pop(axis)
+                given.setdefault(f"{axis}0", both)
+                given.setdefault(f"{axis}1", both)
+        for edge, kind in boundary.items():
+            if kind == "robin":
+                self.transfer[edge], given[edge] = _robin_edge(edge, given.get(edge))
+            elif isinstance(given.get(edge), dict):
+                raise ValueError(f"Edge {edge!r} has the values of a convection edge but is {kind!r}; make it 'robin'.")
+            elif kind == "neumann" and isinstance(given.get(edge), str) and re.search(r"\bu\b", given[edge]):
+                _robin_edge(edge, given[edge])  # du/dn that depends on u is a convection edge: says how to write it
+        for edge, value in given.items():
             if edge not in boundary:
                 raise ValueError(f"A boundary value was given for {edge!r}, which is not an edge of this domain.")
             if boundary[edge] == "periodic":
@@ -148,7 +199,8 @@ class BoundaryData:
             else:
                 self._exprs[edge] = parse_field(str(value), symbols=symbols, parameters=parameters)
         self.time_dependent = any("t" in {str(s) for s in e.free_symbols} for e in self._exprs.values())
-        self.homogeneous = not self._exprs and all(v == 0.0 for v in self._numbers.values())
+        self.exchanges = any(v > 0.0 for v in self.transfer.values())
+        self.homogeneous = not self._exprs and all(v == 0.0 for v in self._numbers.values()) and not self.exchanges
 
     def edge_points(self, edge: str) -> dict[str, np.ndarray]:
         """The coordinates of the grid nodes on one edge."""
@@ -161,7 +213,7 @@ class BoundaryData:
         return {"x": x, "y": np.full(len(x), y[0] if edge == "y0" else y[-1])}
 
     def values(self, edge: str, t: float) -> np.ndarray:
-        """g along one edge at time t (zero when nothing was prescribed)."""
+        """g (u_inf on a Robin edge) along one edge at time t (zero when nothing was prescribed)."""
         points = self.edge_points(edge)
         length = len(next(iter(points.values())))
         if edge in self._exprs:
@@ -169,6 +221,20 @@ class BoundaryData:
             out = evaluate_points(self._exprs[edge], points, t=t, symbols=symbols)
             return np.broadcast_to(np.asarray(out, dtype=float), (length,)).copy()
         return np.full(length, self._numbers.get(edge, 0.0))
+
+    def outward_derivative(self, edge: str, t: float, u_edge: Any) -> np.ndarray:
+        """du/dn on a Neumann edge (prescribed) or a Robin edge ((h/k)(u_inf - u), from the value on the edge)."""
+        if edge in self.transfer:
+            return np.asarray(self.transfer[edge] * (self.values(edge, t) - u_edge), dtype=float)
+        return self.values(edge, t)
+
+    def inverse_h2(self) -> float:
+        """The sum over the axes of 1/h^2, which bounds the discrete Laplacian (its eigenvalues are at most 4 times
+        it). A Robin edge adds h_t/(2 h) to its axis, with h_t the h/k of the edge."""
+        total = 0.0
+        for axis, h in zip(AXIS_NAMES, self.grid.spacing, strict=False):
+            total += 1.0 / h**2 + max(self.transfer.get(f"{axis}{end}", 0.0) for end in (0, 1)) / (2.0 * h)
+        return total
 
 
 def edge_slice(edge: str, dimension: int) -> tuple[Any, ...]:
@@ -201,16 +267,17 @@ def dirichlet_values(data: BoundaryData, t: float, out: np.ndarray) -> np.ndarra
 
 
 def neumann_forcing(data: BoundaryData, t: float) -> np.ndarray:
-    """The term the Neumann data adds to the discrete Laplacian, 2 g / h at every node of a Neumann edge.
+    """The term the edge data adds to the discrete Laplacian, 2 g / h at every node of a Neumann edge.
 
     With a ghost node u_ghost = u_inner + 2 h g the centred second difference at the edge is
-    (2 u_inner - 2 u_edge) / h^2 + 2 g / h: the first part is in the operator, this is the second.
+    (2 u_inner - 2 u_edge) / h^2 + 2 g / h: the first part is in the operator, this is the second. On a Robin edge
+    g = (h/k)(u_inf - u_edge): the part with u_edge is in the operator and the part with u_inf is here.
     """
     out = np.zeros(data.grid.shape)
     for edge, kind in data.boundary.items():
-        if kind == "neumann":
+        if kind in ("neumann", "robin"):
             h = data.grid.spacing[AXIS_NAMES.index(edge[0])]
-            out[edge_slice(edge, data.grid.dimension)] += 2.0 * data.values(edge, t) / h
+            out[edge_slice(edge, data.grid.dimension)] += 2.0 * data.transfer.get(edge, 1.0) * data.values(edge, t) / h
     return out
 
 

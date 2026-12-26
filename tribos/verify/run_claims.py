@@ -8,6 +8,7 @@ summary of a phase that integrated nothing, does not.
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Mapping
 from typing import Any
@@ -38,6 +39,8 @@ _NOT_A_RESULT = {
 }
 _PRINTED = re.compile(r"(?<![\w.])[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?(?![\w.]*\w)")
 _MAX_LIST, _MAX_PRINTED = 12, 40  # a longer series holds a number near almost any value
+_FORMULA = re.compile(r"\\(?:sum|int|exp|sqrt|sin|cos|tan|ln|log|lambda|d?frac)\b|\be\s*\^|\bexp\b")
+_CONVERSIONS = (1.0, 60.0, 3600.0, 1 / 60.0, 1 / 3600.0, *(10.0 ** n for n in (-9, -6, -3, -2, -1, 1, 2, 3, 6, 9)))
 _MIN_DIGITS = 3  # fewer digits agree with some number of a run by chance
 
 
@@ -128,6 +131,33 @@ def replaced_results(answer: str, question: str, tool_results: Mapping[str, Any]
     return [f"it states {end[:80]}, but the tools computed {f'{value:.6g} {unit}'.strip()} ({name})"]
 
 
+def value_without_a_run(answer: str, question: str, tool_results: Mapping[str, Any] | None) -> list[str]:
+    """The final value of an answer to a question whose value no tool computed: worked out by hand or made up. A value that
+    some tool did return, or that the question itself gives, is none; neither is a formula in the box."""
+    from .answer_match import boxed, results
+
+    given = [x for _key, name, data in _succeeded(tool_results)
+             if not (name == "codeact" and isinstance(data, Mapping) and data.get("stopped") != "final answer") for x in _numbers(data)]
+    asked = _numbers(question)
+    end = boxed(answer)
+    if end:
+        if _FORMULA.search(re.split(r"\\approx|\\simeq|≈|=", end)[-1]):
+            return []
+        stated = [(end, r) for r in results(end)]
+    else:
+        lead = next((p for p in re.split(r"\n\s*\n", (answer or "").strip()) if p.strip()), "")
+        # Without a box only a number with a unit is read as the result: "Bi = 1.5" is a step on the way.
+        stated = [(s, r) for s in re.split(r"(?<=[.!?])\s+", lead) if not _FORMULA.search(s) for r in results(s) if r[2]]
+    for text, (digits, power, _unit) in stated:
+        value = float(digits.replace("−", "-")) * 10.0 ** power
+        half_step = 0.501 * 10.0 ** (power - len(digits.partition(".")[2]))
+        if any(math.isclose(value, q * factor, rel_tol=1e-6) for q in asked for factor in _CONVERSIONS):
+            continue  # a number of the question, also in another unit
+        if not any(abs(value - g) <= half_step for g in given):
+            return [re.sub(r"\s+", " ", text).strip()[:160]]
+    return []
+
+
 def _made(run_words: str, stated: str, tool_results: Mapping[str, Any] | None) -> bool:
     """A tool that can do what these words say it did succeeded, or some tool returned the stated value."""
     from .answer_match import results
@@ -159,4 +189,4 @@ def unrun_calculations(answer: str, tool_results: Mapping[str, Any] | None) -> l
     return out[:3]
 
 
-__all__ = ["confirmed_values", "doubts", "replaced_results", "result_of_a_run", "unrun_calculations"]
+__all__ = ["confirmed_values", "doubts", "replaced_results", "result_of_a_run", "unrun_calculations", "value_without_a_run"]

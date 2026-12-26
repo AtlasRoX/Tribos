@@ -25,7 +25,13 @@ A question about a system that changes in time (an equation of motion, a populat
 to integrate it, runs the same loop: the model has it integrated by a simulation or a script. The loop is done only when
 the value asked for was computed; a property lookup or a unit conversion does not count. If the loop ends without it, a
 Python session (`tribos/agentic/codeact.py`) tries the question, and is told which calls were refused and why. If that
-gives no value either, the writer is told to say that the result was not computed and to give no number for it.
+gives no value either, the model writes one program from the question alone, which Tribos runs
+(`run_last_program` in `tribos/agents/orchestration/codeact_stage.py`). If that fails too, the writer is told to say that
+the result was not computed and to give no number for it, and the verifier reports an answer that gives one all the same.
+
+Transient conduction with a surface cooled by a fluid is solved by `dynamis_solve_pde`: the edge is `robin`, with
+`{"h": ..., "k": ..., "u_inf": ...}` as its boundary value. An expression in its place is refused, because it does not
+say whether it is a heat flux or a derivative, and the two differ by the factor k.
 
 Each simulation is run twice, without a model call:
 
@@ -46,7 +52,8 @@ or when nothing computed it and the answer gives no value: it would only repeat 
 effort keep their thinking.
 
 The answer check (`tribos/verify/run_claims.py`) reports an answer that gives the result of a numerical run no tool made,
-and a final result that differs from the computed one.
+a final value that no tool computed when the value asked for stayed open, and a final result that differs from the
+computed one.
 
 It may finish only with results that `tribos/harness/engineering_gates.py` confirms:
 

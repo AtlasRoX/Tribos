@@ -14,6 +14,7 @@ import re
 from typing import Any
 
 from ...harness.engineering_gates import halved_quantities
+from ...verify.answer_match import boxed
 from ..result_keys import CODEACT
 from .context import RunContext, logger, mark_layer
 
@@ -164,7 +165,59 @@ def simulation_note(run: RunContext) -> list[str]:
                 "result of the answer. Do not work it out again by hand."]
     return ["NOT COMPUTED: no tool of this run computed the value asked for. Say so in the first sentence, set up the equations "
             "with their numbers, and say how they can be solved. Give no value for it, not even an estimate, and put nothing in a "
-            "box. The only exception is an exact formula that you evaluate in full in the answer."]
+            "box. Do not evaluate a formula by hand instead: a root, a series or an exponential worked out without a tool is a guess."]
+
+
+def _misread(run: RunContext, code: str) -> str:
+    halved = halved_quantities(run.clean_query or run.query or "", [code])
+    return f"This uses {' and '.join(halved)} that the question gives." if halved else ""
+
+
+async def _check_session(run: RunContext, data: dict[str, Any]) -> None:
+    """Add what speaks for and against the value a session computed: a misread number, and the same code run again."""
+    from ...harness.second_run import session_second_run
+
+    said = _misread(run, "\n".join(c["code"] for c in data["cells"] if c["status"] == "ok"))
+    if said:
+        data["doubts"] = [f"The result may rest on a misread number. {said}"]
+    try:
+        data["second_run"] = await asyncio.to_thread(session_second_run, data["cells"], data["final"])
+    except Exception as exc:  # noqa: BLE001 - without a second run the result stands unchecked
+        logger.info("second run of the Python session skipped: %s", exc)
+
+
+async def run_last_program(run: RunContext) -> None:
+    """The last attempt at a value that neither the engineering loop nor the Python session computed: one program, written
+    from the question alone, so that nothing of the failed attempts leads it. Its result is recorded as a session, in the
+    place of the failed one, whose printed numbers answer nothing. Without a result the run says so (`ctx.value_open`),
+    and the verifier reports an answer that gives a value all the same."""
+    from ...agentic.codeact import session_available
+    from ...tools.registry import ToolResult
+    from .llm_call import budget_admits
+    from .second_solve import option_letters, question_of, solve_from_question
+
+    if not simulation_open(run) or session_answered(run):
+        return
+    if (session_available() and run.llm_ok and not getattr(run.ctx, "suppress_simulation", False)
+            and not option_letters(question_of(run)) and budget_admits(run, 1)):
+        await run.emit("codeact", "Writing one program from the question alone", "no attempt has computed the value yet", status="running")
+        try:
+            solved = await solve_from_question(run)
+        except Exception as exc:  # noqa: BLE001 - a failed attempt never blocks the answer
+            logger.info("the last program was skipped: %s: %s", type(exc).__name__, exc)
+            solved = None
+        if solved is not None and solved.program:
+            value = boxed(solved.text)
+            cell = {"code": solved.program, "status": "ok", "stdout": f"RESULT: {value}", "error": ""}
+            data: dict[str, Any] = {"question": question_of(run)[:2000], "cells": [cell], "final": value, "stopped": "final answer",
+                                    "steps": 1, "ok_cells": 1}
+            await _check_session(run, data)
+            run.tool_results[CODEACT] = ToolResult(success=True, tool_name=CODEACT, data=data)
+            run.execution_artifacts[CODEACT] = data
+        found = session_answered(run)
+        await run.emit("codeact", "A program computed the value" if found else "The value was not computed",
+                       str(solved.text)[:200] if found and solved else "", status="done" if found else "error")
+    run.ctx.value_open = not session_answered(run)
 
 
 async def run_codeact(run: RunContext) -> None:
@@ -186,12 +239,8 @@ async def run_codeact(run: RunContext) -> None:
         await run.emit("codeact", f"Python cell {n}: {cell['status']}", (first[0] if first else "")[:200],
                        status="running")
 
-    def misread(code: str) -> str:
-        halved = halved_quantities(run.clean_query or run.query or "", [code])
-        return f"This uses {' and '.join(halved)} that the question gives." if halved else ""
-
     def remark(code: str) -> str:
-        said = misread(code)
+        said = _misread(run, code)
         return said and (f"{said} Read that part of the question again, word by word. If the number was misread, correct it and run the "
                          "calculation again. If it is right, say why in the final answer.")
 
@@ -204,15 +253,7 @@ async def run_codeact(run: RunContext) -> None:
         return
     ok = data["ok_cells"] > 0
     if ok and simulation_open(run):
-        said = misread("\n".join(c["code"] for c in data["cells"] if c["status"] == "ok"))
-        if said:
-            data["doubts"] = [f"The result may rest on a misread number. {said}"]
-        from ...harness.second_run import session_second_run
-
-        try:
-            data["second_run"] = await asyncio.to_thread(session_second_run, data["cells"], data["final"])
-        except Exception as exc:  # noqa: BLE001 - without a second run the result stands unchecked
-            logger.info("second run of the Python session skipped: %s", exc)
+        await _check_session(run, data)
     run.tool_results[CODEACT] = ToolResult(success=ok, tool_name=CODEACT, data=data,
                                            error=None if ok else "no Python cell ran successfully")
     run.execution_artifacts[CODEACT] = data
@@ -221,4 +262,4 @@ async def run_codeact(run: RunContext) -> None:
                    f"{data['ok_cells']} of {data['steps']} cells ran; {data['stopped']}", status="done" if ok else "error")
 
 
-__all__ = ["nothing_left_to_work_out", "run_codeact", "simulation_note", "simulation_open", "wants_codeact"]
+__all__ = ["nothing_left_to_work_out", "run_codeact", "run_last_program", "simulation_note", "simulation_open", "wants_codeact"]
