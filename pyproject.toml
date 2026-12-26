@@ -27,6 +27,8 @@ dependencies = [
   "CoolProp==8.0.0",
   # Cheminformatics: structure facts and stereodescriptors from SMILES (physis_molecule, physis_stereo).
   "rdkit==2026.3.6",
+  # Brings the OPSIN jar (names to structures, tribos/physis/opsin.py). Java 8 or later; without it OPSIN is unused.
+  "py2opsin==1.3.0",
   "mpmath==1.3.0",
   "networkx==3.7",
   "numpy==1.26.4",

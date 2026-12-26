@@ -235,6 +235,8 @@ Searches the Wikipedia REST API for definitions, theorems, and concepts across m
 ### `physis_molecule`
 
 Exact structure facts for organic molecules given as SMILES, computed with RDKit (`tribos/physis/chemistry.py`).
+The chemistry agent also turns compound names in answer options into structures: `tribos/physis/names.py` first, then
+OPSIN (`tribos/physis/opsin.py`), which runs on this computer and needs Java 8 or later.
 
 - **Domain**: `physis`
 - **Adapter Type**: `LOCAL_COMPUTE`

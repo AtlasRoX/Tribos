@@ -277,7 +277,7 @@ flowchart LR
 | **Axiom** | Exact symbolic mathematics: solving, calculus, ODEs, linear algebra, number theory, identities | SymPy, mpmath |
 | **Dynamis** | Simulation and analysis: ODE/IVP, PDEs, stability, continuation, fitting, optimisation | SciPy |
 | **Calcula** | Sandboxed Python and dataset profiling (CSV, TSV, HDF5, MAT, Parquet, XLSX) | NumPy, Pandas, Matplotlib |
-| **Physis** | CODATA 2022 constants, units and dimensional checks, materials data, engineering calculators, real-fluid properties, organic structures and stereochemistry | Pint, NIST CODATA, CoolProp, RDKit |
+| **Physis** | CODATA 2022 constants, units and dimensional checks, materials data, engineering calculators, real-fluid properties, organic structures and stereochemistry | Pint, NIST CODATA, CoolProp, RDKit, OPSIN (optional, needs Java) |
 | **Archivon** | Literature search and citation grounding, papers read and reproduced | arXiv, zbMATH, Crossref, OpenAlex, Semantic Scholar, NASA ADS |
 | **Formal** | Proof formalisation and checking with an axiom audit | Lean 4 |
 | **Continuum** (optional) | Parametric 3D parts, stress, flow and analog circuits, with checks that decide whether a result counts as verified | CadQuery, Gmsh, CalculiX, OpenFOAM, ngspice |

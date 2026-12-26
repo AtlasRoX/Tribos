@@ -17,7 +17,7 @@ Precedence for state directories: a specific variable (`TRIBOS_MEMORY_DIR`, `TRI
 `TRIBOS_UPLOAD_ROOT`, `TRIBOS_JOBS_DIR`, `TRIBOS_TOOL_CACHE_DIR`) wins over `TRIBOS_DATA_DIR`; with
 neither set, every store keeps its historical location under the workspace.
 
-271 variables.
+272 variables.
 
 ## State directories
 
@@ -342,6 +342,7 @@ neither set, every store keeps its historical location under the workspace.
 
 | Variable | Type | Default | Read at | Description |
 | --- | --- | --- | --- | --- |
+| `JAVA_HOME` | path | unset | `tribos/physis/opsin.py` | Java installation that runs OPSIN (compound names to structures) when java is not on PATH; without Java, names outside the built-in grammar stay unread. |
 | `TRIBOS_BEST_OF_N` | bool | `true` | `tribos/agents/authoritative_orchestrator.py`<br>`tribos/agents/orchestration/best_of_n.py` | Revise or redraft a mathematical first draft in which the auditor finds a false statement, and keep the most accurate version. |
 | `TRIBOS_CHEM_AGENT` | bool | `true` | `tribos/agentic/chem_agent.py` | Run the chemistry agent on organic-chemistry questions: the model works the reaction as SMILES, code checks each structure and matches the target to the options, one repair on a mismatch. |
 | `TRIBOS_CODEACT` | bool | `true` | `tribos/agentic/codeact.py`<br>`tribos/agents/authoritative_orchestrator.py` | Work computational questions in a persistent Python session, the model writing and fixing code step by step (CodeAct). |

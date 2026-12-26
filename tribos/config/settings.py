@@ -421,6 +421,8 @@ _SETTINGS: Sequence[Setting] = (
     # --- Mathematics agent -----------------------------------------------------------------------------------------
     Setting("TRIBOS_MATH_AGENT", "bool", True, "Run the verified mathematics agent (bounded ReAct loop over the Axiom tools with an independent verifier) on mathematical questions.", _MATH),
     Setting("TRIBOS_CHEM_AGENT", "bool", True, "Run the chemistry agent on organic-chemistry questions: the model works the reaction as SMILES, code checks each structure and matches the target to the options, one repair on a mismatch.", _MATH),
+    Setting("JAVA_HOME", "path", None, "Java installation that runs OPSIN (compound names to structures) when java is not "
+            "on PATH; without Java, names outside the built-in grammar stay unread.", _MATH),
     Setting("TRIBOS_MC_VOTES", "int", 1, "Drafts that vote on a choose-one question's option (self-consistency); 1 is off, 3 or 5 multiply the drafting cost and keep the majority option.", _MATH, min=1, max=9),
     Setting("TRIBOS_MATH_AGENT_MAX_STEPS", "int", 12, "Tool calls one mathematics-agent run may make.", _MATH, min=2, max=40),
     Setting("TRIBOS_MATH_AGENT_MAX_REPAIRS", "int", 4, "Local repairs of one failed step before the agent switches strategy.", _MATH, min=0, max=10),

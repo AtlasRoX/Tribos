@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from collections import Counter
 from html import escape
 from typing import Any
 
@@ -38,7 +39,7 @@ MAX_REPAIRS = 1
 # question that already turns on a structure (tribos.physis.chemistry.is_structure_question).
 _REACTION_RE = re.compile(
     r"\b(?:treated|heated|reacted|reacts?|reaction|refluxed|stirred|forming|formed|product|products|synthes\w+|"
-    r"starting\s+material|reagents?|mechanism|rearrangement|cycloaddition|condensation|oxidation|reduction|"
+    r"starting\s+materials?|reagents?|mechanism|rearrangement|cycloaddition|condensation|oxidation|reduction|"
     r"hydrolysis|elimination|substitution|addition|ozonolysis|hydrogenation|bromination|nitration|NMR|"
     r"mass\s+spectrum|IR\s+spectrum)\b", re.I)
 _ORGANIC_NAME_RE = re.compile(
@@ -59,7 +60,8 @@ SOLVE_SYSTEM = (
     "[phase:chem_agent] You are Chemeia, an organic chemistry specialist. Solve the question by working the "
     "chemistry step by step: the role of every reagent, the mechanism, each intermediate, then the compound the "
     "question asks about (the target: usually the final product, but a starting material, reagent or intermediate "
-    "when that is what is asked; for a question about a property, the compound that has it) and the answer. Write "
+    "when that is what is asked; for a question about a property, the compound that has it; when several compounds "
+    "are asked for together, all of them in one SMILES, joined by '.') and the answer. Write "
     "every structure as a valid SMILES. Where the chemistry decides a configuration, write it: @ or @@ at each "
     "stereocentre, / and \\ for each double bond. Code will parse every structure, compute its formula and match your "
     "target against the answer options exactly, so a SMILES that is not the compound you mean fails its check. Name "
@@ -161,16 +163,66 @@ def _fully_specified(smiles: str) -> bool:
     return bool(infos) and all(i.specified == Chem.StereoSpecified.Specified for i in infos)
 
 
-def option_structures(question: str) -> list[dict[str, Any]]:
-    """Each answer option whose structure code can build: from its SMILES, or from its name (tribos.physis.names) with
-    its stereodescriptors assigned. Options naming several compounds ("A = ..., B = ...") are left out."""
-    from ..agents.question_text import is_choice_question, option_texts
-    from ..physis.chemistry import assign_descriptors, parse_descriptors, _element_for_locant, _stereo_elements, _take_locants
+_JOINED_RE = re.compile(r"\s+(?:and|plus|with)\s+|\s*;\s*|\s+\+\s+")
+
+
+def _compounds(body: str) -> list[str]:
+    """The compound names of an option: one, or the parts of "1-vinylcyclohex-1-ene and methyl hex-2-ynoate"; [] for
+    prose."""
+    parts = [p.strip().rstrip(".,") for p in _JOINED_RE.split(body.strip().rstrip("."))]
+    if "=" in body or len(body) > 300 or not all(p and len(p.split()) <= 3 for p in parts):
+        return []
+    return parts
+
+
+def _built(name: str, read: dict[str, str]) -> str:
+    """The structure of one compound name: from the built-in grammar with its descriptors, else as OPSIN read it."""
+    from ..physis.chemistry import (
+        _cip,
+        _element_for_locant,
+        _parse,
+        _stereo_elements,
+        _take_locants,
+        assign_descriptors,
+        parse_descriptors,
+    )
     from ..physis.names import parse_name
+
+    parsed = parse_name(name)
+    if parsed is None or not parsed.descriptors:
+        return parsed.smiles if parsed is not None else read.get(name, "")
+    try:
+        from rdkit import Chem
+
+        base = _parse(parsed.smiles)
+        labels = _take_locants(base, parsed.locants or None)
+        Chem.RemoveStereochemistry(base)
+        elements = _stereo_elements(base)
+        wanted = {_element_for_locant(base, elements, labels, loc, letter): letter
+                  for loc, letter in parse_descriptors(parsed.descriptors)}
+        assigned = assign_descriptors(base, wanted)
+        return Chem.MolToSmiles(_cip(assigned)) if assigned is not None else ""
+    except Exception:  # noqa: BLE001 - descriptors that cannot be assigned leave the name unbuilt
+        return ""
+
+
+def option_structures(question: str) -> list[dict[str, Any]]:
+    """Each answer option whose structure code can build: from its SMILES, or from the name of its compound or compounds
+    (tribos.physis.names, then OPSIN). Options with labelled compounds ("A = ..., B = ...") are left out."""
+    from ..agents.question_text import is_choice_question, option_texts
+    from ..physis.names import parse_name
+    from ..physis.opsin import structures
 
     if not is_choice_question(question or ""):
         return []
     out: list[dict[str, Any]] = []
+    named: list[tuple[str, list[str]]] = []
+    for text in option_texts(question):
+        mark = _OPTION_MARK_RE.match(text)
+        if mark and not _OPTION_SMILES_RE.search(text):
+            named.append((mark.group(1).upper(), _compounds(text[mark.end():].strip().split("\n")[0].strip())))
+    read = structures(n for _, names in named for n in names if parse_name(n) is None)  # one call for all of them
+    by_letter = dict(named)
     for text in option_texts(question):
         mark = _OPTION_MARK_RE.match(text)
         if not mark:
@@ -178,39 +230,72 @@ def option_structures(question: str) -> list[dict[str, Any]]:
         # The last option runs on to the end of the question ("... Choose the single correct option ..."): an option
         # is its first line, or its first block when the option itself spans lines (a name, then its SMILES).
         rest = text[mark.end():].strip()
-        letter, body = mark.group(1).upper(), rest.split("\n")[0].strip()
+        letter = mark.group(1).upper()
         smiles = ""
         source = ""
+        compounds = 1
         m = _OPTION_SMILES_RE.search(rest)
         if m:
             smiles, source = m.group(1).rstrip(".,;"), "smiles"
-        elif "=" not in body and len(body.strip().rstrip(".").split()) <= 2 and len(body) <= 200:
-            parsed = parse_name(body.rstrip("."))
-            if parsed is not None:
-                smiles, source = parsed.smiles, "name"
-                if parsed.descriptors:
-                    try:
-                        from ..physis.chemistry import _cip, _parse
-                        from rdkit import Chem
-
-                        base = _parse(parsed.smiles)
-                        labels = _take_locants(base, parsed.locants or None)
-                        Chem.RemoveStereochemistry(base)
-                        elements = _stereo_elements(base)
-                        wanted = {_element_for_locant(base, elements, labels, loc, letter_): letter_
-                                  for loc, letter_ in parse_descriptors(parsed.descriptors)}
-                        assigned = assign_descriptors(base, wanted)
-                        smiles = Chem.MolToSmiles(_cip(assigned)) if assigned is not None else ""
-                    except Exception:  # noqa: BLE001 - descriptors that cannot be assigned leave the option unbuilt
-                        smiles = ""
+        elif by_letter.get(letter):
+            built = [_built(name, read) for name in by_letter[letter]]
+            smiles, source, compounds = ".".join(built) if all(built) else "", "name", len(built)
         if not smiles:
             continue
         iso, flat = _canonical(smiles), _canonical(smiles, isomeric=False)
         if iso is None or flat is None:
             continue
         out.append({"option": letter, "source": source, "smiles": iso[0], "constitution": flat[0], "formula": iso[1],
-                    "stereo": _fully_specified(iso[0])})
+                    "stereo": _fully_specified(iso[0]), "compounds": compounds})
     return out
+
+
+_ASKS_START_RE = re.compile(r"(?i)\bstarting\s+(?:material|compound)|\bprecursors?\b|"
+                            r"\b(?:required|needed|used)\s+to\s+(?:synthesi[sz]e|prepare|make)\b")
+
+
+def _atoms(formula: str) -> Counter[str]:
+    uncharged = re.sub(r"[+-]\d*$", "", formula)
+    return Counter({element: int(n or 1) for element, n in re.findall(r"([A-Z][a-z]?)(\d*)", uncharged)})
+
+
+def atom_balance(question: str, options: list[dict[str, Any]]) -> dict[str, Any]:
+    """For "which starting materials give X": how the atoms of each option differ from those of X. A difference is no
+    error: a reagent or a by-product can make it up, and then the answer has to name it. {} for any other question."""
+    from ..agents.question_text import option_texts
+    from ..physis.names import parse_name
+    from ..physis.opsin import name_candidates, structures
+
+    texts = option_texts(question or "")
+    stem = (question or "").split(texts[0])[0] if texts else ""
+    if not options or not _ASKS_START_RE.search(stem):
+        return {}
+    names = name_candidates(stem)
+    read = structures(n for n in names if parse_name(n) is None)
+    found = {n: c[1] for n in names if (s := _built(n, read)) and (c := _canonical(s)) is not None}
+    if len(found) != 1:
+        return {}  # no compound, or several: which of them is made is not code's to say
+    (name, formula), = found.items()
+    target = _atoms(formula)
+    differences = {}
+    for o in options:
+        have = _atoms(o["formula"])
+        off = {e: have[e] - target[e] for e in sorted(have | target) if have[e] != target[e]}
+        differences[o["option"]] = ", ".join(f"{abs(n)} {e} too {'many' if n > 0 else 'few'}" for e, n in off.items())
+    return {"target": name, "formula": formula, "differences": differences}
+
+
+def balance_note(balance: dict[str, Any], answer: str) -> str:
+    """What the atom count says about the chosen option, when it differs from the target and another option does not."""
+    differences = balance.get("differences") or {}
+    even = [letter for letter, off in differences.items() if not off]
+    off = differences.get(_letter(answer))
+    if not off or not even:
+        return ""
+    return (f"Atom count by code: the compounds of option {_letter(answer)} have {off} for {balance['target']} "
+            f"({balance['formula']}). The atoms of option {', '.join(even)} are exactly those of the target. If a "
+            "further reagent or a by-product makes up the difference, name it and say why the question leaves it out; "
+            "otherwise choose again.")
 
 
 def check_solution(question: str, solution: ChemSolution, options: list[dict[str, Any]] | None = None) -> dict[str, Any]:
@@ -246,6 +331,10 @@ def check_solution(question: str, solution: ChemSolution, options: list[dict[str
         }
     options = option_structures(question) if options is None else options
     report["options"] = [{k: o[k] for k in ("option", "source", "formula", "smiles")} for o in options]
+    if canon is not None and "." not in canon[0]:
+        # One compound is never the mixture "X and Y": such an option is not compared, and that is no disagreement.
+        options = [o for o in options if o.get("compounds", 1) == 1]
+    report["compared"] = [o["option"] for o in options]
     if canon is not None and options:
         flat = _canonical(product.smiles, isomeric=False)
         constitution = [o["option"] for o in options if flat is not None and o["constitution"] == flat[0]]
@@ -265,7 +354,7 @@ def _status(report: dict[str, Any], answer: str) -> str:
     if report["invalid"]:
         return "invalid"
     match = report.get("match") or {}
-    if not report.get("options"):
+    if not report.get("compared"):
         return "checked"  # structures valid; no option structure to compare with
     chosen = _letter(answer)
     exact, constitution = match.get("exact") or [], match.get("constitution") or []
@@ -275,7 +364,7 @@ def _status(report: dict[str, Any], answer: str) -> str:
         if chosen and chosen not in constitution:
             return "mismatch"
         return "matched" if len(constitution) == 1 else "constitution_matched"
-    if chosen and any(o["option"] == chosen for o in report["options"]):
+    if chosen in report["compared"]:
         return "mismatch"  # the chosen option was built and is not the target
     return "unmatched"
 
@@ -311,6 +400,16 @@ def _esc(value: Any, limit: int = 400) -> str:
     return escape(text[:limit] + ("..." if len(text) > limit else ""), quote=True)
 
 
+def _balance_xml(balance: dict[str, Any]) -> list[str]:
+    if not balance:
+        return []
+    return [f'<atom_count target="{_esc(balance["target"], 200)}" formula="{_esc(balance["formula"], 40)}" '
+            'note="counted by code; a difference means that a further reagent or a by-product is needed, not '
+            'that the option is wrong">',
+            *(f'<option letter="{_esc(letter, 4)}">{_esc(off or "the same atoms as the target", 200)}</option>'
+              for letter, off in balance["differences"].items()), "</atom_count>"]
+
+
 def evidence_xml(solution: ChemSolution, report: dict[str, Any], repaired: bool) -> str:
     match = report.get("match") or {}
     product = report.get("target") or {}
@@ -339,6 +438,7 @@ def evidence_xml(solution: ChemSolution, report: dict[str, Any], repaired: bool)
         lines.append(f'<option_match exact="{_esc(", ".join(match.get("exact") or []) or "none")}" '
                      f'same_constitution="{_esc(", ".join(match.get("constitution") or []) or "none")}" '
                      f'same_formula="{_esc(", ".join(match.get("same_formula") or []) or "none")}"/>')
+    lines.extend(_balance_xml(report.get("balance") or {}))
     for problem in report.get("invalid") or []:
         lines.append(f"<invalid>{_esc(problem, 300)}</invalid>")
     if solution.key_reasoning:
@@ -395,6 +495,7 @@ class ChemAgentPhase(AgentPhase):
         from .llm import AgentLLMUnavailable, BudgetExhausted
 
         options = await asyncio.to_thread(option_structures, question)
+        balance = await asyncio.to_thread(atom_balance, question, options)
         user = f"<question>\n{question}\n</question>"
         solution: ChemSolution | None = None
         report: dict[str, Any] = {}
@@ -409,7 +510,9 @@ class ChemAgentPhase(AgentPhase):
             # Structure checks are CPU work (RDKit, 3D embedding, symmetry): off the event loop, so a large molecule
             # never stalls the other runs sharing it.
             report = await asyncio.to_thread(check_solution, question, reply, options)
-            feedback = repair_feedback(report, reply.answer)
+            report["balance"] = balance
+            notes = (repair_feedback(report, reply.answer), balance_note(balance, reply.answer))
+            feedback = "\n".join(filter(None, notes))
             if not feedback or attempt == MAX_REPAIRS:
                 break
             repaired = True
@@ -426,7 +529,7 @@ class ChemAgentPhase(AgentPhase):
                "solution": solution.model_dump(), "report": report}
         state.artifacts[PHASE_KEY] = art
         state.evidence_sections.append(evidence_xml(solution, report, repaired))
-        note = brief_note(report, solution.answer)
+        note = " ".join(filter(None, (brief_note(report, solution.answer), balance_note(balance, solution.answer))))
         (state.brief_notes if report.get("status") in ("matched", "constitution_matched", "checked")
          else state.scope_notes).append(note)
         ok = report.get("status") in ("matched", "constitution_matched", "checked")

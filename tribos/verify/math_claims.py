@@ -811,6 +811,8 @@ class _Env:
         # relative precision.
         self.ulps: dict[str, float] = {}
         self.func_rel: dict[str, float] = {}
+        # Functions known at one moment only ("x = 77.293 m" at the end, for x(t)): no other moment and no rate follows.
+        self.at_one_moment: set[str] = set()
         self.func_dec: dict[str, list[str]] = {}
         self.bound_heading: dict[str, str] = {}  # symbol -> heading of the statement that bound it
         self.bound_case: dict[str, str | None] = {}  # symbol -> case id under which it was bound
@@ -906,7 +908,10 @@ class _Env:
             if not isinstance(e, AppliedUndef):
                 return False
             d = split_deriv(type(e).__name__)
-            return canonical_name(d[0] if d else type(e).__name__) in funcs
+            c = canonical_name(d[0] if d else type(e).__name__)
+            if c in self.at_one_moment and (d or any(arg != self.var for arg in e.args)):
+                return False
+            return c in funcs
 
         def apply(e: Any) -> sp.Expr:
             name = type(e).__name__
@@ -1237,6 +1242,7 @@ class _Auditor:
         self.given: dict[str, sp.Expr] = {}
         self.celsius: set[str] = set()  # symbols bound to a number of degrees Celsius
         self.reused: set[str] = set()  # differences with several values ("\\Delta T" of each end): no value at all
+        self.starts: dict[tuple[str, str, str], tuple[float, float, str]] = {}  # x(0): value, last printed place, text
         self.claims: list[MathClaim] = []
         self.definitions: list[MathClaim] = []
         self.seen_claims: set[tuple[str, str, str, str]] = set()
@@ -1757,6 +1763,36 @@ class _Auditor:
                 return INCONCLUSIVE, "the two sides differ by less than 0.5%"
         return status, detail
 
+    def _another_start(self, st: _Statement, terms: list[_Term], rels: list[str]) -> bool:
+        """"x(0) = 0" and later "x(0) = 5" under the same heading: one of the two starts is wrong. Only values at zero
+        are compared; elsewhere two methods may well give two values for one point."""
+        last = terms[-1]
+        if not rels or any(r != "eq" for r in rels) or last.expr is None or not last.expr.is_number or st.quantifiers:
+            return False
+        value = self._value(last)
+        # Words that start another case or another object ("the other mass has x(0) = 5"): two starts, both right.
+        elsewhere = r"(?i)\b(?:if|when|for|case|let|consider|suppose|instead|example|other|another|second)\b"
+        if value is None or re.search(elsewhere, f"{st.lead[-90:]} {st.after[:40]}"):
+            return False
+        for term in terms[:-1]:
+            e = term.expr
+            if not isinstance(e, AppliedUndef) or len(e.args) != 1 or e.args[0] != 0:
+                continue
+            key = (type(e).__name__, st.context or "", f"{self.current_case or ''}|{last.unit}")
+            place = max(last.ulp or 0.0, 5e-3 * abs(value))
+            if key not in self.starts:
+                self.starts[key] = (value, place, last.text)
+                continue
+            before, before_place, text = self.starts[key]
+            if abs(value - before) > max(place, before_place):
+                claim = self._new_claim(st, "relation")
+                claim.links.append(Link(term.text[:120], last.text[:120], "eq", FAILED,
+                                        f"{term.text} is {text} earlier in the answer"))
+                self._settle(claim)
+                self.claims.append(claim)
+                return True
+        return False
+
     def _slight(self, a: _Term, b: _Term, rel: str) -> bool:
         """A slip in the last digits of a value with units: one line to correct, no wrong result."""
         left, right = self._value(a), self._value(b)
@@ -2230,6 +2266,8 @@ class _Auditor:
                 self.seen_claims.add(dedup_key)
                 self.claims.append(claim)
             return
+        if self._another_start(st, terms, rels):
+            return
         is_def_rel = all(r in ("eq", "approx") for r in rels)
         head = self._definable(terms[0]) if is_def_rel else None
         if head and head[0] == "function" and canonical_name(head[1]) not in self.env.defined:
@@ -2677,6 +2715,7 @@ class _Auditor:
             self._record_check(name, expr, value, claim)
         else:
             self.env.funcs[c] = (params, expr)
+            (self.env.at_one_moment.add if terms[0].bare_fn and expr.is_number else self.env.at_one_moment.discard)(c)
             self.env.func_dec[c] = list(value.decimals)
             rel = 0.0
             for d in value.decimals:
