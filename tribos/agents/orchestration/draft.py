@@ -92,6 +92,29 @@ CONTINUE_PROMPT = (
     "of the cut-off sentence. Finish every remaining section the answer format calls for."
 )
 
+# A call that spent everything on thinking is asked again. It gets the end of that thinking back, where the conclusions
+# are, so that the work already paid for is not done twice or replaced by a guess.
+NOTES_CHARS = 6000
+MIN_NOTES_CHARS = 200
+NOTES_PROMPT = (
+    "\n\n<your_unfinished_working>\n{notes}\n</your_unfinished_working>\n"
+    "This is the end of your own working on this question, stopped before you wrote the answer. Go on from it and write "
+    "the complete final answer now. Correct any mistake you see in it. Do not mention the working, and do not present a "
+    "number as computed or simulated unless the evidence above contains it or you derive it in the answer."
+)
+
+
+def with_notes(prompt: str, reasoning: str) -> str:
+    """The prompt with the end of the model's earlier thinking, from the start of a line or sentence."""
+    notes = (reasoning or "").strip()
+    if len(notes) < MIN_NOTES_CHARS:
+        return prompt
+    if len(notes) > NOTES_CHARS:
+        notes = notes[-NOTES_CHARS:]
+        start = re.search(r"\n|[.!?]\s", notes[: NOTES_CHARS // 4])
+        notes = "[…] " + (notes[start.end():] if start else notes).lstrip()
+    return prompt + NOTES_PROMPT.format(notes=notes.replace("your_unfinished_working>", "working>"))
+
 
 def join_continuation(text: str, more: str, window: int = 300) -> str:
     """text + more, without the overlap a model sometimes repeats at the start of a continuation."""
@@ -633,6 +656,7 @@ async def write_first_draft(run: RunContext) -> None:
                 # A long silent reasoning pass is what times out (no bytes for minutes), so the retry answers directly.
                 llm = ao.get_llm(model_name=synthesis_model, api_key=api_key, streaming=True, reasoning_effort="minimal",
                                  **llm_kwargs)
+                messages = [messages[0], HumanMessage(content=with_notes(synthesis_prompt, "".join(thoughts)))]
                 await asyncio.sleep(2.0)
         candidate_response = draft_text
         if alloc is not None:
@@ -651,10 +675,12 @@ async def write_first_draft(run: RunContext) -> None:
                 await send({"type": "content_reset", "reason": "retry"})
                 streamed_chars[0] = 0
             retry_kwargs: dict[str, Any] = {}
+            retry_prompt = with_notes(synthesis_prompt, draft_reasoning)
+            messages = [messages[0], HumanMessage(content=retry_prompt)]
             if budget is not None:
                 try:
                     alloc = budget.admit(
-                        "first_draft", len(system_prompt) + len(synthesis_prompt), want, min_output=min(1024, want)
+                        "first_draft", len(system_prompt) + len(retry_prompt), want, min_output=min(1024, want)
                     )
                 except BudgetExhausted as exc:
                     raise DraftBudgetStop(str(exc)) from exc
