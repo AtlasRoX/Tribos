@@ -105,6 +105,13 @@ def confirmed_values(tool_results: Mapping[str, Any] | None) -> list[tuple[str, 
     return out
 
 
+def doubts(tool_results: Mapping[str, Any] | None) -> list[str]:
+    """What the engineering loop holds against its own result: another step of the run used all the numbers of the question
+    and gave another value."""
+    return [str(d)[:400] for _key, name, data in _succeeded(tool_results) if name == "engineering_loop" and isinstance(data, Mapping)
+            for d in data.get("doubts") or []]
+
+
 def replaced_results(answer: str, question: str, tool_results: Mapping[str, Any] | None) -> list[str]:
     """The final result of the answer, when it is another number than the one the tools computed for this question. Only
     for a question with one part and a result in a box, and only when every comparison is clear."""
@@ -152,4 +159,4 @@ def unrun_calculations(answer: str, tool_results: Mapping[str, Any] | None) -> l
     return out[:3]
 
 
-__all__ = ["confirmed_values", "replaced_results", "result_of_a_run", "unrun_calculations"]
+__all__ = ["confirmed_values", "doubts", "replaced_results", "result_of_a_run", "unrun_calculations"]

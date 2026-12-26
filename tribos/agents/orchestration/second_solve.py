@@ -177,7 +177,7 @@ async def finish(run: RunContext, task: asyncio.Task[Second] | None) -> None:
             task.cancel()
         return
     from ...verify.answer_match import final_result, same_answer
-    from ...verify.run_claims import result_of_a_run
+    from ...verify.run_claims import doubts, result_of_a_run
 
     record: dict[str, Any] = {"state": "not_confirmed", "detail": "No independent check of the final result finished."}
     if calculated(run) and any(str(c.claim_id).startswith("calc:") for c in run.verification_report.claims):
@@ -214,6 +214,9 @@ async def finish(run: RunContext, task: asyncio.Task[Second] | None) -> None:
                                         "calculated": "The result was computed"}.get(
             record["state"], "The final result was not confirmed"), record["detail"], agent="Verifier",
             status="error" if record["state"] == "differs" else "done")
+    against = doubts(run.tool_results)
+    if against and record["state"] != "differs":
+        record.update(state="differs", detail=against[0])
     run.verification_report.final_answer = record
 
 

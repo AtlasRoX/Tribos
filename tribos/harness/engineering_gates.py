@@ -123,11 +123,8 @@ def trace(value: float, unit: str, data: Any) -> str | None:
     return f"{value:g} {unit}".strip() + " is not in that step's output"
 
 
-def unused_quantities(question: str, used: Sequence[Any]) -> list[str]:
-    """The quantities of the question that a calculation did not use, as the question writes them. used: the arguments and
-    scripts of its steps. Only a gap in an otherwise complete set is reported: one or two are missing and the others are
-    there. A number may appear in another unit (40 mm as 0.04), and a diameter as a radius; half of any other number does
-    not count as that number."""
+def _quantities(question: str, used: Sequence[Any]) -> tuple[int, list[str]]:
+    """(how many quantities of the question a calculation used, the ones it did not use)."""
     there = [abs(float(n)) for item in used for n in _NUMBER.findall(item if isinstance(item, str) else json.dumps(item, default=str))]
     missing, found = [], 0
     for m in _GIVEN.finditer(question or ""):
@@ -147,6 +144,20 @@ def unused_quantities(question: str, used: Sequence[Any]) -> list[str]:
             found += 1
         else:
             missing.append(m.group(0).lstrip("= ").strip())
+    return found, missing
+
+
+def uses_all_quantities(question: str, used: Sequence[Any]) -> bool:
+    found, missing = _quantities(question, used)
+    return found >= 3 and not missing
+
+
+def unused_quantities(question: str, used: Sequence[Any]) -> list[str]:
+    """The quantities of the question that a calculation did not use, as the question writes them. used: the arguments and
+    scripts of its steps. Only a gap in an otherwise complete set is reported: one or two are missing and the others are
+    there. A number may appear in another unit (40 mm as 0.04), and a diameter as a radius; half of any other number does
+    not count as that number."""
+    found, missing = _quantities(question, used)
     return missing if 1 <= len(missing) <= 2 and found >= 2 else []
 
 
@@ -260,4 +271,5 @@ def review_finish(finish: Mapping[str, Any], steps: Mapping[str, tuple[str, Any]
     return out
 
 
-__all__ = ["LOOKUP_TOOLS", "OWN_CODE_TOOLS", "Review", "convert_unit", "flags", "numbers_in", "review_finish", "trace", "unused_quantities"]
+__all__ = ["LOOKUP_TOOLS", "OWN_CODE_TOOLS", "Review", "convert_unit", "flags", "numbers_in", "review_finish", "trace", "unused_quantities",
+           "uses_all_quantities"]

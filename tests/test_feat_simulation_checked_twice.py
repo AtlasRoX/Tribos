@@ -222,12 +222,24 @@ def test_a_simulation_is_enough_and_its_own_second_run_counts(monkeypatch):
     assert len(seen) == 2 and not calls and _handed(state)["run_twice_with_the_same_result"]
 
 
-def test_a_number_that_was_left_out_is_asked_about_once(monkeypatch):
-    used = {"code": PLATE_SCRIPT}
-    check = {"tool": "dynamis_simulate_ode", "args": used, "data": {"summary": {"T": {"final": 82.16}}}}
-    script = {"tool": "calcula_run_python", "args": used, "data": {"result": {"T": 82.16}}}
-    _state, seen, _calls, _ = _run(monkeypatch, [{"calls": [script, check]}, _finish(82.16, "n1")], question=PLATE)
-    assert len(seen) == 3 and "The question gives 40 mm, and n1 does not use it" in seen[2]
+def _plate(value, script=PLATE_SCRIPT):
+    return {"tool": "calcula_run_python", "args": {"code": script}, "data": {"result": {"T": value}}}
+
+
+def test_a_misread_number_is_named_right_after_the_first_calculation(monkeypatch):
+    right = PLATE_SCRIPT.replace("0.020", "0.040")
+    state, seen, _calls, _ = _run(monkeypatch, [{"calls": [_plate(82.16)]}, {"calls": [_plate(159.58, right), _plate(159.58, right)]},
+                                                _finish(159.58, "n2", "n3")], question=PLATE)
+    assert "The question gives 40 mm, and n1 does not use it" in seen[1] and len(seen) == 3
+    assert "warnings_to_state" not in _handed(state)
+
+
+def test_a_misread_number_that_stays_is_a_warning_for_the_answer(monkeypatch):
+    # The live run of 2026-12-26: another problem was open at the finish, so the 40 mm were never mentioned.
+    state, seen, _calls, _ = _run(monkeypatch, [{"calls": [_plate(82.16)]}, _finish(82.16, "n1", "")], question=PLATE)
+    assert sum("The question gives 40 mm" in s for s in seen[-1:]) == 1 and seen[-1].count("The question gives 40 mm") == 1
+    assert "misread number" in _handed(state)["warnings_to_state"][0]
+    assert state.artifacts[loop.PHASE_KEY]["reviews"][0]  # the other problem was still sent back
 
 
 # The Python session --------------------------------------------------------------------------------------------------
@@ -244,3 +256,34 @@ def test_the_cells_of_a_session_are_run_again(code, says):
     run = _session_run(code, f"x(10) = {float(stdout.split('=')[1]):.5f}", stdout)
     assert stage.simulation_note(run)[0].startswith(says)
     assert f'agrees="{str(says == "COMPUTED RESULT").lower()}"' in "\n".join(render_codeact(run.tool_results[stage.CODEACT]))
+
+
+# A result that another step of the run contradicts --------------------------------------------------------------------
+RIGHT_SCRIPT = PLATE_SCRIPT.replace("0.020", "0.040")
+CHANGED_MIND = [{"calls": [_plate(159.58, RIGHT_SCRIPT)]}, {"calls": [_plate(82.16), _plate(82.16)]}, _finish(82.16, "n2", "n3")]
+
+
+def test_the_step_that_used_every_number_is_named(monkeypatch):
+    # The live runs of 2026-12-26: the first script read 40 mm rightly, and a later one with 20 mm was handed over.
+    monkeypatch.setenv("TRIBOS_ENGINEERING_LOOP_STEPS", "3")
+    state, seen, _calls, _ = _run(monkeypatch, [*CHANGED_MIND, _finish(159.58, "n1", "")], question=PLATE)
+    assert len(seen) == 4 and "n1 used every number of the question and did not give this value" in seen[3]
+    handed = _handed(state)
+    assert handed["confirmed_results"][0]["value"] == 159.58 and "doubts" not in handed
+
+
+def test_a_result_that_is_kept_all_the_same_is_reported(monkeypatch):
+    from tribos.agents.orchestration import second_solve
+    from tribos.verify.verifier import TribosVerifier, VerificationReport
+
+    monkeypatch.setenv("TRIBOS_ENGINEERING_LOOP_STEPS", "3")
+    state, seen, _calls, _ = _run(monkeypatch, CHANGED_MIND, question=PLATE)
+    assert len(seen) == 4 and _handed(state)["doubts"]
+    answer = "The mid-plane is at $$\\boxed{82.16\\ ^\\circ\\text{C}}$$"
+    report = TribosVerifier().verify_response(PLATE, answer, state.tool_results)
+    assert any("misread number" in d.description for d in report.defects)
+    run = SimpleNamespace(query=PLATE, clean_query=PLATE, resolved_query=PLATE, agent_options={}, candidate_response=answer,
+                          ctx=SimpleNamespace(evidence_need=None, scope="research"), tool_results=state.tool_results,
+                          verification_report=VerificationReport(passed=True, verification_score=1.0))
+    asyncio.run(second_solve.finish(run, None))
+    assert run.verification_report.final_answer["state"] == "differs" and "40 mm" in run.verification_report.final_answer["detail"]
