@@ -178,7 +178,7 @@ def test_the_check_has_to_give_the_same_value():
 
 
 # The loop ------------------------------------------------------------------------------------------------------------
-def _run(monkeypatch, replies, question=PENDULUM, again=None):
+def _run(monkeypatch, replies, question=PENDULUM, again=None, rerun=None):
     calls: list[str] = []
     monkeypatch.setattr(loop, "session_available", lambda: False)
     monkeypatch.setattr(loop, "run_again", lambda code, inputs=None: (calls.append(code), (again or {}).get(code))[1])
@@ -193,8 +193,11 @@ def _run(monkeypatch, replies, question=PENDULUM, again=None):
     async def ran(_self, _state, wanted, _turn, nodes, results, _failed, _tools):
         new = []
         for call in wanted:
+            data = call["data"] if "data" in call else rerun and rerun(call)  # without: the loop's own call
+            if not data:
+                continue
             node = loop.PlanNode(id=f"n{len(nodes) + 1}", tool=call["tool"], args=call.get("args") or {}, purpose="")
-            node.status, results[node.id] = "done", ToolResult(success=True, tool_name=node.tool, data=call["data"])
+            node.status, results[node.id] = "done", ToolResult(success=True, tool_name=node.tool, data=data)
             nodes.append(node)
             new.append(node)
         return new, []

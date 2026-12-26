@@ -81,7 +81,8 @@ def test_agreement_is_a_hint(monkeypatch):
 
 def test_words_do_not_cast_doubt_on_a_computed_result(monkeypatch):
     final, _ = _run(monkeypatch, ["I estimate \\boxed{120 °C}"], "\\boxed{159.6 °C}", tools=_script(159.6))
-    assert final["state"] == "calculated" and "second" not in final["detail"].lower()
+    assert final["state"] == "calculated" and "120" not in str(final) and "gives another" not in final["detail"]
+    assert final["second_problem"] == "the model wrote no program" and "gave no result: the model wrote no program" in final["detail"]
 
 
 def test_a_program_that_fails_is_corrected_once(monkeypatch):
@@ -90,6 +91,7 @@ def test_a_program_that_fails_is_corrected_once(monkeypatch):
     assert final["state"] == "agrees" and "ZeroDivisionError" in asked[1][1][-1][1]
     final, asked = _run(monkeypatch, [broken, broken], "\\boxed{159.6 °C}")
     assert final["state"] == "not_confirmed" and len(asked) == 2
+    assert "failed twice" in final["second_problem"] and "ZeroDivisionError" in final["second_problem"]
     final, asked = _run(monkeypatch, [broken, PROGRAM], "\\boxed{159.6 °C}", admits=False)
     assert final["state"] == "not_confirmed" and len(asked) == 1
 

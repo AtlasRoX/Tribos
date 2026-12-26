@@ -28,6 +28,8 @@ OWN_CODE_TOOLS = frozenset({"calcula_run_python", "analysis_run_python", "calcul
 LOOKUP_TOOLS = frozenset({"physis_units", "physis_fluid_properties", "substrate_material_lookup"})
 _NUMBER = re.compile(r"(?<![\w.])[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 _MAX_NUMBERS = 4000
+# Where a simulator puts the values it was asked for. They are looked at before the whole field, which may fill the limit.
+_ASKED_FOR = ("probes", "summary", "final", "result")
 # What a simulation repeats from its input or says about the run itself: no independent value.
 _INPUT_KEYS = frozenset({"spec", "initial_state", "solver", "code", "runtime_manifest", "timings", "validation", "job_id",
                          "reproducibility_bundle", "canonical_id", "exit_code", "seconds", "cross_check"})
@@ -104,6 +106,8 @@ def trace(value: float, unit: str, data: Any) -> str | None:
     near = _tolerance(value)
     base = _base(value, unit) if unit else None
     other_unit = None
+    if isinstance(data, Mapping):
+        data = {**{k: data[k] for k in _ASKED_FOR if k in data}, **data}  # the same entries, these first
     for i, (number, given) in enumerate(numbers_in(data)):
         if i >= _MAX_NUMBERS:
             break
@@ -176,6 +180,11 @@ def halved_quantities(question: str, used: Sequence[Any]) -> list[str]:
     """Where a calculation uses half or twice a length and never the length itself: "0.02, half of the 40 mm". That is how
     "40 mm on each side" is misread as 40 mm in all, or a radius as a diameter. Only lengths, in metres: other quantities
     are not misread this way, and a mesh of 20 points is not half of 40 mm."""
+    return [f"{other:g}, {word} of the {text}" for text, _length, other, word in _halved(question, used)]
+
+
+def _halved(question: str, used: Sequence[Any]) -> list[tuple[str, float, float, str]]:
+    """(the length as written, in metres, the number used instead of it, "half" or "twice")."""
     there, given, out = _numbers_of(used), list(_given(question)), []
     for text, value, forms in given:
         unit = re.sub(r"^[\d.\s]+", "", text)
@@ -184,9 +193,70 @@ def halved_quantities(question: str, used: Sequence[Any]) -> list[str]:
         for word, factor in (("half", 0.5), ("twice", 2.0)):
             other = value * _METRES[unit] * factor
             if _among(other, there) and not any(_among(f, [other]) for name, _v, fs in given if name != text for f in fs):
-                out.append(f"{other:g}, {word} of the {text}")
+                out.append((text, value * _METRES[unit], other, word))
                 break
     return out
+
+
+# The question's own words against taking half of a length, or twice of it. "40 mm thick on each side of its mid-plane" is no
+# total; "40 mm thick, cooled on both faces" may well be halved, so nothing is said there. Nor is a radius: half of it is the
+# volume of a cylinder over its surface, a length that heat transfer uses.
+_NOT_HALVED_AFTER = re.compile(r"\s*(?:thick|wide|long|deep|high)?,?\s*(?:(?:on|to) (?:each|either) side\b|per side\b|"
+                               r"(?:away )?from (?:its|the) (?:mid|cent))[-\w]*(?: of (?:its|the) [-\w]+)?", re.I)
+_NOT_HALVED_BEFORE = re.compile(r"\bhalf[- ](?:thickness|width|length|height)\b[^.,;\d]{0,20}$", re.I)
+_NOT_DOUBLED_AFTER = re.compile(r"\s*(?:thick|wide|long|deep|high)?,?\s*(?:in total|in all|overall|in diameter)\b", re.I)
+_NOT_DOUBLED_BEFORE = re.compile(r"\b(?:diameter|(?:total|overall|full) (?:thickness|width|length|height))\b[^.,;\d]{0,20}$", re.I)
+_SETTINGS = frozenset({"dt", "rtol", "atol", "max_step"})
+
+
+def misread_lengths(question: str, used: Sequence[Any]) -> list[tuple[str, float, float]]:
+    """(the question's words, the length in metres, the number used instead) where the words rule out the half or the double."""
+    return [(words, length, other) for text, length, other, word in _halved(question, used) if (words := _ruled_out(question, text, word))]
+
+
+def _ruled_out(question: str, text: str, word: str) -> str:
+    """The question's words around a length that rule out its half or its double; "" when they do not."""
+    before, after = (_NOT_HALVED_BEFORE, _NOT_HALVED_AFTER) if word == "half" else (_NOT_DOUBLED_BEFORE, _NOT_DOUBLED_AFTER)
+    for m in re.finditer(rf"(?<![\d.]){re.escape(text)}(?!\w)", question):
+        lead, tail = before.search(question[max(0, m.start() - 40):m.start()]), after.match(question[m.end():])
+        if lead or tail:
+            return f"{lead[0] if lead else ''}{text}{tail[0] if tail else ''}"
+    return ""
+
+
+def worded_lengths(question: str) -> list[tuple[str, float, float]]:
+    """(the question's words, the length in metres, the half or double that these words rule out)."""
+    out, given = [], list(_given(question))
+    for text, value, _forms in given:
+        unit = re.sub(r"^[\d.\s]+", "", text)
+        for word, factor in (("half", 0.5), ("twice", 2.0)) if unit in _METRES else ():
+            other, words = value * _METRES[unit] * factor, _ruled_out(question, text, word)
+            if words and not any(_among(f, [other]) for name, _v, forms in given if name != text for f in forms):
+                out.append((words, value * _METRES[unit], other))
+    return out
+
+
+def lengths_as_worded(question: str, used: Sequence[Any]) -> list[tuple[str, float, float]]:
+    """The same, for the lengths that a calculation did use as the question gives them."""
+    there = _numbers_of(used)
+    return [row for row in worded_lengths(question) if any(_among(row[1] * f, there) for f in (1.0, 1e2, 1e3))
+            and not misread_lengths(question, used)]
+
+
+def with_number(args: Any, old: float, new: float) -> Any:
+    """The arguments or script of a step with one number put in the place of another, its sign kept. Solver settings stay."""
+    def swap(x: float) -> float:
+        return math.copysign(new, x) if x and math.isclose(abs(x), old, rel_tol=1e-6) else x
+
+    if isinstance(args, Mapping):
+        return {k: v if k in _SETTINGS else with_number(v, old, new) for k, v in args.items()}
+    if isinstance(args, (list, tuple)):
+        return [with_number(v, old, new) for v in args]
+    if isinstance(args, bool) or not isinstance(args, (int, float, str)):
+        return args
+    if isinstance(args, str):
+        return _NUMBER.sub(lambda m: m[0] if swap(float(m[0])) == float(m[0]) else f"{swap(float(m[0])):.12g}", args)
+    return swap(args)
 
 
 def _second_run_flags(data: Mapping[str, Any]) -> list[str]:

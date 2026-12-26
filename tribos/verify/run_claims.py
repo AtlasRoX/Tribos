@@ -39,6 +39,11 @@ _NOT_A_RESULT = {
 }
 _PRINTED = re.compile(r"(?<![\w.])[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?(?![\w.]*\w)")
 _MAX_LIST, _MAX_PRINTED = 12, 40  # a longer series holds a number near almost any value
+_TO_METRES = {"m": 1.0, "cm": 1e-2, "mm": 1e-3}
+_LENGTH = re.compile(r"(?<![\w.])(?P<value>\d+(?:\.\d+)?)\s*\$?\s*(?P<unit>mm|cm|m)(?![\w/^²³·*]|\s*[\^/])")
+# A length that is named only to say that it is another one: a point on the way, or the reading that was not taken.
+_OTHER_LENGTH = re.compile(r"\b(?:not|instead|rather|misread\w*|halfway|midway|quarter)\b", re.I)
+_POINT = re.compile(r"(?:(?<![\w\\])[xyzr]\s*=|\bat)\s*\$?\s*$")  # "at x = 0.02 m the plate is at 144.7 °C"
 _FORMULA = re.compile(r"\\(?:sum|int|exp|sqrt|sin|cos|tan|ln|log|lambda|d?frac)\b|\be\s*\^|\bexp\b")
 _CONVERSIONS = (1.0, 60.0, 3600.0, 1 / 60.0, 1 / 3600.0, *(10.0 ** n for n in (-9, -6, -3, -2, -1, 1, 2, 3, 6, 9)))
 _MIN_DIGITS = 3  # fewer digits agree with some number of a run by chance
@@ -108,9 +113,54 @@ def confirmed_values(tool_results: Mapping[str, Any] | None) -> list[tuple[str, 
     return out
 
 
-def doubts(tool_results: Mapping[str, Any] | None) -> list[str]:
+def value_as_given(tool_results: Mapping[str, Any] | None) -> dict[str, Any]:
+    """{value, unit, step, words}: the result with a length as the question gives it, where the confirmed one rests on half or
+    twice of it against the question's own words; {} otherwise."""
+    for _key, name, data in _succeeded(tool_results):
+        row = data.get("with_the_length_as_given") if name == "engineering_loop" and isinstance(data, Mapping) else None
+        if isinstance(row, Mapping) and isinstance(row.get("value"), (int, float)):
+            return dict(row)
+    return {}
+
+
+def lengths_used(tool_results: Mapping[str, Any] | None) -> list[dict[str, str]]:
+    """The lengths of the question that the confirmed result rests on, with the question's words for them."""
+    return [dict(row) for _key, name, data in _succeeded(tool_results) if name == "engineering_loop" and isinstance(data, Mapping)
+            for row in data.get("lengths") or [] if isinstance(row, Mapping)]
+
+
+def working_with_another_length(answer: str, question: str, tool_results: Mapping[str, Any] | None) -> list[tuple[str, str, str]]:
+    """(what the working states, the question's words, the length of the calculation) where the answer's working uses half or
+    twice of a length and its result does not: the result is then right and the way to it is wrong."""
+    from ..harness.engineering_gates import worded_lengths
+
+    used, out = {row.get("the_question_says"): str(row.get("in_the_calculation")) for row in lengths_used(tool_results)}, []
+    text = re.sub(r"\\(?:mathrm|text|textrm|rm|operatorname)\s*\{\s*([^{}]*?)\s*\}", r" \1 ", answer or "")
+    text = re.sub(r"\\[,;:! ]|~|[{}]", " ", text)
+    for words, _length, other in worded_lengths(question):
+        for m in _LENGTH.finditer(text) if words in used else ():
+            if not math.isclose(float(m["value"]) * _TO_METRES[m["unit"]], other, rel_tol=1e-6):
+                continue
+            start = max(text.rfind(end, 0, m.start()) for end in ("\n\n", ". ", "; "))
+            if not _POINT.search(text[:m.start()][-20:]) and not _OTHER_LENGTH.search(text[start + 1:m.end() + 40]):
+                out.append((re.sub(r"\s+", " ", text[max(0, m.start() - 25):m.end()]).strip(), words, used[words]))
+                break
+    return out
+
+
+def states_value_as_given(answer: str, tool_results: Mapping[str, Any] | None) -> bool:
+    """The answer already gives the result that reads the question's length as it is written."""
+    from .answer_match import _same_value, boxed, values
+
+    row = value_as_given(tool_results)
+    return bool(row) and any(_same_value(v, (float(row["value"]), str(row.get("unit") or ""))) is True for v in values(boxed(answer)))
+
+
+def doubts(tool_results: Mapping[str, Any] | None, answer: str = "") -> list[str]:
     """What the engineering loop or the Python session holds against its own result: it rests on half or twice of a number
-    that the question gives."""
+    that the question gives. An answer that gives the value for the number as given instead is not concerned."""
+    if answer and states_value_as_given(answer, tool_results):
+        return []
     return [str(d)[:400] for _key, name, data in _succeeded(tool_results) if name in ("engineering_loop", "codeact") and isinstance(data, Mapping)
             for d in data.get("doubts") or []]
 
@@ -189,4 +239,5 @@ def unrun_calculations(answer: str, tool_results: Mapping[str, Any] | None) -> l
     return out[:3]
 
 
-__all__ = ["confirmed_values", "doubts", "replaced_results", "result_of_a_run", "unrun_calculations", "value_without_a_run"]
+__all__ = ["confirmed_values", "doubts", "lengths_used", "replaced_results", "result_of_a_run", "states_value_as_given", "unrun_calculations",
+           "value_as_given", "value_without_a_run", "working_with_another_length"]
