@@ -22,8 +22,13 @@ for at most `TRIBOS_ENGINEERING_LOOP_STEPS` turns. A reply with a misplaced clos
 (`extract_json` in `tribos/agentic/llm.py`); one that cannot be is asked for again with the place of the error.
 
 A question about a system that changes in time (an equation of motion, a population, transient heating), with the numbers
-to integrate it, runs the same loop: the model has it integrated by a simulation or a script. An answer that gives the
-result of a numerical run no tool made is reported by the answer check (`tribos/verify/run_claims.py`).
+to integrate it, runs the same loop: the model has it integrated by a simulation or a script. The loop is done only when
+the value asked for was computed; a property lookup or a unit conversion does not count. If the loop ends without it, a
+Python session (`tribos/agentic/codeact.py`) tries the question, and is told which calls were refused and why. If that
+gives no value either, the writer is told to say that the result was not computed and to give no number for it.
+
+The answer check (`tribos/verify/run_claims.py`) reports an answer that gives the result of a numerical run no tool made,
+and a final result that differs from the computed one.
 
 It may finish only with results that `tribos/harness/engineering_gates.py` confirms:
 

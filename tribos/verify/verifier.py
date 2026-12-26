@@ -2002,7 +2002,7 @@ class TribosVerifier:
         # -------------------------------------------------------------
         # 2d. A NUMERICAL RUN THE ANSWER REPORTS BUT NO TOOL MADE (tribos.verify.run_claims)
         # -------------------------------------------------------------
-        from .run_claims import unrun_calculations
+        from .run_claims import replaced_results, unrun_calculations
 
         for sentence in unrun_calculations(response_markdown, tool_results):
             defects.append(DefectItem(
@@ -2010,6 +2010,13 @@ class TribosVerifier:
                 severity=DefectSeverity.MAJOR,
                 description=f"The answer gives the result of a numerical run that was not made: {sentence}",
                 suggested_correction="Say that the value was not computed, or give the result of a tool that computed it.",
+            ))
+        for replaced in replaced_results(response_markdown, query or "", tool_results):
+            defects.append(DefectItem(
+                category="INTEGRITY",
+                severity=DefectSeverity.MAJOR,
+                description=f"The final result is not the computed one: {replaced}",
+                suggested_correction="Give the computed value as the final result, and correct the working that leads to another number.",
             ))
         failed_math = [re.sub(r"\s+", " ", c.source_text) for c in (math_audit.failed if math_audit is not None else [])]
 

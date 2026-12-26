@@ -2,7 +2,8 @@
 The code-writing stage before the first draft (tribos.agentic.codeact).
 
 It runs when the question asks for computation, numerical exploration or Python, the sandbox may execute code, and
-no code module already computed the answer (computed_results covers it). Its notebook (cells, outputs, the model's
+no code module already computed the answer (computed_results covers it). It also runs when the engineering loop left the
+value of a simulation question open, whatever the reason. Its notebook (cells, outputs, the model's
 summary) goes into the evidence under CODEACT; the draft cites the printed values.
 """
 
@@ -22,17 +23,32 @@ _COMPUTE_RE = re.compile(
 )
 
 
+def _loop(run: RunContext) -> dict[str, Any]:
+    """What the engineering loop of this run recorded; {} when it did not run on a simulation question."""
+    record = (run.execution_artifacts or {}).get("engineering_loop")
+    if not isinstance(record, dict) and run.agent_state is not None:
+        record = (getattr(run.agent_state, "artifacts", None) or {}).get("engineering_loop")
+    return record if isinstance(record, dict) and record.get("simulation") else {}
+
+
+def simulation_open(run: RunContext) -> bool:
+    """The question asks for a value of a system that changes in time, and the engineering loop did not compute it."""
+    record = _loop(run)
+    return bool(record) and not record.get("answered")
+
+
 def wants_codeact(run: RunContext) -> bool:
-    from ...agentic.sandbox import execution_permitted_now, sandbox_enabled
+    from ...agentic.codeact import session_available
     from ...axiom.problem import has_math_intent
-    from ...config.settings import get_bool
     from ..query_planner import PYTHON_REQUEST_RE
     from .presentation import computations_cover_question
 
-    if not get_bool("TRIBOS_CODEACT") or not sandbox_enabled() or not execution_permitted_now():
+    if not session_available():
         return False
     if getattr(run.ctx, "scope", "research") != "research":
         return False
+    if simulation_open(run):
+        return not getattr(run.ctx, "suppress_simulation", False)
     # agent_options.codeact == "always": the caller needs code run (a research project's experiments stage), even when
     # a code module computed part of the question or the wording does not look computational.
     forced = (run.agent_options or {}).get("codeact") == "always"
@@ -70,7 +86,49 @@ def _context(run: RunContext) -> str:
     earlier = str((run.agent_options or {}).get("research_context") or "").strip()
     if earlier:
         evidence = f"{evidence}\n\nEarlier stages of this research project:\n{earlier[:6000]}".strip()
+    record = _loop(run)
+    if record and not record.get("answered"):
+        tried = [f"- {line}" for line in record.get("refused") or []]
+        evidence = "\n".join([
+            "The value asked for has not been computed: an attempt with ready-made tools stopped"
+            + (f" ({record['stopped']})." if record.get("stopped") else "."),
+            *(["Calls that were refused:", *tried] if tried else []),
+            "Read the question's numbers again before you use them, integrate the system yourself, and print the value with its unit.",
+            evidence]).strip()
     return evidence
+
+
+def session_answered(run: RunContext) -> bool:
+    """The Python session ran, and ended with a result and not at its limit."""
+    data = getattr(run.tool_results.get(CODEACT), "data", None)
+    return isinstance(data, dict) and data.get("ok_cells", 0) > 0 and data.get("stopped") == "final answer" \
+        and cells_print_a_number(data)
+
+
+def cells_print_a_number(data: dict[str, Any]) -> bool:
+    return any(c.get("status") == "ok" and re.search(r"\d", str(c.get("stdout") or "")) for c in data.get("cells") or [])
+
+
+def simulation_note(run: RunContext) -> list[str]:
+    """What the writer is told about the value a simulation question asks for: which one was computed, or that none was."""
+    from ...verify.run_claims import confirmed_values
+
+    record = _loop(run)
+    if not record:
+        return []
+    if record.get("answered"):
+        given = "; ".join(f"{name} = {f'{value:.8g} {unit}'.strip()}" for name, value, unit in confirmed_values(run.tool_results)[:6])
+        if not given:
+            return []
+        return [f"COMPUTED RESULT: the tools computed {given}. That is the final result of the answer, rounded sensibly. Do not "
+                "work it out again by hand: show the equations with their numbers and say how they were solved. If you find that the "
+                "computation used other numbers than the question gives, say which, and give no final value instead of another one."]
+    if session_answered(run):
+        return ["COMPUTED RESULT: the Python session in the evidence computed the value asked for. Its printed value is the final "
+                "result of the answer. Do not work it out again by hand."]
+    return ["NOT COMPUTED: no tool of this run computed the value asked for. Say so in the first sentence, set up the equations "
+            "with their numbers, and say how they can be solved. Give no value for it, not even an estimate, and put nothing in a "
+            "box. The only exception is an exact formula that you evaluate in full in the answer."]
 
 
 async def run_codeact(run: RunContext) -> None:
@@ -108,4 +166,4 @@ async def run_codeact(run: RunContext) -> None:
                    f"{data['ok_cells']} of {data['steps']} cells ran; {data['stopped']}", status="done" if ok else "error")
 
 
-__all__ = ["run_codeact", "wants_codeact"]
+__all__ = ["run_codeact", "simulation_note", "simulation_open", "wants_codeact"]

@@ -14,6 +14,9 @@ differences that matter there:
 Tools run through PlanExecutor and AgentState.call_tool: the same policies, pre-flight checks, approvals, budget and
 live steps as a planned call. Settings: TRIBOS_ENGINEERING_LOOP=off|auto|on, TRIBOS_ENGINEERING_LOOP_STEPS.
 Writes execution_artifacts["engineering_loop"], and execution_artifacts["agent_plan"] for the plan card.
+
+The loop is done only when the value asked for was computed ("answered"). A question about a system that changes in time
+that it leaves open goes to a Python session next (agents/orchestration/codeact_stage.py), not to the general tool plan.
 """
 
 from __future__ import annotations
@@ -27,6 +30,7 @@ from ..agents.evidence_need import is_closed_computation
 from ..harness.engineering_gates import flags, review_finish
 from ..tools.registry import ToolResult
 from .budget import BudgetExhausted
+from .codeact import session_available
 from .config import AGENTIC, DEBATE, env_flag, env_int
 from .executor import PlanExecutor
 from .guardrails import SPOTLIGHT_RULE, spotlight
@@ -98,6 +102,8 @@ Each turn, reply with only one JSON object, in one of two forms.
 How to work:
 - Use a built-in calculator when one fits: it implements a cited method and checks its own range. Write a script only for what no calculator covers, and confirm a script with an independent step (another method, a limiting case, a balance).
 - A system that changes in time (an equation of motion, a reaction, a population) is integrated, never estimated: dynamis_simulate_ode takes first-order equations in "rhs" (x'' becomes x: "v", v: "..."), and Abs(v) for |v|. "summary.final" is the value at the end of "t_span", so end it at the time asked for; "extrema" holds the largest and smallest values with their times. For the moment a condition is met (landing, crossing a level) run a script with scipy's solve_ivp and an event, and confirm it by a simulation that ends at that time.
+- Arguments are JSON, so a number stands there worked out. Better: give the given values as "parameters" and write the arithmetic into "rhs", where it is evaluated.
+- dynamis_solve_pde knows prescribed values, prescribed fluxes and periodic edges only. Convection at a surface (h, T_fluid) needs a script: an exact series, or finite differences with that condition.
 - Compute only the system the question states, with its numbers. Assume a missing value only when it has a usual one (E of steel), and list it under "assumptions".
 - When a call is refused, read the error, correct the call and send it again. Do not repeat a call that already ran.
 - When a result says a check is not met or the method is outside its range, use a method that holds there, or keep the result and say so.
@@ -233,6 +239,7 @@ class EngineeringLoopPhase(AgentPhase):
         if state.effort_level == "low":
             limit = min(limit, 4)
         query = state.clean_query or state.query
+        simulation = is_simulation_question(query)
         tools, parts = loop_tools(state), _parts(query)
         system = SYSTEM.replace("@CALLS@", str(CALLS_PER_TURN)).replace("@SPOTLIGHT_RULE@", SPOTLIGHT_RULE)
         head = self._question(state, tools)
@@ -240,10 +247,11 @@ class EngineeringLoopPhase(AgentPhase):
         nodes: list[PlanNode] = []
         results: dict[str, Any] = {}
         failed: set[str] = set()
-        artifact: dict[str, Any] = {"turns": 0, "reviews": [], "stopped": "", "results": [], "assumptions": [], "flags": []}
+        artifact: dict[str, Any] = {"turns": 0, "reviews": [], "stopped": "", "results": [], "assumptions": [], "flags": [],
+                                    "simulation": simulation, "answered": False, "refused": []}
         plan: dict[str, Any] = {"planner": "llm", "mode": "react", "rationale": "", "replans": 0, "nodes": [], "rejected": []}
         finish: dict[str, Any] | None = None
-        idle = 0
+        idle, settled = 0, False
         await state.step("agent_engineering", "Working the problem step by step", "", status="running", agent="Engineer")
         try:
             for turn in range(1, limit + 1):
@@ -276,7 +284,7 @@ class EngineeringLoopPhase(AgentPhase):
                 plan["rationale"] = plan["rationale"] or think
                 calls = reply.get("calls")
                 if not calls and isinstance(reply.get("finish"), dict):
-                    review = review_finish(reply["finish"], self._done(nodes, results), parts)
+                    review = review_finish(reply["finish"], self._done(nodes, results), parts, simulation=simulation)
                     artifact["reviews"].append(review.problems)
                     finish = {**reply["finish"], "results": review.results, "unconfirmed": review.unconfirmed}
                     if review.problems and len(artifact["reviews"]) <= MAX_REVIEWS and left:
@@ -298,7 +306,8 @@ class EngineeringLoopPhase(AgentPhase):
                 if idle >= 3:
                     artifact["stopped"] = "three turns in a row gave no result"
                     break
-                if self._settled(reply, ran, rejected, results, parts):
+                settled = self._settled(reply, ran, rejected, results, parts)
+                if settled:
                     break
             else:
                 artifact["stopped"] = f"the limit of {limit} turns was reached"
@@ -313,12 +322,21 @@ class EngineeringLoopPhase(AgentPhase):
                 state.artifacts["agent_plan"] = plan
                 state.bag["agent_plan_results"] = {n.id: n.result_key for n in nodes if n.result_key}
             artifact["flags"] = list(dict.fromkeys(f for _tool, data in done.values() for f in flags(data)))
+            artifact["answered"] = settled or self._answered(finish, done, simulation)
+            artifact["refused"] = [f"{n.tool}: {str(n.error)[:300]}" for n in nodes if n.status != "done" and n.error][-4:]
             state.artifacts[PHASE_KEY] = artifact
+            if simulation and not artifact["answered"] and session_available():
+                state.bag["left_to_python"] = "a Python session works on the value that the engineering loop did not compute"
         if not done:
             state.mark_phase(self.key, "error", artifact["stopped"] or "no step gave a result")
             await state.step("agent_engineering", "No step gave a result", artifact["stopped"], status="error", agent="Engineer")
             return None
         self._hand_over(state, finish, artifact)
+        if not artifact["answered"] and simulation:
+            state.mark_phase(self.key, "error", artifact["stopped"] or "no step computed the value asked for")
+            await state.step("agent_engineering", "The value asked for was not computed yet", artifact["stopped"],
+                             status="error", agent="Engineer")
+            return None
         state.bag["engineering_loop_done"] = True
         state.bag.setdefault("not_needed_phases", {})["plan_execute"] = "the engineering loop ran the tools step by step"
         summary = f"{len(done)} step(s) done in {artifact['turns']} turn(s)"
@@ -371,6 +389,21 @@ class EngineeringLoopPhase(AgentPhase):
     @staticmethod
     def _done(nodes: list[PlanNode], results: dict[str, Any]) -> dict[str, tuple[str, Any]]:
         return {n.id: (n.tool, getattr(results[n.id], "data", None)) for n in nodes if n.status == "done" and n.id in results}
+
+    @staticmethod
+    def _answered(finish: dict[str, Any] | None, done: dict[str, tuple[str, Any]], simulation: bool) -> bool:
+        """The value asked for was computed: a result that code confirms. For a design question the calculators' own
+        outputs do too; a simulation needs the number itself, not a side calculation."""
+        rows = [r for r in (finish or {}).get("results") or [] if isinstance(r, dict)]
+        if not simulation:
+            return bool(rows) or any(tool == CALCULATOR for tool, _ in done.values())
+        for r in rows:
+            try:
+                float(r["value"])
+                return True
+            except (KeyError, TypeError, ValueError):
+                continue
+        return False
 
     @staticmethod
     def _settled(reply: dict[str, Any], ran: list[PlanNode], rejected: list[dict[str, Any]], results: dict[str, Any],

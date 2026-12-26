@@ -1447,7 +1447,7 @@ class AuthoritativeOrchestrator:
             await run.timed("critical_points", run_certified_critical(run))
         draft_stage.prepare_context(run)
         # A computational question no code module covered: the model works it in a persistent Python session.
-        from .orchestration.codeact_stage import run_codeact
+        from .orchestration.codeact_stage import run_codeact, simulation_note
 
         # A plot request: matplotlib draws it in the sandbox, and the figure is shown with the answer. The Python session
         # and the plot are independent tools, so they run at the same time.
@@ -1456,6 +1456,7 @@ class AuthoritativeOrchestrator:
         # A layer that is switched off is not a stage of the run: its record shows no such stage either.
         tools = [run.timed("codeact", run_codeact(run))] if get_bool("TRIBOS_CODEACT") else []
         await asyncio.gather(*tools, run.timed("plot", run_plot(run)))
+        run.scope_notes = [*run.scope_notes, *simulation_note(run)]
         # A Lean proof started in the background joins here, before the answer is written (bounded by its budget).
         from ..agentic.formal_proof import await_formal_proof
 

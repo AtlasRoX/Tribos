@@ -20,6 +20,8 @@ from typing import Any
 
 # Tools that run a script or an expression the model wrote: the arithmetic is right, the formula may not be.
 OWN_CODE_TOOLS = frozenset({"calcula_run_python", "analysis_run_python", "calcula_run_sagemath", "axiom_sagemath"})
+# Tools that look a value up or check units. They compute no value of a system that changes in time.
+LOOKUP_TOOLS = frozenset({"physis_units", "physis_fluid_properties", "substrate_material_lookup"})
 _NUMBER = re.compile(r"(?<![\w.])[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 _MAX_NUMBERS = 4000
 
@@ -126,9 +128,11 @@ def _rows(value: Any) -> list[dict[str, Any]]:
     return [r for r in value if isinstance(r, dict)] if isinstance(value, list) else []
 
 
-def review_finish(finish: Mapping[str, Any], steps: Mapping[str, tuple[str, Any]], parts: Sequence[str] = ()) -> Review:
+def review_finish(finish: Mapping[str, Any], steps: Mapping[str, tuple[str, Any]], parts: Sequence[str] = (),
+                  *, simulation: bool = False) -> Review:
     """Check the results a loop wants to hand over. steps: id -> (tool, output) of the steps that succeeded; parts: the
-    question's numbered parts."""
+    question's numbered parts; simulation: the value asked for belongs to a system that changes in time, so a table or a
+    unit check cannot give it."""
     out = Review()
     rows = _rows(finish.get("results"))
     if not steps:
@@ -156,6 +160,10 @@ def review_finish(finish: Mapping[str, Any], steps: Mapping[str, tuple[str, Any]
                 out.unconfirmed.append(name)
             continue
         tool, data = steps[step]
+        if simulation and tool in LOOKUP_TOOLS:
+            out.problems.append(f"{name}: {step} ({tool}) looks something up and simulates nothing.")
+            out.unconfirmed.append(name)
+            continue
         wrong = trace(value, unit, data) if math.isfinite(value) else "the value is not a finite number"
         if wrong:
             out.problems.append(f"{name}: {wrong} ({step}).")
@@ -176,4 +184,4 @@ def review_finish(finish: Mapping[str, Any], steps: Mapping[str, tuple[str, Any]
     return out
 
 
-__all__ = ["OWN_CODE_TOOLS", "Review", "convert_unit", "flags", "numbers_in", "review_finish", "trace"]
+__all__ = ["LOOKUP_TOOLS", "OWN_CODE_TOOLS", "Review", "convert_unit", "flags", "numbers_in", "review_finish", "trace"]

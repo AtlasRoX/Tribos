@@ -199,6 +199,9 @@ class MathAgentPhase(AgentPhase):
         if state.bag.get("engineering_loop_done"):
             state.bag["math_agent_skipped"] = "the engineering loop computed and checked the requested values"
             return False
+        if state.bag.get("left_to_python"):
+            state.bag["math_agent_skipped"] = state.bag["left_to_python"]
+            return False
         from ..agents.orchestration.presentation import (
             computations_cover_question,
             facts_cover_question,

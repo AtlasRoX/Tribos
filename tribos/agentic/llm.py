@@ -8,9 +8,11 @@ phases fall back to their deterministic paths.
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import json
 import logging
+import math
 import os
 import re
 from collections.abc import Callable
@@ -66,8 +68,6 @@ def _clean_and_load(s: str) -> Any:
         except (TypeError, ValueError):
             pass
     try:
-        import ast
-
         val = ast.literal_eval(cleaned)
         if isinstance(val, (dict, list)):
             return val
@@ -221,16 +221,91 @@ def _json_fault(text: str) -> str:
     return f"'{text[pos]}' does not close the open '{stack[-1][0]}' at the end of {near!r}"
 
 
+_FUNCTIONS: dict[str, Callable[[float], float]] = {"sqrt": math.sqrt, "sin": math.sin, "cos": math.cos, "tan": math.tan, "exp": math.exp, "log": math.log,
+              "radians": math.radians}
+
+
+def _arithmetic(text: str) -> float | None:
+    """The value of an expression of plain numbers ("0.5*1.225*pi*(0.12**2)/4"); None for anything else."""
+
+    def value(node: ast.AST) -> float:
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+            return float(node.value)
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+            return value(node.operand) * (-1.0 if isinstance(node.op, ast.USub) else 1.0)
+        if isinstance(node, ast.BinOp):
+            a, b = value(node.left), value(node.right)
+            if isinstance(node.op, ast.Pow):
+                return float(math.pow(a, b))
+            if isinstance(node.op, ast.Add):
+                return a + b
+            if isinstance(node.op, ast.Sub):
+                return a - b
+            if isinstance(node.op, ast.Mult):
+                return a * b
+            if isinstance(node.op, ast.Div):
+                return a / b
+        name = node.func if isinstance(node, ast.Call) else node
+        if isinstance(name, ast.Attribute) and isinstance(name.value, ast.Name) and name.value.id in ("math", "np", "numpy"):
+            name = ast.Name(name.attr)
+        if isinstance(name, ast.Name):
+            if isinstance(node, ast.Call) and name.id in _FUNCTIONS and len(node.args) == 1 and not node.keywords:
+                return float(_FUNCTIONS[name.id](value(node.args[0])))
+            if not isinstance(node, ast.Call) and name.id == "pi":
+                return math.pi
+        raise ValueError("not plain arithmetic")
+
+    if len(text) > 300:
+        return None
+    try:
+        out = value(ast.parse(text.strip(), mode="eval").body)
+    except (SyntaxError, ValueError, ArithmeticError, RecursionError, MemoryError):
+        return None
+    return out if math.isfinite(out) else None
+
+
+def _worked_out(text: str) -> str:
+    """The reply with arithmetic that stands where JSON needs a number ("k": 0.5*0.35/1.2) replaced by its value. Text in
+    quotes is left as it is."""
+    out: list[str] = []
+    i, before = 0, ""
+    while i < len(text):
+        ch = text[i]
+        if ch == '"':
+            j = i + 1
+            while j < len(text) and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1
+            out.append(text[i:j + 1])
+            i, before = j + 1, '"'
+        elif ch.isspace() or ch in "{}[]:," or before not in (":", "[", ","):
+            out.append(ch)
+            i, before = i + 1, before if ch.isspace() else ch
+        else:
+            j, depth = i, 0
+            while j < len(text) and not (depth == 0 and text[j] in ",]}") and text[j] not in '"\n':
+                depth += {"(": 1, ")": -1}.get(text[j], 0)
+                j += 1
+            token = text[i:j]
+            try:
+                json.loads(token)
+                number = None
+            except ValueError:
+                number = _arithmetic(token)
+            out.append(token if number is None else repr(number))
+            i, before = max(j, i + 1), "x"
+    return "".join(out)
+
+
 def extract_json(text: str) -> Any:
     """The first JSON object or array in a model reply (fenced or bare); raises ValueError if there is none."""
     text = strip_reasoning(text)
     candidates = [m.group(1) for m in _FENCE_RE.finditer(text)] + [text]
-    for cand in candidates:
+    for n, cand in enumerate(candidates):
         cand = cand.strip()
         try:
             return _clean_and_load(cand)
         except ValueError:
-            pass
+            cand = candidates[n] = _worked_out(cand)
         for open_ch, close_ch in (("{", "}"), ("[", "]")):
             if open_ch == "[":  # an object with a misplaced bracket comes before a list inside it
                 repaired = _repair_brackets(cand)

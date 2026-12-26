@@ -369,7 +369,8 @@ commented template.
 - **Six orchestration modes**: Auto routing, Plan-and-Execute, a fixed classic workflow, supervisor, specialist swarm and
   multi-agent debate, selectable per request.
 - **Engineering loop**: for a design or sizing question, the model calls a calculator or simulation, reads the result
-  and decides the next step; code confirms each value before it reaches the answer ([details](docs/agentic/README.md#engineering-loop)).
+  and decides the next step; code confirms each value before it reaches the answer. A simulation that could not be run is
+  reported as not computed ([details](docs/agentic/README.md#engineering-loop)).
 - **Free web search**: DuckDuckGo and Wikipedia need no key; a Tavily key or your own SearXNG gives full web results
   every time ([details](docs/web-search.md)).
 - **Uploaded papers**: equations, parameters and stated results are extracted with page references, then reproduced.

@@ -34,6 +34,7 @@ _NOT_A_RESULT = {
     "spec", "parameters", "initial_state", "initial", "t_span", "args", "inputs", "code", "solver", "rtol", "atol", "units", "t",
     "trajectories", "conserved_check", "runtime_manifest", "reproducibility_bundle", "downloads", "figures", "validation",
     "exit_code", "seconds", "steps", "ok_cells", "stderr", "error", "job_id", "canonical_id",
+    "question", "final",  # of a Python session: the question's own numbers, and the model's words about the output
 }
 _PRINTED = re.compile(r"(?<![\w.])[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?(?![\w.]*\w)")
 _MAX_LIST, _MAX_PRINTED = 12, 40  # a longer series holds a number near almost any value
@@ -91,6 +92,35 @@ def result_of_a_run(answer: str, question: str, tool_results: Mapping[str, Any] 
     return confirmed
 
 
+def confirmed_values(tool_results: Mapping[str, Any] | None) -> list[tuple[str, float, str]]:
+    """(quantity, value, unit) that the engineering loop confirmed as the result of the question."""
+    out = []
+    for _key, name, data in _succeeded(tool_results):
+        rows = data.get("confirmed_results") if name == "engineering_loop" and isinstance(data, Mapping) else None
+        for row in rows or []:
+            value = row.get("value") if isinstance(row, Mapping) else None
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                unit = str(row.get("unit") or "")
+                out.append((str(row.get("quantity") or "result")[:120], float(value), "" if unit in ("1", "-", "none", "dimensionless") else unit))
+    return out
+
+
+def replaced_results(answer: str, question: str, tool_results: Mapping[str, Any] | None) -> list[str]:
+    """The final result of the answer, when it is another number than the one the tools computed for this question. Only
+    for a question with one part and a result in a box, and only when every comparison is clear."""
+    from ..writer.outline import task_outline
+    from .answer_match import _same_value, boxed, values
+
+    computed, end = confirmed_values(tool_results), boxed(answer)
+    stated = values(end) if end else []
+    if not computed or not stated or len(task_outline(question or "")) > 1 or result_of_a_run(answer, question, tool_results):
+        return []
+    if any(_same_value(s, (value, unit)) is not False for s in stated for _name, value, unit in computed):
+        return []
+    name, value, unit = computed[0]
+    return [f"it states {end[:80]}, but the tools computed {f'{value:.6g} {unit}'.strip()} ({name})"]
+
+
 def _made(run_words: str, stated: str, tool_results: Mapping[str, Any] | None) -> bool:
     """A tool that can do what these words say it did succeeded, or some tool returned the stated value."""
     from .answer_match import results
@@ -122,4 +152,4 @@ def unrun_calculations(answer: str, tool_results: Mapping[str, Any] | None) -> l
     return out[:3]
 
 
-__all__ = ["result_of_a_run", "unrun_calculations"]
+__all__ = ["confirmed_values", "replaced_results", "result_of_a_run", "unrun_calculations"]

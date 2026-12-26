@@ -344,7 +344,7 @@ neither set, every store keeps its historical location under the workspace.
 | --- | --- | --- | --- | --- |
 | `TRIBOS_BEST_OF_N` | bool | `true` | `tribos/agents/authoritative_orchestrator.py`<br>`tribos/agents/orchestration/best_of_n.py` | Revise or redraft a mathematical first draft in which the auditor finds a false statement, and keep the most accurate version. |
 | `TRIBOS_CHEM_AGENT` | bool | `true` | `tribos/agentic/chem_agent.py` | Run the chemistry agent on organic-chemistry questions: the model works the reaction as SMILES, code checks each structure and matches the target to the options, one repair on a mismatch. |
-| `TRIBOS_CODEACT` | bool | `true` | `tribos/agents/authoritative_orchestrator.py`<br>`tribos/agents/orchestration/codeact_stage.py` | Work computational questions in a persistent Python session, the model writing and fixing code step by step (CodeAct). |
+| `TRIBOS_CODEACT` | bool | `true` | `tribos/agentic/codeact.py`<br>`tribos/agents/authoritative_orchestrator.py` | Work computational questions in a persistent Python session, the model writing and fixing code step by step (CodeAct). |
 | `TRIBOS_CODEACT_MAX_STEPS` | int (1 to 20) | `6` | `tribos/agents/orchestration/codeact_stage.py` | Python cells one CodeAct session may run. |
 | `TRIBOS_CONSTRUCT` | bool | `true` | `tribos/agents/orchestration/construct_stage.py` | Construct mode: evolutionary search for constructions that beat a known bound, scored exactly by code. |
 | `TRIBOS_CONSTRUCT_GENERATIONS` | int (1 to 200) | `10` | `tribos/agents/orchestration/construct_stage.py` | Programs one construct-mode search writes (each is one model call and one sandbox run; two at a time). |
