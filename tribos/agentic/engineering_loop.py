@@ -350,7 +350,9 @@ class EngineeringLoopPhase(AgentPhase):
                         log.add("Your finish was sent back:\n" + "\n".join(f"- {p}" for p in review.problems))
                         continue
                     break
-                ran, rejected = await self._run_calls(state, calls, turn, nodes, results, failed, tools)
+                calls, held = self._hold_back(query, calls, as_given)
+                ran, rejected = await self._run_calls(state, calls, turn, nodes, results, failed, tools) if calls or not held else ([], [])
+                rejected = held + rejected
                 plan["rejected"].extend(rejected)
                 log.add(f"Turn {turn}. {think}")
                 for r in rejected:
@@ -359,10 +361,11 @@ class EngineeringLoopPhase(AgentPhase):
                     res = results.get(node.id) or state.tool_results.get(node.result_key or "")
                     text = observe(node, res)
                     log.add(text, source=node.id, short=text[:380])
-                if simulation and not asked_about_inputs:
+                if simulation:
                     # At once, not at the finish: a misread number is otherwise built on for the rest of the turns.
                     fresh = [n for n in ran if n.status == "done" and n.tool not in LOOKUP_TOOLS]
-                    noticed = next((said for n in fresh if (said := " ".join(filter(None, self._inputs(query, [n], nodes))))), "")
+                    noticed = "" if asked_about_inputs else next(
+                        (said for n in fresh if (said := " ".join(filter(None, self._inputs(query, [n], nodes))))), "")
                     if noticed:
                         asked_about_inputs = True
                         log.add(noticed + INPUT_ADVICE)
@@ -528,6 +531,26 @@ class EngineeringLoopPhase(AgentPhase):
                     and (n.id in as_given.values() or uses_all_quantities(query, [n.resolved_args or n.args]))]
         return [n.id for n in used_all if trace(value, unit, getattr(results.get(n.id), "data", None)) is not None]
 
+    @staticmethod
+    def _hold_back(query: str, calls: Any, as_given: dict[str, str]) -> tuple[Any, list[dict[str, Any]]]:
+        """(the calls to run, the ones held back): once a misread length was computed again as the question gives it, no further
+        calculation is run with the misread one. In the live run of 2026-12-26 five of them followed, and the last gave the
+        answer."""
+        if not as_given or not isinstance(calls, list):
+            return calls, []
+        (wrong, right), run, held = next(iter(as_given.items())), [], []
+        for call in calls:
+            inputs = {k: v for k, v in call.items() if k not in ("id", "tool", "purpose", "depends_on")} if isinstance(call, dict) else {}
+            misread = misread_lengths(query, [inputs]) if inputs and call.get("tool") not in LOOKUP_TOOLS else []
+            if not misread:
+                run.append(call)
+                continue
+            words, length, other = misread[0]
+            held.append({"node": str(call.get("id") or "-"), "reason": (
+                f'it uses {other:g} m again where the question says "{words}". {right} is the calculation with {length:g} m: finish with its '
+                f"result, or use {length:g} m in this call. If other words of the question rule that out, finish with {wrong} and quote them.")})
+        return run, held
+
     async def _run_as_given(self, state: Any, query: str, node: PlanNode, turn: int, nodes: list[PlanNode], results: dict[str, Any],
                             failed: set[str], tools: list[Any], as_given: dict[str, str]) -> list[str]:
         """The same calculation once more with the length as the question gives it, when the question's own words rule out
@@ -566,23 +589,25 @@ class EngineeringLoopPhase(AgentPhase):
     @staticmethod
     def _value_as_given(query: str, finish: dict[str, Any] | None, nodes: list[PlanNode], results: dict[str, Any],
                         as_given: dict[str, str]) -> dict[str, Any]:
-        """What the first result becomes with the length as the question gives it: {value, unit, step, words}, or {}."""
+        """What the first result becomes with the length as the question gives it: {value, unit, step, words}, or {}. A step
+        that was not computed again itself may state the value of one that was: a script that repeats a simulation."""
         row = next((r for r in (finish or {}).get("results") or [] if isinstance(r, dict)), {})
-        step = str(row.get("from") or "")
-        first, second = (getattr(results.get(s), "data", None) for s in (step, as_given.get(step, "")))
-        node = next((n for n in nodes if n.id == step), None)
-        if node is None or not isinstance(first, dict) or not isinstance(second, dict):
-            return {}
-        if node.tool not in OWN_CODE_TOOLS:
-            first, second = {"result": first}, {"result": second}
-        try:
-            found = compare(float(row["value"]), str(row.get("unit") or ""), first, second)
-        except (KeyError, TypeError, ValueError):
-            return {}
-        if found is None or found["agrees"]:
-            return {}
-        return {"value": found["again"], "unit": str(row.get("unit") or ""), "step": as_given[step],
-                "words": [w for w, _length, _other in misread_lengths(query, [node.resolved_args or node.args])]}
+        source, by_id = str(row.get("from") or ""), {n.id: n for n in nodes}
+        for step in sorted(as_given, key=lambda s: s != source):
+            node = by_id.get(step)
+            first, second = (getattr(results.get(s), "data", None) for s in (step, as_given[step]))
+            if node is None or not isinstance(first, dict) or not isinstance(second, dict):
+                continue
+            if node.tool not in OWN_CODE_TOOLS:
+                first, second = {"result": first}, {"result": second}
+            try:
+                found = compare(float(row["value"]), str(row.get("unit") or ""), first, second)
+            except (KeyError, TypeError, ValueError):
+                return {}
+            if found is not None and not found["agrees"]:
+                return {"value": found["again"], "unit": str(row.get("unit") or ""), "step": as_given[step],
+                        "words": [w for w, _length, _other in misread_lengths(query, [node.resolved_args or node.args])]}
+        return {}
 
     @staticmethod
     def _used(steps: list[PlanNode], nodes: list[PlanNode]) -> list[Any]:

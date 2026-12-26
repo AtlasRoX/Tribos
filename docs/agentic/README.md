@@ -47,6 +47,9 @@ Each simulation is run twice, without a model call:
   half-thickness; a diameter or a total), the same calculation is run again with the length as given, without a model
   call, and the model sees both values. "40 mm thick, cooled on both faces" may rightly be halved, and so may a radius
   (volume over surface of a cylinder), so nothing is run there.
+- after that rerun, a call that uses the ruled-out length again is not run: the model is pointed to the result it has, or
+  finishes with the other one and says which words speak for it. A final result that repeats the misread value is compared
+  with the rerun whichever step it is taken from, so both values reach the reader.
 - once a calculation with the length as given supplies the result, the replaced one is kept out of the writer's evidence
   and stays in the record of the run. The writer is told which length the calculation takes.
 

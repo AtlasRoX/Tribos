@@ -28,6 +28,8 @@ OWN_CODE_TOOLS = frozenset({"calcula_run_python", "analysis_run_python", "calcul
 LOOKUP_TOOLS = frozenset({"physis_units", "physis_fluid_properties", "substrate_material_lookup"})
 _NUMBER = re.compile(r"(?<![\w.])[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 _MAX_NUMBERS = 4000
+# Where a simulator puts the values it was asked for. They are looked at before the whole field, which may fill the limit.
+_ASKED_FOR = ("probes", "summary", "final", "result")
 # What a simulation repeats from its input or says about the run itself: no independent value.
 _INPUT_KEYS = frozenset({"spec", "initial_state", "solver", "code", "runtime_manifest", "timings", "validation", "job_id",
                          "reproducibility_bundle", "canonical_id", "exit_code", "seconds", "cross_check"})
@@ -104,6 +106,8 @@ def trace(value: float, unit: str, data: Any) -> str | None:
     near = _tolerance(value)
     base = _base(value, unit) if unit else None
     other_unit = None
+    if isinstance(data, Mapping):
+        data = {**{k: data[k] for k in _ASKED_FOR if k in data}, **data}  # the same entries, these first
     for i, (number, given) in enumerate(numbers_in(data)):
         if i >= _MAX_NUMBERS:
             break
