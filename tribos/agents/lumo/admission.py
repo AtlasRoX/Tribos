@@ -47,7 +47,7 @@ from .relation import (
     variant_statements,
 )
 from .screen import instruction_in
-from .sources import SOURCE_WEIGHTS, group_sources, passage_class
+from .sources import SOURCE_WEIGHTS, group_sources, passage_class, source_ranks
 from .subject import same_subject
 from .text import STOP, split_sentences, stem
 
@@ -161,10 +161,14 @@ def bm25(query: list[str], docs: list[list[str]], k1: float = BM25_K1, b: float 
 
 
 def relevance(query: str, sentences: list[str], titles: list[str], title_weight: float = TITLE_WEIGHT,
-              link_weight: float = LINK_WEIGHT, k1: float = BM25_K1, b: float = BM25_B) -> list[float]:
+              link_weight: float = LINK_WEIGHT, k1: float = BM25_K1, b: float = BM25_B, ranks: list[int] | None = None) -> list[float]:
     """BM25 of each sentence, plus title_weight times that of its passage's title for the words the sentence lacks, plus
     a link: a passage whose title one of the best sentences names holds the next fact of a question that needs two. Its
-    first sentence gets link_weight of that sentence's relevance, the second half as much, and so on."""
+    first sentence gets link_weight of that sentence's relevance, the second half as much, and so on.
+
+    ranks: the reliability of each sentence's source. Links into a passage then start only from sentences of its rank or a
+    higher one, the best of them found without looking at lower ranks. What lower ranks add can therefore neither make a
+    sentence irrelevant nor make another one relevant that contradicts it."""
     q = terms(query)
     docs = [terms(s) for s in sentences]
     own = bm25(q, docs, k1, b)
@@ -181,16 +185,21 @@ def relevance(query: str, sentences: list[str], titles: list[str], title_weight:
         out.append(score + title_weight * extra)
     if link_weight:
         bare = {t: frozenset(terms(re.sub(r"\(.*?\)", " ", t))) for t in distinct}
-        credit: dict[str, float] = {}
-        for i in sorted(range(n), key=lambda i: (-out[i], i))[:LINKS_FROM]:
-            here = set(docs[i])
-            for t, words in bare.items():
-                if words and t != titles[i] and words <= here and out[i] > 0:
-                    credit[t] = max(credit.get(t, 0.0), link_weight * out[i])
-        place: Counter[str] = Counter()
-        for i, t in enumerate(titles):
-            place[t] += 1
-            out[i] += credit.get(t, 0.0) / place[t]
+        ranks = ranks or [0] * n
+        credit: dict[tuple[int, str], float] = {}
+        for r in sorted(set(ranks)):
+            part = [i for i in range(n) if ranks[i] >= r]
+            alone = out if len(part) == n else relevance(query, [sentences[i] for i in part], [titles[i] for i in part], title_weight, 0.0, k1, b)
+            for k in sorted(range(len(part)), key=lambda k: (-alone[k], k))[:LINKS_FROM]:
+                i = part[k]
+                here = set(docs[i])
+                for t, words in bare.items():
+                    if words and t != titles[i] and words <= here and out[i] > 0:
+                        credit[r, t] = max(credit.get((r, t), 0.0), link_weight * out[i])
+        place: Counter[tuple[int, str]] = Counter()
+        for i, key in enumerate(zip(ranks, titles, strict=True)):
+            place[key] += 1
+            out[i] += credit.get(key, 0.0) / place[key]
     return out
 
 
@@ -311,10 +320,10 @@ def gate(query: str, passages: list[dict[str, Any]], budget_chars: int = 6000, t
             if len(s) >= min_sentence_chars:
                 raw.append((i, pos, s))
     scores = relevance(query, [s for _, _, s in raw], [str(passages[i].get("title") or "") for i, _, _ in raw], title_weight, link_weight,
-                       bm25_k1, bm25_b)
+                       bm25_k1, bm25_b, source_ranks([classes[i] for i, _, _ in raw], weights))
     # Relevance is measured against the best sentence of the same class or a better one: a page cannot raise the bar for others.
     top = {c: max((sc for (i, _, _), sc in zip(raw, scores, strict=True) if weights[classes[i]] >= weights[c]), default=0.0) for c in set(classes)}
-    sources, result.copies = group_sources(passages, classes, text_key)
+    sources, result.copies = group_sources(passages, classes, text_key, weights)
     boost = rank_boost or {}
     facts = [Fact(doc=i, source=sources[i], text=s, position=pos, score=sc, cls=classes[i])
              for (i, pos, s), sc in zip(raw, scores, strict=True) if sc > 0 and sc >= min_relevance * top[classes[i]]]
@@ -409,7 +418,8 @@ def calibrate(examples: list[tuple[str, list[dict[str, Any]], Callable[[int, str
     for query, passages, needed in examples:
         every = [(i, s) for i, p in enumerate(passages) for s in split_sentences(str(p.get(text_key) or ""))]
         raw = [x for x in every if len(x[1]) >= min_sentence_chars]
-        scores = relevance(query, [s for _, s in raw], [str(passages[i].get("title") or "") for i, _ in raw], title_weight)
+        ranks = source_ranks([passage_class(passages[i]) for i, _ in raw])
+        scores = relevance(query, [s for _, s in raw], [str(passages[i].get("title") or "") for i, _ in raw], title_weight, ranks=ranks)
         best = max(scores, default=0.0)
         kept = [sc / best if best else 0.0 for (i, s), sc in zip(raw, scores, strict=True) if needed(i, s)]
         kept += [0.0 for i, s in every if len(s) < min_sentence_chars and needed(i, s)]
