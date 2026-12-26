@@ -36,6 +36,17 @@ _AUX_BEFORE_RE = re.compile(
     re.I,
 )
 
+# "state" and "report" are nouns more often than requests: a request opens its clause ("..., and state the value").
+_NOUN_OR_VERB = {"state", "report"}
+_CLAUSE_START_RE = re.compile(
+    r"(?:^|[,;:()\[\]\-–—*•]|"
+    r"\b(?:and|or|then|also|please|to|you|finally|first|next|that|clearly|explicitly|briefly))\s*$",
+    re.I,
+)
+# Not "in", "at", "on" or "from": "Report in kelvin the final temperature" is a request.
+_NOUN_AFTER_RE = re.compile(r"\s+(?:is|are|was|were|has|have|of|variables?|space|functions?)\b", re.I)
+
+_DONE_WITH_RE = re.compile(r"(?i)\b(?:is|are|was|were|been|being)\s+(?:\w+\s+)?\w+(?:ed|en|t)\s*$")
 _PROSE_VERBS = {"explain", "discuss", "consult", "describe"}
 _QUANTITY_VERBS = {
     "calculate", "compute", "determine", "find", "derive", "report", "estimate", "evaluate", "solve",
@@ -110,7 +121,9 @@ def _clauses(question: str) -> list[tuple[str, str]]:
         simple_hits = list(_VERB_RE.finditer(sentence))
         filtered_simple = [m for m in simple_hits if not any(c.start() <= m.start() < c.end() for c in compound_hits)]
         all_hits = sorted(compound_hits + filtered_simple, key=lambda m: m.start())
-        hits = [m for m in all_hits if not _AUX_BEFORE_RE.search(sentence[:m.start()])]
+        hits = [m for m in all_hits if not _AUX_BEFORE_RE.search(sentence[:m.start()])
+                and not (m.group(0).lower() in _NOUN_OR_VERB and (not _CLAUSE_START_RE.search(sentence[:m.start()])
+                                                                 or _NOUN_AFTER_RE.match(sentence[m.end():])))]
         for i, m in enumerate(hits):
             end = hits[i + 1].start() if i + 1 < len(hits) else len(sentence)
             verb = m.group(0).lower()
@@ -367,6 +380,10 @@ def requested_items(question: str, limit: int = 24) -> list[dict[str, str]]:
     for verb, rest in _clauses(cleaned_q):
         found = False
         m_container = re.search(r"\b(?:containing|including|with|consisting of|that contains|that includes)\s+", rest, flags=re.I)
+        if (m_container and m_container.group(0).lower().startswith("with")
+                and _DONE_WITH_RE.search(rest[:m_container.start()])):
+            # "the product obtained when A is reacted with these reagents": what is asked for stands before the "when".
+            m_container, rest = None, re.split(r"(?i)\s+(?:obtained|formed|produced|that\s+forms?|when|if)\b", rest)[0]
         effective_rest = rest[m_container.end():] if m_container else rest
         split_candidates = _split_items(effective_rest) if m_container else _split_outside_brackets(rest)
         if not m_container and len(split_candidates) <= 1:
