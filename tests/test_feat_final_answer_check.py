@@ -120,7 +120,7 @@ def test_a_whole_run_reports_the_second_solution_and_keeps_its_answer(monkeypatc
     real = llm_call.ask
 
     async def ask(run, system, messages, **kw):
-        return second if system == second_solve.SYSTEM else await real(run, system, messages, **kw)
+        return second if system in (second_solve.SYSTEM, second_solve.PROGRAM_SYSTEM) else await real(run, system, messages, **kw)
 
     monkeypatch.setattr(llm_call, "ask", ask)
     res, _ = asyncio.run(collect_events(orch, query=CHOICE, thread_id="second", framework="auto"))

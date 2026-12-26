@@ -132,7 +132,7 @@ export function finalResult(report: { final_answer?: { state?: string } | null }
 export function finalResultText(report: { final_answer?: { state?: string; detail?: string } | null } | null | undefined): string {
   switch (finalResult(report)) {
     case "agrees":
-      return "A second, independent solution reached the same result.";
+      return report?.final_answer?.detail || "A second, independent solution reached the same result. This is a hint, not proof.";
     case "calculated":
       return report?.final_answer?.detail || "A built-in calculator gave the result.";
     case "differs":

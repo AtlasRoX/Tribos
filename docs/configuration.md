@@ -368,7 +368,7 @@ neither set, every store keeps its historical location under the workspace.
 | `TRIBOS_MATH_TRAJECTORY_DIR` | path | unset | `tribos/axiom/agent.py` | Append every mathematics-agent trajectory here as JSONL (tool calls, observations, verification labels) for evaluation and fine-tuning data. |
 | `TRIBOS_MC_VOTES` | int (1 to 9) | `1` | `tribos/agents/orchestration/mc_vote.py` | Drafts that vote on a choose-one question's option (self-consistency); 1 is off, 3 or 5 multiply the drafting cost and keep the majority option. |
 | `TRIBOS_SAGEMATH_PATH` | str | unset | `tribos/axiom/sagemath.py` | SageMath executable, or `wsl:<wsl.exe arguments>` to run it inside WSL; discovered on PATH and in WSL when unset. |
-| `TRIBOS_SECOND_SOLVE` | bool | `true` | `tribos/agents/orchestration/second_solve.py` | Solve a question with one definite result a second time, without seeing the answer, and report when the results differ. One more model call; not used after a calculator. |
+| `TRIBOS_SECOND_SOLVE` | bool | `true` | `tribos/agents/orchestration/second_solve.py` | Solve a question with one definite result a second time, without seeing the answer, by a program that Tribos runs, and report when the results differ. One or two more model calls. |
 
 ## TRIBOS_VISION_*: Image input (OCR and vision)
 
