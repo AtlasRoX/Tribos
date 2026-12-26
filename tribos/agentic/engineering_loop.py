@@ -126,7 +126,7 @@ Each turn, reply with only one JSON object, in one of two forms.
 
 How to work:
 - Use a built-in calculator when one fits: it implements a cited method and checks its own range. Write a script only for what no calculator covers, and confirm a script with an independent step (another method, a limiting case, a balance).
-- A system that changes in time (an equation of motion, a reaction, a population) is integrated, never estimated: dynamis_simulate_ode takes first-order equations in "rhs" (x'' becomes x: "v", v: "..."), and Abs(v) for |v|. "summary.final" is the value at the end of "t_span", so end it at the time asked for; "extrema" holds the largest and smallest values with their times. For the moment a condition is met (landing, crossing a level) run a script with scipy's solve_ivp and an event, and confirm it by a simulation that ends at that time: the check must give the same value.
+- A system that changes in time (an equation of motion, a reaction, a population) is integrated, never estimated: dynamis_simulate_ode takes first-order equations in "rhs" (x'' becomes x: "v", v: "..."), and Abs(v) for |v|. "summary.final" is the value at the end of "t_span", so end it at the time asked for; "extrema" holds the largest and smallest values with their times. A helper quantity such as a speed goes in "definitions": {"speed": "sqrt(vx**2 + vy**2)"}, never in "rhs". For the moment a condition is met (landing, crossing a level) set "stop_when" to the expression that becomes zero there ("y", or "T - 40") with a "t_span" that is long enough: "summary.final" then holds the values at that moment and "stopped.t" the time. No script is needed for this.
 - Arguments are JSON, so a number stands there worked out. Better: give the given values as "parameters" and write the arithmetic into "rhs", where it is evaluated.
 - Conduction that changes in time is solved by dynamis_solve_pde: "parameters": {"alpha": ...}, the position asked for in "probe_at". A surface cooled by a fluid is "boundary": {"x1": "robin"} with "boundary_values": {"x1": {"h": ..., "k": ..., "u_inf": ...}}; a symmetry plane is "x0": "neumann". It holds for flat walls; a cylinder or sphere needs a script.
 - Compute only the system the question states, with its numbers. Assume a missing value only when it has a usual one (E of steel), and list it under "assumptions".
@@ -393,6 +393,7 @@ class EngineeringLoopPhase(AgentPhase):
                 artifact["lengths"] = [] if artifact["halved"] else [
                     {"the_question_says": words, "in_the_calculation": f"{length:g} m"} for words, length, _other in lengths_as_worded(query, behind)]
                 artifact["replaced"] = self._drop_replaced(state, query, nodes, sources) if artifact["lengths"] else []
+                artifact["equations"] = self._equations(nodes, sources, artifact["replaced"])
             recovered = link_recoveries(nodes, state.tool_results)
             plan["nodes"] = [n.to_artifact() for n in nodes][:50]
             plan["status"] = "ok"
@@ -587,6 +588,16 @@ class EngineeringLoopPhase(AgentPhase):
         return dropped
 
     @staticmethod
+    def _equations(nodes: list[PlanNode], sources: set[str], replaced: list[str]) -> list[dict[str, Any]]:
+        """The systems of equations that this run solved, the one behind the result first. The writer is given them, and the
+        answer check compares the equations of the answer with them."""
+        from ..verify.run_equations import system_of_call
+
+        ran = [n for n in nodes if n.status == "done" and n.id not in replaced]
+        systems = [system_of_call(n.tool, n.resolved_args or n.args, n.id) for n in sorted(ran, key=lambda n: n.id not in sources)]
+        return [s.to_dict() for s in systems if s is not None][:6]
+
+    @staticmethod
     def _value_as_given(query: str, finish: dict[str, Any] | None, nodes: list[PlanNode], results: dict[str, Any],
                         as_given: dict[str, str]) -> dict[str, Any]:
         """What the first result becomes with the length as the question gives it: {value, unit, step, words}, or {}. A step
@@ -661,6 +672,7 @@ class EngineeringLoopPhase(AgentPhase):
             "not_confirmed_by_any_step": finish.get("unconfirmed") or [], "warnings_to_state": artifact["flags"],
             "stopped_early": artifact["stopped"], "doubts": artifact.get("doubts") or [],
             "with_the_length_as_given": artifact.get("as_given") or {}, "lengths": artifact.get("lengths") or [],
+            "equations": artifact.get("equations") or [],
             "run_twice_with_the_same_result": [f"{r['quantity']} ({r['step']}, second run: {r['method']})" for r in artifact["second_run"]
                                                if r["agrees"]],
         }

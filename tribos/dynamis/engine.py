@@ -121,9 +121,56 @@ def _build_ode_exprs(
         unresolved = expr.free_symbols - ({t_sym} | set(state_syms))
         if unresolved:
             missing_names = sorted(str(s) for s in unresolved)
-            raise ValueError(f"Unresolved parameter(s) in ODE RHS for {name!r}: {missing_names}")
+            raise ValueError(f"Unresolved parameter(s) in ODE RHS for {name!r}: {missing_names}. A number goes in parameters; a quantity "
+                             f"worked out from the states goes in definitions, e.g. {{\"{missing_names[0]}\": \"<expression>\"}}.")
         exprs.append(expr)
     return t_sym, state_syms, exprs
+
+
+def inline_definitions(rhs: dict[str, str], definitions: dict[str, str] | None) -> dict[str, str]:
+    """The right-hand sides with each helper quantity ("speed": "sqrt(vx**2 + vy**2)") written out. The system that is solved,
+    recorded and checked then holds only states and parameters."""
+    if not definitions:
+        return dict(rhs)
+    clash = sorted(set(definitions) & set(rhs))
+    if clash:
+        raise ValueError(f"{', '.join(clash)}: a quantity is either a state in rhs or a definition, not both.")
+    bad = [n for n in definitions if not re.fullmatch(r"[A-Za-z_]\w*", str(n))]
+    if bad:
+        raise ValueError(f"Not a valid name in definitions: {', '.join(map(str, bad))}.")
+    pattern = re.compile(r"(?<![\w.])(" + "|".join(sorted(map(re.escape, definitions), key=len, reverse=True)) + r")(?!\w)")
+
+    def written_out(text: str) -> str:
+        for _ in range(len(definitions) + 1):
+            new = pattern.sub(lambda m: f"({definitions[m[1]]})", text)
+            if new == text:
+                return text
+            if len(new) > 20_000:
+                break
+            text = new
+        raise ValueError("The definitions refer to each other in a circle.")
+
+    return {name: written_out(str(expr)) for name, expr in rhs.items()}
+
+
+def _first_crossing(solution: Any, function: Any, t0: float, tf: float) -> float | None:
+    """The first time after the start at which function(state) changes its sign; a zero at the start itself is none."""
+    times = np.linspace(t0, tf, 20_001)
+    values = np.array([float(function(*column)) for column in solution.sol(times).T])
+    if not np.isfinite(values).all():
+        raise ValueError("stop_when has no real value along the whole trajectory.")
+    size = float(np.max(np.abs(values)))
+    away = np.flatnonzero(np.abs(values) > 1e-9 * size) if size else np.array([], dtype=int)
+    if not len(away):
+        return None
+    start = int(away[0])
+    change = np.flatnonzero(np.sign(values[start + 1:]) != np.sign(values[start]))
+    if not len(change):
+        return None
+    at = start + 1 + int(change[0])
+    if values[at] == 0.0:
+        return float(times[at])
+    return float(optimize.brentq(lambda t: float(function(*solution.sol(t))), times[at - 1], times[at], xtol=1e-13, rtol=1e-13))
 
 
 class FiniteTimeBlowUp(RuntimeError):
@@ -182,8 +229,13 @@ def dynamis_simulate_ode(
     num_steps: int | None = None,
     analytic_reference: bool = False,
     units: dict[str, str] | None = None,
+    definitions: dict[str, str] | None = None,
+    stop_when: str | None = None,
 ) -> dict[str, Any]:
-    """Integrate a stated ODE system, using fixed-step RK4 or SciPy's adaptive solvers as requested."""
+    """Integrate a stated ODE system, using fixed-step RK4 or SciPy's adaptive solvers as requested.
+
+    definitions: helper quantities worked out from the states, usable in rhs and stop_when. stop_when: an expression of the
+    states; the run ends at the first time after the start at which it becomes zero, and the final values are those there."""
     invariant_expr_str: str | None = None
     if model_name:
         key = str(model_name).strip().lower()
@@ -207,10 +259,12 @@ def dynamis_simulate_ode(
     if not initial_state or not isinstance(initial_state, dict):
         raise ValueError("initial_state must be a non-empty dict of state variable -> initial float value.")
 
+    rhs = inline_definitions(rhs, definitions)
     state_names = list(rhs.keys())
     for name in state_names:
         if name not in initial_state:
-            raise ValueError(f"initial_state is missing initial value for state variable {name!r}.")
+            raise ValueError(f"initial_state is missing initial value for state variable {name!r}. If {name} is no state but worked "
+                             f"out from the others, move it from rhs to definitions: {{\"{name}\": \"<expression>\"}}.")
 
     t0, tf = float(t_span[0]), float(t_span[1])
     if tf <= t0:
@@ -221,6 +275,21 @@ def dynamis_simulate_ode(
     fixed = str(method).upper() == "RK4"
     if not fixed and (step_size is not None or num_steps is not None):
         raise ValueError("A fixed step/count requires method='RK4'; adaptive output samples are not solver steps.")
+    stopped: dict[str, Any] | None = None
+    if stop_when:
+        if fixed:
+            raise ValueError("stop_when needs an adaptive method such as DOP853, not RK4.")
+        whole, _exprs, symbols = integrate_system(rhs, initial_state, (t0, tf), parameters, str(method), t_eval, dense_output=True)
+        text = inline_definitions({"stop_when": str(stop_when)}, definitions)["stop_when"]
+        condition = safe_parse_expr(text, local_dict={**{str(k): sp.Float(float(v)) for k, v in (parameters or {}).items()},
+                                                      **dict(zip(state_names, symbols, strict=True))})
+        if not condition.free_symbols or condition.free_symbols - set(symbols):
+            raise ValueError(f"stop_when {stop_when!r} must be an expression of the states, such as \"y\" for the moment y is zero again.")
+        found = _first_crossing(whole, sp.lambdify(symbols, condition, modules="numpy"), t0, tf)
+        if found is None:
+            raise ValueError(f"{stop_when} does not become zero between t = {t0:g} and {tf:g}. Give a longer t_span.")
+        tf, stopped = found, {"when": f"{stop_when} = 0", "t": found, "note": "the final values are those at this moment"}
+        t_eval = np.linspace(t0, tf, n_pts)
     blow_up: dict[str, Any] | None = None
     try:
         sol, exprs, state_syms = integrate_system(rhs, initial_state, (t0, tf), parameters, str(method), t_eval,
@@ -318,6 +387,7 @@ def dynamis_simulate_ode(
                  "t_span": [t0, tf], "method": str(method), "model_name": model_name,
                  **({"step_size": (tf - t0) / (n_pts - 1), "num_steps": n_pts - 1} if fixed else {})},
         "state_variables": state_names,
+        **({"stopped": stopped} if stopped else {}),
         "t_span": [t0, tf],
         "method": method,
         "rtol": None if fixed else 1e-8,

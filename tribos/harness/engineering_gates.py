@@ -151,6 +151,11 @@ def _given(question: str) -> Iterator[tuple[str, float, list[float]]]:
         yield (m.group(0) + (rest.group(0) if rest and unit else "")).lstrip("= ").strip(" ."), value, forms
 
 
+def given_quantities(question: str) -> list[tuple[str, float, str]]:
+    """(as written, value, unit) of each quantity of the question that has a unit."""
+    return [(text, value, unit) for text, value, _forms in _given(question) if (unit := re.sub(r"^[\d.\s]+", "", text))]
+
+
 def _among(form: float, numbers: Sequence[float]) -> bool:
     return any(abs(n - form) <= 2e-3 * form for n in numbers)
 

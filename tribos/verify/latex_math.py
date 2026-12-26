@@ -219,6 +219,40 @@ def tokenize(src: str) -> list[Tok]:
             continue
         out.append(Tok("sym", c))
         i += 1
+    return _standard_states(out)
+
+
+def _standard_states(toks: list[Tok]) -> list[Tok]:
+    r"""The sign of "P^\circ" or "G_m^\circ" is part of the name (a pure substance, a standard state) and no angle: it becomes
+    a subscript, so that P^\circ and P stay two quantities. Degrees follow a number or a small or Greek letter."""
+    def braced(at: int) -> tuple[list[Tok], int]:
+        """The tokens of the script at this place, and the place after it."""
+        if at >= len(toks) or toks[at].kind != "sym" or toks[at].value != "{":
+            return toks[at:at + 1], at + 1
+        end = next((k for k in range(at + 1, len(toks)) if toks[k].kind == "sym" and toks[k].value in ("{", "}")), len(toks))
+        return toks[at + 1:end], end + 1
+
+    out: list[Tok] = []
+    i = 0
+    while i < len(toks):
+        tok, end, script = toks[i], i + 1, []  # type: Tok, int, list[Tok]
+        out.append(tok)
+        i += 1
+        if not (tok.kind == "letter" and tok.value.isupper() or tok.kind == "cmd" and tok.value == "mu"):
+            continue
+        signed = False
+        while end < len(toks) and toks[end].kind == "sym" and toks[end].value in ("^", "_"):
+            part, after = braced(end + 1)
+            if toks[end].value == "^":
+                if signed or len(part) != 1 or part[0].kind != "cmd" or part[0].value not in ("circ", "ominus"):
+                    break
+                signed = True
+            else:
+                script += part
+            end = after
+        if signed:
+            out += [Tok("sym", "_"), Tok("sym", "{"), *script, Tok("cmd", "circ"), Tok("sym", "}")]
+            i = end
     return out
 
 

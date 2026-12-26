@@ -33,6 +33,9 @@ Transient conduction with a surface cooled by a fluid is solved by `dynamis_solv
 `{"h": ..., "k": ..., "u_inf": ...}` as its boundary value. An expression in its place is refused, because it does not
 say whether it is a heat flux or a derivative, and the two differ by the factor k.
 
+`dynamis_simulate_ode` takes helper quantities in `definitions` (`{"speed": "sqrt(vx**2 + vy**2)"}`) and ends at the moment
+an expression of the states becomes zero with `stop_when` (`"y"` for landing), so one call answers where a body lands.
+
 Each simulation is run twice, without a model call:
 
 - the simulator integrates the equations again with another method and tighter tolerances
@@ -64,6 +67,17 @@ The answer check (`tribos/verify/run_claims.py`) reports an answer that gives th
 a final value that no tool computed when the value asked for stayed open, a final result that differs from the computed
 one, and a working that states half or twice of the length the result was computed with. That last answer has the right
 value and a wrong way to it; it goes back once for correction.
+
+The equations of the answer are compared with the equations that ran (`tribos/verify/run_equations.py`), without a model
+call. The system is read from the simulator's input or from the syntax tree of the script, which is not run for this. Each
+equation of motion is the same, another one, or not decided: a symbol nobody defines, a script with a branch, or a sentence
+about another case ("without drag") decides nothing, is not reported and does not count as confirmed. A quantity C that the
+answer calls conserved has to satisfy grad C . f = 0 for the system x' = f(x). An equation that did not run goes back once
+for correction, with the ones that did. The writer is given them beforehand.
+
+A second program that returns a quantity of the question as its result is asked once more: an empty sum leaves just that.
+When the second solution contradicts the result, the report keeps at most half of its score, whatever the statements of
+the answer showed, and the reader is told how far the two are apart when the difference is below 10 %.
 
 It may finish only with results that `tribos/harness/engineering_gates.py` confirms:
 

@@ -21,6 +21,7 @@ import hashlib
 import html
 import json
 import logging
+import math
 import re
 from collections.abc import Callable, Iterable
 from enum import Enum
@@ -1616,6 +1617,13 @@ _STATE_NUMBER_RE = re.compile(
 )
 
 
+# After the first number of an expression: an operator, a function, a bracket, or a letter that it multiplies. The asterisks
+# that end "**12.00**" or "*12.00*" are no operator.
+_GOES_ON = re.compile(r"\s*(?:[/^+×·]|\*\s*[\d\\]|\*[A-Za-z(]|\*\*\d|-\s*[\d\\]|\\(?:cdot|times|ln|log|sqrt|d?frac|sin|cos|tan|exp|left)\b)|[A-Za-z(]")
+_DEGREES = re.compile(r"\s*(?:°(?!\s*[CFK])|\^\s*\{?\s*\\circ\s*\}?(?!\s*(?:\\(?:text|mathrm)\s*\{\s*)?[CF]\b)|(?:\\text\s*\{\s*)?deg(?:rees?)?\b)")
+_ARGUMENT_LIST = re.compile(r"[A-Za-z]\w*\s*\([^()]*,\s*$")
+
+
 def _state_name_pattern(name: str) -> re.Pattern:
     """A state variable's name as a whole token: '-' and '+' are part of names, so 'x' never matches inside 'x-dot';
     a one- or two-character name ('x', 'S', 'I') keeps its case."""
@@ -2003,6 +2011,7 @@ class TribosVerifier:
         # 2d. A NUMERICAL RUN THE ANSWER REPORTS BUT NO TOOL MADE (tribos.verify.run_claims)
         # -------------------------------------------------------------
         from .run_claims import doubts, replaced_results, unrun_calculations, value_without_a_run, working_with_another_length
+        from .run_equations import other_equations
 
         for sentence in unrun_calculations(response_markdown, tool_results):
             defects.append(DefectItem(
@@ -2029,6 +2038,18 @@ class TribosVerifier:
                             f"for \"{words}\"",
                 suggested_correction=f"Keep the result. Write the working with {length}, and work out again every number that depends on "
                                      "this length, such as a Biot or Fourier number.",
+            ))
+        for other in other_equations(response_markdown, tool_results):
+            conserved = other["kind"] == "conserved"
+            defects.append(DefectItem(
+                category="INTEGRITY",
+                severity=DefectSeverity.MAJOR,
+                description=f"The working does not lead to the result: \"{other['stated']}\" is "
+                            + ("not conserved by the equations of the run" if conserved else "not an equation that the run solved"),
+                suggested_correction=f"Keep the result. The run solved {other['ran']}. "
+                                     + ("Give a quantity that these equations conserve, with the numbers that follow from it, or leave it out."
+                                        if conserved else "Write these equations with these numbers, and define each symbol so that it has "
+                                                          "this value."),
             ))
         for replaced in replaced_results(response_markdown, query or "", tool_results):
             defects.append(DefectItem(
@@ -2503,6 +2524,12 @@ class TribosVerifier:
                 sign, num_str, relative, unit_raw = nm.group(1), nm.group(2), nm.group(3), (nm.group(4) or "").strip()
                 if relative:
                     continue  # percentages, fold changes and ratios are not state values
+                if _ARGUMENT_LIST.search(text[max(line_start, m.start() - 40):m.start()]) and rest.lstrip().startswith(")"):
+                    continue  # the y of "H(x, y) = 0.3 ln x": an argument of another quantity
+                following = segment[nm.end():]
+                degrees = unit_raw.lower() in ("°", "deg", "degree", "degrees") or _DEGREES.match(following)
+                if not degrees and _GOES_ON.match(following):
+                    continue  # "x = 1.2/0.3 = 4", "0.3\\ln x": the first number of an expression, not a value
                 if not unit_raw and in_non_simulation_table(text, m.start(), names):
                     continue  # "| Silicon | 1954 |" in a discovery table is a year, not a state value
                 parts = number_parts(num_str)
@@ -2512,7 +2539,11 @@ class TribosVerifier:
                 if sign:
                     value = -value
                 declared = next((v.unit for v in mine if v.unit), "")
-                if unit_raw:
+                if degrees:
+                    if declared.lower() not in ("rad", "radian", "radians"):
+                        continue
+                    value, ulp = math.radians(value), math.radians(ulp)
+                elif unit_raw:
                     u, scale = cased_unit_key(unit_raw)
                     if declared:
                         du, dscale = cased_unit_key(declared)
@@ -2522,7 +2553,7 @@ class TribosVerifier:
                     elif scale != 1.0 or u in ("s", "%", "month", "year"):
                         continue  # a prefixed or time unit for a variable whose unit the tool did not state
                 context = text[max(line_start, m.start() - 60): m.end() + (nm.end() if nm else 0) + 40]
-                role = "final" if at_final else next((r for r, pat in _VALUE_ROLE_RES if pat.search(context)), "range")
+                role = "final" if at_final else "initial" if arg and arg.group(1).strip() in ("0", "t=0", "t = 0") else next((r for r, pat in _VALUE_ROLE_RES if pat.search(context)), "range")
                 verdict = self._state_verdict(mine, value, ulp, role, equilibrium)
                 raw = f"{name}: {nm.group(0).strip()}"
                 source = f"tool:{mine[0].source}"
