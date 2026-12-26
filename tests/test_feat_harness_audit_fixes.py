@@ -20,6 +20,7 @@ from tribos.physis.uncertainty import propagate_uncertainty
 from tribos.tools.registry import get_tool_registry
 from tribos.verify.digit_groups import decimal_commas_as_points
 from tribos.verify.formal.isolation import runs_code
+from tribos.verify.left_out import left_out
 from tribos.verify.math_claims import audit_answer
 from tribos.verify.verifier import TribosVerifier
 from tribos.writer.edit_guard import changed_meaning, changed_quantities
@@ -164,6 +165,28 @@ def test_decimal_commas():
 def test_equal_numbers_with_unlike_units_fail():
     assert _statuses(r"$F=2\text{ kg}\times 3\text{ m/s}^2=6\text{ J}$") == ["failed"]
     assert _statuses(r"$F=2\text{ kg}\times 3\text{ m/s}^2=6\text{ N}$") == ["passed"]
+
+
+@pytest.mark.parametrize("text", [
+    r"$\omega = 2\pi(60\ \text{Hz}) = 376.991\ \text{rad/s}$", r"$v = (5\ \mathrm{rad/s})(2\ \mathrm{m}) = 10\ \mathrm{m/s}$",
+    r"$A = 10/(2\ \mathrm{s}) = 5\ \mathrm{Bq}$"])
+def test_an_angle_and_a_count_are_plain_numbers(text):
+    assert set(_statuses(text)) == {"passed"}
+
+
+@pytest.mark.parametrize("text", [
+    r"$F = 2 \times 3\ \mathrm{m/s^2} = 6\ \mathrm{N}$", r"$\sigma = \frac{1000\ \mathrm{N}}{0.01} = 100000\ \mathrm{Pa}$",
+    r"$F = 2\ \mathrm{kg} \times 9.81 = 19.62\ \mathrm{N}$", r"$Q = 2 \times 4186 \times 10\ \mathrm{K} = 83720\ \mathrm{J}$"])
+def test_a_unit_left_out_is_no_error(text):
+    # The dimension check ("units") reads the relation as written and is a check of its own.
+    assert "failed" not in [c.status for c in audit_answer(text, "").claims if c.kind != "units"]
+
+
+@pytest.mark.parametrize("text", [
+    r"$E = \frac{1}{2}(2\ \mathrm{kg})(3\ \mathrm{m/s})^2 = 9\ \mathrm{N}$",
+    r"$F = (3 \times 10^{3}\ \mathrm{kg})(2\ \mathrm{m/s^2}) = 6000\ \mathrm{J}$"])
+def test_a_wrong_unit_after_complete_units_fails(text):
+    assert "failed" in _statuses(text)
 
 
 def test_a_short_answer_to_a_word_problem_addresses_it():
@@ -317,3 +340,27 @@ def test_a_long_series_does_not_hide_the_values_after_it():
     assert "61.604937711" in text  # the last row is kept
     assert _compact({"a": [1, 2], "b": "short"}) == '{"a": [1, 2], "b": "short"}'
     assert "is not shown" in _compact({f"key_{i}": i for i in range(1000)})
+
+
+ROUGH = "A block slides from rest down a rough 30 degree incline that is 5 m long. What is its speed at the bottom?"
+SMOOTH_ANSWER = "The block reaches the bottom at about 7.002 m/s.\n\nFor a frictionless incline ($\\mu=0$), $v = \\sqrt{2gL\\sin\\theta}$."
+
+
+def test_an_answer_that_opens_without_the_friction_of_the_question_goes_back():
+    assert left_out(ROUGH, SMOOTH_ANSWER) == "friction coefficient"
+    report = _report(ROUGH, SMOOTH_ANSWER)
+    assert not report.passed and any("friction coefficient" in d.description for d in report.defects)
+
+
+@pytest.mark.parametrize("question, answer", [
+    (ROUGH, "The friction coefficient is not given: $v = 7.0\\sqrt{1 - 1.73\\mu}$ m/s.\n\nFor a frictionless incline it is 7.0 m/s."),
+    (ROUGH, "The speed is 5.7 m/s.\n\nHere the friction force does work $-\\mu mg L\\cos\\theta$ with $\\mu = 0.2$."),
+    (ROUGH.replace("rough", "frictionless"), SMOOTH_ANSWER),
+    (ROUGH + " The coefficient of friction is 0.2.", SMOOTH_ANSWER),
+    (ROUGH.replace("incline that", "incline, with \u03bc = 0.2, that"), SMOOTH_ANSWER),
+    (ROUGH + " Neglect friction.", SMOOTH_ANSWER),
+    ("Give a rough estimate of the speed of a block after a 5 m drop.", SMOOTH_ANSWER),
+    ("A sphere rolls without slipping down a rough incline 5 m long at 30 degrees. What is its speed?",
+     "The speed is 5.92 m/s.\n\nStatic friction does no work, so energy is conserved.")])
+def test_a_stated_or_irrelevant_friction_is_left_alone(question, answer):
+    assert left_out(question, answer) is None

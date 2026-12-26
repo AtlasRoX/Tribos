@@ -2153,6 +2153,20 @@ class TribosVerifier:
                 )
             )
 
+        from .left_out import left_out
+
+        missing_value = left_out(query or "", response_markdown)
+        if missing_value:
+            defects.append(
+                DefectItem(
+                    category="COMPLETION",
+                    severity=DefectSeverity.MAJOR,
+                    description=f"The question gives no {missing_value}, and the answer opens with a number that holds only without that effect.",
+                    suggested_correction=(f"Say in the first sentence that the {missing_value} is not given, and give the result as a "
+                                          "formula in terms of it. A number for an assumed value may follow, named as an example."),
+                )
+            )
+
         # -------------------------------------------------------------
         # 4a. TASK CORRESPONDENCE CHECK (F04)
         # -------------------------------------------------------------
