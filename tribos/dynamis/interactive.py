@@ -24,6 +24,7 @@ from scipy import integrate
 from tribos.axiom.engine import safe_parse_expr
 from tribos.dynamis.engine import ODE_PRESETS, dynamis_simulate_ode
 from tribos.dynamis.limits import (
+    ARRAY_MODULES,
     MAX_BIFURCATION_STEPS,
     MAX_NUM_POINTS,
     MAX_VECTOR_FIELD_N,
@@ -269,7 +270,7 @@ def _compile_rhs(
         if unresolved:
             raise SpecError(f"Unresolved parameter(s) in the derivative of {name!r}: {sorted(map(str, unresolved))}")
         exprs.append(expr)
-    fn = sp.lambdify((t_sym, state_syms, *free_syms), exprs, modules="numpy")
+    fn = sp.lambdify((t_sym, state_syms, *free_syms), exprs, modules=ARRAY_MODULES)
 
     def f(t: float, y: np.ndarray, *free_values: Any) -> np.ndarray:
         with np.errstate(all="ignore"):

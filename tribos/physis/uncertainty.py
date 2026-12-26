@@ -66,6 +66,9 @@ def _lookup_codata(symbol: str) -> dict[str, Any] | None:
     return entries[0] if entries else None
 
 
+_VARIABLE_KEYS = {"value", "uncertainty", "unit", "distribution"}
+
+
 def format_uncertainty_result(
     value: float,
     std_uncertainty: float,
@@ -127,8 +130,14 @@ def propagate_uncertainty(
         if isinstance(v, (int, float)):
             vars_clean[k] = {"value": float(v), "uncertainty": 0.0, "unit": "", "distribution": "normal"}
         elif isinstance(v, dict):
-            val = float(v.get("value", 0.0))
-            unc = float(v.get("uncertainty", 0.0))
+            other = sorted(set(map(str, v)) - _VARIABLE_KEYS)
+            if other or "value" not in v:
+                raise ValueError(f"Variable {k!r}: " + (f"unknown key(s) {', '.join(other)}; " if other else "no value; ")
+                                 + "give value, uncertainty (one standard deviation), unit and distribution.")
+            val = float(v["value"])
+            unc = float(v.get("uncertainty") or 0.0)
+            if not (math.isfinite(unc) and unc >= 0):
+                raise ValueError(f"Variable {k!r}: an uncertainty is a standard deviation, zero or positive, not {unc:g}.")
             unit_str = str(v.get("unit") or "")
             dist = str(v.get("distribution") or "normal").lower()
             vars_clean[k] = {"value": val, "uncertainty": unc, "unit": unit_str, "distribution": dist}

@@ -11,7 +11,8 @@ repair_arguments() once. Only these fixes are made, each driven by a pydantic er
 - a list longer than max_length keeps its first max_length items;
 - an object where a string is expected becomes its "name"/"label"/"symbol"/"id"/"mention" string;
 - a single string where a list is expected becomes a one-item list;
-- an argument the schema does not take is dropped, when the model forbids extras (or the caller asks).
+- an argument the schema does not take is dropped, when the model forbids extras or the caller asks, and never when the
+  caller says that it must not be (drop_unknown=False: a computation, where it would change what is computed).
 
 Nothing else is guessed: a value that is missing, malformed (wrong id pattern) or of another type is left alone,
 and when the repaired arguments still do not validate the caller keeps its original error.
@@ -160,13 +161,13 @@ def repair_arguments(
     schema: type[BaseModel] | None,
     args: dict[str, Any],
     *,
-    drop_unknown: bool = False,
+    drop_unknown: bool | None = None,
     ignore_fields: Set[str] | None = None,
 ) -> tuple[dict[str, Any], list[str]] | None:
     """(repaired arguments, notes) when args fail the schema only for a repairable reason and the repaired
     arguments validate; None otherwise (including when args already validate). args is never modified.
 
-    drop_unknown: also drop arguments the schema does not declare (for callers that forbid them themselves).
+    drop_unknown: whether arguments the schema does not declare are dropped; by default when the schema forbids them.
     ignore_fields: fields left alone and whose errors are not counted (plan arguments that hold references)."""
     if schema is None or not isinstance(args, dict):
         return None
@@ -175,8 +176,11 @@ def repair_arguments(
     notes: list[str] = []
     fields = getattr(schema, "model_fields", {}) or {}
     extra_ok = str((getattr(schema, "model_config", {}) or {}).get("extra", "")) == "allow"
-    if (drop_unknown or _forbids_extra(schema)) and not extra_ok:
-        for k in [k for k in work if k not in fields and k not in ignore]:
+    unknown = [] if extra_ok else [k for k in work if k not in fields and k not in ignore]
+    if unknown and drop_unknown is False:
+        return None
+    if drop_unknown or _forbids_extra(schema):
+        for k in unknown:
             work.pop(k)
             notes.append(f"dropped unknown argument {k}")
     for _ in range(MAX_PASSES):

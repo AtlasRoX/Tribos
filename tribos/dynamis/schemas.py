@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import Field
+
+from tribos.tools.tool_input import ToolInput
 
 
-class DynamisMonteCarloInput(BaseModel):
+class DynamisMonteCarloInput(ToolInput):
     expression: str = Field(..., min_length=1, max_length=2000)
     lower: float
     upper: float
@@ -18,7 +20,7 @@ class DynamisMonteCarloInput(BaseModel):
     generator: str = Field(default="PCG64", pattern=r"^PCG64$")
 
 
-class DynamisSimulateOdeInput(BaseModel):
+class DynamisSimulateOdeInput(ToolInput):
     rhs: dict[str, str] | None = Field(
         default=None,
         description="System of ODE right-hand sides mapping state variable name to dx_i/dt expression (e.g. {'x': 'v', 'v': '-k*x'})",
@@ -63,7 +65,7 @@ class DynamisSimulateOdeInput(BaseModel):
     units: dict[str, str] | None = Field(default=None, description="Units of the supplied numerical state values, for labels (no numerical conversion is performed here).")
 
 
-class DynamisEquilibriumInput(BaseModel):
+class DynamisEquilibriumInput(ToolInput):
     rhs: dict[str, str] = Field(
         ...,
         description="System of ODE right-hand sides mapping variable name to dx_i/dt expression",
@@ -78,7 +80,7 @@ class DynamisEquilibriumInput(BaseModel):
     )
 
 
-class DynamisParameterScanInput(BaseModel):
+class DynamisParameterScanInput(ToolInput):
     rhs: dict[str, str] = Field(
         ...,
         description="System of ODE right-hand sides mapping state variable name to dx_i/dt expression",
@@ -112,7 +114,7 @@ class DynamisParameterScanInput(BaseModel):
     )
 
 
-class DynamisOptimizeInput(BaseModel):
+class DynamisOptimizeInput(ToolInput):
     objective: str = Field(
         ...,
         min_length=1,
@@ -142,7 +144,7 @@ class DynamisOptimizeInput(BaseModel):
     )
 
 
-class DynamisFitParametersInput(BaseModel):
+class DynamisFitParametersInput(ToolInput):
     model_expr: str | None = Field(default=None, max_length=4000, description="Algebraic curve expression; omit for ODE fitting")
     independent_var: str = "t"
     param_names: list[str] | None = Field(default=None, max_length=12, description="Parameters to estimate; defaults to the preset's parameters")
@@ -169,7 +171,7 @@ class DynamisFitParametersInput(BaseModel):
     method: str = "RK45"
 
 
-class DynamisRootFindInput(BaseModel):
+class DynamisRootFindInput(ToolInput):
     equations: str | list[str] = Field(
         ...,
         description="Nonlinear equation or list of equations to find roots for (e.g. ['x^2 + y^2 - 5', 'x - y - 1'])",

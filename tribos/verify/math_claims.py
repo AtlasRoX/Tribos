@@ -45,6 +45,8 @@ import sympy as sp
 from sympy.core.function import AppliedUndef
 
 from .agreement import false_agreements
+from .conclusions import phase_conflicts, value_conflicts
+from .digit_groups import decimal_commas_as_points
 from .given_values import Printed, assignments, printed_numbers, stated_values
 from .latex_math import (
     FUNCTIONS,
@@ -77,6 +79,7 @@ from .stated_units import (
 logger = logging.getLogger(__name__)
 
 PASSED, FAILED, INCONCLUSIVE, UNSUPPORTED, DEFINITION = "passed", "failed", "inconclusive", "unsupported", "definition"
+CONDITION = "condition"  # "x > 2" for a free x: it says where the next statements hold, and can be neither true nor false
 MAX_STATEMENTS = 400
 MAX_TOOL_NUMBERS = 50_000
 
@@ -1228,6 +1231,7 @@ class _Auditor:
         self.record = record
         self.tool_numbers = tool_numbers
         self.riemann_zeta = False
+        self.constants: dict[str, sp.Expr] = {}  # letters the text names as a constant ("the golden ratio $\\phi$")
         params: dict[str, sp.Expr] = {}
         if record is not None:
             for cname, p in (record.parameters or {}).items():
@@ -1398,6 +1402,7 @@ class _Auditor:
             return _Term(None, text, ulp, [], error=str(exc)[:120])
         except Exception as exc:  # noqa: BLE001 - SymPy may raise anything on odd input; the term is not checkable
             return _Term(None, text, ulp, [], error=f"{type(exc).__name__}")
+        expr = self._with_constants(expr)
         integer = ulp is None and len([t for t in toks if t.kind == "num"]) == 1 and all(
             t.kind == "num" or (t.kind == "sym" and t.value in "+-") for t in toks) and "." not in text
         log10_expr = None
@@ -1407,10 +1412,17 @@ class _Auditor:
                 log10_expr = parse_tokens(toks, ParseContext(functions=set(ctx.functions), variable=ctx.variable,
                                                              symbols=set(ctx.symbols), imaginary_i=ctx.imaginary_i,
                                                              log_base=10, names=ctx.names, deltas=ctx.deltas))
+                log10_expr = self._with_constants(log10_expr)
             except Exception:  # noqa: BLE001 - parsed once already; a failure here only drops the second reading
                 log10_expr = None
         return _Term(expr, text, ulp, list(ctx.decimals), refs=ctx.has_function_refs, bare_fn=ctx.bare_function_refs,
                      integer_literal=integer, log10_expr=log10_expr)
+
+    def _with_constants(self, expr: Any) -> Any:
+        """`expr` with the letters that the text names as a constant replaced by it, unless they have another value here."""
+        taken = self.unknowns | set(self.env.params) | set(self.env.values)
+        values = {sp.Symbol(name): value for name, value in self.constants.items() if name not in taken}
+        return expr.xreplace(values) if values and isinstance(expr, sp.Basic) else expr
 
     # -- comparison -----------------------------------------------------------------------------------------------------
     def _tolerance(self, a: _Term, b: _Term, rel: str, scale: float, numeric_integral: bool) -> tuple[float, float]:
@@ -1783,8 +1795,14 @@ class _Auditor:
                 return INCONCLUSIVE, "the two quantities differ by less than 0.5%"  # could be rounding, or a unit's own size
             return FAILED, f"{_short(a.text)} is {_fmt(a.size[0])}, {_short(b.text)} is {_fmt(b.size[0])} in base units"
         if status == PASSED:
-            unlike = a.size is not None and b.size is not None and "base units" in (a.unit, b.unit)
-            return (INCONCLUSIVE, "the two sides have different units") if unlike else (status, detail)
+            if a.size is None or b.size is None or not a.size[0]:
+                return status, detail
+            # "2 kg x 3 m/s^2 = 6 J": the numbers agree, so the slip is in the unit. Unequal numbers with unlike units
+            # can be an equivalence (9.11e-31 kg and 511 keV) and are judged above as numbers only.
+            left, right = float(a.size[0]), float(b.size[0])
+            if abs(left - right) <= 5e-3 * max(abs(left), abs(right)):
+                return FAILED, f"{_short(a.text)} and {_short(b.text)} have different units"
+            return (INCONCLUSIVE, "the two sides have different units") if "base units" in (a.unit, b.unit) else (status, detail)
         if status == FAILED:
             used = {canonical_name(s.name) for t in (a, b) if t.expr is not None for s in t.expr.free_symbols}
             if a.converted or b.converted or used & self.converted:
@@ -1902,16 +1920,19 @@ class _Auditor:
             if sym_side and len(sym_side) == 1:
                 sym = next(iter(sym_side))
                 c_val = right if not fr else left
+                if c_val.is_number and sym not in (left, right):
+                    # "x^2 + 1 < 0": a condition on an expression says nothing about the bounds of x itself.
+                    return CONDITION, f"condition on {sym.name}"
                 if c_val.is_number:
                     num_c = float(c_val)
                     c_name = canonical_name(sym.name)
                     if (not fr and rel in ("ge", "gt")) or (not fl and rel in ("le", "lt")):
                         cur_low = self.env.bounds.get(c_name, (None, None))[0]
-                        self.env.bounds[c_name] = (max(cur_low or num_c, num_c), self.env.bounds.get(c_name, (None, None))[1])
+                        self.env.bounds[c_name] = (num_c if cur_low is None else max(cur_low, num_c), self.env.bounds.get(c_name, (None, None))[1])
                     elif (not fr and rel in ("le", "lt")) or (not fl and rel in ("ge", "gt")):
                         cur_hi = self.env.bounds.get(c_name, (None, None))[1]
-                        self.env.bounds[c_name] = (self.env.bounds.get(c_name, (None, None))[0], min(cur_hi or num_c, num_c))
-                    return PASSED, f"domain constraint on {sym.name}"
+                        self.env.bounds[c_name] = (self.env.bounds.get(c_name, (None, None))[0], num_c if cur_hi is None else min(cur_hi, num_c))
+                    return CONDITION, f"domain constraint on {sym.name}"
             return INCONCLUSIVE, f"condition on variables {', '.join(sorted(str(s) for s in (fl | fr)))[:80]}"
         if rel.startswith("equiv_mod:") and (fl or fr):
             mod_str = rel.split(":", 1)[1]
@@ -2405,6 +2426,8 @@ class _Auditor:
                 held = self._with_given_values(a, b, rel)
                 if held:
                     status, detail = PASSED, f"with {held}"
+            if status == CONDITION:
+                continue  # an assumption is no checked statement: counted as passed, "e > 100" made an answer "verified"
             if status == "equation":
                 claim.links.append(Link(a.text[:120], b.text[:120], rel, INCONCLUSIVE, "pending: " + detail))
                 self.pending.append((claim, len(claim.links) - 1, a, b, rel, _heading_of(claim), self._unknowns(a, b)))
@@ -2774,7 +2797,7 @@ class _Auditor:
                 status, detail = self.compare(a, b, rel)
             except Exception as exc:  # noqa: BLE001 - a re-check never breaks the statement that triggered it
                 status, detail = INCONCLUSIVE, f"{type(exc).__name__}"
-            if status == "equation":
+            if status in ("equation", CONDITION):
                 still.append(item)
                 continue
             if status == FAILED and not self._all_bound(a, b):
@@ -3098,6 +3121,48 @@ def _unknowns(md: str, problem: dict[str, Any], physical: bool = True) -> set[st
     return out
 
 
+_EULER_RE = re.compile(r"(?i)\b(?:Euler'?s number|base of (?:the )?natural log\w*|(?:mathematical )?constant (?:\$|\\\()?\s*e\b)")
+_OTHER_E_RE = re.compile(r"(?i)\b(?:elementary charge|electron\w*|eccentricity|restitution)\b")
+_PHI_RE = re.compile(r"\\(?:var)?phi(?![A-Za-z])|[φϕ]")
+
+
+def _named_constants(text: str) -> dict[str, sp.Expr]:
+    """The letters that the text itself names as a mathematical constant. A bare e, phi or gamma is a symbol like any other
+    (an eccentricity, an angle), so the name is needed."""
+    out: dict[str, sp.Expr] = {}
+    if _EULER_RE.search(text) and not _OTHER_E_RE.search(text):
+        out["e"] = sp.E
+    applied = any(re.match(r"\s*(?:\\left\s*)?\(", text[m.end():]) for m in _PHI_RE.finditer(text))
+    if re.search(r"(?i)\bgolden (?:ratio|section|mean)\b", text) and not applied:
+        out["phi"] = sp.GoldenRatio
+    if re.search(r"(?i)\bEuler\s*[-–]+\s*Mascheroni\b", text):
+        out["gamma"] = sp.EulerGamma
+    return out
+
+
+_PROSE_FORALL_RE = re.compile(
+    r"(?i)\bfor\s+(?:all|every|any|each)\s+(real|positive|negative|non-?negative)(?:\s+real)?(?:\s+(?:numbers?|values?(?:\s+of)?))?"
+    r"\s*\$\s*([A-Za-z])\s*\$[\s,:]*(?:we have|it holds that|one has)?[\s,:]*$")
+_FORALL_AFTER_RE = re.compile(
+    r"(?i)^[\s,]*(?:(?:is true|holds|is valid)\s+)?for\s+(?:all|every|any|each)\s+(real|positive|negative|non-?negative)(?:\s+real)?"
+    r"(?:\s+(?:numbers?|values?(?:\s+of)?))?\s*\$\s*([A-Za-z])\s*\$")
+_DENIES_RE = re.compile(r"(?i)\b(?:not|never|false|wrong|whether|cannot|fails?|suppose|assum\w*|if|claim\w*|show|prove)\b|n't\b")
+_RANGES = {"positive": ">0", "negative": "<0", "nonnegative": "\\ge 0", "real": ""}
+
+
+def _prose_quantifier(prefix: str, suffix: str) -> tuple[str, str, str] | None:
+    """(variable, condition, the text before without the quantifier) of "For all real $x$, $...$" and "$...$ for all real $x$"."""
+    before, after = _PROSE_FORALL_RE.search(prefix), _FORALL_AFTER_RE.match(suffix)
+    found = before or after
+    if found is None:
+        return None
+    rest = prefix[:before.start()] if before else prefix
+    if _DENIES_RE.search(rest):
+        return None
+    limit = _RANGES[found[1].lower().replace("-", "")]
+    return found[2], f"{found[2]}{limit}" if limit else "", rest
+
+
 _AUDIT_CACHE: dict[tuple[Any, ...], MathAudit] = {}
 
 
@@ -3164,7 +3229,7 @@ def audit_answer(
                 elif isinstance(value, list):
                     merged.units.setdefault(key, []).extend(value)
         return merged
-    md = response or ""
+    md = decimal_commas_as_points(response or "")
 
     problem = record.problem or {}
     q_canon = re.sub(r"\s+", " ", str(query or "").strip().lower())
@@ -3195,6 +3260,7 @@ def audit_answer(
     auditor = _Auditor(query, record, _tool_numbers(tool_results), variable, functions,
                        _unknowns(md, problem, physical=_physical_question(query)) | _independent_variables(md, query))
     auditor.riemann_zeta = _zeta_is_the_function(f"{query}\n{md}")
+    auditor.constants = _named_constants(f"{query}\n{md}")
     auditor.document = md  # statements' positions index into it (their sentences state domains, AUDIT-111)
     for defn in _answer_case_definitions(md):
         c = canonical_name(defn["name"])
@@ -3209,7 +3275,11 @@ def audit_answer(
         if in_table:
             continue
         prefix = _prefix(md, pos)
-        if _CONDITIONAL_RE.search(prefix) or _REFERENCE_CUE_RE.search(prefix[-28:]):
+        close = md.find(body, pos) + len(body)
+        said_for_all = _prose_quantifier(prefix, re.sub(r"^(?:\$+|\\[)\]])", "", md[close:close + 80]))
+        if said_for_all is not None and not _CONDITIONAL_RE.search(said_for_all[2]):
+            pass  # an assertion about every x, not a remark about another case
+        elif _CONDITIONAL_RE.search(prefix) or _REFERENCE_CUE_RE.search(prefix[-28:]):
             continue
         if re.search(r"(?i)\bfor\s*$", prefix[-12:]) and re.search(r"\\d?dot\b|\\ddot|''|\\frac\s*\{\s*d", body):
             continue  # "For $m\ddot x + kx = F_0 \sin\omega t$, ...": the general model as a premise, not a claim
@@ -3242,6 +3312,9 @@ def audit_answer(
         for q in quantifiers:
             for v in re.findall(r"\\(?:forall|exists)\s*([A-Za-z])", q):
                 auditor.unknowns.add(canonical_name(v))
+        if said_for_all is not None and not quantifiers and _split_relations(list(clean_tokens)) is not None:
+            quantifiers, domain = [f"\\forall {said_for_all[0]}"], "real"
+            assumptions = [said_for_all[1]] if said_for_all[1] else []
 
         for piece in _split_statements(clean_tokens, names):
             clean_part_tex = re.sub(r"^\s*#{1,6}\s*", "", _tex(piece)).strip()
@@ -3308,6 +3381,12 @@ def audit_answer(
     for i, issue in enumerate(false_agreements(md, _segments(md))):
         auditor.claims.append(MathClaim(claim_id=f"agreement-{i}", text=issue["statement"], context="Agreement",
             kind="agreement", status=FAILED, detail=issue["reason"], source_text=issue["statement"],
+            position=issue["position"]))
+    segments = [*_segments(md), *_plain_segments(md)]
+    conflicts = [*value_conflicts(md, segments, query or ""), *phase_conflicts(md, query or "")]
+    for i, issue in enumerate(conflicts):
+        auditor.claims.append(MathClaim(claim_id=f"conclusion-{i}", text=issue["statement"], context="Conclusion",
+            kind="conclusion", status=issue["status"], detail=issue["reason"], source_text=issue["statement"],
             position=issue["position"]))
     question_norm = re.sub(r"[\s$\\{}]", "", query or "")
     for claim in auditor.claims:

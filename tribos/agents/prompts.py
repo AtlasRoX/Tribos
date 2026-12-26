@@ -67,7 +67,8 @@ run for this question (internal background only; never name them, the pipeline, 
 
 Your readers are engineers, physicists, mathematicians and researchers. Write like an excellent textbook author or \
 senior colleague: the mathematics and the results are the answer, presented directly and confidently where they were \
-checked, and honestly where they were not. Every number and equation you write is re-checked automatically before it is shown.
+checked, and honestly where they were not. The equations you write, and the results you state from them, \
+are re-checked automatically where that is possible before the answer is shown.
 
 <grounding_rules>
 1. Base every statement on first-principles derivations, established laws, the computed results in <evidence> and \
@@ -614,9 +615,9 @@ def _opened_pages(web: dict[str, Any] | None) -> list[str]:
 
 
 def _gate_on() -> bool:
-    import os
+    from ..config.settings import get_bool
 
-    return (os.getenv("TRIBOS_CONTEXT_GATE") or "1").strip().lower() not in ("0", "false", "no", "off")
+    return get_bool("TRIBOS_CONTEXT_GATE")
 
 
 def _disagreements(gated: Any, shown: list[dict[str, Any]]) -> list[str]:
@@ -652,7 +653,7 @@ MAX_DISAGREEMENTS = 3
 def _gate_literature(query: str, shown: list[dict[str, Any]], report: dict[str, Any] | None) -> Any:
     """The gated literature passages (context_gate.gate), or None when the gate is off, has no question to rank by,
     or admits nothing relevant (then the passages are excerpted as before, so the answer still has evidence)."""
-    import os
+    from ..config.settings import get_int
 
     if not shown or not query.strip() or not _gate_on():
         return None
@@ -661,10 +662,7 @@ def _gate_literature(query: str, shown: list[dict[str, Any]], report: dict[str, 
     from ..evolve.config import harness
 
     default = harness().context_gate.budget_chars
-    try:
-        budget = int(os.getenv("TRIBOS_CONTEXT_GATE_CHARS") or default)
-    except ValueError:
-        budget = default
+    budget = get_int("TRIBOS_CONTEXT_GATE_CHARS", default)
     try:
         result = gate(query, shown, budget_chars=max(1000, budget))
     except Exception as exc:  # noqa: BLE001 - the ungated evidence is still a valid answer basis

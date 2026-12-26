@@ -50,7 +50,7 @@ def stub(tmp_path, monkeypatch) -> Path:
     script.write_text(STUB.replace("CANARY", repr(str(canary))), encoding="utf-8")
     monkeypatch.setenv("TRIBOS_LEAN_PATH", str(script))
     monkeypatch.setenv("TRIBOS_SANDBOX_BACKEND", "subprocess")
-    monkeypatch.delenv("TRIBOS_SANDBOX_ALLOW_UNISOLATED", raising=False)  # set for the whole suite in conftest.py
+    monkeypatch.setenv("TRIBOS_SANDBOX_ALLOW_UNISOLATED", "1")  # the stub runs as a plain subprocess
     runner.clear_cache()
     isolation.forget()
     yield script
@@ -158,13 +158,16 @@ def _no_appcontainer(monkeypatch) -> None:
 
 
 @pytest.mark.parametrize("settings", [
+    {"TRIBOS_SANDBOX_BACKEND": "auto"},  # it fell back to a plain subprocess (audit of 2026-12-26)
+    {"TRIBOS_SANDBOX_BACKEND": "subprocess"},
     {"TRIBOS_SANDBOX_BACKEND": "auto", "TRIBOS_SANDBOX_STRICT_LIMITS": "1"},
     {"TRIBOS_SANDBOX_BACKEND": "subprocess", "TRIBOS_SANDBOX_STRICT_LIMITS": "1"},
     {"TRIBOS_SANDBOX_BACKEND": "container"},  # an OS-level boundary was asked for; the image has no Lean
     {"TRIBOS_SANDBOX_BACKEND": "appcontainer"},
 ])
-def test_without_a_boundary_strict_settings_refuse_lean(stub, monkeypatch, settings):
+def test_without_a_boundary_lean_is_refused(stub, monkeypatch, settings):
     _no_appcontainer(monkeypatch)
+    monkeypatch.delenv("TRIBOS_SANDBOX_ALLOW_UNISOLATED")
     for name, value in settings.items():
         monkeypatch.setenv(name, value)
     result = runner.check_lean(GOOD)
@@ -173,9 +176,9 @@ def test_without_a_boundary_strict_settings_refuse_lean(stub, monkeypatch, setti
     assert runner.check_lean(GOOD)["status"] == "verified"
 
 
-def test_a_cached_proof_does_not_get_round_strict_settings(stub, monkeypatch):
+def test_a_cached_proof_does_not_get_round_the_settings(stub, monkeypatch):
     assert runner.check_lean(GOOD)["status"] == "verified"
-    monkeypatch.setenv("TRIBOS_SANDBOX_STRICT_LIMITS", "1")
+    monkeypatch.delenv("TRIBOS_SANDBOX_ALLOW_UNISOLATED")
     assert runner.check_lean(GOOD)["status"] == "unavailable"
 
 

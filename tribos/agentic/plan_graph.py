@@ -43,6 +43,7 @@ from typing import Any
 from pydantic import BaseModel, Field, ValidationError
 
 from ..tools.arg_repair import repair_arguments
+from ..tools.registry import drops_unknown
 
 logger = logging.getLogger(__name__)
 
@@ -742,8 +743,8 @@ def validate_plan(
         problem = schema_problem(entry, node.args, ref_fields)
         if problem:
             # One conservative repair (limits clamped to their bounds, over-long lists cut, {"name": ..} objects
-            # where a string is expected, unknown arguments dropped) before the node is rejected.
-            fixed = repair_arguments(getattr(entry, "input_schema", None), node.args, drop_unknown=True,
+            # where a string is expected, unknown arguments of a search dropped) before the node is rejected.
+            fixed = repair_arguments(getattr(entry, "input_schema", None), node.args, drop_unknown=drops_unknown(entry),
                                      ignore_fields=ref_fields)
             if fixed is not None and schema_problem(entry, fixed[0], ref_fields) is None:
                 node.args, node.adjusted = fixed[0], [*node.adjusted, *fixed[1]]

@@ -16,6 +16,7 @@ from scipy import integrate, optimize
 
 from tribos.axiom.engine import safe_parse_equation, safe_parse_expr
 from tribos.axiom.safe_expr import check_math_text
+from tribos.dynamis.limits import ARRAY_MODULES
 
 ODE_PRESETS: dict[str, dict[str, Any]] = {
     "harmonic_oscillator": {
@@ -207,7 +208,7 @@ def integrate_system(
     """Shared safe integrator for trajectories and parameter estimation."""
     names = list(rhs)
     t_sym, syms, exprs = _build_ode_exprs(rhs, names, parameters)
-    function = sp.lambdify((t_sym, syms), exprs, modules="numpy")
+    function = sp.lambdify((t_sym, syms), exprs, modules=ARRAY_MODULES)
     if method.upper() == "RK4":
         from .fixed_step import rk4_integrate
 
@@ -309,7 +310,7 @@ def dynamis_simulate_ode(
                                                       **dict(zip(state_names, symbols, strict=True))})
         if not condition.free_symbols or condition.free_symbols - set(symbols):
             raise ValueError(f"stop_when {stop_when!r} must be an expression of the states, such as \"y\" for the moment y is zero again.")
-        found = _first_crossing(whole, sp.lambdify(symbols, condition, modules="numpy"), t0, tf)
+        found = _first_crossing(whole, sp.lambdify(symbols, condition, modules=ARRAY_MODULES), t0, tf)
         if found is None:
             raise ValueError(f"{stop_when} does not become zero between t = {t0:g} and {tf:g}. Give a longer t_span.")
         tf, stopped = found, {"when": f"{stop_when} = 0", "t": found, "note": "the final values are those at this moment"}
@@ -369,7 +370,7 @@ def dynamis_simulate_ode(
 
     from .cross_check import second_integration
 
-    again = sp.lambdify((sp.Symbol("t"), state_syms), exprs, modules="numpy")
+    again = sp.lambdify((sp.Symbol("t"), state_syms), exprs, modules=ARRAY_MODULES)
     cross_check = None if blow_up is not None else second_integration(
         lambda t, y: np.asarray(again(t, y), dtype=float).ravel(), [float(initial_state[n]) for n in state_names], (t0, tf),
         str(method), state_names, summary, extrema)
@@ -384,7 +385,7 @@ def dynamis_simulate_ode(
             for pname, pval in (parameters or {}).items():
                 local_env[str(pname)] = float(pval)
             inv_expr = safe_parse_expr(invariant_expr_str, local_dict=local_env)
-            inv_fn = sp.lambdify(state_syms, inv_expr, modules="numpy")
+            inv_fn = sp.lambdify(state_syms, inv_expr, modules=ARRAY_MODULES)
             init_inv = float(inv_fn(*sol.y[:, 0]))
             final_inv = float(inv_fn(*sol.y[:, -1]))
             drift = abs(final_inv - init_inv)
@@ -485,8 +486,8 @@ def dynamis_equilibrium(
     _, state_syms, exprs = _build_ode_exprs(rhs, state_names, parameters)
     sym_jac = sp.Matrix(exprs).jacobian(state_syms)
 
-    f_vec = sp.lambdify(state_syms, exprs, modules="numpy")
-    j_mat = sp.lambdify(state_syms, sym_jac, modules="numpy")
+    f_vec = sp.lambdify(state_syms, exprs, modules=ARRAY_MODULES)
+    j_mat = sp.lambdify(state_syms, sym_jac, modules=ARRAY_MODULES)
 
     def _func(x_arr: np.ndarray) -> np.ndarray:
         return np.asarray(f_vec(*x_arr), dtype=float).ravel()
@@ -631,8 +632,8 @@ def dynamis_optimize(
 
     sign = 1.0 if minimize else -1.0
     grad_exprs = [sp.diff(obj_expr, s) for s in var_syms]
-    f_obj = sp.lambdify(var_syms, obj_expr, modules="numpy")
-    f_grad = sp.lambdify(var_syms, grad_exprs, modules="numpy")
+    f_obj = sp.lambdify(var_syms, obj_expr, modules=ARRAY_MODULES)
+    f_grad = sp.lambdify(var_syms, grad_exprs, modules=ARRAY_MODULES)
 
     def _fun(x_arr: np.ndarray) -> float:
         return sign * float(f_obj(*x_arr))
@@ -667,7 +668,7 @@ def dynamis_optimize(
         if not cexpr_str:
             continue
         ctype, cexpr = _constraint_function(cexpr_str, str(c.get("type", "eq")).strip().lower(), local_env)
-        c_fn = sp.lambdify(var_syms, cexpr, modules="numpy")
+        c_fn = sp.lambdify(var_syms, cexpr, modules=ARRAY_MODULES)
         scipy_constraints.append({
             "type": ctype,
             "fun": lambda x_arr, _fn=c_fn: float(_fn(*x_arr)),
@@ -757,7 +758,7 @@ def dynamis_fit_parameters(
     local_env = {x_sym.name: x_sym, **{s.name: s for s in p_syms}}
     expr = safe_parse_expr(model_expr, local_dict=local_env)
 
-    f_model = sp.lambdify((x_sym, *p_syms), expr, modules="numpy")
+    f_model = sp.lambdify((x_sym, *p_syms), expr, modules=ARRAY_MODULES)
     x_arr = np.asarray(x_data, dtype=float)
     y_arr = np.asarray(y_data, dtype=float)
     p0 = np.array([float((initial_guess or {}).get(p.name, 1.0)) for p in p_syms], dtype=float)
@@ -880,8 +881,8 @@ def dynamis_root_find(
         res_exprs.append(expr)
 
     sym_jac = sp.Matrix(res_exprs).jacobian(var_syms)
-    f_vec = sp.lambdify(var_syms, res_exprs, modules="numpy")
-    j_mat = sp.lambdify(var_syms, sym_jac, modules="numpy")
+    f_vec = sp.lambdify(var_syms, res_exprs, modules=ARRAY_MODULES)
+    j_mat = sp.lambdify(var_syms, sym_jac, modules=ARRAY_MODULES)
 
     def _func(x_arr: np.ndarray) -> np.ndarray:
         return np.asarray(f_vec(*x_arr), dtype=float).ravel()

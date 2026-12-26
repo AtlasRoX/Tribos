@@ -63,7 +63,7 @@ def _run(tool, **args):
 
 def test_a_long_simulation_keeps_its_result():
     res, text = _run("dynamis_simulate_ode", rhs={"x": "v", "v": "-x-0.2*v"}, initial_state={"x": 1.0, "v": 0.0}, t_span=(0, 10))
-    assert "conserved_check" not in _compact(res.data)  # the generic JSON is cut before the summary is complete
+    assert "conserved_check" in _compact(res.data)  # the generic JSON shortens the series, not the summary
     assert "<final_state" in text and "<state_ranges" in text and 'verified="true"' in text
     assert '"v": "-x-0.2*v"' in text  # the system itself, so the numbers cannot be read as another system's
 

@@ -22,6 +22,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from .tool_input import ToolInput, unknown_arguments
+
 logger = logging.getLogger(__name__)
 
 
@@ -117,6 +119,12 @@ def _network_pool() -> ThreadPoolExecutor:
     return _NETWORK_POOL
 
 
+def drops_unknown(entry: Any) -> bool:
+    """Whether an agent's call may lose an argument the tool does not take, with a note. Fine for a search ("organism"); a
+    computation would run with its defaults and report a result for other inputs than the ones that were asked for."""
+    return getattr(entry, "adapter_type", None) != AdapterType.LOCAL_COMPUTE
+
+
 def _must_propagate(exc: BaseException) -> bool:
     """Run-level control exceptions (cancellation, budget) are never turned into a failed ToolResult."""
     try:
@@ -209,7 +217,7 @@ class ToolRegistry:
         if kwargs.pop("_repair_arguments", False) and entry is not None:
             from .arg_repair import repair_arguments
 
-            repaired = repair_arguments(entry.input_schema, kwargs)
+            repaired = repair_arguments(entry.input_schema, kwargs, drop_unknown=drops_unknown(entry))
             if repaired is not None:
                 kwargs, adjusted = repaired
                 logger.info("Repaired arguments for %s: %s", tool_name, "; ".join(adjusted))
@@ -278,6 +286,15 @@ class ToolRegistry:
             )
 
         # 1. Validate inputs via Pydantic schema
+        unknown = unknown_arguments(entry.input_schema, kwargs)
+        if unknown:
+            return ToolResult(
+                success=False,
+                tool_name=tool_name,
+                error=f"Input validation error: {unknown}",
+                error_type=ErrorType.VALIDATION_ERROR,
+                metadata={"adapter": entry.adapter_type.value},
+            )
         try:
             validated_input = entry.input_schema(**kwargs)
             validated_kwargs = validated_input.model_dump()
@@ -411,7 +428,7 @@ class ToolRegistry:
 # STANDARD TOOL INPUT SCHEMAS & REGISTRATION
 # -----------------------------------------------------------------------------
 
-class LiteratureSynthesisInput(BaseModel):
+class LiteratureSynthesisInput(ToolInput):
     query: str
     max_articles: int = Field(default=8, ge=1, le=50)
     check_integrity: bool = True
@@ -428,18 +445,18 @@ class LiteratureSynthesisInput(BaseModel):
     )
 
 
-class WebSurferSearchInput(BaseModel):
+class WebSurferSearchInput(ToolInput):
     query: str = Field(default="", description="What to search for; empty when only open_urls are to be read")
     max_results: int = Field(default=3, ge=1, le=20)
     open_urls: list[str] = Field(default_factory=list, max_length=3, description="Web pages or PDFs to open and read, by address")
 
 
-class SubstrateMaterialInput(BaseModel):
+class SubstrateMaterialInput(ToolInput):
     material_name: str = Field(..., description="Name or designation of material, e.g. Al6061-T6, Steel 4140, Ti-6Al-4V")
     temperature_celsius: float = Field(default=20.0, description="Temperature in Celsius for temperature-dependent properties")
 
 
-class SubstrateStandardsInput(BaseModel):
+class SubstrateStandardsInput(ToolInput):
     clause_id: str = Field(default="ASME_VIII_1_UG27_CYL", description="Standard clause identifier")
     pressure_mpa: float = Field(..., description="Internal or external design pressure in MPa")
     radius_mm: float = Field(..., description="Vessel inside radius in mm")
@@ -448,13 +465,13 @@ class SubstrateStandardsInput(BaseModel):
     joint_efficiency: float = Field(default=1.0, description="Weld joint efficiency factor E (0.0 to 1.0)")
 
 
-class SubstrateGeometryInput(BaseModel):
+class SubstrateGeometryInput(ToolInput):
     stl_content: str = Field(..., min_length=1, description="ASCII STL text (the file content itself; paths are not read)")
     file_name: str = Field(default="model.stl", description="Filename of 3D CAD/STL model")
     material_density_kg_m3: float = Field(default=2700.0, description="Density of material in kg/m^3 for mass calculation")
 
 
-class SubstrateCAEInput(BaseModel):
+class SubstrateCAEInput(ToolInput):
     applied_load_n: float = Field(..., description="Total applied load in Newtons")
     reaction_force_n: float = Field(..., description="Sum of reaction forces in Newtons")
     coarse_stress_mpa: float = Field(..., description="Peak stress from coarse mesh in MPa")

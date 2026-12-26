@@ -6,7 +6,7 @@ with the draft and name the first change of content. They are deterministic and 
 refused, and the cleaned draft stays.
 
 - Quantities: every signed number of the draft is in the edit with its unit, and the other way round, equal or rounded to
-  at least three significant digits. Two values of one unit may not change places.
+  at least three significant digits. Two values may not change places.
 - Polarity: what the draft negates stays negated, nothing else becomes negated, and a word is not replaced by its opposite.
 - Caveats: every sentence with a negation, a limitation or an uncertainty keeps a counterpart that says the same.
 """
@@ -182,7 +182,7 @@ def _same(a: Quantity, b: Quantity) -> bool:
 
 
 def _swapped(draft: list[Quantity], edited: list[Quantity]) -> str | None:
-    """A value that the edit gives the name of another value of the same unit."""
+    """A value that the edit gives the name of another value, whatever the units: "a thickness of 145.2 MPa"."""
     names: dict[tuple[float, tuple[tuple[str, int], ...]], set[str]] = {}
     for q in draft:
         names.setdefault((q.value, q.unit), set()).update(q.label)
@@ -197,7 +197,7 @@ def _swapped(draft: list[Quantity], edited: list[Quantity]) -> str | None:
             continue
         mine = names[next(iter(own))]
         for key, other in names.items():
-            if key[1] == e.unit and key not in own and e.label & (other - mine) and not e.label & (mine - other):
+            if key not in own and e.label & (other - mine) and not e.label & (mine - other):
                 return e.text
     return None
 
@@ -238,6 +238,10 @@ _OPPOSITES = tuple(tuple(frozenset(side.split()) for side in pair.split("|")) fo
     "tension tensile|compression compressive", "clockwise|counterclockwise anticlockwise", "attract attracts attractive|repel repels repulsive",
     "exact exactly|approximate", "always|sometimes never", "all every|some", "positive|negative", "upper|lower", "left|right",
     "even|odd", "rise rises rising|fall falls falling", "accept accepted|reject rejected", "possible|impossible",
+    # What a result was worked out for: another load, member, regime or side is another problem.
+    "steady static|cyclic unsteady transient dynamic", "laminar|turbulent", "elastic|plastic", "adiabatic|isothermal",
+    "series|parallel", "inlet|outlet", "inner internal|outer external", "lead leads leading|lag lags lagging", "hot hotter|cold colder",
+    "beam beams|column columns", "column columns|beam beams plate plates shaft shafts", "beam beams|plate plates shaft shafts",
 ))
 _NEGATIVE_PREFIX_RE = re.compile(r"^(?:un|in|im|ir|non|dis)(?=\w{4})")
 _CONFIDENCE_RE = re.compile(r"\bconfidence\W+(?:\w+\W+){0,2}?(high|moderate|medium|low)\b|\b(high|moderate|medium|low)\s+confidence\b", re.I)

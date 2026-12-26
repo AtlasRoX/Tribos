@@ -70,6 +70,8 @@ def _double_pendulum(q: str) -> dict[str, Any] | None:
     if th:
         g1, g2 = (th.group(1), th.group(2)) if th.group(1) else (th.group(3), th.group(4))
         a1, a2 = safe_parse_expr(g1), safe_parse_expr(g2)
+    elif re.search(r"(?:θ|\\?\btheta)(?:_?\w{1,3})?\s*(?:\(\s*0\s*\)\s*)?=", q):
+        return None  # the question gives the angles in a form that is not read here: no run from other ones
     sm = re.search(rf"for\s+({_NUM})\s*(?:s\b|seconds)|t\s*(?:∈|in)\s*\[\s*0\s*,\s*({_NUM})\s*\]", q)
     span = float(next(g for g in sm.groups() if g)) if sm else 20.0
 

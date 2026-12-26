@@ -49,6 +49,20 @@ def read_number(text: str, start: int, prose: bool = False) -> tuple[str, int] |
     return digits, end
 
 
+_DECIMAL_COMMA = re.compile(r"(?<![\d.,])\d+,\d+(?![\d,]|\.\d)")
+_COMMA_SUM = re.compile(rf"(?<![\d.,]){_DECIMAL_COMMA.pattern}\s*(?:[-+*/×·]|\\(?:cdot|times))\s*{_DECIMAL_COMMA.pattern}")
+
+
+def decimal_commas_as_points(text: str) -> str:
+    """The text with "1,5 + 2,5 = 4,0" as "1.5 + 2.5 = 4.0", character for character, where a calculation shows that the
+    comma is the decimal sign: it stands in both numbers of a sum or product, and the text has no decimal point. A pair such as
+    (1,5) stays two numbers."""
+    if re.search(r"\d\.\d", text) or not any(re.search(r",(?!\d{3}(?!\d))", m[0]) for m in _COMMA_SUM.finditer(text)):
+        return text
+    return _DECIMAL_COMMA.sub(
+        lambda m: m[0] if _is_list(text, m.start(), m.end()) else m[0].replace(",", "."), text)
+
+
 def join_digit_groups(text: str) -> str:
     """The text with every grouped number written without separators. Exponents and subscripts stay as they are."""
     out, i = [], 0

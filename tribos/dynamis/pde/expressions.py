@@ -14,6 +14,7 @@ import numpy as np
 import sympy as sp
 
 from tribos.axiom.engine import safe_parse_expr
+from tribos.dynamis.limits import ARRAY_MODULES
 
 
 class ExpressionError(ValueError):
@@ -54,7 +55,7 @@ def parse_field(text: str, *, symbols: tuple[str, ...], parameters: dict[str, fl
 def _evaluate(expr: sp.Expr, values: dict[str, Any], shape: tuple[int, ...]) -> np.ndarray:
     names = sorted(str(s) for s in expr.free_symbols)
     try:
-        function = sp.lambdify([sp.Symbol(n) for n in names], expr, modules=["numpy", {"pi": math.pi, "E": math.e}])
+        function = sp.lambdify([sp.Symbol(n) for n in names], expr, modules=[{"pi": math.pi, "E": math.e}, *ARRAY_MODULES])
         with np.errstate(all="ignore"):
             result = np.asarray(function(*(values[n] for n in names)), dtype=float)
     except Exception as exc:  # noqa: BLE001

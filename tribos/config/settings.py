@@ -405,7 +405,7 @@ _SETTINGS: Sequence[Setting] = (
     Setting("TRIBOS_SANDBOX_MAX_PROCESSES", "int", 64, "Process-count cap of one sandboxed execution.", _SBX, min=1, max=512),
     Setting("TRIBOS_SANDBOX_MAX_RESULT_BYTES", "int", 3000000, "Aggregate cap of one execution's result payload (result, tables and figures together), in bytes.", _SBX, min=100000, max=50000000),
     Setting("TRIBOS_SANDBOX_STRICT_LIMITS", "bool", False, "Fail a sandboxed execution whose resource limits could not be applied instead of running it degraded. Also refuses Lean where it cannot run with OS-level isolation.", _SBX),
-    Setting("TRIBOS_SANDBOX_ALLOW_UNISOLATED", "bool", False, "Local development only: also run model-written Python and SageMath without OS-level isolation (the subprocess backend). When off, such code is refused.", _SBX),
+    Setting("TRIBOS_SANDBOX_ALLOW_UNISOLATED", "bool", False, "Local development only: also run model-written Python, SageMath and Lean without OS-level isolation (the subprocess backend). When off, such code is refused.", _SBX),
     Setting("TRIBOS_SANDBOX_SAGE_ENABLED", "bool", True, "Offer the SageMath tools. TRIBOS_SANDBOX=off overrides this.", _SBX),
     Setting("TRIBOS_SANDBOX_SAGE_TIMEOUT_S", "int", 120, "Wall-clock limit of one SageMath execution, in seconds.", _SBX, min=10, max=600),
     Setting("TRIBOS_SANDBOX_SAGE_ALLOW_WSL", "bool", False, "Allow SageMath to run inside WSL, where the Python-level sandbox guards do not apply.", _SBX),
