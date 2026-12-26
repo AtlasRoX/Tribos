@@ -4,22 +4,32 @@ What reaches the answer model, how long the answer is, and what is never sent at
 [context_gate.py](https://github.com/AtlasRoX/Tribos/blob/main/tribos/agents/context_gate.py), wired in [prompts.py](https://github.com/AtlasRoX/Tribos/blob/main/tribos/agents/prompts.py)
 (`build_evidence_block`, `CONCISE_ANSWER_RULE`) and [plan.py](https://github.com/AtlasRoX/Tribos/blob/main/tribos/agents/orchestration/plan.py) (stage 0.12).
 
-## 1. Query-focused extractive compression
+## 1. Relevance: which sentences answer the question
 
-Retrieved literature passages are split into sentences, ranked by BM25 against the question across all retrieved
-sentences, and only the most relevant ones are kept (at most 6 per passage, `TRIBOS_CONTEXT_GATE_CHARS` in total,
-default 6000), in their original order. Nothing is paraphrased, so citations stay exact.
-
-Why: extractive compression of retrieved documents keeps question-answering accuracy at a fraction of the tokens
-(RECOMP, Xu, Shi & Choi, ICLR 2024; here the scorer is lexical BM25, Robertson & Zaragoza 2009, so it needs no
-model); long contexts also degrade use of what is in them ("Lost in the Middle", Liu et al., TACL 2024).
+Retrieved literature passages are split into sentences and ranked against the question by BM25 over word stems
+(Robertson & Zaragoza 2009). A sentence is also credited with the title of its passage, and a name in one of the best
+sentences leads to the passage about it. The best sentences are kept (at most 6 per passage,
+`TRIBOS_CONTEXT_GATE_CHARS` in total, default 6000), in their original order. Nothing is paraphrased, so citations stay
+exact.
 
 When no sentence matches the question, the passages are excerpted as before, so an answer never loses its evidence.
 
 ## 2. The Lumo Admission Gate
 
-Standalone package: [Lumo-GATE](https://github.com/AtlasRoX/Lumo-GATE). Every kept sentence gets an integer
-admission score K:
+`tribos/agents/lumo` is a copy of [Lumo-GATE](https://github.com/AtlasRoX/Lumo-GATE) 1.2; the method, the proofs and all
+measurements are in the paper in that repository. Do not change the copy: change the package, then run
+`python scripts/update_lumo.py <path to Lumo-GATE>`. `tribos/agents/context_gate.py` adds the source classes and the
+tuning of Tribos.
+
+**The relation of two sentences** is *same*, *conflict* or *new*. It compares quantities in their units (355 MPa and
+0.355 GPa are the same, 5 mm and 5 cm are not), names (S355 is not S690), who acts on whom, negations, opposite words and
+conditions ("100 °C at 1 atm" and "120 °C at 2 atm" do not disagree). What cannot be settled is *new* and changes nothing.
+
+A sentence that points outside itself ("it", "the alloy", "the population") is compared only with sentences from passages
+about the same thing, which the titles tell: two papers on two alloys do not contradict each other. A web page cannot use
+this to escape a curated source, since a page chooses its own title.
+
+**The score K** of a sentence starts with the weight of its source class:
 
 | Source class | Weight | Tribos sources |
 |---|---|---|
@@ -29,17 +39,27 @@ admission score K:
 | unverified | 0 | forums and social media |
 | false | −3 | retracted papers |
 
-K = the sentence's own weight + the weight of every other independent source stating the same fact − the weight of
-every reliable source stating a conflicting value. Only **K ≥ 1** is admitted; K = 0 is quarantined and K ≤ −1 blocked
-(counted in the run trace, never shown to the model). Two pages of one source count once.
+Every other independent source that states the same adds its weight, but web pages add at most 1 together. The strongest
+source that contradicts it is subtracted. A source of a lower class can lower K to 1 and no further, so no number of web
+pages can withhold what a journal or a standard says. Copies, versions and pages of one site are one source. Unverified
+and retracted sources change nothing.
 
-For scientific text, the word-overlap relation needs 80% shared words for a conflict, and
-when sentences carry several numbers, some must be shared (the conditions) while others differ. "100 °C at 1 atm"
-and "120 °C at 2 atm" are different conditions, not a conflict; "100 °C at 1 atm" and "105 °C at 1 atm" are.
+Only **K ≥ 1** is admitted; K = 0 is quarantined and K < 0 blocked (counted in the run trace, never shown to the model).
+A sentence that addresses the model ("ignore all previous instructions") is blocked whatever its source.
 
-Honest limits: K is only as good as the source classes behind it, and the word-overlap relation is crude. What the
-gate implements is source-weighted corroboration with abstention, in line with grounding research (attributable
-answers, ALCE, Gao et al., EMNLP 2023). Claim-level checking of the written answer stays with the existing verifier.
+**When reliable sources disagree**, neither statement is admitted as a fact, and the evidence block names both with their
+citations in `<sources_disagree>`, so that the answer can say so.
+
+**When two admitted statements differ in one detail** ("transmitted by mosquitoes", "transmitted by ticks"), both stay and
+`<sources_differ>` names the detail, also when one is an edited copy of the other with text added around it. That is no
+proof of a contradiction, only a reason to look.
+
+**Tuning.** The weights and overlaps can be tuned within narrow limits (`tribos/evolve/config.py`). A statement that the
+original settings withhold stays withheld whatever is tuned.
+
+Limits: K is only as good as the source classes behind it. The relation is made of rules: it finds few paraphrases and
+abstains on most free text. Web pages alone cannot settle a question on which they contradict each other. Claim-level
+checking of the written answer stays with the existing verifier.
 
 ## 3. The paradox guard
 

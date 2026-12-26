@@ -710,6 +710,8 @@ def _segments(md: str) -> list[tuple[int, str, bool]]:
 
 # Words around a function statement that make it one branch of a piecewise definition ("(even $n$)", "for odd n",
 # "if $n < 0$", "otherwise", "\text{if } ...").
+# The words around an equation that says what a symbol is ("the first root of ...", "where l satisfies ...").
+_ROOT_CUE_RE = re.compile(r"(?i)\b(?:roots?|solutions?|eigenvalues?|solv(?:e[sd]?|ing)|satisf(?:y|ies|ying)|zeros?|transcendental)\b")
 _BRANCH_WORDS_RE = re.compile(
     r"\b(?:even|odd|otherwise)\b|\\text\s*\{\s*(?:if|for|when|otherwise)|"
     r"\b(?:if|when|for)\s+\$?\s*[A-Za-z]\s*\$?\s*(?:is\b|[<>≤≥]|\\(?:le|ge|lt|gt|leq|geq|neq)\b)", re.I)
@@ -1185,6 +1187,7 @@ class _Auditor:
         self.seen_claims: set[tuple[str, str, str, str]] = set()
         # (claim, link index, a, b, relation, heading, symbols unknown when it was deferred)
         self.pending: list[tuple[MathClaim, int, _Term, _Term, str, str, frozenset[str]]] = []
+        self.failed_unless_solved: dict[tuple[str, int], str] = {}  # what a pending equation that failed is guilty of
         self._n = 0
 
     # -- parsing --------------------------------------------------------------------------------------------------------
@@ -2243,6 +2246,14 @@ class _Auditor:
                 claim.links.append(Link(a.text[:120], b.text[:120], rel, INCONCLUSIVE, "pending: possibly an equation"))
                 self.pending.append((claim, len(claim.links) - 1, a, b, rel, _heading_of(claim), self._unknowns(a, b)))
                 continue
+            if status == FAILED and rel in ("eq", "approx") and not has_quantifier and not self._all_bound(a, b):
+                # "The first root of tan(l) = Bi/l is l = 0.988": it fails for a freely chosen l, but l is what the
+                # equation determines. Judged at the value the answer states for l; without one, the verdict stands.
+                claim.links.append(Link(a.text[:120], b.text[:120], rel, INCONCLUSIVE, "pending: holds for its root only"))
+                self.pending.append((claim, len(claim.links) - 1, a, b, rel, _heading_of(claim), self._unknowns(a, b)))
+                if not _ROOT_CUE_RE.search(f"{st.lead[-90:]} {st.after}"):
+                    self.failed_unless_solved[(claim.claim_id, len(claim.links) - 1)] = detail
+                continue
             claim.links.append(Link(a.text[:120], b.text[:120], rel, status, detail))
         if defined is not None and is_def_rel:
             # A restatement is checked against the earlier binding, never rebinds it: the first statement is usually
@@ -2600,6 +2611,13 @@ class _Auditor:
         for claim in self.claims:
             if claim.claim_id in changed:
                 self._settle(claim)
+
+    def settle_unsolved(self) -> None:
+        """An equation that failed for a free symbol, and whose symbol the answer never gave a value: it is wrong."""
+        for claim, idx, *_rest in self.pending:
+            detail = self.failed_unless_solved.get((claim.claim_id, idx))
+            if detail is not None and claim.links[idx].status == INCONCLUSIVE:
+                claim.links[idx].status, claim.links[idx].detail = FAILED, detail
 
     def _unknowns(self, a: _Term, b: _Term) -> frozenset[str]:
         """Symbols (not the independent variable, not functions) that are unbound when a relation is deferred."""
@@ -3080,7 +3098,8 @@ def audit_answer(
         except Exception as exc:  # noqa: BLE001 - one unreadable statement never stops the audit
             logger.debug("Math statement skipped (%s): %s", exc, st.text[:120])
     auditor.settle_with_given_values()
-    # Equations whose unknowns were never stated stay inconclusive (already marked).
+    auditor.settle_unsolved()
+    # Other equations whose unknowns were never stated stay inconclusive (already marked).
     for claim in auditor.claims:
         auditor._settle(claim)
     try:

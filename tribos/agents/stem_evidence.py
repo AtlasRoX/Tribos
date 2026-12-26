@@ -164,6 +164,10 @@ def _dynamis_time_course(tool: str, d: dict[str, Any]) -> list[str]:
             f'final="{_attr(num(cons.get("final_value")))}" drift="{_attr(num(cons.get("drift")))}" '
             f'conserved="{_attr(str(bool(cons.get("conserved"))).lower())}"/>'
         )
+    twice = d.get("cross_check") or {}
+    if isinstance(twice, dict) and twice.get("agrees") is not None:
+        out.append(f'<second_run method="{_attr(twice.get("method"))}" agrees="{str(bool(twice["agrees"])).lower()}">'
+                   f"{_json(twice.get('differences') or [])}</second_run>")
     out.append("</dynamis>")
     return out
 
@@ -898,6 +902,10 @@ def render_codeact(res: Any) -> list[str]:
                    f"<output>{_text(body, 1500)}</output></cell>")
     if d.get("final"):
         out.append(f"<session_summary>{_text(d['final'], 2500)}</session_summary>")
+    twice = d.get("second_run")
+    if isinstance(twice, dict):
+        out.append(f'<second_run method="{_attr(twice.get("method"))}" agrees="{str(bool(twice.get("agrees"))).lower()}">'
+                   f"{_json(twice.get('values') or [])}</second_run>")
     out.append("</python_session>")
     return out
 

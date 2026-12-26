@@ -30,6 +30,17 @@ test("a chosen option with no checkable statement counts as checked when a secon
   assert.equal(verificationState(report("not_confirmed", none)).kind, "not_evaluated");
 });
 
+test("an agreement is called a hint, and says that a program was run", () => {
+  const detail = "A second program, written from the question alone and run by Tribos, gives the same result. This is a hint, not proof.";
+  assert.match(verificationState(report("agrees", { final_answer: { state: "agrees", detail } })).text, /^A second program.*hint, not proof/);
+  assert.match(verificationState(report("agrees", { final_answer: { state: "agrees" } })).text, /hint, not proof/);
+});
+
 test("an answer without a single result reads as before", () => {
   assert.equal(verificationState(report("", { final_answer: null })).text, "1 of 2 claims checked and supported; 1 could not be checked");
+});
+
+test("a value that a simulation gave says so", () => {
+  const detail = "A simulation or script made for this question gave the result.";
+  assert.match(verificationState(report("calculated", { final_answer: { state: "calculated", detail } })).text, /simulation or script/);
 });

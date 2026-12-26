@@ -36,13 +36,28 @@ def boxed(text: str) -> str:
     return ""
 
 
+def unboxed(text: str) -> str:
+    """The text with each \\boxed{...} replaced by what it holds: the value stays, the claim that it is final goes."""
+    out = text or ""
+    while (start := out.rfind("\\boxed")) >= 0:
+        held = boxed(out)
+        whole = re.match(r"\\boxed\s*\{\s*", out[start:])
+        end = start + (whole.end() if whole else 0) + len(held)
+        close = out.find("}", end)
+        if not whole or not held or close < 0:
+            break
+        out = out[:start] + held + out[close + 1:]
+    return out
+
+
 def _last_line(text: str) -> str:
     lines = [x.strip() for x in (text or "").splitlines() if x.strip()]
     return lines[-1] if lines else ""
 
 
-def values(text: str) -> list[tuple[float, str]]:
-    """(number, unit) of the results a final statement gives. In "m = 9/13 = 0.692" only the last form counts."""
+def results(text: str) -> list[tuple[str, int, str]]:
+    """(digits as written, power of ten, unit) of the results a final statement gives. In "m = 9/13 = 0.692" only the
+    last form counts."""
     plain = _FRACTION.sub(lambda m: f" {m.group(1)}{float(m.group(2)) / float(m.group(3)):.10g} " if float(m.group(3)) else m.group(0),
                           text or "")
     plain = _plain(plain).replace("−", "-")
@@ -52,8 +67,13 @@ def values(text: str) -> list[tuple[float, str]]:
         if found:
             m = found[0]
             unit = (m.group(3) or "").rstrip("-(*/^·").strip()
-            out.append((float(m.group(1)) * 10.0 ** int(m.group(2) or 0), unit))
+            out.append((m.group(1), int(m.group(2) or 0), unit))
     return out
+
+
+def values(text: str) -> list[tuple[float, str]]:
+    """(number, unit) of the results a final statement gives."""
+    return [(float(digits) * 10.0 ** power, unit) for digits, power, unit in results(text)]
 
 
 def _same_value(a: tuple[float, str], b: tuple[float, str]) -> bool | None:
@@ -130,4 +150,4 @@ def final_result(text: str, letters: str = "") -> str:
     return boxed(text) or _last_line(text)
 
 
-__all__ = ["boxed", "final_result", "same_answer", "values"]
+__all__ = ["boxed", "final_result", "results", "same_answer", "unboxed", "values"]

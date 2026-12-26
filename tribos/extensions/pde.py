@@ -41,14 +41,16 @@ class DynamisSolvePdeInput(BaseModel):
         default=None,
         description=(
             "Per edge 'x0', 'x1', 'y0', 'y1' (or per axis 'x', 'y', or one string for all): 'dirichlet' (default), "
-            "'neumann' or 'periodic'."
+            "'neumann', 'robin' (a surface cooled or heated by a fluid: convection with h) or 'periodic'. A symmetry "
+            "plane or an insulated edge is 'neumann' with no value."
         ),
     )
-    boundary_values: dict[str, float | str] | None = Field(
+    boundary_values: dict[str, float | str | dict[str, float | str]] | None = Field(
         default=None,
         description=(
             "Per edge: the value u for a Dirichlet edge, or the outward normal derivative du/dn for a Neumann edge, as "
-            "a number or an expression in x, y and t. Omitted edges take 0."
+            "a number or an expression in x, y and t. For a robin edge the object {\"h\": 25, \"k\": 0.6, \"u_inf\": 20}: "
+            "heat transfer coefficient, conductivity, fluid temperature. Omitted edges take 0."
         ),
     )
     t_span: list[float] = Field(default=[0.0, 1.0], min_length=2, max_length=2, description="[t0, t_end].")
@@ -125,7 +127,7 @@ def register_tools(registry: Any) -> None:
             description=(
                 "Solve a partial differential equation on a rectangular domain: heat/diffusion, wave, Poisson/Laplace, "
                 "advection-diffusion, Fisher-KPP reaction-diffusion or viscous Burgers, in 1D or 2D with Dirichlet, "
-                "Neumann or periodic boundaries; initial conditions and sources are expressions in x, y, t. Reports a "
+                "Neumann, Robin (convection to a fluid) or periodic boundaries; initial conditions and sources are expressions in x, y, t. Reports a "
                 "mesh-convergence study (observed order, Richardson error, converged flag), the stability (CFL) number, "
                 "conservation of mass or energy, and the error against an analytic solution when one is given."
             ),

@@ -19,6 +19,11 @@ _LABEL_UNITS = {"pressure": "Pa", "force": "N", "energy": "J", "power": "W", "ma
                 "distance": "m", "length": "m", "speed": "m/s", "velocity": "m/s", "acceleration": "m/s**2"}
 _NUMBER_UNIT = re.compile(r"^([+\-]?(?:\d|\.)[\d.eE+\-*/^{}\s()]*)\s*([A-Za-zµ°Ω][A-Za-zµ°Ω0-9^{}()*./\s+\-]*)$")
 
+# A difference or a step at the end of a text: \Delta t, Δt, \delta x.
+_DIFFERENCE = re.compile(r"(?:\\[Dd]elta(?![A-Za-z])|[Δδ∆])\s*[A-Za-z][A-Za-z_0-9]*(?:_\{[^}]+\})?$")
+# Words that join two statements of one sentence, and that no formula holds.
+_PROSE = re.compile(r"\b(?:with|for|the|is|are|by|when|where|from|of|at|has|have|then|so|gives|if|while|to)\b")
+
 
 class NotEvaluated(ValueError):
     pass
@@ -53,7 +58,23 @@ def _statements(text: str) -> list[list[str]]:
     text = text.replace("$$", ";").replace("$", ";")
     text = _clean(text)
     segments = re.split(r"[\n;,|]|\band\b|(?<!\d)\.(?!\d)", text)
-    return [[p.strip(" .:") for p in re.split(r"(?<![<>!])=(?!=)", s)] for s in segments if "=" in s][:400]
+    chains = [[p.strip(" .:") for p in re.split(r"(?<![<>!])=(?!=)", s)] for s in segments if "=" in s]
+    return [statement for chain in chains for statement in _one_at_a_time(chain)][:400]
+
+
+def _one_at_a_time(chain: list[str]) -> list[list[str]]:
+    """The statements in a chain of "=". "From t = 0 both faces are cooled by a fluid with h = 450 W/(m^2 K)" is two
+    statements, t = 0 and h = 450 W/(m^2 K), and not t = ... = 450 W/(m^2 K)."""
+    out, current = [], chain[:1]
+    for part in chain[1:-1]:
+        prose = _PROSE.search(part)
+        name = re.search(r"((?:[Δδ∆]\s*)?[A-Za-z][A-Za-z_0-9]*(?:_\{[^}]+\})?)$", part)
+        if prose and name and "\\" not in part:
+            out.append([*current, part[:prose.start()].strip(" .:")])
+            current = [name[1]]
+        else:
+            current.append(part)
+    return [*out, [*current, *chain[1:][-1:]]]
 
 
 def _unitless_number(text: str) -> bool:
@@ -88,6 +109,10 @@ def _unit_symbol_clash(text: str, bindings: dict[str, Any]) -> bool:
 
 def _first(text: str, bindings: dict[str, Any]) -> str:
     text = _clean(text)
+    difference = _DIFFERENCE.search(text)
+    if difference:
+        # "the time step \Delta t" is no value of t. It is not bound to a name either: a text may give one per step.
+        return difference[0]
     words = text.split()
     if len(words) > 1 and any(w not in bindings for w in words):
         # Prose before a statement, e.g. "the resulting force F = ...".

@@ -274,6 +274,13 @@ def dynamis_simulate_ode(
             })
         extrema[name] = entry
 
+    from .cross_check import second_integration
+
+    again = sp.lambdify((sp.Symbol("t"), state_syms), exprs, modules="numpy")
+    cross_check = None if blow_up is not None else second_integration(
+        lambda t, y: np.asarray(again(t, y), dtype=float).ravel(), [float(initial_state[n]) for n in state_names], (t0, tf),
+        str(method), state_names, summary, extrema)
+
     # Check conservation law (either explicit preset invariant or sum of derivatives == 0)
     conserved_check: dict[str, Any] = {"checked": False, "conserved": True, "drift": 0.0}
     try:
@@ -327,9 +334,13 @@ def dynamis_simulate_ode(
             "extrema_note": "sampled_* are over the actual RK4 steps; no dense interpolant" if fixed else "sampled_* are over the output samples; dense_* over the solver's dense output on a fine grid",
         },
         "conserved_check": conserved_check,
-        "verified": bool(sol.success and conserved_check.get("conserved", True)),
+        # A fixed step has the error of its step by design; the second run states it and does not call the run wrong.
+        "verified": bool(sol.success and conserved_check.get("conserved", True)
+                         and (fixed or cross_check is None or cross_check["agrees"] is not False)),
         "canonical_id": cid,
     }
+    if cross_check is not None:
+        result["cross_check"] = cross_check
     if blow_up is not None:
         result["blow_up"] = blow_up
     if analytic_reference:

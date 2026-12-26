@@ -343,6 +343,9 @@ class _Capped(_io.TextIOBase):
         self._inner.flush()
 
 
+# Isolated mode ignores PYTHONIOENCODING, and the Windows code page has no letter such as "λ": printing one stopped the run.
+for _stream in (_sys.stdout, _sys.stderr):
+    _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
 _sys.stdout = _Capped(_sys.stdout, _CFG["max_output_bytes"])
 _sys.stderr = _Capped(_sys.stderr, _CFG["max_output_bytes"])
 

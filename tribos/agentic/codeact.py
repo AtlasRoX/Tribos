@@ -31,19 +31,30 @@ Each reply: one or two sentences of reasoning, then exactly ONE ```python``` blo
 - Exploring examples or testing a conjecture numerically is evidence, never proof: say so.
 - If a block fails, read the error and fix that block; do not repeat it unchanged.
 
+- A system that changes in time: integrate it with scipy.integrate.solve_ivp (rtol 1e-9, atol 1e-11), use an event for the moment a condition is met (landing, a peak), and repeat with another method.
+
 When the printed results answer the question, reply with no code block and start with "FINAL ANSWER:", then state the results, which were checked and how, and what remains unproved."""
+
+
+def session_available() -> bool:
+    """Whether this process may run a Python session for a question."""
+    from ..config.settings import get_bool
+    from .sandbox import execution_permitted_now, sandbox_enabled
+
+    return bool(get_bool("TRIBOS_CODEACT") and sandbox_enabled() and execution_permitted_now())
 
 
 async def solve(question: str, ask: Callable[[str, list[tuple[str, str]]], Awaitable[str]], *, max_steps: int = 6,
                 context: str = "", on_cell: Callable[[int, dict[str, Any]], Awaitable[None]] | None = None,
-                session: PythonSession | None = None) -> dict[str, Any]:
-    """Work `question` in a Python session. `ask(system, messages)` returns the model's next reply."""
+                session: PythonSession | None = None, remark: Callable[[str], str] | None = None) -> dict[str, Any]:
+    """Work `question` in a Python session. `ask(system, messages)` returns the model's next reply. `remark(code)` is said to
+    the model with the output of a cell, once, when it is not empty."""
     session = session or PythonSession()
     opening = f"Problem:\n{question.strip()}"
     if context.strip():
         opening += f"\n\nAlready established (from other tools):\n{context.strip()[:4000]}"
     messages: list[tuple[str, str]] = [("user", opening)]
-    final, stopped = "", "step limit"
+    final, stopped, remarked = "", "step limit", False
     for step in range(1, max_steps + 1):
         try:
             reply = await ask(SYSTEM, messages)
@@ -61,6 +72,9 @@ async def solve(question: str, ask: Callable[[str, list[tuple[str, str]]], Await
             await on_cell(step, cell.to_dict())
         if cell.status == "ok":
             observation = f"Output of block {step}:\n{cell.stdout[:OBS_CHARS] or '(nothing printed)'}"
+            said = remark(code.group(1)) if remark is not None and not remarked else ""
+            if said:
+                observation, remarked = f"{observation}\n\n{said}", True
         else:
             observation = f"Block {step} failed ({cell.status}):\n{cell.error[:OBS_CHARS]}"
         if step == max_steps - 1:
@@ -71,4 +85,4 @@ async def solve(question: str, ask: Callable[[str, list[tuple[str, str]]], Await
             "steps": len(cells), "ok_cells": sum(1 for c in cells if c["status"] == "ok")}
 
 
-__all__ = ["SYSTEM", "solve"]
+__all__ = ["SYSTEM", "session_available", "solve"]

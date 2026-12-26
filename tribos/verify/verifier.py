@@ -2002,7 +2002,7 @@ class TribosVerifier:
         # -------------------------------------------------------------
         # 2d. A NUMERICAL RUN THE ANSWER REPORTS BUT NO TOOL MADE (tribos.verify.run_claims)
         # -------------------------------------------------------------
-        from .run_claims import unrun_calculations
+        from .run_claims import doubts, replaced_results, unrun_calculations, value_without_a_run
 
         for sentence in unrun_calculations(response_markdown, tool_results):
             defects.append(DefectItem(
@@ -2010,6 +2010,31 @@ class TribosVerifier:
                 severity=DefectSeverity.MAJOR,
                 description=f"The answer gives the result of a numerical run that was not made: {sentence}",
                 suggested_correction="Say that the value was not computed, or give the result of a tool that computed it.",
+            ))
+        if getattr(query_context, "value_open", False):
+            for value in value_without_a_run(response_markdown, query or "", tool_results):
+                defects.append(DefectItem(
+                    category="INTEGRITY",
+                    severity=DefectSeverity.MAJOR,
+                    description=f"The answer gives a final value that no tool of this run computed: {value}",
+                    suggested_correction="Remove the value and its box, and every number that was worked out by hand on the way to it. Say in "
+                                         "the first sentence that the value was not computed, and keep the equations with the question's "
+                                         "numbers and how they can be solved.",
+                ))
+        for replaced in replaced_results(response_markdown, query or "", tool_results):
+            defects.append(DefectItem(
+                category="INTEGRITY",
+                severity=DefectSeverity.MAJOR,
+                description=f"The final result is not the computed one: {replaced}",
+                suggested_correction="Give the computed value as the final result, and correct the working that leads to another number.",
+            ))
+        for doubt in doubts(tool_results):
+            defects.append(DefectItem(
+                category="INTEGRITY",
+                severity=DefectSeverity.MAJOR,
+                description=doubt,
+                suggested_correction="Read that number of the question again. Give the result of the step that uses it as the question "
+                                     "states it, or say that the result is open.",
             ))
         failed_math = [re.sub(r"\s+", " ", c.source_text) for c in (math_audit.failed if math_audit is not None else [])]
 

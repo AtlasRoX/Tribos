@@ -14,19 +14,42 @@ differences that matter there:
 Tools run through PlanExecutor and AgentState.call_tool: the same policies, pre-flight checks, approvals, budget and
 live steps as a planned call. Settings: TRIBOS_ENGINEERING_LOOP=off|auto|on, TRIBOS_ENGINEERING_LOOP_STEPS.
 Writes execution_artifacts["engineering_loop"], and execution_artifacts["agent_plan"] for the plan card.
+
+The loop is done only when the value asked for was computed ("answered"). A question about a system that changes in time
+that it leaves open goes to a Python session next (agents/orchestration/codeact_stage.py), not to the general tool plan.
+
+A simulation is run twice. The simulator does that itself (dynamis/cross_check.py); a script of the model is run again by
+code with another integrator and tight tolerances (harness/second_run.py). A difference goes back to the model, and what
+is left of it at the end goes into the answer. The model is told as soon as a calculation leaves out a number that the
+question gives, or uses half or twice of it. When a result rests on such a half and another step used the number itself
+and gives another result, the finish is sent back (one turn more than the limit, if need be); a result that is handed
+over all the same is a "doubt", which the verifier reports whatever the writer does with it. A result that was confirmed
+once is not lost when a later finish is worse.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
 from typing import Any
 
 from ..agents.evidence_need import is_closed_computation
-from ..harness.engineering_gates import flags, review_finish
+from ..harness.engineering_gates import (
+    LOOKUP_TOOLS,
+    OWN_CODE_TOOLS,
+    flags,
+    halved_quantities,
+    review_finish,
+    trace,
+    unused_quantities,
+    uses_all_quantities,
+)
+from ..harness.second_run import compare, run_again
 from ..tools.registry import ToolResult
 from .budget import BudgetExhausted
+from .codeact import session_available
 from .config import AGENTIC, DEBATE, env_flag, env_int
 from .executor import PlanExecutor
 from .guardrails import SPOTLIGHT_RULE, spotlight
@@ -79,6 +102,9 @@ _ASKS_VALUE = re.compile(
     r"\b(?:what (?:is|are|was|percentage|fraction|speed|angle|time|temperature)|how (?:far|long|high|fast|many|much|large)|find|determine|"
     r"calculate|compute|integrate|simulate|evaluate|estimate|solve|at what)\b", re.I)
 
+INPUT_ADVICE = (" Read that part of the question again, word by word. If the number was misread or left out, correct the call and run it "
+                "again. If it is not needed, or enters in another form, say how under \"assumptions\".")
+
 SYSTEM = """[phase:engineering_loop]
 You are the working loop of an engineering and science assistant. You solve the question by calling tools, reading what they return, and deciding the next step. Another writer turns your confirmed results into the answer.
 
@@ -97,7 +123,9 @@ Each turn, reply with only one JSON object, in one of two forms.
 
 How to work:
 - Use a built-in calculator when one fits: it implements a cited method and checks its own range. Write a script only for what no calculator covers, and confirm a script with an independent step (another method, a limiting case, a balance).
-- A system that changes in time (an equation of motion, a reaction, a population) is integrated, never estimated: dynamis_simulate_ode takes first-order equations in "rhs" (x'' becomes x: "v", v: "..."), and Abs(v) for |v|. "summary.final" is the value at the end of "t_span", so end it at the time asked for; "extrema" holds the largest and smallest values with their times. For the moment a condition is met (landing, crossing a level) run a script with scipy's solve_ivp and an event, and confirm it by a simulation that ends at that time.
+- A system that changes in time (an equation of motion, a reaction, a population) is integrated, never estimated: dynamis_simulate_ode takes first-order equations in "rhs" (x'' becomes x: "v", v: "..."), and Abs(v) for |v|. "summary.final" is the value at the end of "t_span", so end it at the time asked for; "extrema" holds the largest and smallest values with their times. For the moment a condition is met (landing, crossing a level) run a script with scipy's solve_ivp and an event, and confirm it by a simulation that ends at that time: the check must give the same value.
+- Arguments are JSON, so a number stands there worked out. Better: give the given values as "parameters" and write the arithmetic into "rhs", where it is evaluated.
+- Conduction that changes in time is solved by dynamis_solve_pde: "parameters": {"alpha": ...}, the position asked for in "probe_at". A surface cooled by a fluid is "boundary": {"x1": "robin"} with "boundary_values": {"x1": {"h": ..., "k": ..., "u_inf": ...}}; a symmetry plane is "x0": "neumann". It holds for flat walls; a cylinder or sphere needs a script.
 - Compute only the system the question states, with its numbers. Assume a missing value only when it has a usual one (E of steel), and list it under "assumptions".
 - When a call is refused, read the error, correct the call and send it again. Do not repeat a call that already ran.
 - When a result says a check is not met or the method is outside its range, use a method that holds there, or keep the result and say so.
@@ -233,6 +261,7 @@ class EngineeringLoopPhase(AgentPhase):
         if state.effort_level == "low":
             limit = min(limit, 4)
         query = state.clean_query or state.query
+        simulation = is_simulation_question(query)
         tools, parts = loop_tools(state), _parts(query)
         system = SYSTEM.replace("@CALLS@", str(CALLS_PER_TURN)).replace("@SPOTLIGHT_RULE@", SPOTLIGHT_RULE)
         head = self._question(state, tools)
@@ -240,18 +269,26 @@ class EngineeringLoopPhase(AgentPhase):
         nodes: list[PlanNode] = []
         results: dict[str, Any] = {}
         failed: set[str] = set()
-        artifact: dict[str, Any] = {"turns": 0, "reviews": [], "stopped": "", "results": [], "assumptions": [], "flags": []}
+        artifact: dict[str, Any] = {"turns": 0, "reviews": [], "stopped": "", "results": [], "assumptions": [], "flags": [],
+                                    "simulation": simulation, "answered": False, "refused": [], "second_run": []}
         plan: dict[str, Any] = {"planner": "llm", "mode": "react", "rationale": "", "replans": 0, "nodes": [], "rejected": []}
         finish: dict[str, Any] | None = None
-        idle = 0
+        idle, settled, asked_about_inputs = 0, False, False
+        disputed: list[str] = []
+        extended = False
+        best: tuple[Any, ...] | None = None  # a finish that was sent back although a step confirms its results
+        repeated: dict[str, Any] = {}  # step -> the output of its second run
         await state.step("agent_engineering", "Working the problem step by step", "", status="running", agent="Engineer")
         try:
-            for turn in range(1, limit + 1):
+            for turn in range(1, limit + 2):
+                if turn > limit and not extended:
+                    artifact["stopped"] = f"the limit of {limit} turns was reached"
+                    break
                 state.control.checkpoint()
                 if state.budget.exhausted():
                     artifact["stopped"] = state.budget.exhausted_reason or "the agent budget is used up"
                     break
-                left = limit - turn
+                left = max(0, limit - turn)
                 steer = steering_messages(state)
                 user = "\n\n".join(p for p in (
                     head, log.render(),
@@ -269,17 +306,43 @@ class EngineeringLoopPhase(AgentPhase):
                     artifact["stopped"] = f"model reply unusable: {str(exc)[:160]}"
                     break
                 artifact["turns"] = turn
+                if isinstance(reply, list):  # the calls without the object around them
+                    reply = {"calls": reply}
                 reply = reply if isinstance(reply, dict) else {}
                 think = str(reply.get("think") or "")[:300]
                 plan["rationale"] = plan["rationale"] or think
                 calls = reply.get("calls")
                 if not calls and isinstance(reply.get("finish"), dict):
-                    review = review_finish(reply["finish"], self._done(nodes, results), parts)
+                    review = review_finish(reply["finish"], self._done(nodes, results), parts, simulation=simulation)
+                    if simulation:
+                        artifact["second_run"] = await self._second_runs(state, review.results, nodes, results, repeated)
+                        differing = [self._difference(r) for r in artifact["second_run"] if r["agrees"] is False]
+                        review.problems += [f"{d}. Tighten the tolerances or the step until two runs agree. If they never do, "
+                                            "say so and state only the digits that both share." for d in differing]
+                        disputed = [*review.unagreed, *differing]
+                        sources = {str(r.get("from")) for r in review.results}
+                        halved, unused = self._inputs(query, [n for n in nodes if n.id in sources], nodes)
+                        others = self._others(query, review.results, nodes, results) if halved else []
+                        artifact["doubts"] = []
+                        if others:
+                            halved += f" {' and '.join(others)} used the number itself and gave another value."
+                            artifact["doubts"] = [f"The result may rest on a misread number. {halved}"]
+                            review.problems.append(halved + " Read that part of the question again, word by word, and decide which "
+                                                            "of the two reads it as it is written.")
+                            extended = extended or not left
+                        elif (halved or unused) and not asked_about_inputs:
+                            review.problems.append((halved or unused) + INPUT_ADVICE)
+                        asked_about_inputs = asked_about_inputs or bool(halved or unused)
+                        if halved:
+                            disputed.append(halved + " Unless the question makes it clear why, say that the result may rest on a "
+                                                     "misread number.")
                     artifact["reviews"].append(review.problems)
                     finish = {**reply["finish"], "results": review.results, "unconfirmed": review.unconfirmed}
-                    if review.problems and len(artifact["reviews"]) <= MAX_REVIEWS and left:
+                    if review.problems and len(artifact["reviews"]) <= MAX_REVIEWS and (left or (extended and turn == limit)):
                         await state.step(f"agent_engineering_review_{turn}", "Checked the results: something to fix",
                                          " ".join(review.problems)[:600], agent="Engineer")
+                        if review.results and (best is None or len(review.results) >= len(best[0]["results"])):
+                            best = (finish, disputed, artifact["second_run"], artifact.get("doubts"))
                         log.add("Your finish was sent back:\n" + "\n".join(f"- {p}" for p in review.problems))
                         continue
                     break
@@ -292,16 +355,29 @@ class EngineeringLoopPhase(AgentPhase):
                     res = results.get(node.id) or state.tool_results.get(node.result_key or "")
                     text = observe(node, res)
                     log.add(text, source=node.id, short=text[:380])
+                if simulation and not asked_about_inputs:
+                    # At once, not at the finish: a misread number is otherwise built on for the rest of the turns.
+                    fresh = [n for n in ran if n.status == "done" and n.tool not in LOOKUP_TOOLS]
+                    noticed = next((said for n in fresh if (said := " ".join(filter(None, self._inputs(query, [n], nodes))))), "")
+                    if noticed:
+                        asked_about_inputs = True
+                        log.add(noticed + INPUT_ADVICE)
                 idle = 0 if any(n.status == "done" for n in ran) else idle + 1
                 if idle >= 3:
                     artifact["stopped"] = "three turns in a row gave no result"
                     break
-                if self._settled(reply, ran, rejected, results, parts):
+                settled = self._settled(reply, ran, rejected, results, parts)
+                if settled:
                     break
             else:
-                artifact["stopped"] = f"the limit of {limit} turns was reached"
+                artifact["stopped"] = f"the limit of {limit} turns was reached"  # the additional turn gave no finish
         finally:
+            if best is not None and not (finish or {}).get("results"):
+                finish, disputed, artifact["second_run"], artifact["doubts"] = best
             done = self._done(nodes, results)
+            if simulation:
+                sources = {str(r.get("from")) for r in (finish or {}).get("results") or [] if isinstance(r, dict)}
+                artifact["halved"] = halved_quantities(query, self._used([n for n in nodes if n.id in sources], nodes))
             recovered = link_recoveries(nodes, state.tool_results)
             plan["nodes"] = [n.to_artifact() for n in nodes][:50]
             plan["status"] = "ok"
@@ -310,13 +386,22 @@ class EngineeringLoopPhase(AgentPhase):
             if nodes:
                 state.artifacts["agent_plan"] = plan
                 state.bag["agent_plan_results"] = {n.id: n.result_key for n in nodes if n.result_key}
-            artifact["flags"] = list(dict.fromkeys(f for _tool, data in done.values() for f in flags(data)))
+            artifact["flags"] = list(dict.fromkeys([*disputed, *(f for data in self._behind(finish, done) for f in flags(data))]))
+            artifact["answered"] = settled or self._answered(finish, done, simulation)
+            artifact["refused"] = [f"{n.tool}: {str(n.error)[:300]}" for n in nodes if n.status != "done" and n.error][-4:]
             state.artifacts[PHASE_KEY] = artifact
+            if simulation and not artifact["answered"] and session_available():
+                state.bag["left_to_python"] = "a Python session works on the value that the engineering loop did not compute"
         if not done:
             state.mark_phase(self.key, "error", artifact["stopped"] or "no step gave a result")
             await state.step("agent_engineering", "No step gave a result", artifact["stopped"], status="error", agent="Engineer")
             return None
         self._hand_over(state, finish, artifact)
+        if not artifact["answered"] and simulation:
+            state.mark_phase(self.key, "error", artifact["stopped"] or "no step computed the value asked for")
+            await state.step("agent_engineering", "The value asked for was not computed yet", artifact["stopped"],
+                             status="error", agent="Engineer")
+            return None
         state.bag["engineering_loop_done"] = True
         state.bag.setdefault("not_needed_phases", {})["plan_execute"] = "the engineering loop ran the tools step by step"
         summary = f"{len(done)} step(s) done in {artifact['turns']} turn(s)"
@@ -371,6 +456,96 @@ class EngineeringLoopPhase(AgentPhase):
         return {n.id: (n.tool, getattr(results[n.id], "data", None)) for n in nodes if n.status == "done" and n.id in results}
 
     @staticmethod
+    def _behind(finish: dict[str, Any] | None, done: dict[str, tuple[str, Any]]) -> list[Any]:
+        """The outputs whose warnings concern the answer: all of them, but without a simulation that the finish names
+        nowhere, such as a first try that a better one replaced."""
+        named = {str(r.get("from")) for r in (finish or {}).get("results") or [] if isinstance(r, dict)}
+        named |= set(re.findall(r"\w+", str((finish or {}).get("check") or "")))
+        return [data for step, (tool, data) in done.items()
+                if step in named or not named & set(done) or not tool.startswith("dynamis_")]
+
+    @staticmethod
+    async def _second_runs(state: Any, rows: list[dict[str, Any]], nodes: list[PlanNode], results: dict[str, Any],
+                           repeated: dict[str, Any]) -> list[dict[str, Any]]:
+        """Each result with the value that a second run of its step gave; "agrees" is None when there was none."""
+        by_id, out = {n.id: n for n in nodes}, []
+        for row in rows:
+            step = str(row.get("from") or "")
+            node, data = by_id.get(step), getattr(results.get(step), "data", None)
+            if node is None or not isinstance(data, dict) or isinstance(row.get("value"), str):
+                continue
+            entry: dict[str, Any] = {"step": step, "quantity": str(row.get("quantity") or "result")[:120], "value": row.get("value"),
+                                     "unit": str(row.get("unit") or ""), "again": None, "agrees": None, "method": ""}
+            if node.tool in OWN_CODE_TOOLS and "sage" not in node.tool:
+                args = node.resolved_args or node.args
+                if step not in repeated:
+                    await state.step(f"agent_second_run_{step}", "Running the script a second time", "another method, tighter settings",
+                                     status="running", agent="Engineer")
+                    try:
+                        repeated[step] = await asyncio.to_thread(run_again, str(args.get("code") or ""), args.get("inputs"))
+                    except Exception as exc:  # noqa: BLE001 - without a second run the result stands unchecked
+                        logger.info("Second run of %s failed: %s", step, exc)
+                        repeated[step] = None
+                again = repeated[step]
+                found = compare(float(row["value"]), entry["unit"], data, again) if again else None
+                if found is not None:
+                    entry.update(again=found["again"], agrees=found["agrees"], method=again["method"])
+                await state.step(f"agent_second_run_{step}", "Ran the script a second time" if again else "The script has no second run",
+                                 f"{entry['quantity']}: {entry['value']:.6g}, then {entry['again']:.6g}" if found is not None
+                                 else "no setting to tighten, or nothing to compare", agent="Engineer")
+            elif isinstance(data.get("cross_check"), dict):
+                check = data["cross_check"]  # its differences are among the flags of this step
+                entry.update(method=str(check.get("method") or ""), agrees=True if check.get("agrees") else None)
+            out.append(entry)
+        return out
+
+    @staticmethod
+    def _difference(row: dict[str, Any]) -> str:
+        return (f"{row['quantity']}: {row['step']} gave {row['value']:.6g}, and the same script run a second time ({row['method']}) "
+                f"gives {row['again']:.6g} {row['unit']}").strip()
+
+    @classmethod
+    def _others(cls, query: str, rows: list[dict[str, Any]], nodes: list[PlanNode], results: dict[str, Any]) -> list[str]:
+        """The steps that used every number of the question as it is given and give another value than the first result."""
+        try:
+            value, unit = float(rows[0]["value"]), str(rows[0].get("unit") or "")
+        except (IndexError, KeyError, TypeError, ValueError):
+            return []
+        used_all = [n for n in nodes if n.status == "done" and n.tool not in LOOKUP_TOOLS and n.tool != CALCULATOR
+                    and uses_all_quantities(query, [n.resolved_args or n.args])]
+        return [n.id for n in used_all if trace(value, unit, getattr(results.get(n.id), "data", None)) is not None]
+
+    @staticmethod
+    def _used(steps: list[PlanNode], nodes: list[PlanNode]) -> list[Any]:
+        """The arguments of these steps and of the steps they take values from."""
+        by_id = {n.id: n for n in nodes}
+        return [n.resolved_args or n.args for n in steps + [by_id[d] for n in steps for d in n.depends_on if d in by_id]]
+
+    @classmethod
+    def _inputs(cls, query: str, steps: list[PlanNode], nodes: list[PlanNode]) -> tuple[str, str]:
+        """What is odd about the numbers these steps use: (half or twice of a given one, a given one that is missing); "" each
+        when nothing is. The second is a question to the model only: a number may be left out for a reason."""
+        used, names = cls._used(steps, nodes), ", ".join(n.id for n in steps)
+        halved, missing = halved_quantities(query, used), unused_quantities(query, used)
+        return (f"{names} uses {' and '.join(halved)} that the question gives." if halved else "",
+                f"The question gives {missing[0]}, and {names} does not use it." if missing and not halved else "")
+
+    @staticmethod
+    def _answered(finish: dict[str, Any] | None, done: dict[str, tuple[str, Any]], simulation: bool) -> bool:
+        """The value asked for was computed: a result that code confirms. For a design question the calculators' own
+        outputs do too; a simulation needs the number itself, not a side calculation."""
+        rows = [r for r in (finish or {}).get("results") or [] if isinstance(r, dict)]
+        if not simulation:
+            return bool(rows) or any(tool == CALCULATOR for tool, _ in done.values())
+        for r in rows:
+            try:
+                float(r["value"])
+                return True
+            except (KeyError, TypeError, ValueError):
+                continue
+        return False
+
+    @staticmethod
     def _settled(reply: dict[str, Any], ran: list[PlanNode], rejected: list[dict[str, Any]], results: dict[str, Any],
                  parts: list[str]) -> bool:
         """The model called these its last calls, and nothing is left to check: only built-in calculators ran, all of
@@ -385,11 +560,14 @@ class EngineeringLoopPhase(AgentPhase):
         texts = lambda v: [str(x)[:300] for x in v[:12]] if isinstance(v, list) else []  # noqa: E731
         artifact["results"] = finish.get("results") or []
         artifact["assumptions"] = texts(finish.get("assumptions"))
+        artifact["not_done"] = finish.get("not_done") or []
         data: dict[str, Any] = {
             "confirmed_results": artifact["results"], "assumptions_to_state": artifact["assumptions"],
-            "check": str(finish.get("check") or "")[:400], "not_done": finish.get("not_done") or [],
+            "check": str(finish.get("check") or "")[:400], "not_done": artifact["not_done"],
             "not_confirmed_by_any_step": finish.get("unconfirmed") or [], "warnings_to_state": artifact["flags"],
-            "stopped_early": artifact["stopped"],
+            "stopped_early": artifact["stopped"], "doubts": artifact.get("doubts") or [],
+            "run_twice_with_the_same_result": [f"{r['quantity']} ({r['step']}, second run: {r['method']})" for r in artifact["second_run"]
+                                               if r["agrees"]],
         }
         data = {k: v for k, v in data.items() if v}
         if data:

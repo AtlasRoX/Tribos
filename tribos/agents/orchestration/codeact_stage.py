@@ -2,15 +2,19 @@
 The code-writing stage before the first draft (tribos.agentic.codeact).
 
 It runs when the question asks for computation, numerical exploration or Python, the sandbox may execute code, and
-no code module already computed the answer (computed_results covers it). Its notebook (cells, outputs, the model's
+no code module already computed the answer (computed_results covers it). It also runs when the engineering loop left the
+value of a simulation question open, whatever the reason. Its notebook (cells, outputs, the model's
 summary) goes into the evidence under CODEACT; the draft cites the printed values.
 """
 
 from __future__ import annotations
 
+import asyncio
 import re
 from typing import Any
 
+from ...harness.engineering_gates import halved_quantities
+from ...verify.answer_match import boxed
 from ..result_keys import CODEACT
 from .context import RunContext, logger, mark_layer
 
@@ -22,17 +26,55 @@ _COMPUTE_RE = re.compile(
 )
 
 
+def _record(run: RunContext) -> dict[str, Any]:
+    """What the engineering loop of this run recorded; {} when it did not run."""
+    record = (run.execution_artifacts or {}).get("engineering_loop")
+    if not isinstance(record, dict) and run.agent_state is not None:
+        record = (getattr(run.agent_state, "artifacts", None) or {}).get("engineering_loop")
+    return record if isinstance(record, dict) else {}
+
+
+def _loop(run: RunContext) -> dict[str, Any]:
+    """The same, for a simulation question only."""
+    record = _record(run)
+    return record if record.get("simulation") else {}
+
+
+def nothing_left_to_work_out(run: RunContext) -> bool:
+    """The writer only has to present: the tools computed the whole result and nothing speaks against it, or no tool did and
+    the answer may give no value. Without this the writer worked the integration out by hand first, for 35 to 226 s (live
+    runs of 2026-12-25)."""
+    record = _record(run)
+    if not record:
+        return False
+    if record.get("answered"):
+        return not (record.get("flags") or record.get("stopped") or record.get("not_done"))
+    if not record.get("simulation"):
+        return False
+    if session_answered(run):
+        data = run.tool_results[CODEACT].data
+        return not data.get("doubts") and (data.get("second_run") or {}).get("agrees") is not False
+    return True
+
+
+def simulation_open(run: RunContext) -> bool:
+    """The question asks for a value of a system that changes in time, and the engineering loop did not compute it."""
+    record = _loop(run)
+    return bool(record) and not record.get("answered")
+
+
 def wants_codeact(run: RunContext) -> bool:
-    from ...agentic.sandbox import execution_permitted_now, sandbox_enabled
+    from ...agentic.codeact import session_available
     from ...axiom.problem import has_math_intent
-    from ...config.settings import get_bool
     from ..query_planner import PYTHON_REQUEST_RE
     from .presentation import computations_cover_question
 
-    if not get_bool("TRIBOS_CODEACT") or not sandbox_enabled() or not execution_permitted_now():
+    if not session_available():
         return False
     if getattr(run.ctx, "scope", "research") != "research":
         return False
+    if simulation_open(run):
+        return not getattr(run.ctx, "suppress_simulation", False)
     # agent_options.codeact == "always": the caller needs code run (a research project's experiments stage), even when
     # a code module computed part of the question or the wording does not look computational.
     forced = (run.agent_options or {}).get("codeact") == "always"
@@ -70,7 +112,122 @@ def _context(run: RunContext) -> str:
     earlier = str((run.agent_options or {}).get("research_context") or "").strip()
     if earlier:
         evidence = f"{evidence}\n\nEarlier stages of this research project:\n{earlier[:6000]}".strip()
+    record = _loop(run)
+    if record and not record.get("answered"):
+        tried = [f"- {line}" for line in record.get("refused") or []]
+        evidence = "\n".join([
+            "The value asked for has not been computed: an attempt with ready-made tools stopped"
+            + (f" ({record['stopped']})." if record.get("stopped") else "."),
+            *(["Calls that were refused:", *tried] if tried else []),
+            "Read the question's numbers again before you use them, integrate the system yourself, and print the value with its unit.",
+            evidence]).strip()
     return evidence
+
+
+def session_answered(run: RunContext) -> bool:
+    """The Python session ran, and ended with a result and not at its limit."""
+    data = getattr(run.tool_results.get(CODEACT), "data", None)
+    return isinstance(data, dict) and data.get("ok_cells", 0) > 0 and data.get("stopped") == "final answer" \
+        and cells_print_a_number(data)
+
+
+def cells_print_a_number(data: dict[str, Any]) -> bool:
+    return any(c.get("status") == "ok" and re.search(r"\d", str(c.get("stdout") or "")) for c in data.get("cells") or [])
+
+
+def simulation_note(run: RunContext) -> list[str]:
+    """What the writer is told about the value a simulation question asks for: which one was computed, or that none was."""
+    from ...verify.run_claims import confirmed_values
+
+    record = _loop(run)
+    if not record:
+        return []
+    if record.get("answered"):
+        given = "; ".join(f"{name} = {f'{value:.8g} {unit}'.strip()}" for name, value, unit in confirmed_values(run.tool_results)[:6])
+        if not given:
+            return []
+        return [f"COMPUTED RESULT: the tools computed {given}. That is the final result of the answer, rounded sensibly. Do not "
+                "work it out again by hand: show the equations with their numbers and say how they were solved. If you find that the "
+                "computation used other numbers than the question gives, say which, and give no final value instead of another one."]
+    if session_answered(run):
+        twice = run.tool_results[CODEACT].data.get("second_run") or {}
+        differ = [f"{v['value']:.6g} and then {v['again']:.6g}" for v in twice.get("values") or [] if not v["agrees"]]
+        doubts = run.tool_results[CODEACT].data.get("doubts")
+        if doubts:
+            return [f"COMPUTED, WITH A DOUBT: the Python session in the evidence computed a value, but {doubts[0][0].lower()}{doubts[0][1:]} "
+                    "Read that part of the question word by word. Unless it is clear that the session is right, say that the result is open "
+                    "and why."]
+        if differ:
+            return ["COMPUTED TWICE, WITH DIFFERENT RESULTS: the Python session in the evidence computed the value asked for, and the same "
+                    f"code run again with {twice.get('method')} gave another one: {'; '.join(differ[:4])}. Say so in the answer, and state "
+                    "only the digits that both share."]
+        return ["COMPUTED RESULT: the Python session in the evidence computed the value asked for. Its printed value is the final "
+                "result of the answer. Do not work it out again by hand."]
+    return ["NOT COMPUTED: no tool of this run computed the value asked for. Say so in the first sentence, set up the equations "
+            "with their numbers, and say how they can be solved. Give no value for it, not even an estimate, and put nothing in a "
+            "box. Do not evaluate a formula by hand instead: a root, a series or an exponential worked out without a tool is a guess."]
+
+
+def halved_lengths(run: RunContext) -> list[str]:
+    """Where the computed value of a simulation question rests on half or twice of a length that the question gives."""
+    record = _loop(run)
+    if record.get("answered"):
+        return [str(h) for h in record.get("halved") or []]
+    return [str(h) for h in run.tool_results[CODEACT].data.get("halved") or []] if record and session_answered(run) else []
+
+
+def _misread(run: RunContext, code: str) -> str:
+    halved = halved_quantities(run.clean_query or run.query or "", [code])
+    return f"This uses {' and '.join(halved)} that the question gives." if halved else ""
+
+
+async def _check_session(run: RunContext, data: dict[str, Any]) -> None:
+    """Add what speaks for and against the value a session computed: a misread number, and the same code run again."""
+    from ...harness.second_run import session_second_run
+
+    code = "\n".join(c["code"] for c in data["cells"] if c["status"] == "ok")
+    said = _misread(run, code)
+    if said:
+        data["halved"] = halved_quantities(run.clean_query or run.query or "", [code])
+        data["doubts"] = [f"The result may rest on a misread number. {said}"]
+    try:
+        data["second_run"] = await asyncio.to_thread(session_second_run, data["cells"], data["final"])
+    except Exception as exc:  # noqa: BLE001 - without a second run the result stands unchecked
+        logger.info("second run of the Python session skipped: %s", exc)
+
+
+async def run_last_program(run: RunContext) -> None:
+    """The last attempt at a value that neither the engineering loop nor the Python session computed: one program, written
+    from the question alone, so that nothing of the failed attempts leads it. Its result is recorded as a session, in the
+    place of the failed one, whose printed numbers answer nothing. Without a result the run says so (`ctx.value_open`),
+    and the verifier reports an answer that gives a value all the same."""
+    from ...agentic.codeact import session_available
+    from ...tools.registry import ToolResult
+    from .llm_call import budget_admits
+    from .second_solve import option_letters, question_of, solve_from_question
+
+    if not simulation_open(run) or session_answered(run):
+        return
+    if (session_available() and run.llm_ok and not getattr(run.ctx, "suppress_simulation", False)
+            and not option_letters(question_of(run)) and budget_admits(run, 1)):
+        await run.emit("codeact", "Writing one program from the question alone", "no attempt has computed the value yet", status="running")
+        try:
+            solved = await solve_from_question(run)
+        except Exception as exc:  # noqa: BLE001 - a failed attempt never blocks the answer
+            logger.info("the last program was skipped: %s: %s", type(exc).__name__, exc)
+            solved = None
+        if solved is not None and solved.program:
+            value = boxed(solved.text)
+            cell = {"code": solved.program, "status": "ok", "stdout": f"RESULT: {value}", "error": ""}
+            data: dict[str, Any] = {"question": question_of(run)[:2000], "cells": [cell], "final": value, "stopped": "final answer",
+                                    "steps": 1, "ok_cells": 1}
+            await _check_session(run, data)
+            run.tool_results[CODEACT] = ToolResult(success=True, tool_name=CODEACT, data=data)
+            run.execution_artifacts[CODEACT] = data
+        found = session_answered(run)
+        await run.emit("codeact", "A program computed the value" if found else "The value was not computed",
+                       str(solved.text)[:200] if found and solved else "", status="done" if found else "error")
+    run.ctx.value_open = not session_answered(run)
 
 
 async def run_codeact(run: RunContext) -> None:
@@ -92,14 +249,21 @@ async def run_codeact(run: RunContext) -> None:
         await run.emit("codeact", f"Python cell {n}: {cell['status']}", (first[0] if first else "")[:200],
                        status="running")
 
+    def remark(code: str) -> str:
+        said = _misread(run, code)
+        return said and (f"{said} Read that part of the question again, word by word. If the number was misread, correct it and run the "
+                         "calculation again. If it is right, say why in the final answer.")
+
     try:
         data = await solve(run.clean_query or run.query, lambda s, m: ask(run, s, m, phase="codeact"), max_steps=steps,
-                           context=_context(run), on_cell=on_cell)
+                           context=_context(run), on_cell=on_cell, remark=remark if simulation_open(run) else None)
     except Exception as exc:  # noqa: BLE001 - a failed session never blocks the answer
         logger.info("codeact skipped: %s", exc)
         await run.emit("codeact", "Python session failed", str(exc)[:200], status="error")
         return
     ok = data["ok_cells"] > 0
+    if ok and simulation_open(run):
+        await _check_session(run, data)
     run.tool_results[CODEACT] = ToolResult(success=ok, tool_name=CODEACT, data=data,
                                            error=None if ok else "no Python cell ran successfully")
     run.execution_artifacts[CODEACT] = data
@@ -108,4 +272,4 @@ async def run_codeact(run: RunContext) -> None:
                    f"{data['ok_cells']} of {data['steps']} cells ran; {data['stopped']}", status="done" if ok else "error")
 
 
-__all__ = ["run_codeact", "wants_codeact"]
+__all__ = ["halved_lengths", "nothing_left_to_work_out", "run_codeact", "run_last_program", "simulation_note", "simulation_open", "wants_codeact"]

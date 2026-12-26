@@ -334,6 +334,9 @@ class PlanExecutePhase(AgentPhase):
             return False
         if state.bag.get("engineering_loop_done"):
             return False  # the engineering loop already chose and ran the tools, step by step
+        if state.bag.get("left_to_python"):
+            state.bag.setdefault("not_needed_phases", {})[self.key] = state.bag["left_to_python"]
+            return False
         if state.options.get("enable_plan") is False:
             return False
         specialised = needs_specialised_tool(state)

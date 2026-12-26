@@ -31,6 +31,7 @@ from ..result_keys import (
     DYNAMIS_SCAN,
     distinct_results,
 )
+from .codeact_stage import nothing_left_to_work_out
 from .context import RunContext, logger, orchestrator_module
 
 
@@ -91,6 +92,29 @@ CONTINUE_PROMPT = (
     "anything already written, add no preamble or heading for the continuation, and start with the next characters "
     "of the cut-off sentence. Finish every remaining section the answer format calls for."
 )
+
+# A call that spent everything on thinking is asked again. It gets the end of that thinking back, where the conclusions
+# are, so that the work already paid for is not done twice or replaced by a guess.
+NOTES_CHARS = 6000
+MIN_NOTES_CHARS = 200
+NOTES_PROMPT = (
+    "\n\n<your_unfinished_working>\n{notes}\n</your_unfinished_working>\n"
+    "This is the end of your own working on this question, stopped before you wrote the answer. Go on from it and write "
+    "the complete final answer now. Correct any mistake you see in it. Do not mention the working, and do not present a "
+    "number as computed or simulated unless the evidence above contains it or you derive it in the answer."
+)
+
+
+def with_notes(prompt: str, reasoning: str) -> str:
+    """The prompt with the end of the model's earlier thinking, from the start of a line or sentence."""
+    notes = (reasoning or "").strip()
+    if len(notes) < MIN_NOTES_CHARS:
+        return prompt
+    if len(notes) > NOTES_CHARS:
+        notes = notes[-NOTES_CHARS:]
+        start = re.search(r"\n|[.!?]\s", notes[: NOTES_CHARS // 4])
+        notes = "[…] " + (notes[start.end():] if start else notes).lstrip()
+    return prompt + NOTES_PROMPT.format(notes=notes.replace("your_unfinished_working>", "working>"))
 
 
 def join_continuation(text: str, more: str, window: int = 300) -> str:
@@ -453,11 +477,13 @@ async def write_first_draft(run: RunContext) -> None:
     gate = run.pending.get("context_gate")
     if gate and not gate.get("fallback"):
         withheld = gate.get("quarantined", 0) + gate.get("blocked", 0)
+        disputes = gate.get("disputes", 0)
         await emit(
             "context_gate",
             title=f"Context gate: kept {gate.get('admitted', 0)} relevant statements, {gate.get('saved_pct', 0):.0f}% less text",
             text=(f"{gate.get('admitted', 0)} of {gate.get('sentences_in', 0)} sentences admitted (Lumo K >= 1); "
-                  f"{withheld} withheld as unverified or contradicted"),
+                  f"{withheld} withheld as unverified or contradicted"
+                  + (f"; sources disagree on {disputes}" if disputes else "")),
             status="done",
             extra={"context_gate": gate},
         )
@@ -579,6 +605,10 @@ async def write_first_draft(run: RunContext) -> None:
             # The mathematics agent computed and checked the answer: the writer only presents it (10 s at "low" for a
             # two-line answer). Nothing is left to reason about.
             reasoning_effort = "minimal"
+        elif reasoning_effort == "medium" and nothing_left_to_work_out(run):
+            # A tool computed the result, or none did and the answer gives no value: thinking would only repeat the
+            # calculation by hand. A user who asked for high effort keeps it.
+            reasoning_effort = "low"
         llm = ao.get_llm(
             model_name=synthesis_model,
             api_key=api_key,
@@ -631,6 +661,7 @@ async def write_first_draft(run: RunContext) -> None:
                 # A long silent reasoning pass is what times out (no bytes for minutes), so the retry answers directly.
                 llm = ao.get_llm(model_name=synthesis_model, api_key=api_key, streaming=True, reasoning_effort="minimal",
                                  **llm_kwargs)
+                messages = [messages[0], HumanMessage(content=with_notes(synthesis_prompt, "".join(thoughts)))]
                 await asyncio.sleep(2.0)
         candidate_response = draft_text
         if alloc is not None:
@@ -649,10 +680,12 @@ async def write_first_draft(run: RunContext) -> None:
                 await send({"type": "content_reset", "reason": "retry"})
                 streamed_chars[0] = 0
             retry_kwargs: dict[str, Any] = {}
+            retry_prompt = with_notes(synthesis_prompt, draft_reasoning)
+            messages = [messages[0], HumanMessage(content=retry_prompt)]
             if budget is not None:
                 try:
                     alloc = budget.admit(
-                        "first_draft", len(system_prompt) + len(synthesis_prompt), want, min_output=min(1024, want)
+                        "first_draft", len(system_prompt) + len(retry_prompt), want, min_output=min(1024, want)
                     )
                 except BudgetExhausted as exc:
                     raise DraftBudgetStop(str(exc)) from exc

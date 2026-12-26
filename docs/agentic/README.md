@@ -18,18 +18,42 @@ Tribos can run each question through one of five orchestration frameworks. Choos
 
 An engineering question with given quantities runs `tribos/agentic/engineering_loop.py` in place of the up-front tool
 plan. The model calls a tool, reads the computed values (or the full error of a refused call) and decides the next step,
-for at most `TRIBOS_ENGINEERING_LOOP_STEPS` turns.
+for at most `TRIBOS_ENGINEERING_LOOP_STEPS` turns. A reply with a misplaced closing bracket is repaired
+(`extract_json` in `tribos/agentic/llm.py`); one that cannot be is asked for again with the place of the error.
 
 A question about a system that changes in time (an equation of motion, a population, transient heating), with the numbers
-to integrate it, runs the same loop: the model has it integrated by a simulation or a script. An answer that gives the
-result of a numerical run no tool made is reported by the answer check (`tribos/verify/run_claims.py`).
+to integrate it, runs the same loop: the model has it integrated by a simulation or a script. The loop is done only when
+the value asked for was computed; a property lookup or a unit conversion does not count. If the loop ends without it, a
+Python session (`tribos/agentic/codeact.py`) tries the question, and is told which calls were refused and why. If that
+gives no value either, the model writes one program from the question alone, which Tribos runs
+(`run_last_program` in `tribos/agents/orchestration/codeact_stage.py`). If that fails too, the writer is told to say that
+the result was not computed and to give no number for it, and the verifier reports an answer that gives one all the same.
 
-## Checking the final result
+Transient conduction with a surface cooled by a fluid is solved by `dynamis_solve_pde`: the edge is `robin`, with
+`{"h": ..., "k": ..., "u_inf": ...}` as its boundary value. An expression in its place is refused, because it does not
+say whether it is a heat flux or a derivative, and the two differ by the factor k.
 
-True steps do not make a result right, so the final result has a check of its own. A built-in calculator confirms it, or
-the model solves the question a second time without seeing the answer (`tribos/agents/orchestration/second_solve.py`) and
-code compares the two. A second result that differs is reported to the reader and never replaces the answer; a result
-nothing confirmed is said to be unconfirmed. `TRIBOS_SECOND_SOLVE=0` switches the second solution off.
+Each simulation is run twice, without a model call:
+
+- the simulator integrates the equations again with another method and tighter tolerances
+  (`tribos/dynamis/cross_check.py`); the PDE solver has its mesh study instead;
+- a script the model wrote is run again with another integrator and tight tolerances, or half its time step
+  (`tribos/harness/second_run.py`); an exact formula or a series has no such setting and is not repeated;
+- the step named as the check of a script has to give the same value;
+- the model is told as soon as a calculation leaves out a number that the question gives, or uses half or twice of it
+  (0.02 where the question gives 40 mm). If another step used the number itself and gave another value, the finish goes
+  back; a result handed over all the same is reported by the answer check.
+
+A difference goes back to the model, and one that stays is stated in the answer. Two runs of the same equations agree on
+a wrong equation too, so this shows that the numbers are computed correctly, not that the model of the problem is right.
+
+At medium effort the writer does not think at length when a tool computed the whole result and nothing speaks against it,
+or when nothing computed it and the answer gives no value: it would only repeat the calculation by hand. High and ultra
+effort keep their thinking.
+
+The answer check (`tribos/verify/run_claims.py`) reports an answer that gives the result of a numerical run no tool made,
+a final value that no tool computed when the value asked for stayed open, and a final result that differs from the
+computed one.
 
 It may finish only with results that `tribos/harness/engineering_gates.py` confirms:
 
@@ -43,6 +67,22 @@ the tool plan.
 
 Values in the answer that equal a computed result count as checked statements (`tribos/verify/calculator_claims.py`). An
 answer that rests on a calculation and on no source document gets no support score: the card lists the compared values.
+
+## Checking the final result
+
+True steps do not make a result right, so the final result has a check of its own. A built-in calculator confirms it.
+Otherwise the model writes a program from the question alone, without seeing the answer, Tribos runs it, and code
+compares the two results (`tribos/agents/orchestration/second_solve.py`). A question with nothing to compute, or a server
+that runs no code, gets a second solution in words instead; that one is never held against the result of a simulation or
+script of the run.
+
+Agreement is reported as a hint, not proof: the same model can misread a question twice in the same way. A second result
+that differs is reported to the reader and never replaces the answer; a result nothing confirmed is said to be
+unconfirmed. One case changes the answer's text: its value rests on half or twice of a length the question gives, and a
+program that uses every number as given finds another value. The answer then opens by saying that the result is open,
+shows both values, and has no boxed result. `TRIBOS_SECOND_SOLVE=0` switches the second solution off.
+
+## More pages
 
 - Plan of the move from biomedicine to engineering, physics and mathematics: [`docs/plans/tribos-transformation.md`](../plans/tribos-transformation.md)
 - How Auto picks a framework for each question, and how well it does: [`auto-routing.md`](auto-routing.md)

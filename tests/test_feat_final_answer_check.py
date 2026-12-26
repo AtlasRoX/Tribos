@@ -55,7 +55,7 @@ def _run(monkeypatch, reply, question=NUMBER, answer=r"\boxed{87.8\ \text{g/mol}
 
     monkeypatch.setattr(llm_call, "ask", ask)
     run = SimpleNamespace(
-        query=question, clean_query=question, resolved_query=question, agent_options={}, llm_ok=True, agent_state=None,
+        query=question, clean_query=question, resolved_query=question, agent_options={}, llm_ok=True, agent_state=None, execution_artifacts={},
         ctx=SimpleNamespace(evidence_need=SimpleNamespace(kind=kind), scope="research"), tool_results=tools or {},
         synthesis_model="m", candidate_response=answer, emit=emit,
         verification_report=VerificationReport(passed=True, verification_score=1.0, claims=list(claims)))
@@ -120,7 +120,7 @@ def test_a_whole_run_reports_the_second_solution_and_keeps_its_answer(monkeypatc
     real = llm_call.ask
 
     async def ask(run, system, messages, **kw):
-        return second if system == second_solve.SYSTEM else await real(run, system, messages, **kw)
+        return second if system in (second_solve.SYSTEM, second_solve.PROGRAM_SYSTEM) else await real(run, system, messages, **kw)
 
     monkeypatch.setattr(llm_call, "ask", ask)
     res, _ = asyncio.run(collect_events(orch, query=CHOICE, thread_id="second", framework="auto"))

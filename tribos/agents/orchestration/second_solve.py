@@ -5,13 +5,21 @@ The checks of tribos.verify look at the statements of an answer. A wrong method 
 false, and a chosen option often comes with no checkable statement at all. So the same model solves the question once
 more, without seeing the answer, and the two final results are compared in code (tribos.verify.answer_match).
 
+Where Tribos may run code, the second solution is a program that the model writes from the question alone and Tribos runs:
+its result is computed, not guessed, and it can also be compared with the result of a simulation or script. A question
+with nothing to compute, or a server that runs no code, gets a solution in words.
+
+An agreement is a hint, not proof: the same model may misread the question twice in the same way. The wording says so.
+
 The second solution never replaces the answer: adjudicating a disagreement was tried and only overturned right answers
 (docs/benchmarks/2026-11-06-failure-analysis.md). A disagreement is reported to the reader. Measured on 34 public STEM
 questions answered twice (2026-12-25): where both agreed, the answer was right 28 times out of 28; they disagreed on 3,
 and each time one of the two was wrong.
 
 It starts together with the first draft, so it adds waiting time only when it takes longer than the draft and its
-checks, and at most WAIT_S. An answer whose result a built-in calculator gave needs no second solution.
+checks, and at most WAIT_S. An answer whose result a built-in calculator gave needs no second solution. A result that a
+simulation or script of this run gave is compared only with a program: a solution in words is the weaker of the two (on
+2026-12-25 it disagreed with both right simulation results of a live check).
 """
 
 from __future__ import annotations
@@ -20,6 +28,7 @@ import asyncio
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from typing import Any
 
 from .context import RunContext, logger
@@ -32,9 +41,33 @@ SYSTEM = (
     "and keep the text short. End with one line that holds only the final result: \"Answer: <letter>\" for a "
     "multiple-choice question, otherwise \\boxed{<result with its unit>}."
 )
+PROGRAM_SYSTEM = (
+    "Solve the question independently with one Python program. The program is run for you; do not guess its output.\n"
+    "First write a few short lines: what each number of the question stands for, exactly as it is worded (the whole or a half, a "
+    "radius or a diameter, per side or in total, gauge or absolute, which unit), and the equations you use.\n"
+    "Then write exactly one ```python block. It takes the numbers from the question, converts them to SI units and computes the "
+    "result. numpy, scipy, sympy and mpmath are available; there is no input, file or network. Integrate a system that changes in "
+    "time with scipy.integrate.solve_ivp (rtol 1e-9, atol 1e-11, and an event for the moment a condition is met). Its last output "
+    "is one line print(\"RESULT:\", value, \"unit\") in the unit the question asks for, or print(\"RESULT:\", \"B\") with the letter "
+    "of the option that the computed value picks. Print one such line per value when the question asks for several.\n"
+    "Only when there is nothing to compute, write no program: work it out in words and end with one line \"Answer: <letter>\" for a "
+    "multiple-choice question, otherwise \\boxed{<result with its unit>}."
+)
+PROGRAM_TIMEOUT_S = 45.0
+HINT = "This is a hint, not proof."
+_CODE = re.compile(r"```(?:python|py)?[ \t]*\n(.*?)```", re.S | re.I)
+_RESULT = re.compile(r"^[ \t]*RESULT:[ \t]*(\S.*?)[ \t]*$", re.M)
 _ASKS_RESULT = re.compile(
     r"\\boxed|\b(?:what (?:is|are|was|percentage|fraction|speed|angle|time|temperature|size)|how (?:far|long|high|fast|many|much|large)|"
     r"find|determine|calculate|compute|evaluate|estimate|solve|at what)\b", re.I)
+
+
+@dataclass(frozen=True)
+class Second:
+    """A second solution: its final result as an answer would state it, and the program that computed it, if one did."""
+
+    text: str
+    program: str = ""
 
 
 def question_of(run: RunContext) -> str:
@@ -66,22 +99,69 @@ def calculated(run: RunContext) -> bool:
     return any(getattr(r, "success", False) and getattr(r, "tool_name", "") == CALCULATOR for r in run.tool_results.values())
 
 
-def start(run: RunContext) -> asyncio.Task[str] | None:
+def run_program(code: str, letters: str = "") -> tuple[str, str]:
+    """(the result the program printed, as an answer states it; what went wrong). One of the two is empty."""
+    from ...agentic.sandbox.gateway import execute
+
+    report = execute(code, timeout_s=PROGRAM_TIMEOUT_S)
+    if report.get("status") != "ok":
+        why = [report.get("error"), report.get("stderr"), *(report.get("violations") or [])]
+        return "", "\n".join(str(w) for w in why if w)[-1500:] or "the program did not run"
+    lines = _RESULT.findall(str(report.get("stdout") or "").replace("\r\n", "\n"))
+    if not lines:
+        return "", "the program ran and printed no RESULT line"
+    if letters:
+        picked = lines[-1].strip("() .").upper()
+        return (f"Answer: {picked}", "") if len(picked) == 1 and picked in letters else ("", f"{lines[-1]!r} is not one of the options {letters}")
+    if any(re.search(r"\b(?:nan|inf|none)\b", line, re.I) for line in lines):
+        return "", f"the program printed no usable value: {'; '.join(lines)[:200]}"
+    return "\\boxed{" + "; ".join(lines[:6]) + "}", ""
+
+
+async def solve_from_question(run: RunContext) -> Second:
+    """Solve the question without seeing the answer: by a program that is run here, or in words where no code may run."""
+    from ...agentic.sandbox import execution_permitted_now, sandbox_enabled
+    from .llm_call import ask, budget_admits
+
+    question, letters = question_of(run), option_letters(question_of(run))
+
+    async def reply(system: str, messages: Any) -> str:
+        return await ask(run, system, messages, phase="second_solve", timeout_s=SOLVE_TIMEOUT_S, model=run.synthesis_model)
+
+    if not (sandbox_enabled() and execution_permitted_now()):
+        return Second(await reply(SYSTEM, question))
+    messages = [("user", question)]
+    text = await reply(PROGRAM_SYSTEM, messages)
+    for attempt in range(2):
+        code = _CODE.search(text)
+        if code is None:
+            return Second(text)
+        result, problem = await asyncio.to_thread(run_program, code.group(1), letters)
+        if result:
+            return Second(result, code.group(1).strip())
+        logger.info("the program of the second solution failed: %s", problem[:200])
+        if attempt or not budget_admits(run, 1):
+            break
+        messages += [("assistant", text), ("user", f"The program failed:\n{problem}\n\nSend the whole corrected program in one ```python block.")]
+        text = await reply(PROGRAM_SYSTEM, messages)
+    return Second("")
+
+
+def start(run: RunContext) -> asyncio.Task[Second] | None:
     """Begin the second solution in the background; None when it is switched off, not needed or not affordable."""
     from ...config.settings import get_bool
-    from .llm_call import ask, budget_admits
+    from .llm_call import budget_admits
 
     effort = str((run.agent_options or {}).get("effort_level") or "medium")
     if not get_bool("TRIBOS_SECOND_SOLVE") or effort == "low" or not run.llm_ok:
         return None
     if not has_one_result(run) or calculated(run) or not budget_admits(run, 1):
         return None
-    return asyncio.create_task(ask(run, SYSTEM, question_of(run), phase="second_solve", timeout_s=SOLVE_TIMEOUT_S,
-                                   model=run.synthesis_model))
+    return asyncio.create_task(solve_from_question(run))
 
 
 @contextmanager
-def alongside(run: RunContext) -> Iterator[asyncio.Task[str] | None]:
+def alongside(run: RunContext) -> Iterator[asyncio.Task[Second] | None]:
     """The second solution, running for as long as the block does; it never outlives a run that stops early."""
     task = start(run)
     try:
@@ -91,38 +171,90 @@ def alongside(run: RunContext) -> Iterator[asyncio.Task[str] | None]:
             task.cancel()
 
 
-async def finish(run: RunContext, task: asyncio.Task[str] | None) -> None:
+def _short(value: str) -> str:
+    """The numbers of a program's output with six digits: "159.59291522735685 °C" is 159.593 °C."""
+    return re.sub(r"(?<![\w.])-?\d+\.\d+(?:[eE][-+]?\d+)?", lambda m: f"{float(m[0]):.6g}", value)
+
+
+async def _leave_open(run: RunContext, halved: list[str], other: str) -> None:
+    """Rewrite the opening of an answer whose value rests on half or twice of a given length, when a program that uses every
+    number as given finds another value. No model call: neither value is called final, and both are shown."""
+    from ...verify.answer_match import boxed, unboxed
+    from ...verify.run_claims import confirmed_values
+
+    contract = getattr(run, "output_contract", None)
+    if contract is not None and contract.strict_form:
+        return  # the reader fixed the exact form of the answer; the check beside it carries the finding
+    computed = [f"{value:.6g} {unit}".strip() for _name, value, unit in confirmed_values(run.tool_results)[:3]]
+    first = "; ".join(computed) or (f"${boxed(run.candidate_response)}$" if boxed(run.candidate_response) else "the value stated there")
+    run.candidate_response = (
+        "**The result is open: this answer may rest on a misread number.**\n\n"
+        f"- The calculation below uses {' and '.join(halved)} that the question gives (lengths in metres). It finds {first}.\n"
+        f"- A second program, which uses every number as the question gives it, finds {other}.\n\n"
+        "If the question means the length as it is written, the second value is the right one. The working below holds only for "
+        f"the first reading.\n\n{unboxed(run.candidate_response)}")
+    run.streamed_draft = run.candidate_response
+    await run.send({"type": "content_reset", "reason": "result_open"})
+    await run.send({"type": "content_delta", "delta": run.candidate_response})
+
+
+async def finish(run: RunContext, task: asyncio.Task[Second] | None) -> None:
     """Compare the finished answer with the second solution and keep the outcome in the verification report."""
     if run.verification_report is None or not has_one_result(run):
         if task is not None:
             task.cancel()
         return
     from ...verify.answer_match import final_result, same_answer
+    from ...harness.engineering_gates import uses_all_quantities
+    from ...verify.run_claims import doubts, result_of_a_run
+    from .codeact_stage import halved_lengths
 
     record: dict[str, Any] = {"state": "not_confirmed", "detail": "No independent check of the final result finished."}
     if calculated(run) and any(str(c.claim_id).startswith("calc:") for c in run.verification_report.claims):
         record = {"state": "calculated", "detail": "A built-in calculator gave the result."}
-    elif task is not None:
+        run.verification_report.final_answer = record
+        return
+    simulated = result_of_a_run(run.candidate_response or "", question_of(run), run.tool_results)
+    halved = halved_lengths(run) if simulated else []
+    if simulated:
+        record = {"state": "calculated", "detail": "A simulation or script made for this question gave the result."}
+    if task is not None:
         await run.emit("second_solve", "Solving the question a second time to check the result", status="running", agent="Verifier")
-        text = ""
+        second = Second("")
         try:
-            text = await asyncio.wait_for(task, WAIT_S)
+            second = await asyncio.wait_for(task, WAIT_S)
         except Exception as exc:  # noqa: BLE001 - without a second solution the result stays unconfirmed
             logger.info("second solution: %s: %s", type(exc).__name__, exc)
-        if text:
+        if second.text and (second.program or not simulated):
             letters = option_letters(question_of(run))
-            same = same_answer(run.candidate_response or "", text, letters)
-            other = final_result(text, letters)[:160]
-            record = {
-                True: {"state": "agrees", "detail": "A second, independent solution reached the same result."},
-                False: {"state": "differs", "detail": f"A second, independent solution reached another result: {other}"},
-                None: {"state": "not_confirmed", "detail": "A second solution could not be compared with the answer."},
-            }[same]
+            same = same_answer(run.candidate_response or "", second.text, letters)
+            other = final_result(second.text, letters)[:160]
+            who = "A second program, written from the question alone and run by Tribos," if second.program else "A second, independent solution"
+            if same is True and simulated:
+                record["detail"] = f"A simulation or script made for this question gave the result. {who} gives the same. {HINT}"
+            elif same is True:
+                record = {"state": "agrees", "detail": f"{who} gives the same result. {HINT}"}
+            elif same is False:
+                record = {"state": "differs", "detail": f"{who} gives another result: {other}. One of the two is wrong."}
+                if halved and second.program and uses_all_quantities(question_of(run), [second.program]):
+                    record["detail"] = (f"The answer may rest on a misread number: it uses {' and '.join(halved)} that the question gives. "
+                                        f"{who} uses the number as given and finds {_short(other)}.")
+                    await _leave_open(run, halved, _short(other))
+            elif not simulated:
+                record = {"state": "not_confirmed", "detail": "A second solution could not be compared with the answer."}
             record["second_result"] = other
-        await run.emit("second_solve", {"agrees": "A second solution agrees", "differs": "A second solution disagrees"}.get(
+            if second.program:
+                record["program"] = second.program[:4000]
+        await run.emit("second_solve", {"agrees": "A second solution agrees", "differs": "A second solution disagrees",
+                                        "calculated": "The result was computed"}.get(
             record["state"], "The final result was not confirmed"), record["detail"], agent="Verifier",
             status="error" if record["state"] == "differs" else "done")
+    if halved and record["state"] != "differs":
+        record["detail"] += f" It uses {' and '.join(halved)} that the question gives: read that part of the question again."
+    against = doubts(run.tool_results)
+    if against and record["state"] != "differs":
+        record.update(state="differs", detail=against[0])
     run.verification_report.final_answer = record
 
 
-__all__ = ["alongside", "finish", "has_one_result", "start"]
+__all__ = ["Second", "alongside", "finish", "has_one_result", "option_letters", "question_of", "run_program", "solve_from_question", "start"]

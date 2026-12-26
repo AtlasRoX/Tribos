@@ -8,9 +8,11 @@ phases fall back to their deterministic paths.
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import json
 import logging
+import math
 import os
 import re
 from collections.abc import Callable
@@ -66,8 +68,6 @@ def _clean_and_load(s: str) -> Any:
         except (TypeError, ValueError):
             pass
     try:
-        import ast
-
         val = ast.literal_eval(cleaned)
         if isinstance(val, (dict, list)):
             return val
@@ -118,17 +118,200 @@ def _close_truncated(text: str) -> str | None:
     return text[start:pos].rstrip().rstrip(",") + "".join(reversed(open_stack))
 
 
+class _RepeatedKey(Exception):
+    pass
+
+
+def _unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    if len({k for k, _ in pairs}) != len(pairs):
+        raise _RepeatedKey  # the repair merged two objects
+    return dict(pairs)
+
+
+def _bracket_slip(text: str, start: int) -> tuple[int, list[tuple[str, int]], list[int], int] | int:
+    """The first bracket that does not fit, reading from start: (its position, the open brackets, the closing brackets
+    before it, the last comma at its level). A key inside an array counts too: the array or its last object was closed in
+    the wrong place. When every bracket fits: the end of the value, or -1 when it was cut off."""
+    stack: list[tuple[str, int]] = []
+    closers: list[int] = []
+    commas: list[int] = []
+    in_str = esc = False
+    for i in range(start, len(text)):
+        ch = text[i]
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+        elif ch in "{[":
+            stack.append((ch, i))
+            commas.append(-1)
+        elif ch in "}]":
+            if stack[-1][0] != ("{" if ch == "}" else "["):
+                return i, stack, closers, commas[-1]
+            stack.pop()
+            commas.pop()
+            closers.append(i)
+            if not stack:
+                return i + 1
+        elif ch == ",":
+            commas[-1] = i
+        elif ch == ":" and stack[-1][0] == "[":
+            return i, stack, closers, commas[-1]
+    return -1
+
+
+def _repair_brackets(text: str, edits: int = 2) -> Any:
+    """The object of a reply in which one or two closing brackets are missing, extra or misplaced; None when there is no
+    such reading. Only brackets change, never a key or a value, and a cut-off reply is left to _close_truncated."""
+    start = text.find("{")
+    if start < 0:
+        return None
+    level = [text]
+    for left in range(edits, -1, -1):
+        following: list[str] = []
+        for cand in level:
+            found = _bracket_slip(cand, start)
+            if isinstance(found, int):
+                # Text that goes on like JSON means the object was closed too early.
+                if found < 0 or cand[found:].lstrip("]} \r\n\t")[:1] in (",", ":"):
+                    continue
+                try:
+                    json.loads(_INVALID_ESCAPE_RE.sub(r"\\\\", cand[start:found]), strict=False, object_pairs_hook=_unique_keys)
+                    return _clean_and_load(cand[start:found])
+                except (ValueError, _RepeatedKey):
+                    continue
+            pos, stack, closers, comma = found
+            closer = "}" if stack[-1][0] == "{" else "]"
+            if cand[pos] == ":":
+                if comma >= 0:
+                    following.append(cand[:comma] + closer + cand[comma:])
+            else:
+                following += [cand[:pos] + closer + cand[pos:], cand[:pos] + cand[pos + 1:]]
+            following += [cand[:c] + cand[c + 1:] for c in reversed(closers[-4:])]
+        if not left:
+            break
+        level = list(dict.fromkeys(following))
+    return None
+
+
+def _json_fault(text: str) -> str:
+    """Where the first object of a reply stops being JSON, in words the model can act on."""
+    start = text.find("{")
+    if start < 0:
+        return "it has no JSON object"
+    found = _bracket_slip(text, start)
+    if isinstance(found, int):
+        if found < 0:
+            return "it ends before the JSON object is closed"
+        try:
+            json.loads(text[start:found], strict=False)
+        except ValueError as exc:
+            at = start + int(getattr(exc, "pos", 0))
+            return f"{getattr(exc, 'msg', 'not valid JSON')} after {text[max(start, at - 60):at]!r}"
+        return "not valid JSON"
+    pos, stack, _closers, _comma = found
+    near = text[max(start, pos - 60):pos + 1]
+    if text[pos] == ":":
+        return f"a key stands directly inside an array, so a bracket before it closes in the wrong place: {near!r}"
+    return f"'{text[pos]}' does not close the open '{stack[-1][0]}' at the end of {near!r}"
+
+
+_FUNCTIONS: dict[str, Callable[[float], float]] = {"sqrt": math.sqrt, "sin": math.sin, "cos": math.cos, "tan": math.tan, "exp": math.exp, "log": math.log,
+              "radians": math.radians}
+
+
+def _arithmetic(text: str) -> float | None:
+    """The value of an expression of plain numbers ("0.5*1.225*pi*(0.12**2)/4"); None for anything else."""
+
+    def value(node: ast.AST) -> float:
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+            return float(node.value)
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+            return value(node.operand) * (-1.0 if isinstance(node.op, ast.USub) else 1.0)
+        if isinstance(node, ast.BinOp):
+            a, b = value(node.left), value(node.right)
+            if isinstance(node.op, ast.Pow):
+                return float(math.pow(a, b))
+            if isinstance(node.op, ast.Add):
+                return a + b
+            if isinstance(node.op, ast.Sub):
+                return a - b
+            if isinstance(node.op, ast.Mult):
+                return a * b
+            if isinstance(node.op, ast.Div):
+                return a / b
+        name = node.func if isinstance(node, ast.Call) else node
+        if isinstance(name, ast.Attribute) and isinstance(name.value, ast.Name) and name.value.id in ("math", "np", "numpy"):
+            name = ast.Name(name.attr)
+        if isinstance(name, ast.Name):
+            if isinstance(node, ast.Call) and name.id in _FUNCTIONS and len(node.args) == 1 and not node.keywords:
+                return float(_FUNCTIONS[name.id](value(node.args[0])))
+            if not isinstance(node, ast.Call) and name.id == "pi":
+                return math.pi
+        raise ValueError("not plain arithmetic")
+
+    if len(text) > 300:
+        return None
+    try:
+        out = value(ast.parse(text.strip(), mode="eval").body)
+    except (SyntaxError, ValueError, ArithmeticError, RecursionError, MemoryError):
+        return None
+    return out if math.isfinite(out) else None
+
+
+def _worked_out(text: str) -> str:
+    """The reply with arithmetic that stands where JSON needs a number ("k": 0.5*0.35/1.2) replaced by its value. Text in
+    quotes is left as it is."""
+    out: list[str] = []
+    i, before = 0, ""
+    while i < len(text):
+        ch = text[i]
+        if ch == '"':
+            j = i + 1
+            while j < len(text) and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1
+            out.append(text[i:j + 1])
+            i, before = j + 1, '"'
+        elif ch.isspace() or ch in "{}[]:," or before not in (":", "[", ","):
+            out.append(ch)
+            i, before = i + 1, before if ch.isspace() else ch
+        else:
+            j, depth = i, 0
+            while j < len(text) and not (depth == 0 and text[j] in ",]}") and text[j] not in '"\n':
+                depth += {"(": 1, ")": -1}.get(text[j], 0)
+                j += 1
+            token = text[i:j]
+            try:
+                json.loads(token)
+                number = None
+            except ValueError:
+                number = _arithmetic(token)
+            out.append(token if number is None else repr(number))
+            i, before = max(j, i + 1), "x"
+    return "".join(out)
+
+
 def extract_json(text: str) -> Any:
     """The first JSON object or array in a model reply (fenced or bare); raises ValueError if there is none."""
     text = strip_reasoning(text)
     candidates = [m.group(1) for m in _FENCE_RE.finditer(text)] + [text]
-    for cand in candidates:
+    for n, cand in enumerate(candidates):
         cand = cand.strip()
         try:
             return _clean_and_load(cand)
         except ValueError:
-            pass
+            cand = candidates[n] = _worked_out(cand)
         for open_ch, close_ch in (("{", "}"), ("[", "]")):
+            if open_ch == "[":  # an object with a misplaced bracket comes before a list inside it
+                repaired = _repair_brackets(cand)
+                if repaired is not None:
+                    logger.info("Model reply had a misplaced bracket; repaired (%d chars)", len(cand))
+                    return repaired
             start = cand.find(open_ch)
             if start < 0:
                 continue
@@ -164,7 +347,7 @@ def extract_json(text: str) -> Any:
                 continue
             logger.info("Model reply was cut off; parsed the complete part (%d of %d chars)", len(closed), len(cand))
             return value
-    raise ValueError("no JSON value found in the model reply")
+    raise ValueError(f"no JSON value found in the model reply: {_json_fault(candidates[0])}")
 
 
 def agent_model_kwargs(model_name: str) -> dict:

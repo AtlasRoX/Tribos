@@ -873,6 +873,9 @@ def axiom_nsolve(
 
     The numeric fallback when no closed form exists (x = cos(x), x*exp(x) = 3). A scan cannot prove that it found
     every root, so `complete` is always None."""
+    # "lambda" is a keyword of Python and of SymPy's parser, and the usual name of a root: SymPy spells it "lamda".
+    equation = re.sub(r"\blambda\b", "lamda", equation)
+    variable = "lamda" if variable == "lambda" else variable
     lhs, rhs, _ = safe_parse_equation(equation)
     if isinstance(lhs, (sp.Tuple, tuple, list)) or isinstance(rhs, (sp.Tuple, tuple, list)):
         if not (isinstance(lhs, (sp.Tuple, tuple, list)) and isinstance(rhs, (sp.Tuple, tuple, list))):
