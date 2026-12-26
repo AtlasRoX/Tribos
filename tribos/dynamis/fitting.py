@@ -75,12 +75,14 @@ def fit_ode(
     bounds: dict[str, tuple[float, float]] | None, n_starts: int, loss: str,
     fit_initial_state: bool | list[str], seed: int, max_nfev: int, method: str,
 ) -> dict[str, Any]:
-    from .engine import ODE_PRESETS, integrate_system
+    from .engine import ODE_PRESETS, integrate_system, refuse_unused_names
 
     preset = ODE_PRESETS.get(model_name or "", {})
     if model_name and not preset:
         raise ValueError(f"Unknown ODE preset {model_name!r}.")
     rhs = dict(rhs or preset.get("rhs") or {})
+    if model_name:
+        refuse_unused_names(model_name, rhs, {**(parameters or {}), **dict.fromkeys(param_names or ())}, initial_state)
     initial = {**preset.get("initial_state", {}), **(initial_state or {})}
     params = {**preset.get("parameters", {}), **(parameters or {})}
     names = list(param_names or params)

@@ -55,7 +55,7 @@ class DynamisSimulateOdeInput(BaseModel):
     )
     model_name: str | None = Field(
         default=None,
-        description="Optional built-in preset name (harmonic_oscillator, damped_oscillator, lorenz, lotka_volterra, van_der_pol, sir, pendulum, rc_circuit, rlc_circuit)",
+        description="Optional built-in preset name (harmonic_oscillator, damped_oscillator, lorenz, lotka_volterra, van_der_pol, sir, pendulum, rc_circuit, rlc_circuit). A preset takes only its own parameters, e.g. damped_oscillator: omega, zeta (not m, c, k); for others leave it out and give rhs.",
     )
     step_size: float | None = Field(default=None, gt=0, description="Exact RK4 step in the time variable's units.")
     num_steps: int | None = Field(default=None, ge=1, le=9999, description="Exact number of RK4 steps, not output points.")

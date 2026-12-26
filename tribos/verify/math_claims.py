@@ -44,6 +44,7 @@ from typing import Any
 import sympy as sp
 from sympy.core.function import AppliedUndef
 
+from .agreement import false_agreements
 from .given_values import Printed, assignments, printed_numbers, stated_values
 from .latex_math import (
     FUNCTIONS,
@@ -982,6 +983,37 @@ def _numeric_integrals(expr: sp.Expr) -> sp.Expr:
     return out
 
 
+def _infinite_series(expr: sp.Expr) -> tuple[sp.Expr, dict[str, Callable[..., Any]]]:
+    """Infinite sums with free symbols ("\\sum e^{-nx}") as functions that add up the terms at a sample point."""
+    functions: dict[str, Callable[..., Any]] = {}
+
+    def as_function(node: Any) -> sp.Expr:
+        index, lo, hi = node.limits[0]
+        free = sorted(node.function.free_symbols - {index}, key=str)
+        if len(node.limits) > 1 or hi != sp.oo or not lo.is_Integer or not free or node.function.has(sp.Integral, sp.Sum):
+            return node
+        term = sp.lambdify([index, *free], node.function, modules=["mpmath"])
+        name = f"series_{len(functions)}"
+        functions[name] = lambda *at: _series_value(lambda n: term(n, *at), int(lo))
+        return sp.Function(name)(*free)
+
+    return expr.replace(lambda e: isinstance(e, sp.Sum), as_function), functions
+
+
+def _series_value(term: Callable[[int], Any], start: int, block: int = 8, blocks: int = 100) -> Any:
+    """The sum of a series whose terms die out at least geometrically. ValueError for any other: adding up a slow or a
+    divergent series, or extrapolating it, would give a number that proves nothing."""
+    total, before = 0, None
+    for k in range(blocks):
+        terms = [term(start + k * block + j) for j in range(block)]
+        total += sum(terms)
+        size = max(abs(t) for t in terms)
+        if before is not None and size <= 0.9 * before and size * block * 10 <= 1e-13 * abs(total):
+            return total
+        before = size
+    raise ValueError("the series does not converge fast enough to be added up")
+
+
 def _as_complex(expr: sp.Expr) -> complex | None:
     try:
         val = complex(sp.N(_numeric_integrals(expr), 20))
@@ -1195,6 +1227,7 @@ class _Auditor:
         self.query = query
         self.record = record
         self.tool_numbers = tool_numbers
+        self.riemann_zeta = False
         params: dict[str, sp.Expr] = {}
         if record is not None:
             for cname, p in (record.parameters or {}).items():
@@ -1327,7 +1360,7 @@ class _Auditor:
             symbols.add("i")
         imaginary_i = not is_symbol_i
         ctx = ParseContext(functions=set(self.functions), variable=str(self.env.var), symbols=symbols, imaginary_i=imaginary_i,
-                           names=self.names, deltas=self.physical)
+                           names=self.names, deltas=self.physical, riemann_zeta=self.riemann_zeta)
         text = _tex(toks)
         ulp = _literal_ulp(toks)
         if unit in ("deg", "degree", "degrees", "°"):
@@ -1975,8 +2008,9 @@ class _Auditor:
                     return INCONCLUSIVE, f"unknown modulus {mod_str}"
 
         try:
-            fa = sp.lambdify(syms, _numeric_integrals(left), modules=["mpmath"])
-            fb = sp.lambdify(syms, _numeric_integrals(right), modules=["mpmath"])
+            (left_at, left_sums), (right_at, right_sums) = _infinite_series(left), _infinite_series(right)
+            fa = sp.lambdify(syms, _numeric_integrals(left_at), modules=[left_sums, "mpmath"])
+            fb = sp.lambdify(syms, _numeric_integrals(right_at), modules=[right_sums, "mpmath"])
         except Exception:  # noqa: BLE001
             return INCONCLUSIVE, "could not be evaluated numerically"
 
@@ -3027,6 +3061,13 @@ def _document_functions(md: str, problem_function: str, quantities: frozenset[st
     return names, variable
 
 
+def _zeta_is_the_function(text: str) -> bool:
+    r"""Every zeta in the text is applied to a number or to s, as in "2\zeta(3)". One zeta on its own ("\zeta = 0.2") makes it a
+    damping ratio, and "\zeta(5)" may be a product."""
+    uses = [text[m.end():] for m in re.finditer(r"\\zeta(?![A-Za-z])|ζ", text)]
+    return bool(uses) and all(re.match(r"\s*(?:\\left\s*)?\(\s*(?:\d+(?:\.\d+)?|s)\s*(?:\\right\s*)?\)", u) for u in uses)
+
+
 _GREEK_VARS = ("alpha", "beta", "gamma", "delta", "theta", "lambda", "mu", "nu", "rho", "sigma", "tau", "phi", "psi")
 
 
@@ -3153,6 +3194,7 @@ def audit_answer(
         functions.discard(variable)  # the independent variable cannot also be inferred as its own function
     auditor = _Auditor(query, record, _tool_numbers(tool_results), variable, functions,
                        _unknowns(md, problem, physical=_physical_question(query)) | _independent_variables(md, query))
+    auditor.riemann_zeta = _zeta_is_the_function(f"{query}\n{md}")
     auditor.document = md  # statements' positions index into it (their sentences state domains, AUDIT-111)
     for defn in _answer_case_definitions(md):
         c = canonical_name(defn["name"])
@@ -3263,6 +3305,10 @@ def audit_answer(
     for i, issue in enumerate(units["inconsistent"]):
         auditor.claims.append(MathClaim(claim_id=f"units-{i}", text=issue["statement"], context="Units",
             kind="units", status=FAILED, detail=issue["reason"], source_text=issue["statement"]))
+    for i, issue in enumerate(false_agreements(md, _segments(md))):
+        auditor.claims.append(MathClaim(claim_id=f"agreement-{i}", text=issue["statement"], context="Agreement",
+            kind="agreement", status=FAILED, detail=issue["reason"], source_text=issue["statement"],
+            position=issue["position"]))
     question_norm = re.sub(r"[\s$\\{}]", "", query or "")
     for claim in auditor.claims:
         text = re.sub(r"[\s$\\{}]", "", claim.text or "")

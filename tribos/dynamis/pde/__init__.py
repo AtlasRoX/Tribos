@@ -9,6 +9,7 @@ check of mass or energy where the equation conserves one, and the stability numb
 from __future__ import annotations
 
 import math
+import re
 import time
 from typing import Any
 
@@ -19,6 +20,7 @@ from tribos.config.settings import get_float, get_int
 from .expressions import ExpressionError, evaluate_field, parse_field
 from .grid import AXIS_NAMES, BoundaryData, Grid, make_grid, normalise_boundary, periodic_axes
 from .solvers import (
+    DEFAULT_PARAMETERS,
     EQUATIONS,
     METHODS,
     SOLVERS,
@@ -244,6 +246,12 @@ def solve_pde(
         raise ValueError(f"The time step dt must be positive, got {dt!r}.")
 
     resolved = resolve_parameters(name, parameters)
+    written = " ".join(str(v) for v in (initial_condition, initial_velocity, source, boundary, boundary_values, exact_solution))
+    unused = sorted(p for p in set(resolved) - set(DEFAULT_PARAMETERS[name]) if not re.search(rf"(?<!\w){re.escape(p)}(?!\w)", written))
+    if unused:
+        # Heat with k, rho and cp used to run with k as the diffusivity and the rest ignored.
+        raise ValueError(f"The {name} equation does not use parameter(s) {', '.join(unused)}, and no expression names them. It takes "
+                         f"{', '.join(DEFAULT_PARAMETERS[name]) or 'none'}. Nothing was run. For heat conduction give alpha = k/(rho*cp).")
     scheme = resolve_method(name, method)
     edges = normalise_boundary(boundary, dim)
     if name == "poisson":

@@ -49,6 +49,7 @@ from ..utils.text import (  # noqa: F401
     fold_typography,
     sentence_spans,
 )
+from .digit_groups import join_digit_groups
 
 logger = logging.getLogger(__name__)
 
@@ -742,7 +743,7 @@ def _cited_key_of(doc: _Doc, cited: set[str]) -> str:
 
 
 def _fold_thousands(text: str) -> str:
-    return re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text)
+    return re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", join_digit_groups(text))
 
 
 def _leaf_text(value: Any, depth: int = 0) -> str:

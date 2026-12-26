@@ -12,6 +12,7 @@ import sympy as sp
 from tribos.axiom.engine import safe_parse_expr
 from tribos.physis.units import get_unit_registry
 
+from .digit_groups import join_digit_groups
 from .latex_math import parse_latex
 
 _CODE = re.compile(r"```.*?```|`[^`\n]*`", re.S)
@@ -30,6 +31,7 @@ class NotEvaluated(ValueError):
 
 
 def _clean(text: str) -> str:
+    text = join_digit_groups(text)
     text = re.sub(r"\\(?:mathrm|textrm|text)\{([^{}]*)\}", r"\1", text)
     text = re.sub(r"\\[,;! ]", " ", text)
     text = text.replace("\\times", "*").replace("\\cdot", "*").replace("·", "*")

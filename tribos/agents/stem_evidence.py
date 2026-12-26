@@ -124,6 +124,9 @@ def _dynamis_time_course(tool: str, d: dict[str, Any]) -> list[str]:
     out += _equations(d)
     if d.get("parameters"):
         out.append(f"<parameters>{_json(d['parameters'])}</parameters>")
+    if d.get("preset_defaults"):
+        out.append('<preset_defaults note="not given in the call: the preset\'s own example values, not values of the question">'
+                   f"{_json(d['preset_defaults'])}</preset_defaults>")
     if isinstance(d.get("units"), dict) and d["units"]:
         out.append(f"<units>{_json(d['units'])}</units>")
     initial = {s: v.get("initial") for s, v in summary.items() if isinstance(v, dict) and "initial" in v}
