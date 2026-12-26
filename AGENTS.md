@@ -77,7 +77,8 @@ Never commit `.env`. Tests must not need the network: use the fakes in `tests/fa
     questions:
     - the model writes each intermediate and the target compound as SMILES;
     - RDKit checks every structure and matches the target to the answer options (`tribos/physis/chemistry.py`,
-      `tribos/physis/names.py`);
+      `tribos/physis/names.py`, then OPSIN in `tribos/physis/opsin.py` when Java is installed);
+    - for "which starting materials give X" it counts the atoms of each option against X;
     - a mismatch gets one repair round.
 
     Its evidence says that code checked the structures, not the chemistry.

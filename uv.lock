@@ -3293,6 +3293,15 @@ wheels = [
 ]
 
 [[package]]
+name = "py2opsin"
+version = "1.3.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/64/53/d99695bb995f2634b45fa08e3b96371f3410a152909e3acfe9046b37bb39/py2opsin-1.3.0.tar.gz", hash = "sha256:a42849f39e960939da08b14123e3fbe7a9be0e7b0b7777efeaafae89381990d2", size = 13721596, upload-time = "2026-11-19T03:22:18.305Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b5/e3/c215f036223fab9602719b1732057c897945d7112f35c508b27592c41a17/py2opsin-1.3.0-py3-none-any.whl", hash = "sha256:0c43b2b8dfd16a9d4ae625f00a348fd5ba1877d14571251b00a5bc537a0ebdc4", size = 13716533, upload-time = "2026-11-19T03:22:15.619Z" },
+]
+
+[[package]]
 name = "pyarrow"
 version = "23.0.1"
 source = { registry = "https://pypi.org/simple" }
@@ -4679,6 +4688,7 @@ dependencies = [
     { name = "pandas" },
     { name = "pint" },
     { name = "playwright" },
+    { name = "py2opsin" },
     { name = "pyarrow" },
     { name = "pydantic" },
     { name = "pyjwt" },
@@ -4772,6 +4782,7 @@ requires-dist = [
     { name = "pip-audit", marker = "extra == 'dev'", specifier = "==2.10.1" },
     { name = "playwright", specifier = "==1.64.1" },
     { name = "pre-commit", marker = "extra == 'dev'", specifier = "==4.7.0" },
+    { name = "py2opsin", specifier = "==1.3.0" },
     { name = "pyarrow", specifier = "==23.0.1" },
     { name = "pydantic", specifier = "==2.14.2" },
     { name = "pyjwt", specifier = "==2.15.0" },
