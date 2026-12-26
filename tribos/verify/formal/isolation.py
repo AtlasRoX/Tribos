@@ -40,7 +40,10 @@ _RUNS_CODE = re.compile(
     r"|\bdeclare_syntax_cat\b|\b(?:Base|E)?IO\b|\bunsafe\w*|\bimplemented_by\b|\binclude_(?:str|bytes)\b"
     r"|@\[[^\]]*\b(?:builtin_\w+|init|tactic|extern|export)\b[^\]]*\]"
     r"|\battribute\s*\[[^\]]*\b(?:builtin_\w+|init|tactic|extern|export)\b[^\]]*\]"
-    r"|\bimport\s+(?:(?:public|meta|all)\s+)*(?:Lean|Lake)\b|\bset_option\s+(?:debug|compiler)\.[\w.]+"
+    r"|\bimport\s+(?:(?:public|meta|all)\s+)*(?:Lean|Lake)\b|\bMathlib\s*\.\s*Util\s*\.\s*RunCommand\b"
+    # Lean's own meta-programming, and "#exit", after which nothing in the file is checked.
+    r"|\bLean\s*\.\s*(?:CoreM|MetaM|Elab|Meta|Environment|Macro)\b|\bopen\s+(?:[\w.]+\s+)*Lean\b|\bregister_\w+|#exit\b"
+    r"|\bset_option\s+(?:debug|compiler)\.[\w.]+"
 )
 _COMMENT = re.compile(r"/-.*?-/|--[^\n]*", re.S)
 
@@ -87,7 +90,7 @@ _PREPARED: dict[tuple[str, ...], tuple[Isolation | None, str]] = {}
 
 def choose(command: dict[str, Any]) -> Isolation:
     """The isolation for this checker command under the current sandbox settings."""
-    from tribos.agentic.sandbox import sandbox_allow_unisolated, sandbox_backend, sandbox_strict_limits
+    from tribos.agentic.sandbox import sandbox_allow_unisolated, sandbox_backend
 
     backend = sandbox_backend()
     reason = "the container image does not carry Lean" if backend == "container" else "the subprocess backend is no OS-level boundary"
@@ -95,8 +98,10 @@ def choose(command: dict[str, Any]) -> Isolation:
         isolation, reason = _appcontainer(command)
         if isolation is not None:
             return isolation
-    if (sandbox_strict_limits() or backend in ("container", "appcontainer")) and not sandbox_allow_unisolated():
-        return Isolation(refused=f"the sandbox settings require OS-level isolation, and Lean cannot run isolated here: {reason}")
+    # The same rule as for model-written Python (sandbox/gateway.py): without an OS-level boundary, only on request.
+    if not sandbox_allow_unisolated():
+        return Isolation(refused=f"Lean needs OS-level isolation, which is not available here: {reason}. For local development only, set "
+                                 "TRIBOS_SANDBOX_ALLOW_UNISOLATED=1")
     return Isolation()
 
 

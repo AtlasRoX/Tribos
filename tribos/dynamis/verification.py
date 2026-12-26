@@ -25,6 +25,7 @@ import numpy as np
 import sympy as sp
 
 from ..axiom.engine import _normalize_ode_primes, safe_parse_equation, safe_parse_expr
+from .limits import ARRAY_MODULES
 from .stated_ode import stated_ode_system
 
 STEP_SIZES = (0.1, 0.05, 0.025, 0.0125)
@@ -138,9 +139,9 @@ def verify_ode_solution(equation: str, func: str, ics: dict[str, Any], solution:
     if x_exact.free_symbols - {t}:
         return None
     v_exact = sp.diff(x_exact, t)
-    fx = sp.lambdify(t, x_exact, "numpy")
-    fv = sp.lambdify(t, v_exact, "numpy")
-    rhs_fn = sp.lambdify((t, *syms), rhs_exprs, "numpy")
+    fx = sp.lambdify(t, x_exact, modules=ARRAY_MODULES)
+    fv = sp.lambdify(t, v_exact, modules=ARRAY_MODULES)
+    rhs_fn = sp.lambdify((t, *syms), rhs_exprs, modules=ARRAY_MODULES)
 
     def f(ti: float, y: np.ndarray) -> np.ndarray:
         return np.array(rhs_fn(ti, *y), dtype=float)
@@ -150,7 +151,7 @@ def verify_ode_solution(equation: str, func: str, ics: dict[str, Any], solution:
     lhs, rhs, _ = safe_parse_equation(_normalize_ode_primes(equation, fname, var), local_dict={var: t, fname: unknown})
     residual_expr = sp.simplify((lhs - rhs).subs(unknown(t), x_exact).doit())
     grid = np.linspace(0.0, t_end, 2001)
-    residual_fn = sp.lambdify(t, residual_expr, "numpy")
+    residual_fn = sp.lambdify(t, residual_expr, modules=ARRAY_MODULES)
     residual_max = float(np.max(np.abs(np.broadcast_to(residual_fn(grid), grid.shape))))
 
     y0 = np.array([system["initial_state"][s] for s in states], dtype=float)
@@ -204,7 +205,7 @@ def verify_ode_solution(equation: str, func: str, ics: dict[str, Any], solution:
             fine = np.linspace(0.0, t_end, 20001)
             xe = np.asarray(fx(fine), dtype=float) * np.ones_like(fine)
             ve = np.asarray(fv(fine), dtype=float) * np.ones_like(fine)
-            force = np.asarray(sp.lambdify(t, coeffs["forcing"], "numpy")(fine), dtype=float) * np.ones_like(fine)
+            force = np.asarray(sp.lambdify(t, coeffs["forcing"], modules=ARRAY_MODULES)(fine), dtype=float) * np.ones_like(fine)
             energy = 0.5 * coeffs["m"] * ve**2 + 0.5 * coeffs["k"] * xe**2
             w_in = float(_trapezoid(force * ve, fine))
             w_d = float(_trapezoid(coeffs["c"] * ve**2, fine))

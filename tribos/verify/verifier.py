@@ -2139,7 +2139,11 @@ class TribosVerifier:
         query_numbers = set(re.findall(r"\d+(?:\.\d+)?", subject_query))
         matched = sum(1 for w in query_words if w in resp_lower) + sum(1 for n in query_numbers if n in resp_lower)
         subject_size = len(query_words) + len(query_numbers)
-        if subject_size and matched / subject_size < 0.25 and not self_contained and not strict_form:
+        # A word problem's subject is its numbers: a short calculation that uses them and holds answers it, though it
+        # repeats none of the story ("breakfast", "friends", "market").
+        used = len(query_numbers & set(re.findall(r"\d+(?:\.\d+)?", resp_lower)))
+        calculated = bool(math_audit is not None and math_audit.counts()["passed"] and used and used * 2 >= len(query_numbers))
+        if subject_size and matched / subject_size < 0.25 and not (self_contained or strict_form or calculated):
             defects.append(
                 DefectItem(
                     category="COMPLETION",

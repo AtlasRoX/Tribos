@@ -10,8 +10,9 @@ from tribos.verify.verifier import TribosVerifier, asks_for_sources, rests_on_ev
 
 NO_DATA = "All tool executions yielded no data"
 
-DUCKS = ("Janet's ducks lay 16 eggs per day. She eats three for breakfast and bakes muffins with four. She sells the "
-         "rest at $2 per egg. How much does she make every day?",
+DUCKS = ("Janet's ducks lay 16 eggs per day. She eats three for breakfast every morning and bakes muffins for her friends "
+         "every day with four. She sells the remainder at the farmers' market daily for $2 per fresh duck egg. How much in "
+         "dollars does she make every day at the farmers' market?",
          "She sells 16 - 3 - 4 = 9 eggs per day and makes 9 * 2 = $18 every day.")
 REFRACTION = ("Does light bend towards the normal when it enters glass from air?",
               "Yes. Glass has a larger refractive index than air, so light slows down and bends towards the normal when "

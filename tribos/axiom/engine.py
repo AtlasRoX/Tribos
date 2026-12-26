@@ -22,6 +22,7 @@ import sympy as sp
 from .safe_expr import SAFE_NAMES as _SAFE_LOCALS
 from .safe_expr import TRANSFORMATIONS, check_math_text, parse_math
 from .shapes import UnsupportedShapeError, extract_free_symbols, to_sympy_container
+from .solve_domain import solve_domain, unknown_domain
 
 _ASSUMPTION_KEYS = frozenset({
     "real",
@@ -361,17 +362,8 @@ def axiom_solve(
             raise ValueError(f"Invalid variable identifier: {item!r}")
         return m.group(0)
 
-    clean_dom = str(domain or "complex").strip().lower()
-    if clean_dom in ("real", "reals", "r"):
-        norm_domain = "real"
-    elif clean_dom in ("integer", "integers", "z"):
-        norm_domain = "integer"
-    elif clean_dom in ("positive_integer", "positive_integers", "natural", "n", "positive"):
-        norm_domain = "positive_integer"
-    elif clean_dom in ("complex", "c"):
-        norm_domain = "complex"
-    else:
-        norm_domain = clean_dom
+    searched = solve_domain(domain)
+    norm_domain = searched.name if searched is not None else str(domain).strip().lower()
 
     if variables is None:
         target_syms = all_free
@@ -387,9 +379,9 @@ def axiom_solve(
     interval = _parse_interval_domain(norm_domain)
     if interval is not None:
         return _solve_on_interval(eq_list, residual_exprs, target_syms, interval, norm_domain)
-    want_real = norm_domain in ("real", "integer", "positive_integer")
-    want_integer = norm_domain in ("integer", "positive_integer")
-    want_positive = norm_domain == "positive_integer"
+    if searched is None:
+        raise ValueError(unknown_domain(domain))
+    want_real = searched.real
     if want_real:
         # Solve over real symbols, not only filter afterwards: Abs(x - 3) = 5 has no complex-domain method at all.
         real_map = {s: sp.Symbol(s.name, real=True) for s in target_syms if s.is_real is None}
@@ -404,22 +396,20 @@ def axiom_solve(
     solutions_latex: list[dict[str, str]] = []
     residuals_out: list[list[str]] = []
     all_verified = True
+    found = 0  # solutions over the real or complex numbers, before the ones outside the domain are left out
+    undecided: list[dict[str, str]] = []
 
     for sol in raw_solutions:
         if want_real and not all(_is_real_value(v) for v in sol.values()):
+            if any(getattr(v, "free_symbols", None) for v in sol.values()) and not any(v.is_real is False for v in sol.values()):
+                undecided.append({str(k): str(sp.simplify(v)) for k, v in sol.items()})
             continue
-        if want_integer and not all(
-            getattr(sp.simplify(v), "is_integer", None) is True
-            or isinstance(v, (int, sp.Integer))
-            or (isinstance(v, sp.Rational) and v.q == 1)
-            for v in sol.values()
-        ):
+        found += 1
+        inside = [searched.contains(v) for v in sol.values()]
+        if False in inside:
             continue
-        if want_positive and not all(
-            getattr(sp.simplify(v), "is_positive", None) is True
-            or (isinstance(v, (int, float, sp.Number)) and float(v) > 0)
-            for v in sol.values()
-        ):
+        if None in inside:  # it depends on a parameter: "x = a" is positive for some a
+            undecided.append({str(k): str(sp.simplify(v)) for k, v in sol.items()})
             continue
         sol_str = {str(k): str(sp.simplify(v)) for k, v in sol.items()}
         sol_ltx = {str(k): sp.latex(sp.simplify(v)) for k, v in sol.items()}
@@ -447,7 +437,9 @@ def axiom_solve(
         residuals_out.append(sol_residuals)
 
     verified = bool(len(solutions_out) > 0 and all_verified)
-    complete, solution_set = _solution_completeness(residual_exprs, target_syms, want_real, len(solutions_out))
+    complete, solution_set = _solution_completeness(residual_exprs, target_syms, want_real, found)
+    if undecided:
+        complete = None  # solutions whose membership depends on a parameter are listed apart
     if len(target_syms) == 1:
         var_key = str(target_syms[0])
         latex_summary = ", ".join(
@@ -474,6 +466,7 @@ def axiom_solve(
         # (False when solveset finds an infinite family solve truncated, None when it could not decide).
         "complete": complete,
         "solution_set": solution_set,
+        **({"domain_undecided": undecided} if undecided else {}),
         "canonical_id": cid,
     }
 

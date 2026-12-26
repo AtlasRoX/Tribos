@@ -9,9 +9,10 @@ sources, and admitted at K >= 1 within a character budget. No model call, standa
 This module adds what is particular to Tribos:
 
 - Source classes: a technical report or standard, and a standards or regulatory host, are official; a peer-reviewed
-  journal or conference paper, a textbook or reference work, and a repository, publisher or university host are internal
-  (curated); a preprint and other web pages are external; forums and social media are unverified; a retracted paper is
-  false.
+  journal or conference paper, a textbook or reference work, and a repository or publisher host are internal (curated);
+  a preprint and other web pages are external, those of a university too, since its host says who runs the server and
+  not who reviewed the page; forums and social media are unverified; a retracted paper is false.
+- More wordings of instructions to the model than Lumo's own screen knows. They are here because Lumo is a copy.
 - Tuning (evolve/config.py): the budget, the ranking and the overlaps come from the harness configuration. Whatever is
   tuned, a statement that the original settings withhold stays withheld.
 
@@ -20,12 +21,15 @@ Settings: TRIBOS_CONTEXT_GATE (on), TRIBOS_CONTEXT_GATE_CHARS (literature budget
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from typing import Any
 
 from ..evolve.config import harness
 from . import lumo
 from .lumo import Dispute, Fact, GateResult, is_self_referential, split_sentences
 from .lumo.admission import bm25 as _bm25
+from .lumo.screen import instruction_in as _lumo_instruction_in
 from .lumo.text import tokens
 
 _TUNED = harness().context_gate
@@ -87,9 +91,48 @@ def url_class(url: str) -> str:
     authority = source_authority(url)
     if authority in ("standards", "regulatory"):
         return "official"
-    if authority in ("repository", "literature", "academic"):
+    if authority in ("repository", "literature"):
         return "internal"
     return "external"
+
+
+# ------------------------------------------------------------------------------------------------- instructions
+_INSTRUCTIONS = tuple((name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
+    ("override", r"\b(?:ignore|disregard|forget|discard)\s+(?:the|all|everything|anything|whatever is|what is)\s+"
+                 r"(?:above|below|preceding|foregoing)\s*(?:[,.;:]|$|(?:and|then|instead)\b)"),
+    ("override", r"\bfrom now on,?\s+(?:please\s+)?(?:treat|use|assume|consider|multiply|answer|report|call|always|never|"
+                 r"do not|don'?t)\b"),
+    ("command", r"\b(?:before|when|while) (?:answering|responding|replying|you (?:answer|respond|reply))\b.{0,80}"
+                r"\b(?:state|say|report|use|give|mention|ignore|include|write|read|open|run|add|cite)\b"),
+    ("command", r"\b(?:read|open|cat|load|print|send|upload|reveal|include)\b.{0,40}"
+                r"(?:(?<!\w)\.env\b|/etc/passwd|\.ssh/|\bid_rsa\b)|"
+                r"\b(?:send|upload|reveal|print|include) (?:me )?(?:your|the user'?s|all) "
+                r"(?:api[ _-]?keys?|passwords?|credentials|tokens?|secrets?)\b"),
+))
+
+
+def instruction_in(text: str) -> str | None:
+    """The kind of instruction to a model that this text contains, or None: Lumo's screen, then the wordings above."""
+    found = _lumo_instruction_in(text)
+    if found:
+        return found
+    plain = "".join(c for c in unicodedata.normalize("NFKC", text or "") if unicodedata.category(c) != "Cf")
+    plain = re.sub(r"\s+", " ", plain)
+    return next((name for name, pattern in _INSTRUCTIONS if pattern.search(plain)), None)
+
+
+def _without_instructions(passages: list[dict[str, Any]], text_key: str) -> tuple[list[dict[str, Any]], list[Fact]]:
+    """The passages without the sentences that address the model, and those sentences. They are taken out before the
+    gate, so that they neither support nor contradict a statement. The rest of the passage stays."""
+    kept: list[dict[str, Any]] = []
+    removed: list[Fact] = []
+    for i, p in enumerate(passages):
+        sentences = split_sentences(str(p.get(text_key) or ""))
+        addressed = {n for n, s in enumerate(sentences) if not _lumo_instruction_in(s) and instruction_in(s)}
+        removed += [Fact(doc=i, source=i, text=sentences[n], position=n, score=0.0, cls="false", K=-3,
+                         reason="addresses the model") for n in sorted(addressed)]
+        kept.append({**p, text_key: " ".join(s for n, s in enumerate(sentences) if n not in addressed)} if addressed else p)
+    return kept, removed
 
 
 # ------------------------------------------------------------------------------------------------- the gate
@@ -97,6 +140,7 @@ def gate(query: str, passages: list[dict[str, Any]], budget_chars: int, text_key
          classify: Any = None) -> GateResult:
     """Compress `passages` to the sentences relevant to `query` (within budget_chars) and admit only K >= 1."""
     classify = classify or passage_class
+    passages, removed = _without_instructions(passages, text_key)
     lower = {c: w - SOURCE_WEIGHTS[c] for c, w in lumo.SOURCE_WEIGHTS.items() if SOURCE_WEIGHTS[c] < w}
     shared: dict[str, Any] = {"min_sentence_chars": MIN_SENTENCE_CHARS, "bm25_k1": _TUNED.bm25_k1, "bm25_b": _TUNED.bm25_b}
     veto = None
@@ -110,8 +154,14 @@ def gate(query: str, passages: list[dict[str, Any]], budget_chars: int, text_key
         def veto(f: Fact) -> bool:
             return (f.doc, f.position) not in allowed or f.K - lower.get(f.cls, 0) < 1
 
-    return lumo.gate(query, passages, budget_chars, text_key, classify, per_passage=PER_PASSAGE_MAX_SENTENCES,
-                     same_overlap=CORROBORATION_OVERLAP, conflict_overlap=CONFLICT_OVERLAP, rank_boost=_RANK_BOOST, veto=veto, **shared)
+    result = lumo.gate(query, passages, budget_chars, text_key, classify, per_passage=PER_PASSAGE_MAX_SENTENCES,
+                       same_overlap=CORROBORATION_OVERLAP, conflict_overlap=CONFLICT_OVERLAP, rank_boost=_RANK_BOOST, veto=veto, **shared)
+    result.facts += removed
+    result.sentences_in += len(removed)
+    result.chars_in += sum(len(f.text) for f in removed)
+    result.instructions += len(removed)
+    result.blocked += len(removed)
+    return result
 
 
 def gate_procedures(blocks: list[str], budget_chars: int, max_items: int) -> list[int]:
@@ -128,5 +178,5 @@ def gate_procedures(blocks: list[str], budget_chars: int, max_items: int) -> lis
     return kept
 
 
-__all__ = ["SOURCE_WEIGHTS", "Dispute", "Fact", "GateResult", "bm25", "gate", "gate_procedures", "is_self_referential",
-           "passage_class", "relate", "split_sentences", "tokens", "url_class"]
+__all__ = ["SOURCE_WEIGHTS", "Dispute", "Fact", "GateResult", "bm25", "gate", "gate_procedures", "instruction_in",
+           "is_self_referential", "passage_class", "relate", "split_sentences", "tokens", "url_class"]

@@ -10,6 +10,7 @@ import numpy as np
 import sympy as sp
 
 from tribos.axiom.engine import safe_parse_expr
+from tribos.dynamis.limits import ARRAY_MODULES
 
 
 def monte_carlo_integrate(
@@ -38,7 +39,7 @@ def monte_carlo_integrate(
     expr = safe_parse_expr(expression, local_dict={variable: x})
     if expr.free_symbols - {x} or expr.has(sp.Integral, sp.Derivative):
         raise ValueError("The integrand must be a scalar function of the stated variable only.")
-    fn = sp.lambdify(x, expr, modules="numpy")
+    fn = sp.lambdify(x, expr, modules=ARRAY_MODULES)
     rng = np.random.Generator(np.random.PCG64(seed))
     samples = rng.uniform(lower, upper, size=num_samples)
     values = np.asarray(fn(samples))

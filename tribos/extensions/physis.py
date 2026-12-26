@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from tribos.physis.engine import PhysisEngine
+from tribos.tools.tool_input import ToolInput
 
 _DEFAULT_ENGINE: PhysisEngine | None = None
 
@@ -19,7 +20,7 @@ def get_physis_engine() -> PhysisEngine:
     return _DEFAULT_ENGINE
 
 
-class PhysisConstantsInput(BaseModel):
+class PhysisConstantsInput(ToolInput):
     query: str = Field(
         ...,
         min_length=1,
@@ -28,7 +29,7 @@ class PhysisConstantsInput(BaseModel):
     limit: int = Field(default=10, ge=1, le=50, description="Maximum number of matching CODATA 2022 constants to return.")
 
 
-class PhysisUnitsInput(BaseModel):
+class PhysisUnitsInput(ToolInput):
     value: float = Field(default=1.0, description="Numerical magnitude of the physical quantity.")
     from_unit: str = Field(
         default="",
@@ -46,7 +47,7 @@ class PhysisUnitsInput(BaseModel):
     )
 
 
-class PhysisOeisInput(BaseModel):
+class PhysisOeisInput(ToolInput):
     query: str = Field(
         ...,
         min_length=1,
@@ -55,7 +56,7 @@ class PhysisOeisInput(BaseModel):
     limit: int = Field(default=5, ge=1, le=25, description="Maximum number of integer sequences to return.")
 
 
-class PhysisMaterialsInput(BaseModel):
+class PhysisMaterialsInput(ToolInput):
     formula: str | None = Field(default=None, description="Chemical formula or material name (e.g. 'Si', 'GaAs', 'TiO2', 'Silicon').")
     material_id: str | None = Field(default=None, description="Materials Project ID (e.g. 'mp-149', 'mp-2534').")
     elements: list[str] | None = Field(default=None, description="List of required chemical elements (e.g. ['Ga', 'N']).")
@@ -63,16 +64,16 @@ class PhysisMaterialsInput(BaseModel):
     limit: int = Field(default=5, ge=1, le=25, description="Maximum number of materials to return.")
 
 
-class PhysisWolframInput(BaseModel):
+class PhysisWolframInput(ToolInput):
     query: str = Field(..., min_length=1, description="Natural-language or symbolic query for Wolfram|Alpha LLM API.")
 
 
-class PhysisEncyclopediaInput(BaseModel):
+class PhysisEncyclopediaInput(ToolInput):
     query: str = Field(..., min_length=1, description="Mathematical theorem, physical concept, or engineering topic to look up on Wikipedia.")
     limit: int = Field(default=3, ge=1, le=10, description="Maximum number of encyclopedia entries to return.")
 
 
-class PhysisUncertaintyInput(BaseModel):
+class PhysisUncertaintyInput(ToolInput):
     expression: str = Field(..., min_length=1, description="Mathematical or physical expression to propagate uncertainty through, e.g. 'm * v^2 / 2' or 'exp(-k*t)'.")
     variables: dict[str, Any] = Field(..., description="Mapping of variable names to their values and uncertainties, e.g. {'m': {'value': 2.0, 'uncertainty': 0.1, 'unit': 'kg'}}.")
     correlations: list[dict[str, Any]] | dict[str, Any] | None = Field(default=None, description="Optional correlation coefficients between pairs of variables.")
@@ -137,6 +138,15 @@ def execute_physis_units(
             to_unit=to_unit,
             check_equation=check_equation,
         )
+        if data.get("compatible") is False:  # nothing was converted: the value in `data` is the input in SI units
+            return ToolResult(
+                success=False,
+                tool_name="physis_units",
+                data=data,
+                error=str(data.get("error") or f"Cannot convert {from_unit!r} to {to_unit!r}"),
+                error_type=ErrorType.VALIDATION_ERROR,
+                metadata={"engine": "pint", "compatible": False},
+            )
         return ToolResult(
             success=True,
             tool_name="physis_units",
@@ -190,6 +200,13 @@ async def execute_physis_materials(
 ) -> Any:
     from tribos.tools.registry import ErrorType, ToolResult
 
+    if not (formula or material_id or elements or query):
+        return ToolResult(
+            success=False,
+            tool_name="physis_materials",
+            error="Nothing to look up: give a formula, a material_id, elements or a query.",
+            error_type=ErrorType.VALIDATION_ERROR,
+        )
     try:
         data = await get_physis_engine().lookup_materials(
             formula=formula,
@@ -308,7 +325,7 @@ def execute_physis_uncertainty(
         )
 
 
-class PhysisFluidInput(BaseModel):
+class PhysisFluidInput(ToolInput):
     fluid: str = Field(
         ...,
         min_length=1,
@@ -376,7 +393,7 @@ _LOCANTS_HELP = ('Atom-map number -> locant label for locants that are not plain
                  '"71": "7a"}.')
 
 
-class PhysisMoleculeInput(BaseModel):
+class PhysisMoleculeInput(ToolInput):
     smiles: list[str] = Field(
         ...,
         min_length=1,
@@ -405,7 +422,7 @@ def execute_physis_molecule(smiles: list[str], names: list[str] | None = None,
                       metadata={"engine": data["method"], "verified": True})
 
 
-class PhysisStereoInput(BaseModel):
+class PhysisStereoInput(ToolInput):
     smiles: list[str] = Field(
         ...,
         min_length=1,

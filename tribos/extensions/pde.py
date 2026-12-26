@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import Field
+
+from tribos.tools.tool_input import ToolInput
 
 
-class DynamisSolvePdeInput(BaseModel):
+class DynamisSolvePdeInput(ToolInput):
     equation: str = Field(
         ...,
         min_length=1,

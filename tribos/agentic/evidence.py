@@ -23,21 +23,35 @@ def _attr(value: Any) -> str:
     return escape("" if value is None else str(value), quote=True)
 
 
-def _compact(data: Any) -> str:
-    def strip(value: Any) -> Any:
-        if isinstance(value, dict):
-            return {k: strip(v) for k, v in value.items() if not str(k).endswith(("_base64_png", "_png", "base64"))}
-        if isinstance(value, list):
-            return [strip(v) for v in value[:40]]
-        return value
+def _shorten(value: Any, rows: int, chars: int) -> Any:
+    """The value with images removed, and long lists and texts shortened; each place that lost something says so."""
+    if isinstance(value, dict):
+        return {k: _shorten(v, rows, chars) for k, v in value.items()
+                if not str(k).endswith(("_base64_png", "_png", "base64"))}
+    if isinstance(value, list | tuple):
+        if len(value) <= rows:
+            return [_shorten(v, rows, chars) for v in value]
+        head = rows - rows // 2
+        tail = value[len(value) - rows // 2:]  # the end of a series is often the answer
+        return [*(_shorten(v, rows, chars) for v in value[:head]), f"... {len(value) - rows} more ...",
+                *(_shorten(v, rows, chars) for v in tail)]
+    if isinstance(value, str) and len(value) > chars:
+        return f"{value[:chars]} ... {len(value) - chars} more characters ..."
+    return value
 
-    try:
-        text = json.dumps(strip(data), default=str, ensure_ascii=False)
-    except (TypeError, ValueError):
-        text = str(data)
-    if len(text) > _MAX_JSON_CHARS:
-        text = text[:_MAX_JSON_CHARS] + " ...(truncated)"
-    return text
+
+def _compact(data: Any) -> str:
+    """A result as JSON of at most _MAX_JSON_CHARS characters. Lists and long texts are shortened before anything is
+    dropped, so that a long series does not push the values that follow it out of the evidence."""
+    text = ""
+    for rows, chars in ((40, 2000), (12, 800), (6, 400), (2, 160)):
+        try:
+            text = json.dumps(_shorten(data, rows, chars), default=str, ensure_ascii=False)
+        except (TypeError, ValueError):
+            text = str(data)
+        if len(text) <= _MAX_JSON_CHARS:
+            return text
+    return text[:_MAX_JSON_CHARS] + " ...(truncated: the rest of this result is not shown)"
 
 
 def render_result(key: str, result: Any, label: dict[str, str]) -> str:

@@ -11,7 +11,9 @@ import os
 import secrets
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import Field, field_validator
+
+from tribos.tools.tool_input import ToolInput
 
 TOOL_NAME = "analysis_run_python"
 CALCULA_RUN_TOOL = "calcula_run_python"
@@ -22,7 +24,7 @@ MAX_CODE_CHARS = 20000
 MAX_INPUT_DATA_CHARS = 2_000_000
 
 
-class AnalysisRunInput(BaseModel):
+class AnalysisRunInput(ToolInput):
     # A script longer than this almost always carries pasted data; data goes through `inputs` instead.
     code: str = Field(..., min_length=1, max_length=MAX_CODE_CHARS, description="Python computation or analysis code; set `result` to the answer values. Do not paste data into the code: pass earlier results through `inputs`")
     dataset_ids: list[str] = Field(default_factory=list, max_length=5, description="Optional attached dataset ids (ds_...) the code reads")
@@ -50,7 +52,7 @@ class AnalysisRunInput(BaseModel):
         return value
 
 
-class CalculaDescribeDatasetInput(BaseModel):
+class CalculaDescribeDatasetInput(ToolInput):
     dataset_id: str = Field(..., description="Attached dataset id (ds_<12 hex>) to inspect and summarize")
 
     @field_validator("dataset_id")

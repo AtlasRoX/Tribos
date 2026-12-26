@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import Field
+
+from tribos.tools.tool_input import ToolInput
 
 
 def _inputs_by_calculator() -> str:
@@ -17,7 +19,7 @@ def _inputs_by_calculator() -> str:
         return ""
 
 
-class PhysisEngineeringCalcInput(BaseModel):
+class PhysisEngineeringCalcInput(ToolInput):
     calculator: str = Field(
         ...,
         min_length=1,
@@ -49,7 +51,7 @@ class PhysisEngineeringCalcInput(BaseModel):
     )
 
 
-class PhysisListCalculatorsInput(BaseModel):
+class PhysisListCalculatorsInput(ToolInput):
     calculator: str | None = Field(default=None, description="Describe only this calculator (all when omitted).")
 
 

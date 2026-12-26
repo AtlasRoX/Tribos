@@ -7,8 +7,12 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from tribos.tools.tool_input import ToolInput
 
-class AxiomSimplifyInput(BaseModel):
+from .solve_domain import solve_domain, unknown_domain
+
+
+class AxiomSimplifyInput(ToolInput):
     expression: str | list[str] | list[Any] | tuple[Any, ...] = Field(
         ...,
         description="Mathematical expression string or collection of expressions to simplify",
@@ -19,7 +23,7 @@ class AxiomSimplifyInput(BaseModel):
     )
 
 
-class AxiomSolveInput(BaseModel):
+class AxiomSolveInput(ToolInput):
     equations: str | list[str] = Field(
         ...,
         description="Single equation/expression string (e.g. 'x^2 - 4 = 0') or list of equation strings for a system",
@@ -30,22 +34,18 @@ class AxiomSolveInput(BaseModel):
     )
     domain: str = Field(
         default="complex",
-        description="Solution domain: 'complex', 'real', 'integer', or 'positive_integer'",
+        description="Solution domain: 'complex', 'real', 'integer', 'rational', these with a sign ('positive_integer', 'nonnegative_integer', 'positive_real', 'negative_real', ...), or an interval '[0, 2*pi)'",
     )
 
     @field_validator("domain")
     @classmethod
     def normalize_domain(cls, v: str) -> str:
-        s = str(v or "complex").strip().lower()
-        if s in ("real", "reals", "r"):
-            return "real"
-        if s in ("integer", "integers", "z"):
-            return "integer"
-        if s in ("positive_integer", "positive_integers", "natural", "n", "positive"):
-            return "positive_integer"
-        if s in ("complex", "c"):
-            return "complex"
-        return s
+        named = solve_domain(v)
+        if named is not None:
+            return named.name
+        if not re.match(r"\s*[\[(]", str(v)):
+            raise ValueError(unknown_domain(v))
+        return str(v).strip().lower()  # an interval, read by the engine
 
     @field_validator("variables")
     @classmethod
@@ -67,7 +67,7 @@ class AxiomSolveInput(BaseModel):
         return [_clean(p) for p in v if str(p).strip()]
 
 
-class AxiomCalculusInput(BaseModel):
+class AxiomCalculusInput(ToolInput):
     expression: str = Field(..., min_length=1, max_length=4000, description="Mathematical expression to operate on")
     operation: Literal["diff", "integrate", "limit", "series", "sum"] = Field(
         ...,
@@ -80,7 +80,7 @@ class AxiomCalculusInput(BaseModel):
     point: str | None = Field(default=None, description="Evaluation point for limit or series expansion (e.g. '0', 'oo', 'pi')")
 
 
-class AxiomDsolveInput(BaseModel):
+class AxiomDsolveInput(ToolInput):
     equation: str = Field(
         ...,
         min_length=1,
@@ -94,7 +94,7 @@ class AxiomDsolveInput(BaseModel):
     )
 
 
-class AxiomLinalgInput(BaseModel):
+class AxiomLinalgInput(ToolInput):
     matrix: list[list[float | int | str]] = Field(
         ...,
         min_length=1,
@@ -110,7 +110,7 @@ class AxiomLinalgInput(BaseModel):
     )
 
 
-class AxiomVerifyIdentityInput(BaseModel):
+class AxiomVerifyIdentityInput(ToolInput):
     lhs: str = Field(..., min_length=1, max_length=4000, description="Left-hand side expression")
     rhs: str = Field(..., min_length=1, max_length=4000, description="Right-hand side expression")
     variables: list[str] | None = Field(default=None, description="Variables to sample; inferred from free symbols when omitted")
@@ -124,11 +124,11 @@ class AxiomVerifyIdentityInput(BaseModel):
     )
 
 
-class AxiomLatexInput(BaseModel):
+class AxiomLatexInput(ToolInput):
     expression: str = Field(..., min_length=1, max_length=4000, description="Mathematical expression or equation to convert to canonical SymPy and LaTeX")
 
 
-class AxiomNsolveInput(BaseModel):
+class AxiomNsolveInput(ToolInput):
     equation: str = Field(..., min_length=1, max_length=4000, description="Univariate equation 'lhs = rhs' or expression (= 0), e.g. 'x = cos(x)'")
     variable: str | None = Field(default=None, max_length=64, description="Unknown; inferred when the equation has one free symbol")
     lower: float = Field(default=-10.0, description="Lower end of the real search interval")
@@ -136,7 +136,7 @@ class AxiomNsolveInput(BaseModel):
     samples: int = Field(default=400, ge=20, le=5000, description="Grid points of the sign-change scan")
 
 
-class AxiomOptimizeInput(BaseModel):
+class AxiomOptimizeInput(ToolInput):
     expression: str = Field(..., min_length=1, max_length=4000, description="Objective f(x), e.g. 'x^2 - 4x + 1'")
     variable: str = Field(default="x", min_length=1, max_length=64, description="Variable")
     lower: str | None = Field(default=None, description="Lower end of the interval (omit for -oo)")
@@ -145,52 +145,52 @@ class AxiomOptimizeInput(BaseModel):
     upper_open: bool = Field(default=False, description="Exclude the upper end (x < upper)")
 
 
-class AxiomInequalityInput(BaseModel):
+class AxiomInequalityInput(ToolInput):
     inequality: str = Field(..., min_length=3, max_length=4000, description="One univariate inequality, e.g. 'x^2 - 4 > 0' or '(x-1)/(x+2) <= 0'")
     variable: str | None = Field(default=None, max_length=64, description="Variable; inferred when there is one")
 
 
-class AxiomTangentInput(BaseModel):
+class AxiomTangentInput(ToolInput):
     expression: str = Field(..., min_length=1, max_length=4000, description="Function f(x)")
     point: str = Field(..., min_length=1, max_length=200, description="x-coordinate a of the point of tangency")
     variable: str = Field(default="x", min_length=1, max_length=64, description="Variable")
 
 
-class AxiomVectorCalculusInput(BaseModel):
+class AxiomVectorCalculusInput(ToolInput):
     operation: Literal["gradient", "divergence", "curl", "laplacian", "hessian", "jacobian"] = Field(..., description="Operation")
     expression: str | None = Field(default=None, max_length=4000, description="Scalar field (gradient, laplacian, hessian)")
     components: list[str] | None = Field(default=None, max_length=6, description="Vector field components (divergence, curl, jacobian)")
     variables: list[str] | None = Field(default=None, max_length=6, description="Coordinates, default ['x', 'y', 'z']")
 
 
-class AxiomTransformInput(BaseModel):
+class AxiomTransformInput(ToolInput):
     expression: str = Field(..., min_length=1, max_length=4000, description="f(t) for laplace, F(s) for inverse_laplace, f(x) for fourier")
     transform: Literal["laplace", "inverse_laplace", "fourier"] = Field(..., description="Transform")
     variable: str | None = Field(default=None, max_length=64, description="Input variable (t / s / x by default)")
     transform_variable: str | None = Field(default=None, max_length=64, description="Output variable (s / t / k by default)")
 
 
-class AxiomNintegrateInput(BaseModel):
+class AxiomNintegrateInput(ToolInput):
     expression: str = Field(..., min_length=1, max_length=4000, description="Integrand")
     lower: str = Field(..., description="Lower bound (may be -oo)")
     upper: str = Field(..., description="Upper bound (may be oo)")
     variable: str = Field(default="x", min_length=1, max_length=64, description="Integration variable")
 
 
-class AxiomNumberTheoryInput(BaseModel):
+class AxiomNumberTheoryInput(ToolInput):
     operation: Literal["factorize", "isprime", "gcd", "lcm", "divisors", "totient", "mod_pow", "mod_inverse", "crt", "next_prime", "diophantine"] = Field(..., description="Operation")
     numbers: list[int | str] = Field(..., min_length=1, max_length=20, description="Integers: [n], [a, b, ...], [base, exponent], residues for crt, [a, b, c] for a*x + b*y = c")
     modulus: int | str | list[int | str] | None = Field(default=None, description="Modulus (mod_pow, mod_inverse) or list of moduli (crt)")
 
 
-class AxiomRecurrenceInput(BaseModel):
+class AxiomRecurrenceInput(ToolInput):
     recurrence: str = Field(..., min_length=3, max_length=2000, description="e.g. 'a(n) = a(n-1) + a(n-2)'")
     initial: dict[str, int | float | str] = Field(..., description="Initial values, e.g. {'a(0)': 0, 'a(1)': 1}")
     function: str = Field(default="a", min_length=1, max_length=32, description="Sequence name")
     variable: str = Field(default="n", min_length=1, max_length=32, description="Index variable")
 
 
-class AxiomProbabilityInput(BaseModel):
+class AxiomProbabilityInput(ToolInput):
     distribution: Literal["normal", "binomial", "poisson", "exponential", "uniform", "geometric", "bernoulli"] = Field(..., description="Distribution")
     parameters: list[int | float | str] = Field(..., min_length=1, max_length=3, description="normal [mu, sigma], binomial [n, p], poisson [lambda], exponential [rate], uniform [a, b], geometric [p], bernoulli [p]")
     query: Literal["probability", "mean", "variance", "std", "pdf", "cdf", "quantile"] = Field(..., description="Quantity")
@@ -201,7 +201,7 @@ class AxiomProbabilityInput(BaseModel):
     value: int | float | str | None = Field(default=None, description="pdf / cdf point, or the probability for quantile")
 
 
-class CalculaStatisticsInput(BaseModel):
+class CalculaStatisticsInput(ToolInput):
     operation: Literal["describe", "ttest_1samp", "ttest_ind", "ttest_rel", "linregress", "pearson", "confidence_interval"] = Field(..., description="Operation")
     data: list[float] = Field(..., min_length=2, max_length=100000, description="Sample (x values for regression/correlation)")
     data2: list[float] | None = Field(default=None, max_length=100000, description="Second sample, or y values")
@@ -209,7 +209,7 @@ class CalculaStatisticsInput(BaseModel):
     confidence: float = Field(default=0.95, gt=0, lt=1, description="Confidence level for confidence_interval")
 
 
-class AxiomSolveProblemInput(BaseModel):
+class AxiomSolveProblemInput(ToolInput):
     problem: str = Field(
         ...,
         min_length=1,
@@ -331,7 +331,7 @@ class StructuredTask(BaseModel):
     line: str | None = Field(default=None, max_length=40, description="zeros: c of a line Re(v) = c the zeros are compared with")
 
 
-class AxiomStructuredInput(BaseModel):
+class AxiomStructuredInput(ToolInput):
     """Function definitions with branches and domains, and tasks on them (values, orbits, case-local evaluation,
     universal claims)."""
 
@@ -339,7 +339,7 @@ class AxiomStructuredInput(BaseModel):
     tasks: list[StructuredTask] = Field(..., min_length=1, max_length=24)
 
 
-class AxiomSageMathInput(BaseModel):
+class AxiomSageMathInput(ToolInput):
     code: str = Field(..., min_length=1, max_length=60000, description="SageMath / Python mathematical computation or derivation code")
     timeout_s: int = Field(default=60, ge=5, le=180, description="Execution timeout cutoff in seconds")
 
@@ -373,27 +373,27 @@ __all__ = [
 
 # Accuracy tools (tribos.axiom.accuracy) ------------------------------------------------------------------------
 
-class AxiomIntervalVerifyInput(BaseModel):
+class AxiomIntervalVerifyInput(ToolInput):
     expression: str = Field(..., min_length=1, max_length=2000, description="f, e.g. 'x**2 - 2*x + 2' or 'sin(x) + x*y'")
     bounds: dict[str, list[float]] = Field(..., description="Range of every variable, e.g. {'x': [0, 1], 'y': [-2, 2]}")
     claim: Literal["enclose", "positive", "nonnegative", "negative", "nonpositive"] = Field(
         default="enclose", description="enclose: rigorous range of f; or prove f > 0, f >= 0, f < 0, f <= 0 on the box")
 
 
-class AxiomPrecisionCheckInput(BaseModel):
+class AxiomPrecisionCheckInput(ToolInput):
     expression: str = Field(..., min_length=1, max_length=2000, description="f, e.g. '(1 - cos(x))/x**2'")
     values: dict[str, str | int | float] = Field(default_factory=dict, description="Value of every variable, exact as text, e.g. {'x': '1e-8'}")
     digits: list[int] | None = Field(default=None, max_length=6, description="Working precisions in significant digits (default 15, 30, 60, 120)")
 
 
-class AxiomCounterexampleInput(BaseModel):
+class AxiomCounterexampleInput(ToolInput):
     claim: str = Field(..., min_length=3, max_length=2000, description="'lhs <op> rhs' (op: <, <=, >, >=, ==, !=) or isprime(expr), is_integer(expr), is_square(expr)")
     domain: dict[str, dict[str, Any]] = Field(..., description="Per variable: {'type': 'integer'|'real', 'min': .., 'max': ..}")
     samples: int = Field(default=4000, ge=10, le=20000, description="Points to test (a finite integer domain this small is searched exhaustively)")
     seed: int = Field(default=0, description="Random seed (reproducible)")
 
 
-class CalculaCrossValidateInput(BaseModel):
+class CalculaCrossValidateInput(ToolInput):
     code_a: str = Field(..., min_length=1, max_length=40000, description="First implementation; must set `result` (a dict of named values)")
     code_b: str = Field(..., min_length=1, max_length=40000, description="Second, independently written implementation; sets the same `result` keys")
     rtol: float = Field(default=1e-9, ge=0, le=1, description="Relative tolerance for floats (integers must match exactly)")
@@ -401,7 +401,7 @@ class CalculaCrossValidateInput(BaseModel):
     keys: list[str] | None = Field(default=None, max_length=200, description="Only compare these quantities")
 
 
-class CalculaDistributionTestsInput(BaseModel):
+class CalculaDistributionTestsInput(ToolInput):
     data: list[float] = Field(..., min_length=8, max_length=200000, description="The sample")
     alpha: float = Field(default=0.05, gt=0, lt=0.5, description="Significance level")
     bootstrap: int = Field(default=2000, ge=200, le=20000, description="Bootstrap resamples for confidence intervals")

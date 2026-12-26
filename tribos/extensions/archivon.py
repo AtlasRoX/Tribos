@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from tribos.archivon.engine import ArchivonEngine
+from tribos.tools.tool_input import ToolInput
 
 _DEFAULT_ENGINE: ArchivonEngine | None = None
 
@@ -19,7 +20,7 @@ def get_archivon_engine() -> ArchivonEngine:
     return _DEFAULT_ENGINE
 
 
-class ArchivonLiteratureSearchInput(BaseModel):
+class ArchivonLiteratureSearchInput(ToolInput):
     query: str = Field(
         ...,
         min_length=1,
@@ -68,7 +69,7 @@ class ArchivonLiteratureSearchInput(BaseModel):
     )
 
 
-class ArchivonPaperDetailsInput(BaseModel):
+class ArchivonPaperDetailsInput(ToolInput):
     identifier: str = Field(
         ...,
         min_length=1,
@@ -76,7 +77,7 @@ class ArchivonPaperDetailsInput(BaseModel):
     )
 
 
-class ArchivonRecommendInput(BaseModel):
+class ArchivonRecommendInput(ToolInput):
     paper_ids: list[str] = Field(
         ...,
         min_length=1,

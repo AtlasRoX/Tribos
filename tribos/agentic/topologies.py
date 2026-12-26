@@ -34,6 +34,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from ..sources.keys import normalize_evidence_key
 from ..tools.arg_repair import adjustment_text, repair_arguments
+from ..tools.registry import drops_unknown
 from .config import DEBATE, SUPERVISOR, SWARM
 from .guardrails import SPOTLIGHT_RULE, neutralise, spotlight
 from .runtime import AgentPhase, PhaseOutcome, register_phase
@@ -171,7 +172,7 @@ async def run_specialist_tool(
     try:
         entry.input_schema.model_validate(args)
     except ValidationError as exc:
-        repaired = repair_arguments(entry.input_schema, args)
+        repaired = repair_arguments(entry.input_schema, args, drop_unknown=drops_unknown(entry))
         if repaired is None:
             errs = "; ".join(f"{'.'.join(str(x) for x in e.get('loc', ()))}: {e.get('msg')}" for e in exc.errors()[:4])
             return f"Invalid arguments for {tool}: {errs}. Check the tool's argument schema.", None, False

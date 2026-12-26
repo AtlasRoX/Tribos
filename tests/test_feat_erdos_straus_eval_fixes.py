@@ -61,10 +61,10 @@ $$\frac{4}{n} \le 2$$
     audit = audit_answer(md, query="Erdos-Straus bound")
     failed_claims = [c for c in audit.claims if c.status == "failed"]
     assert len(failed_claims) == 0, f"n >= 2 must not be contradicted at n=1: {[c.text for c in failed_claims]}"
-    # n >= 2 should be recognized as a valid constraint
-    n_claim = next((c for c in audit.claims if "n" in c.text and "ge" in c.text or ">=" in c.text), None)
+    # n >= 2 is recognized as a constraint. It is an assumption, so it is no claim that was checked.
+    n_claim = next((c for c in audit.definitions if "n" in c.text and "ge" in c.text or ">=" in c.text), None)
     assert n_claim is not None
-    assert n_claim.status in ("passed", "inconclusive")
+    assert n_claim.status == "definition"
 
 
 def test_tuple_unpacking_and_integer_denominator_ordering():

@@ -336,8 +336,7 @@ def literature_request(ctx: Any, clean_query: str, plan: Any = None) -> dict[str
 
     req: dict[str, Any] = {
         "query": literature_query(ctx, clean_query, plan),
-        "max_results": max_articles,
-        "max_articles": max_articles,
+        "max_articles": max_articles,  # the name that both literature tools take; an unknown argument is refused
     }
     # The planned scholarly searches and ranking words (Archivon runs up to two of the queries besides `query`).
     search_plan = plan if plan is not None else getattr(ctx, "search_plan", None)

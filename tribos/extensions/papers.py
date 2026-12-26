@@ -4,17 +4,19 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import Field
+
+from tribos.tools.tool_input import ToolInput
 
 PAGE_TEXT_CHARS = 3000  # text kept per page in the tool result
 MAX_TEXT_PAGES = 40
 
 
-class ArchivonReadPaperInput(BaseModel):
+class ArchivonReadPaperInput(ToolInput):
     dataset_id: str = Field(..., pattern=r"^ds_[0-9a-f]{12}$", description="The attached paper's dataset id (ds_...).")
 
 
-class ArchivonReproducePaperInput(BaseModel):
+class ArchivonReproducePaperInput(ToolInput):
     dataset_id: str = Field(..., pattern=r"^ds_[0-9a-f]{12}$", description="The attached paper's dataset id (ds_...).")
     targets: list[str] | None = Field(
         default=None, max_length=50, description="Names of the stated results to check (all when omitted), e.g. ['T']."

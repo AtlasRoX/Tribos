@@ -50,7 +50,11 @@ MODULES = {STEREO_MODULE: ("tribos.physis.chemistry", "compute_option_stereo"), 
 MAX_WORKERS = 4  # computations at the same time; a further one waits, within its own time limit
 MAX_IDLE = 2
 _SELF_STOP_S = 5.0  # how long after its limit a child that was not stopped ends itself
-_SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL", re.I)
+# What Python, its libraries and the operating system need; everything else stays with the parent.
+_ENV_ALLOWLIST = ("PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "HOME", "USERPROFILE", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "TZ", "PYTHONPATH", "PYTHONUTF8",
+                  "PYTHONIOENCODING", "VIRTUAL_ENV", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "NUMBER_OF_PROCESSORS",
+                  "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
+_SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL|COOKIE|_(?:URL|URI|DSN)$", re.I)
 _BOOT = ("import json, sys; sys.path[:] = json.loads(sys.stdin.buffer.readline()); "
          "from tribos.writer.fact_worker import serve; serve()")
 
@@ -97,10 +101,12 @@ def serve() -> None:
 
 
 def _child_env() -> dict[str, str]:
+    """The child's environment: an allowlist, and Tribos' own settings that hold no secret."""
     from ..config.settings import REGISTRY
 
-    return {name: value for name, value in os.environ.items()
-            if not _SECRET_NAME.search(name) and not (name in REGISTRY and REGISTRY[name].secret)}
+    settings = {name for name, setting in REGISTRY.items() if not setting.secret and not _SECRET_NAME.search(name)}
+    allowed = {name.upper() for name in (*_ENV_ALLOWLIST, *settings)}  # Windows does not tell the case of a name apart
+    return {name: value for name, value in os.environ.items() if name.upper() in allowed}
 
 
 class _Worker:

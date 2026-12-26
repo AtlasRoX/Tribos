@@ -1038,8 +1038,8 @@ def render_continuum(res: Any) -> list[str]:
 
 
 # Tools rendered by their own renderer wherever their result appears (see render_tool_result, which also gives every
-# other axiom_* tool render_axiom). The rest are shown as generic JSON, which is cut at 3,000 characters: add a tool here
-# when its result can be longer than that. A short result is better as JSON, because it keeps every digit.
+# other axiom_* tool render_axiom). The rest are shown as JSON of at most 3,000 characters, with long lists and texts
+# shortened: add a tool here when that hides something. A short result is better as JSON, because it keeps every digit.
 TOOL_RENDERERS = {
     "physis_molecule": render_chemistry,
     "physis_stereo": render_chemistry,

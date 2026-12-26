@@ -46,12 +46,15 @@ _SUPERSCRIPTS = {"²": "2", "³": "3", "⁴": "4", "¹": "1", "⁰": "0", "⁵":
 FUNCTIONS = {
     "sqrt": sp.sqrt, "abs": sp.Abs, "sin": sp.sin, "cos": sp.cos, "tan": sp.tan, "sec": sp.sec, "csc": sp.csc, "cot": sp.cot,
     "sinh": sp.sinh, "cosh": sp.cosh, "tanh": sp.tanh, "arcsin": sp.asin, "arccos": sp.acos, "arctan": sp.atan,
-    "asin": sp.asin, "acos": sp.acos, "atan": sp.atan, "ln": sp.log, "log": sp.log, "exp": sp.exp,
+    "asin": sp.asin, "acos": sp.acos, "atan": sp.atan, "sech": sp.sech, "csch": sp.csch, "coth": sp.coth,
+    "arcsinh": sp.asinh, "arccosh": sp.acosh, "arctanh": sp.atanh, "arsinh": sp.asinh, "arcosh": sp.acosh, "artanh": sp.atanh,
+    "asinh": sp.asinh, "acosh": sp.acosh, "atanh": sp.atanh, "erf": sp.erf, "erfc": sp.erfc, "erfi": sp.erfi, "ln": sp.log, "log": sp.log, "exp": sp.exp,
     "sgn": sp.sign, "sign": sp.sign, "Re": sp.re, "Im": sp.im,
 }
 # f^{-1} on a trigonometric or hyperbolic function is its inverse function.
 _INVERSE = {sp.sin: sp.asin, sp.cos: sp.acos, sp.tan: sp.atan, sp.sec: sp.asec, sp.csc: sp.acsc, sp.cot: sp.acot,
-            sp.sinh: sp.asinh, sp.cosh: sp.acosh, sp.tanh: sp.atanh}
+            sp.sinh: sp.asinh, sp.cosh: sp.acosh, sp.tanh: sp.atanh, sp.sech: sp.asech, sp.csch: sp.acsch, sp.coth: sp.acoth,
+            sp.erf: sp.erfinv, sp.erfc: sp.erfcinv}
 TWO_ARG_FUNCTIONS = {"atan2": lambda y, x: sp.atan2(y, x), "arctan2": lambda y, x: sp.atan2(y, x)}
 # Longest first, so "arctan2" is read before "arctan" and "atan2" before "atan".
 _PLAIN_FUNCS = sorted({*FUNCTIONS, *TWO_ARG_FUNCTIONS, "sqrt", "abs", "pi"} - {"Re", "Im", "sec", "csc", "cot", "sign"},
@@ -127,7 +130,9 @@ def tokenize(src: str) -> list[Tok]:
                             # function, not a word: as a word it would split the statement and lose its left side.
                             out.append(Tok("cmd", content))
                         else:
-                            out.append(Tok("word", content))
+                            # An operator this parser does not know ("\\operatorname{Ei}(x)") stays in the term as a function
+                            # nobody defined: left out, its argument alone would be compared with its value.
+                            out.append(Tok("word", content, bare=name == "operatorname" and re.fullmatch(r"[A-Za-z]{2,}", content) is not None))
                         continue
                     if name == "rm":
                         # Old-style "{\rm m/s}": the letters after \rm are an upright unit word, like \mathrm{m/s}.

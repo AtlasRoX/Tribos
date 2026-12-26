@@ -16,9 +16,10 @@ import functools
 import re
 from typing import Any
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import Field, ValidationError
 
 from tribos.extensions import hooks
+from tribos.tools.tool_input import ToolInput
 
 KEY = "continuum"
 _MAX_PICTURE_BYTES = 600_000
@@ -54,7 +55,7 @@ _TAGS = {
 }
 
 
-class ContinuumInput(BaseModel):
+class ContinuumInput(ToolInput):
     task: str = Field(
         ..., min_length=10, max_length=8000,
         description="What to build or simulate, complete by itself: every dimension, material, load, boundary condition and "

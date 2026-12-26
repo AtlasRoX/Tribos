@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import Field
+
+from tribos.tools.tool_input import ToolInput
 
 
-class AxiomFormalCheckInput(BaseModel):
+class AxiomFormalCheckInput(ToolInput):
     lean_code: str = Field(..., min_length=1, max_length=50_000, description="A complete Lean 4 file: theorem and proof.")
 
 

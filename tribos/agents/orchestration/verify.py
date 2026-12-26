@@ -32,7 +32,7 @@ _OUT_OF_DOMAIN_RE = re.compile(
     r"\b(?:inadmissible|not\s+(?:admissible|allowed|permitted))\b|"
     r"\binvalid\s+(?:witness|candidate|counter-?example)|"
     # These also say why a claim fails ("1/2 is not an integer"), so they count only next to a discarded witness.
-    rf"(?P<kind>\b(?:not|never)\s+(?:an?\s+)?{_NUMBER_KIND}\b|\b(?:not|never)\s+in\s+(?:{_NUMBER_SET}|the\s+interval\b)|"
+    rf"(?P<kind>\b(?:not|never)\s+(?:an?\s+)?{_NUMBER_KIND}\b|\b(?:not|never)\s+(?:in|among)\s+(?:{_NUMBER_SET}|the\s+interval\b|(?:the\s+)?(?:set\s+of\s+)?{_NUMBER_KIND}\b)|"
     rf"\boutside\s+the\s+interval\b|(?:\\notin\b|∉)\s*{_NUMBER_SET})",
     re.IGNORECASE,
 )
