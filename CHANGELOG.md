@@ -2,6 +2,12 @@
 
 <!-- version list -->
 
+## v1.6.2 (2026-12-27)
+
+### Bug Fixes
+
+- **verify**: The results of a run have to fit together
+
 ## v1.6.1 (2026-12-27)
 
 ### Bug Fixes
