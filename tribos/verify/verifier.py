@@ -1620,8 +1620,9 @@ _STATE_NUMBER_RE = re.compile(
 
 # After the first number of an expression: an operator, a function, a bracket, or a letter that it multiplies. The asterisks
 # that end "**12.00**" or "*12.00*" are no operator.
-_GOES_ON = re.compile(r"\s*(?:[/^+×·]|\*\s*[\d\\]|\*[A-Za-z(]|\*\*\d|-\s*[\d\\]|\\(?:cdot|times|ln|log|sqrt|d?frac|sin|cos|tan|exp|left)\b)|[A-Za-z(]")
+_GOES_ON = re.compile(r"(?:\s|\\[,;:! ])*(?:[/^+×·]|\*\s*[\d\\]|\*[A-Za-z(]|\*\*\d|-\s*[\d\\]|\\(?:cdot|times|ln|log|sqrt|d?frac|sin|cos|tan|exp|left)\b)|[A-Za-z(]")
 _DEGREES = re.compile(r"\s*(?:°(?!\s*[CFK])|\^\s*\{?\s*\\circ\s*\}?(?!\s*(?:\\(?:text|mathrm)\s*\{\s*)?[CF]\b)|(?:\\text\s*\{\s*)?deg(?:rees?)?\b)")
+_RATE_OF = re.compile(r"\\d{1,3}ot\s*(?:\{\s*)?$")
 _ARGUMENT_LIST = re.compile(r"[A-Za-z]\w*\s*\([^()]*,\s*$")
 
 
@@ -2519,6 +2520,8 @@ class TribosVerifier:
             for m in patterns[name].finditer(text):
                 if any(s <= m.start() < e for s, e in code_spans):
                     continue
+                if _RATE_OF.search(text[max(0, m.start() - 24):m.start()]):
+                    continue  # the x of "\dot x(0) = 45": the rate of x, not x
                 line_start = text.rfind("\n", 0, m.start()) + 1
                 line_end = text.find("\n", m.end())
                 line = text[line_start: line_end if line_end >= 0 else len(text)]

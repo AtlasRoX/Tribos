@@ -359,6 +359,14 @@ def review_finish(finish: Mapping[str, Any], steps: Mapping[str, tuple[str, Any]
         if tool in OWN_CODE_TOOLS:
             own_code.add(step)
             scripted.append((name, value, unit, step))
+    from .result_consistency import changes_that_do_not_follow
+
+    for name, wrong in changes_that_do_not_follow(out.results):
+        # Not handed over: the writer takes a confirmed result as the final one.
+        out.problems.append(f"{name}: {wrong}. Find out which of the three is wrong and compute it again.")
+        out.unconfirmed.append(name)
+        out.results = [r for r in out.results if str(r.get("quantity") or "result")[:120] != name]
+        scripted = [s for s in scripted if s[0] != name]
     checked_by = set(re.findall(r"\b[A-Za-z]\w*\b", str(finish.get("check") or ""))) & set(steps)
     if own_code and not checked_by - own_code and not (len(own_code) > 1 and checked_by):
         out.problems.append(
