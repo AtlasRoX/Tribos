@@ -2,6 +2,16 @@
 
 <!-- version list -->
 
+## v1.6.6 (2026-12-27)
+
+### Bug Fixes
+
+- **dynamis**: A simulation ends at its condition instead of running on
+
+### Features
+
+- **web**: The model's thoughts are shown while it works on the answer
+
 ## v1.6.5 (2026-12-27)
 
 ### Bug Fixes
