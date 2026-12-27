@@ -29,7 +29,17 @@ impl Runtime {
             let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
             return Self { python: repo.join(".venv/Scripts/python.exe"), source: repo };
         }
-        Self { python: resources.join("runtime/python.exe"), source: resources.join("backend") }
+        let resources = plain(resources);
+        Self { python: resources.join("runtime").join("python.exe"), source: resources.join("backend") }
+    }
+}
+
+/// `C:\dir` for `\\?\C:\dir`, the form Tauri gives. Python passes the prefix on to everything it starts and names its own
+/// folders with it; the sandbox then took them for folders it must not read.
+fn plain(path: &Path) -> PathBuf {
+    match path.to_str().and_then(|p| p.strip_prefix(r"\\?\")) {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => path.to_path_buf(),
     }
 }
 
@@ -271,6 +281,14 @@ mod job {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_engine_is_started_by_its_plain_path() {
+        assert_eq!(plain(Path::new(r"\\?\A:\TribosApp")), Path::new(r"A:\TribosApp"));
+        assert_eq!(plain(Path::new(r"C:\Tribos")), Path::new(r"C:\Tribos"));
+        // A network share has no drive letter: its long form is another path, so it stays as it is.
+        assert_eq!(plain(Path::new(r"\\?\UNC\server\share")), Path::new(r"\\?\UNC\server\share"));
+    }
 
     #[test]
     fn tokens_are_long_and_unique() {
