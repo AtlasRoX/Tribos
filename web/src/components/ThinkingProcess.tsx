@@ -111,14 +111,17 @@ export function ThinkingProcess({
   }
 
   const reasoningBlock = hasReasoning ? (
-    <div
-      ref={reasoningScroll.ref}
-      onScroll={reasoningScroll.onScroll}
-      className={`thinking-reasoning${isStreaming && expanded ? " thinking-reasoning-live" : ""}`}
-      aria-label="Model reasoning"
-    >
-      {shownReasoning.trim()}
-    </div>
+    <>
+      <div className="thinking-reasoning-note">The model&apos;s own thoughts, not checked</div>
+      <div
+        ref={reasoningScroll.ref}
+        onScroll={reasoningScroll.onScroll}
+        className={`thinking-reasoning${isStreaming && expanded ? " thinking-reasoning-live" : ""}`}
+        aria-label="Model reasoning"
+      >
+        {shownReasoning.trim()}
+      </div>
+    </>
   ) : null;
 
   // Show the model's reasoning under the step that produced it (synthesis), else at the end.

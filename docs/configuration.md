@@ -231,7 +231,7 @@ neither set, every store keeps its historical location under the workspace.
 | `TRIBOS_RESOLVER_DISABLED` | bool | `false` | `tribos/agents/query_planner.py` | Skip the entity resolver in query normalization (1/true/yes). |
 | `TRIBOS_REVISION` | bool | `true` | `tribos/agents/orchestration/verify.py` | Let the model revise an answer once when the verifier finds a defect. Contradicted statements are removed either way. |
 | `TRIBOS_SEARCH_PLAN_WAIT_S` | float (>= 0) | `6.0` | `tribos/agents/query_planner.py` | Seconds the pipeline waits for the LLM search plan before using the heuristic one. |
-| `TRIBOS_SHOW_REASONING` | bool | `false` | `tribos/agents/authoritative_orchestrator.py` | Stream raw model reasoning to the client (it is not checked by the verifier). |
+| `TRIBOS_SHOW_REASONING` | bool | `true` | `tribos/agents/authoritative_orchestrator.py` | Show the model's own reasoning while it works on the answer (it is not checked by the verifier). |
 
 ## Tool reliability and cache
 

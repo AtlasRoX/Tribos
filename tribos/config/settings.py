@@ -295,7 +295,7 @@ _SETTINGS: Sequence[Setting] = (
     # Off until an ablation shows that it helps: a rewrite can change what a checked answer says.
     Setting("TRIBOS_LLM_COPY_EDIT_ENABLED", "bool", False, "Let the model rewrite a badly presented answer once (one more call, kept only if every value and caveat survives). The deterministic clean-up always runs.", _PLAN),
     Setting("TRIBOS_REVISION", "bool", True, "Let the model revise an answer once when the verifier finds a defect. Contradicted statements are removed either way.", _PLAN),
-    Setting("TRIBOS_SHOW_REASONING", "bool", False, "Stream raw model reasoning to the client (it is not checked by the verifier).", _PLAN),
+    Setting("TRIBOS_SHOW_REASONING", "bool", True, "Show the model's own reasoning while it works on the answer (it is not checked by the verifier).", _PLAN),
     # --- Tool reliability and cache --------------------------------------------------------------------------------
     Setting("TRIBOS_RELIABILITY", "str", "auto", "Tool retry/breaker/cache policies: off, auto (off under pytest) or on.", _REL, choices=SWITCH, aliases=SWITCH_ALIASES),
     Setting("TRIBOS_TOOL_CACHE", "str", "auto", "Tool-result cache (needs TRIBOS_RELIABILITY): off, auto (off under pytest) or on.", _REL, choices=SWITCH, aliases=SWITCH_ALIASES),
