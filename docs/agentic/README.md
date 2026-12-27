@@ -120,6 +120,7 @@ then opens by saying that the result is open, shows the values, and has no boxed
 - Reading question images (two OCR engines, cross-checked vision readings, coverage gate): [`image-reading.md`](image-reading.md)
 - Offline tuning of the harness against the verifier, with an evaluator firewall: [`self-improving-outer-loop.md`](self-improving-outer-loop.md)
 - Which optional layers earn their cost, measured on live models: [`ablation-suite.md`](ablation-suite.md)
+- Tribos as an agent on the PLE engineering benchmark: [`ple-benchmark.md`](ple-benchmark.md)
 - Methods kept from verified findings and offered as templates: [`procedural-memory.md`](procedural-memory.md)
 - What travels between research rounds, and how repeated runs are stopped: [`markovian-research-loop.md`](markovian-research-loop.md)
 - 3D geometry, stress, flow and circuit solvers with verification seals: [`continuum-solvers.md`](continuum-solvers.md)
