@@ -14,6 +14,7 @@ from tribos.physis.units import get_unit_registry
 
 from .digit_groups import join_digit_groups
 from .latex_math import parse_latex
+from .moments import changing_names, event_times, places, plain_name
 
 _CODE = re.compile(r"```.*?```|`[^`\n]*`", re.S)
 _LABEL_UNITS = {"pressure": "Pa", "force": "N", "energy": "J", "power": "W", "mass": "kg",
@@ -22,6 +23,8 @@ _NUMBER_UNIT = re.compile(r"^([+\-]?(?:\d|\.)[\d.eE+\-*/^{}\s()]*)\s*([A-Za-zµ�
 
 # A difference or a step at the end of a text: \Delta t, Δt, \delta x.
 _DIFFERENCE = re.compile(r"(?:\\[Dd]elta(?![A-Za-z])|[Δδ∆])\s*[A-Za-z][A-Za-z_0-9]*(?:_\{[^}]+\})?$")
+# A rate at the end of a text: \dot x, \ddot{y}, \dot v_x.
+_RATE = re.compile(r"\\d{1,2}ot(?![A-Za-z])\s*(?:\{[^{}]*\}|[A-Za-z])(?:_(?:\{[^}]+\}|[A-Za-z0-9]))?$")
 # Words that join two statements of one sentence, and that no formula holds.
 _PROSE = re.compile(r"\b(?:with|for|the|is|are|by|when|where|from|of|at|has|have|then|so|gives|if|while|to)\b")
 
@@ -115,6 +118,9 @@ def _first(text: str, bindings: dict[str, Any]) -> str:
     if difference:
         # "the time step \Delta t" is no value of t. It is not bound to a name either: a text may give one per step.
         return difference[0]
+    rate = _RATE.search(text)
+    if rate:
+        return rate[0]  # "\dot x = v_x" says nothing about x itself
     words = text.split()
     if len(words) > 1 and any(w not in bindings for w in words):
         # Prose before a statement, e.g. "the resulting force F = ...".
@@ -209,7 +215,11 @@ def _moved_by_rounding(text: str, bindings: dict[str, Any], ambiguous: set[str],
     return moved
 
 
-def audit_units(answer: str, question: str = "") -> dict[str, Any]:
+def audit_units(answer: str, question: str = "", changing: frozenset[str] | None = None) -> dict[str, Any]:
+    """`changing`: names whose value differs from one instant to the next, when the caller knows the whole answer."""
+    if changing is None:
+        changing = frozenset(changing_names(answer, question) | places(question))
+    events = event_times(answer)
     bindings: dict[str, Any] = {}
     ambiguous: set[str] = set()
     rounding: dict[str, tuple[float, bool]] = {}
@@ -225,6 +235,11 @@ def audit_units(answer: str, question: str = "") -> dict[str, Any]:
                     if source == "question" and (old.dimensionality != value.dimensionality or
                             not math.isclose(float(old.to_base_units().magnitude), float(value.to_base_units().magnitude))):
                         ambiguous.add(name)
+                    if (source == "answer" and old.dimensionality == value.dimensionality
+                            and (plain_name(name) in changing or (name == "t" and float(value.magnitude) in events))
+                            and abs(float(old.to(value.units).magnitude) - float(value.magnitude))
+                            > _printed_tolerance(parts[-1], value)):
+                        ambiguous.add(name)  # t = 2.068 s at the top, t = 4.470 s at the ground: two instants
                 else:
                     bindings[name] = value
                     if source == "answer":

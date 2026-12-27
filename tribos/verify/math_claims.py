@@ -61,6 +61,7 @@ from .latex_math import (
     split_deriv,
     tokenize,
 )
+from .moments import changing_names, instant, places
 from .quantity_names import mark_names, name_tokens, quantity_names
 from .result_record import ResultRecord, canonical_name
 from .stated_units import (
@@ -1281,6 +1282,8 @@ class _Auditor:
         self.given: dict[str, sp.Expr] = {}
         self.celsius: set[str] = set()  # symbols bound to a number of degrees Celsius
         self.reused: set[str] = set()  # differences with several values ("\\Delta T" of each end): no value at all
+        self.changing: set[str] = set()  # names whose value differs from one instant to the next (moments.py)
+        self.instants: dict[str, float | None] = {}  # the time at which the bound value of such a name holds
         self.starts: dict[tuple[str, str, str], tuple[float, float, str]] = {}  # x(0): value, last printed place, text
         self.claims: list[MathClaim] = []
         self.definitions: list[MathClaim] = []
@@ -2413,6 +2416,12 @@ class _Auditor:
                 # "By contrast c = 0.4 gives T ~ 19.19" after "T ~ 4.04" (at c* = 2): the same quantity at another
                 # parameter value, not a restatement. Not comparable with the earlier value, and not rebound.
                 continue
+            if (i == 1 and head and head[0] in ("symbol", "function") and rel in ("eq", "approx") and self._is_bound(head)
+                    and self._another_instant(head, st) and self.compare(self._snapshot(head, a), b, rel)[0] == FAILED):
+                # "stopping at y = 0 ... where the height is y = 25.218 m": y at two instants, not two claims on one value.
+                (self.env.values if head[0] == "symbol" else self.env.funcs).pop(canonical_name(head[1]), None)
+                defined = head
+                continue
             if i == 1 and head and head[0] in ("symbol", "function") and rel in ("eq", "approx") and self._is_bound(head):
                 # A restatement: checked against the earlier statement as it was then, then rebound.
                 defined = head
@@ -2465,6 +2474,7 @@ class _Auditor:
             # not replace it). An ansatz with unknown constants resolves as soon as the constants are stated.
             if not self._is_bound(defined):
                 self._bind(defined, terms, claim, st.unit)
+                self.instants[canonical_name(defined[1])] = instant(st.lead, st.after)
             elif not claim.defines:
                 claim.defines = defined[1]
         if not claim.links:
@@ -2593,6 +2603,14 @@ class _Auditor:
             if name not in (own, canonical_name(self.env.var.name)):
                 return True
         return False
+
+    def _another_instant(self, head: tuple[str, str, tuple[sp.Symbol, ...]], st: _Statement) -> bool:
+        """A name that changes with time is stated again, and not for the same time as before."""
+        c = canonical_name(head[1])
+        if c not in self.changing or (head[0] == "function" and c not in self.env.at_one_moment):
+            return False  # a constant, or a function whose formula the answer gives
+        before, now = self.instants.get(c), instant(st.lead, st.after)
+        return before is None or now is None or before != now
 
     def _open_case_scope(self, name: str) -> None:
         """A case-local name is stated again: the previous case ends. Its binding and everything bound after it (values
@@ -3209,13 +3227,17 @@ def audit_answer(
     query: str = "",
     tool_results: dict[str, Any] | None = None,
     record: ResultRecord | None = None,
+    changing: frozenset[str] | None = None,
 ) -> MathAudit:
-    """Check every mathematical statement in `response` (see the module docstring)."""
+    """Check every mathematical statement in `response` (see the module docstring). `changing`: the names that change
+    with time in the whole answer, when `response` is one section of it."""
     from .result_record import build_result_record
 
     tool_results = tool_results or {}
     if record is None:
         record = build_result_record(query, tool_results)
+    if changing is None:
+        changing = frozenset(changing_names(response or "", query or "") | places(query or ""))
     sections = _part_sections(response or "", query or "")
     if sections:
         # A numbered multi-part question ("1. critical points ... 3. the minimum on x + y = 1 ... 4. the heat
@@ -3223,7 +3245,7 @@ def audit_answer(
         # answer is checked on its own, so a value from one part is never read as contradicting another.
         merged = MathAudit(record_revision=record.revision)
         for n, section in enumerate(sections):
-            part = audit_answer(section, query, tool_results, record)
+            part = audit_answer(section, query, tool_results, record, changing)
             for claim in part.claims:
                 claim.claim_id = f"s{n}-{claim.claim_id}"
             merged.claims.extend(part.claims)
@@ -3243,7 +3265,7 @@ def audit_answer(
     p_defs = tuple(sorted((str(d.get("name", "")), str(d.get("parameter", "")), str(d.get("domain", ""))) for d in problem.get("definitions") or [] if isinstance(d, dict)))
     p_bind = tuple(sorted((str(k), str(v)) for k, v in (problem.get("bindings") or {}).items()))
     math_hash = _math_content_hash(md)
-    cache_key = (record.revision, q_canon, p_dom, p_defs, p_bind, math_hash)
+    cache_key = (record.revision, q_canon, p_dom, p_defs, p_bind, math_hash, changing)
     if cache_key in _AUDIT_CACHE:
         import copy
 
@@ -3265,6 +3287,9 @@ def audit_answer(
         functions.discard(variable)  # the independent variable cannot also be inferred as its own function
     auditor = _Auditor(query, record, _tool_numbers(tool_results), variable, functions,
                        _unknowns(md, problem, physical=_physical_question(query)) | _independent_variables(md, query))
+    auditor.changing = {canonical_name(name) for name in changing}
+    for name in places(query or ""):
+        auditor.env.params.pop(canonical_name(name), None)  # "the ground is at y = 0" gives y no value
     auditor.riemann_zeta = _zeta_is_the_function(f"{query}\n{md}")
     auditor.constants = _named_constants(f"{query}\n{md}")
     auditor.document = md  # statements' positions index into it (their sentences state domains, AUDIT-111)
@@ -3379,7 +3404,7 @@ def audit_answer(
 
     # Pure mathematics has no units: in "n = 2k" and "3n + 1" the letters are variables, so a units audit would read
     # them as unit symbols and report "inconsistent units". It runs when the question involves physical quantities.
-    units = audit_units(response, query) if _physical_question(query) else {
+    units = audit_units(response, query, changing) if _physical_question(query) else {
         "checked": 0, "consistent": 0, "inconsistent": [], "not_evaluated": 0}
     for i, issue in enumerate(units["inconsistent"]):
         auditor.claims.append(MathClaim(claim_id=f"units-{i}", text=issue["statement"], context="Units",

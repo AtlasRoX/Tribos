@@ -42,7 +42,8 @@
   --chip-hue: #f59e0b;
 }
 
-.chip[data-type="mass"] {
+.chip[data-type="mass"],
+.chip[data-type="density"] {
   --chip-hue: #38bdf8;
 }
 
@@ -63,7 +64,9 @@
 }
 
 .chip[data-type="displacement"],
-.chip[data-type="length"] {
+.chip[data-type="length"],
+.chip[data-type="area"],
+.chip[data-type="volume"] {
   --chip-hue: #34d399;
 }
 
