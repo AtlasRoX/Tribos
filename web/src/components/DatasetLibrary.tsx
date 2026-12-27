@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, Copy, Pencil, Trash2 } from "lucide-react";
+import { copyText } from "@/lib/clipboard";
 import type { DatasetLimits, DatasetRecord, UploadKind } from "@/types/datasets";
 import { KindIcon, ProvenanceForm } from "@/components/ProvenanceForm";
 import { WorkingWave } from "@/components/home/WorkingWave";
@@ -80,13 +81,9 @@ export function DatasetLibrary({
   }, [load]);
 
   const copy = async (sha: string) => {
-    try {
-      await navigator.clipboard.writeText(sha);
-      setCopied(sha);
-      setTimeout(() => setCopied((c) => (c === sha ? null : c)), 1500);
-    } catch {
-      // clipboard unavailable
-    }
+    if (!(await copyText(sha))) return;
+    setCopied(sha);
+    setTimeout(() => setCopied((c) => (c === sha ? null : c)), 1500);
   };
 
   const remove = async (id: string) => {

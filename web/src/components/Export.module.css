@@ -70,14 +70,6 @@
   font-size: var(--text-xs);
 }
 
-.menuError {
-  padding: 2px 10px 6px 32px;
-  color: var(--danger);
-  font-size: var(--text-xs);
-  line-height: 1.4;
-}
-
-
 .spin {
   animation: spin 0.9s linear infinite;
 }

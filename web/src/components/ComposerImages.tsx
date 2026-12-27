@@ -3,6 +3,7 @@
 import React, { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, Crop, FileText, Loader2, RotateCw, X } from "lucide-react";
+import { copyText } from "@/lib/clipboard";
 import { readingSummary, type ComposerImage } from "@/services/visionService";
 import { useFocusTrap } from "@/lib/useFocusTrap";
 import { MarkdownRenderer } from "./MarkdownRenderer";
@@ -278,13 +279,9 @@ function ImageViewer({ image, onClose }: { image: SentImage; onClose: () => void
   }, [onClose]);
 
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(image.text || "");
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      /* clipboard unavailable */
-    }
+    if (!(await copyText(image.text || ""))) return;
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
   };
 
   return (

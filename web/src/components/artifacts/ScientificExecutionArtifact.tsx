@@ -2,20 +2,12 @@
 
 import React from "react";
 import { FlaskConical, Download } from "lucide-react";
+import { saveFile } from "@/lib/saveFile";
 import { Card, Disclosure, Pill, Section, styles } from "../agentic/ui";
 import type { FeatureArtifactProps } from "./registry";
 import { executionLabel, scientificExecution } from "./scientificExecutionData";
 
-function download(text: string, filename: string, mime: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: mime }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
-}
+const download = (text: string, filename: string, mime: string) => saveFile(new Blob([text], { type: mime }), filename);
 
 export function ScientificExecutionArtifact({ data, artifacts }: FeatureArtifactProps) {
   const record = scientificExecution(data);

@@ -1,0 +1,122 @@
+.alerts {
+  position: fixed;
+  top: 60px; /* below the header; at the bottom they would cover the question being typed */
+  right: 16px;
+  z-index: 1250; /* above every dialog and the tour (1200), below the window's own buttons (1300) */
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 340px;
+  max-width: calc(100vw - 24px);
+  pointer-events: none; /* the gaps let clicks through */
+}
+
+.alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 10px 12px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--bg-surface-solid);
+  box-shadow: 0 16px 40px -12px rgba(6, 18, 28, 0.4);
+  pointer-events: auto;
+  animation: alertIn 0.18s var(--ease-out);
+}
+
+.icon {
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.alert[data-tone="success"] .icon {
+  color: var(--nvidia-green);
+}
+
+.alert[data-tone="error"] .icon {
+  color: var(--danger);
+}
+
+.text {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+.title {
+  margin: 0;
+  font-weight: 600;
+  color: var(--text-heading);
+}
+
+.detail {
+  display: -webkit-box;
+  margin: 2px 0 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
+.action {
+  margin: 8px 0 0;
+  padding: 5px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-main);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.action:hover,
+.close:hover {
+  background: var(--bg-surface-hover);
+}
+
+.close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin: -4px 0;
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.close svg {
+  width: 15px;
+  height: 15px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .alert {
+    animation: none;
+  }
+}
+
+@media print {
+  .alerts {
+    display: none;
+  }
+}
+
+@keyframes alertIn {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}

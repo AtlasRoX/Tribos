@@ -6,6 +6,7 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import { Check, Copy, ExternalLink, PanelRightOpen, Terminal } from "lucide-react";
+import { copyText } from "@/lib/clipboard";
 import { CitationRef } from "@/components/CitationRef";
 import { extensionFor, languageName, openCode } from "@/lib/codePanel";
 import { InlineUiBlock } from "@/components/genui/GenUI";
@@ -108,13 +109,9 @@ function MathBlock({ latex, children }: { latex: string; children: React.ReactNo
   const [copied, setCopied] = useState<"" | "latex" | "word">("");
   const copy = async (kind: "latex" | "word") => {
     const text = kind === "latex" ? latex : ref.current?.querySelector("math")?.outerHTML || latex;
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(kind);
-      window.setTimeout(() => setCopied(""), 1500);
-    } catch {
-      // clipboard unavailable (insecure context): nothing to report beyond the unchanged label
-    }
+    if (!(await copyText(text))) return;
+    setCopied(kind);
+    window.setTimeout(() => setCopied(""), 1500);
   };
   return (
     <div className="math-block" ref={ref}>
@@ -521,13 +518,9 @@ function CodeBlock({ language, code }: CodeBlockProps) {
   const [copied, setCopied] = useState(false);
 
   const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(code);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch (err) {
-      console.error("Failed to copy code:", err);
-    }
+    if (!(await copyText(code))) return;
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
   };
 
   return (

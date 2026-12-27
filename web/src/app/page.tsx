@@ -87,6 +87,8 @@ import { MemoryDialog } from "@/components/settings/MemoryDialog";
 import { Segmented, SettingRow, SettingsDialog, SwitchRow, type SettingsSection } from "@/components/settings/SettingsDialog";
 import settingsStyles from "@/components/settings/Settings.module.css";
 import { jobQuestion } from "@/lib/jobs";
+import { pushAlert } from "@/lib/alerts";
+import { useJobAlerts } from "@/hooks/useJobAlerts";
 import { ApprovalCard, ClarificationChips, SteeringNotes, type SteerNote } from "@/components/agentic/LiveRunControls";
 import { ProjectDialog } from "@/components/projects/ProjectDialog";
 import { ProjectView } from "@/components/projects/ProjectView";
@@ -1452,6 +1454,15 @@ export default function TribosAssistant() {
     }
   };
 
+  /** The background job last shown as a live answer: its end is seen on screen and needs no alert, unless the user left it. */
+  const followedJobRef = useRef<string | null>(null);
+  useJobAlerts({
+    backendUrl,
+    authHeaders,
+    refreshKey: `${jobsRefreshKey}:${authToken}`,
+    onOpen: (job) => (job.job_id === followedJobRef.current ? undefined : () => void handleOpenJob(job)),
+  });
+
   /** Queues the question as a background job (POST /api/jobs); the answer is read later from the Jobs panel. */
   const handleSubmitJob = async (text: string) => {
     const sendThreadId = threadId;
@@ -1518,7 +1529,11 @@ export default function TribosAssistant() {
 
   /** Reattaches to a background job's event log (replay, then follow) and renders it as a live answer. */
   const handleOpenJob = async (job: JobSummary) => {
-    if (isProcessing) return;
+    if (isProcessing) {
+      pushAlert({ tone: "info", title: "An answer is still being written", detail: "Open the background job from Jobs when it is finished." });
+      return;
+    }
+    followedJobRef.current = job.job_id;
     // UI-014: a job's answer belongs to the investigation it was asked in (its server memory is that thread's), not to
     // whatever investigation is on screen. Switch to it, creating its record if this browser no longer has it.
     const jobThreadId = typeof job.request?.thread_id === "string" && job.request.thread_id ? job.request.thread_id : threadId;
@@ -1597,6 +1612,7 @@ export default function TribosAssistant() {
     } catch (err: unknown) {
       const aborted = controller.signal.aborted;
       const partial = liveContentRef.current.trim();
+      if (aborted) followedJobRef.current = null;
       // The job's own error event (LOG-35): the server's reason, not a dropped connection.
       const jobFailed = !aborted && err instanceof JobFailedError ? err : null;
       const note = aborted

@@ -3,6 +3,8 @@
 import React, { useMemo, useState } from "react";
 import { Check, Code2, Copy, Download } from "lucide-react";
 
+import { copyText } from "@/lib/clipboard";
+import { saveFile } from "@/lib/saveFile";
 import styles from "./PlotArtifact.module.css";
 
 interface PlotFigure {
@@ -36,12 +38,7 @@ function printedValues(stdout: string | undefined): string[] {
 
 function download(b64: string, name: string) {
   const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-  const url = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  saveFile(new Blob([bytes], { type: "image/png" }), name);
 }
 
 /** A plot drawn for the question (matplotlib in the sandbox): the figure, its printed values, and its code. */
@@ -56,13 +53,9 @@ export function PlotArtifact({ data }: { data: PlotData }) {
   if (!figures.length) return null;
 
   const copyCode = async () => {
-    try {
-      await navigator.clipboard.writeText(data.code || "");
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1600);
-    } catch {
-      /* clipboard unavailable */
-    }
+    if (!(await copyText(data.code || ""))) return;
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1600);
   };
 
   return (

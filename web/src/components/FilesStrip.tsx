@@ -6,6 +6,7 @@
 
 import React, { useState } from "react";
 import { Download, FileCode2, FileSpreadsheet, FileText, Image as ImageIcon, Loader2, PanelRightOpen } from "lucide-react";
+import { saveFile } from "@/lib/saveFile";
 import { openCode } from "@/lib/codePanel";
 import type { AuthHeaders } from "@/services/apiClient";
 import styles from "./FilesStrip.module.css";
@@ -55,12 +56,7 @@ export function FilesStrip({ files, notes, backendUrl, authHeaders }: {
     setBusy(f.id);
     setError("");
     try {
-      const url = URL.createObjectURL(await fetchBlob(f));
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = f.name;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      saveFile(await fetchBlob(f), f.name);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Download failed.");
     } finally {

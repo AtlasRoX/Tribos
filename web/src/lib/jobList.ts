@@ -1,6 +1,7 @@
 // What the background jobs panel says about a job: its title, its state in plain words, and when it was asked.
 
 import type { JobSummary } from "@/types/agentic";
+import type { AlertInput } from "@/lib/alerts";
 
 export type JobTone = "working" | "waiting" | "ok" | "bad" | "stopped";
 
@@ -43,6 +44,26 @@ function dateOf(v: unknown): Date | null {
 }
 
 export const jobDate = (j: JobSummary): Date | null => dateOf(j.created ?? j.created_at);
+
+export interface JobNews {
+  job: JobSummary;
+  alert: AlertInput;
+}
+
+/** What the user should hear about: jobs that ended, or began to wait for them, since `known` (job id to state) was read. */
+export function jobNews(known: ReadonlyMap<string, string>, jobs: JobSummary[]): JobNews[] {
+  return jobs.flatMap((job): JobNews[] => {
+    const before = known.get(job.job_id);
+    const status = String(job.status);
+    if (before === undefined || before === status || !jobState(before).active) return [];
+    const { active, tone } = jobState(status);
+    const detail = jobTitle(job);
+    if (status === "waiting_approval") return [{ job, alert: { tone: "info", title: "A background job needs your approval", detail } }];
+    if (active || status === "cancelled") return []; // the user stopped it: no news
+    if (tone === "ok") return [{ job, alert: { tone: "success", title: "Your background answer is ready", detail } }];
+    return [{ job, alert: { tone: "error", title: tone === "bad" ? "A background job failed" : "A background job was interrupted", detail } }];
+  });
+}
 
 /** For use inside a sentence: "14:05" today, "yesterday 14:05", otherwise the date with the time. */
 export function timeWords(d: Date | null, now: Date = new Date()): string {
