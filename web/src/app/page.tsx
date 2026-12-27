@@ -26,6 +26,7 @@ import {
   Moon,
   ImagePlus,
   SkipForward,
+  X,
 } from "lucide-react";
 import { MarkdownRenderer } from "@/components/MarkdownRenderer";
 import { SmoothMarkdown } from "@/components/SmoothMarkdown";
@@ -35,8 +36,7 @@ import { MessageArtifacts } from "@/components/MessageArtifacts";
 import { AnswerActions, PromptActions, PromptEditor, UnansweredNotice } from "@/components/MessageActions";
 import { FrameworkGuide } from "@/components/FrameworkMenu";
 import { ChatGPTEffortControl } from "@/components/ChatGPTEffortControl";
-import { ModelMenu } from "@/components/ModelMenu";
-import { ComposerAttachButton } from "@/components/ComposerAttachButton";
+import { ComposerAddMenu } from "@/components/ComposerAddMenu";
 import { ComposerAttachmentChips } from "@/components/ComposerAttachmentChips";
 import { MessageAttachmentChips } from "@/components/MessageAttachmentChips";
 import { ComposerImages, MessageImages } from "@/components/ComposerImages";
@@ -115,8 +115,8 @@ import { stepAfterDraft } from "@/lib/liveStep";
 import { generateDynamicTitle, plainMath } from "@/lib/dynamicTitle";
 import { normalizeLegacyAgentName, normalizeThoughtAgents } from "@/lib/legacyNames";
 import { DEFAULT_MODEL_ID, migrateSavedModel } from "@/lib/modelMigration";
-import { activeModel, isUsable, keyFor, modelAfterSetup, modelGroups, NO_KEYS, offeredId, providerOf, type SessionKeys } from "@/lib/models";
-import { checkKey, chooseModels, fetchProviders, loadModels, type AiProvider, type ProviderList } from "@/services/providerService";
+import { activeModel, isUsable, keyFor, modelAfterSetup, modelGroups, modelLabel, NO_KEYS, providerOf, type SessionKeys } from "@/lib/models";
+import { checkKey, fetchProviders, type AiProvider, type ProviderList } from "@/services/providerService";
 import { finalizeThoughts, mergeThought } from "@/components/agentic/thoughts";
 import { renderableAnswer, resolveAnswer } from "@/lib/assistantAnswer";
 import { parseAnswerUi, type AnswerUi } from "@/lib/genui";
@@ -546,14 +546,6 @@ export default function TribosAssistant() {
     if (next !== selectedModel) chooseModel(next);
     setHealthRefresh((n) => n + 1);
     return models;
-  };
-
-  /** "Add and use" in the composer's model menu. */
-  const addModel = async (provider: AiProvider, model: string) => {
-    const ids = provider.models.map((m) => m.id);
-    if (!ids.includes(model)) await chooseModels(backendUrl, authHeaders, provider.id, [...ids, model]);
-    const added = offeredId(await providerChanged(provider.id), provider.id, model);
-    if (added) chooseModel(added);
   };
 
   const chooseModel = (model: string) => {
@@ -1387,7 +1379,7 @@ export default function TribosAssistant() {
               systemMessage(
                 "> ⚠️ **The connection to the answer was lost.** The server is still working on this question from the " +
                   "first attempt, so it was not started again. Wait for it to finish, then ask again. Long questions can run " +
-                  "as background jobs (the **Background** toggle), which you can reopen from **Jobs** after a dropped connection."
+                  "as background jobs (**Run in the background**, in the **+** menu), which you can reopen from **Jobs** after a dropped connection."
               ),
               currentMessages,
               sendThreadId
@@ -1909,6 +1901,13 @@ export default function TribosAssistant() {
     { id: "supervisor", label: "Approach: Supervisor", keywords: "route framework specialists", run: () => chooseFramework("multi-agent-supervisor") },
     { id: "debate", label: "Approach: Debate", keywords: "route framework critics", run: () => chooseFramework("multi-agent-debate") },
     { id: "image", label: "Add an image of the question", keywords: "photo picture screenshot upload", run: () => imageInputRef.current?.click() },
+    {
+      id: "background",
+      label: runInBackground ? "Do not run the next question in the background" : "Run the next question in the background",
+      keywords: "job queue later",
+      run: () => setRunInBackground((v) => !v),
+    },
+    { id: "model", label: "Choose the AI model", keywords: "provider key llm", run: () => openSettings("model") },
     { id: "formula", label: "Insert a formula", keywords: "latex equation math", shortcut: "Ctrl M", run: () => setLatexOpen(true) },
     { id: "expand", label: "Expand all result cards", keywords: "open show", shortcut: "]", run: () => emitUi("tribos:cards", { open: true }) },
     { id: "collapse", label: "Collapse all result cards", keywords: "close hide", shortcut: "[", run: () => emitUi("tribos:cards", { open: false }) },
@@ -2864,26 +2863,19 @@ export default function TribosAssistant() {
               )}
               <div className="composer-toolbar">
                 <div className="composer-tools">
-                  <ComposerAttachButton
+                  <ComposerAddMenu
                     attached={attachedDatasets}
                     onAttach={(a) => setAttachedDatasets((p) => (p.some((x) => x.id === a.id) ? p : [...p, a].slice(0, 5)))}
                     onDeleted={(id) => setAttachedDatasets((p) => p.filter((x) => x.id !== id))}
                     onUpdated={(a) => setAttachedDatasets((p) => p.map((x) => (x.id === a.id ? a : x)))}
                     backendUrl={backendUrl}
                     authHeaders={authHeaders}
-                    disabled={isProcessing}
+                    filesDisabled={isProcessing}
+                    onPickImages={() => imageInputRef.current?.click()}
+                    imagesDisabled={canSteer || composerImages.length >= MAX_IMAGES}
+                    background={runInBackground}
+                    onBackground={setRunInBackground}
                   />
-
-                  <button
-                    type="button"
-                    className="composer-pill composer-pill-icon"
-                    onClick={() => imageInputRef.current?.click()}
-                    disabled={canSteer || composerImages.length >= MAX_IMAGES}
-                    title="Add an image of the question (or paste or drop one). Its text is read and checked against the image, and you review it before sending."
-                    aria-label="Add an image of the question"
-                  >
-                    <ImagePlus aria-hidden="true" />
-                  </button>
                   <input
                     ref={imageInputRef}
                     type="file"
@@ -2909,30 +2901,24 @@ export default function TribosAssistant() {
                     <span className="composer-pill-label">Search</span>
                   </button>
 
-                  <button
-                    type="button"
-                    className="composer-pill"
-                    data-active={runInBackground}
-                    aria-pressed={runInBackground}
-                    onClick={() => setRunInBackground((prev) => !prev)}
-                    title={runInBackground ? "The next question runs in the background. Click to turn off" : "Run the next question in the background and keep working"}
-                    aria-label={`Toggle background execution, currently ${runInBackground ? "enabled" : "disabled"}`}
-                  >
-                    <Clock aria-hidden="true" />
-                    <span className="composer-pill-label">Background</span>
-                  </button>
+                  {/* Chosen in the "+" menu; shown only while it is on. */}
+                  {runInBackground && (
+                    <button
+                      type="button"
+                      className="composer-pill composer-pill-background"
+                      data-active="true"
+                      onClick={() => setRunInBackground(false)}
+                      title="The next question runs in the background. Click to turn off"
+                      aria-label="The next question runs in the background. Turn off"
+                    >
+                      <Clock aria-hidden="true" />
+                      <span className="composer-pill-label">Background</span>
+                      <X className="composer-pill-off" aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
 
                 <div className="composer-settings">
-                  <ModelMenu
-                    groups={modelGroups(availableModels, sessionKeys, noModel ? "" : modelInUse)}
-                    current={noModel ? "" : modelInUse}
-                    onChoose={chooseModel}
-                    providers={providerList?.editable ? providerList.providers.filter((p) => p.available || sessionKeys[p.id] || !p.needs_key) : []}
-                    onAdd={addModel}
-                    loadModels={(p) => loadModels(backendUrl, authHeaders, p.id, sessionKeys[p.id])}
-                    onOpenSettings={() => openSettings("model")}
-                  />
                   <ChatGPTEffortControl
                     effortLevel={agentOptions.effort_level || "medium"}
                     onEffortChange={(lvl) => updateAgentOptions({ ...agentOptions, effort_level: lvl })}
@@ -2940,6 +2926,8 @@ export default function TribosAssistant() {
                     onFrameworkChange={chooseFramework}
                     frameworkOptions={frameworkOptions}
                     onOpenGuide={() => setIsFrameworkGuideOpen(true)}
+                    model={noModel ? "" : modelLabel(modelInfo ?? { id: modelInUse })}
+                    onOpenModel={() => openSettings("model")}
                   />
 
                   {canSteer && inputMessage.trim() && (

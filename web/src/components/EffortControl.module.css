@@ -48,7 +48,7 @@
 }
 
 /* The approach stays in the button's name for assistive technology and in the menu. */
-@container (max-width: 700px) {
+@container (max-width: 560px) {
   .triggerFramework {
     display: none;
   }
@@ -198,6 +198,25 @@
   width: 16px;
   height: 16px;
   color: var(--accent);
+}
+
+.model {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 10px 10px 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.modelName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 @keyframes menuIn {

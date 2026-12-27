@@ -9,50 +9,141 @@
   flex-shrink: 0;
 }
 
+.plus {
+  transition: transform 0.2s var(--ease-out);
+}
+
+[aria-expanded="true"] > .plus {
+  transform: rotate(45deg);
+}
+
 .menu {
   position: absolute;
   bottom: calc(100% + 8px);
   left: 0;
   z-index: 60;
-  min-width: 200px;
-  padding: 4px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
+  width: 316px;
+  max-width: 100cqw; /* the composer's toolbar */
+  padding: 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
   background: var(--bg-surface-solid);
-  box-shadow: var(--card-shadow);
+  box-shadow: 0 16px 40px -12px rgba(6, 18, 28, 0.4);
+  animation: menuIn 0.14s var(--ease-out);
+}
+
+/* On the start page the composer sits high in the window: the menu opens downwards. */
+:global(.stage[data-home="true"]) .menu {
+  top: calc(100% + 8px);
+  bottom: auto;
+  scroll-margin-block: 12px;
 }
 
 .menuItem {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
   width: 100%;
   padding: 8px 10px;
   border: none;
-  border-radius: 7px;
+  border-radius: 9px;
   background: transparent;
   color: var(--text-main);
   font: inherit;
-  font-size: var(--text-sm);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.35;
   text-align: left;
   cursor: pointer;
 }
 
-.menuItem:hover:not(:disabled),
-.menuItem:focus-visible {
+.menuItem > svg {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.menuItem:hover:not(:disabled) {
   background: var(--bg-surface-hover);
+}
+
+.menuItem:focus-visible {
   outline: none;
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 
 .menuItem:disabled {
-  color: var(--text-faint);
+  opacity: 0.5;
   cursor: not-allowed;
 }
 
+.menuText {
+  flex: 1;
+  min-width: 0;
+}
+
 .menuHint {
-  padding: 6px 10px 4px;
-  font-size: var(--text-xs);
-  color: var(--text-faint);
+  display: block;
+  font-size: var(--text-sm);
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.menuLine {
+  height: 1px;
+  margin: 6px 10px;
+  background: var(--border-subtle);
+}
+
+/* Looks like the switches in Settings; the menu item itself is the control. */
+.menuSwitch {
+  position: relative;
+  width: 32px;
+  height: 18px;
+  flex-shrink: 0;
+  border-radius: 9px;
+  background: var(--border-strong);
+  transition: background 0.15s ease;
+}
+
+.menuSwitch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.15s ease;
+}
+
+[aria-checked="true"] > .menuSwitch {
+  background: var(--accent);
+}
+
+[aria-checked="true"] > .menuSwitch::after {
+  transform: translateX(14px);
+}
+
+@keyframes menuIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .menu {
+    animation: none;
+  }
+
+  .plus,
+  .menuSwitch,
+  .menuSwitch::after {
+    transition: none;
+  }
 }
 
 .notice {

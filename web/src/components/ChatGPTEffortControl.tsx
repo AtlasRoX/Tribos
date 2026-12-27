@@ -16,6 +16,9 @@ export interface ChatGPTEffortControlProps {
   onFrameworkChange: (frameworkId: string) => void;
   frameworkOptions: FrameworkOption[];
   onOpenGuide?: () => void;
+  /** The model in use, as text; "" when none is set up. It is chosen in Settings. */
+  model: string;
+  onOpenModel: () => void;
 }
 
 /** Composer picker for the next question: how much effort goes into it and, for those who want to choose, the approach. */
@@ -26,6 +29,8 @@ export function ChatGPTEffortControl({
   onFrameworkChange,
   frameworkOptions,
   onOpenGuide,
+  model,
+  onOpenModel,
 }: ChatGPTEffortControlProps) {
   const [isOpen, setIsOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -158,6 +163,17 @@ export function ChatGPTEffortControl({
                 );
               })}
             </div>
+          </div>
+
+          <div className={styles.model}>
+            <h3 className={styles.heading}>Model</h3>
+            <span className={styles.modelName} title={model}>{model || "None yet"}</span>
+            <button type="button" className={styles.guideLink} onClick={() => {
+              close(false);
+              onOpenModel();
+            }}>
+              {model ? "Change" : "Set up"}
+            </button>
           </div>
         </div>
       )}

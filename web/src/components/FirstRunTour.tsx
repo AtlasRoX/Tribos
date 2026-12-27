@@ -17,9 +17,9 @@ const STEPS: Step[] = [
     body: "Type / for commands like /derive or /simulate, Ctrl+M to insert a formula, and ↑ to edit your last question.",
   },
   {
-    selector: 'button[aria-label="Add an image of the question"]',
-    title: "Questions from images",
-    body: "Paste a screenshot, drop a photo anywhere, or pick a file. You review the text read from it before sending.",
+    selector: 'button[aria-label="Add to your question"]',
+    title: "Images and files",
+    body: "Pick them here, paste a screenshot, or drop a photo anywhere. You review the text read from an image before sending.",
   },
   {
     selector: ".composer",
