@@ -173,6 +173,10 @@ def _dynamis_time_course(tool: str, d: dict[str, Any]) -> list[str]:
     if isinstance(twice, dict) and twice.get("agrees") is not None:
         out.append(f'<second_run method="{_attr(twice.get("method"))}" agrees="{str(bool(twice["agrees"])).lower()}">'
                    f"{_json(twice.get('differences') or [])}</second_run>")
+    checked = d.get("unit_check") or {}
+    if isinstance(checked, dict) and checked.get("status"):
+        out.append(f'<unit_check status="{_attr(checked["status"])}" note="whether the units of the equations agree">'
+                   f"{_json([*(checked.get('undecided') or []), *(checked.get('assumed') or [])])}</unit_check>")
     out.append("</dynamis>")
     return out
 

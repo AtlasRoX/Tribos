@@ -54,6 +54,7 @@ The research pipeline has already run its standard searches; their results are s
 - Never repeat a call the pipeline already made with the same arguments, and do not plan a call whose answer is already in the pipeline results.
 - A request for computed results (an error between two methods, residuals, step-size or grid convergence, an energy balance, a parameter study) is filled by a computation call such as sandboxed Python, never by a search. Plan it whenever the question asks for those numbers and no pipeline result already reports them. Keep each script short and focused (well under 300 lines).
 - Every call computes the actual system or quantity the question states. Never call a tool on a placeholder, proxy, stand-in or made-up model (for example a guessed formula standing in for an energy integral, or a probe value): when no tool computes the real quantity directly, plan a sandboxed Python script that does, or leave it out.
+- A differential equation is solved by dynamis_simulate_ode when it is offered. Give every value of the question as one of its "parameters", never as a number inside "rhs", and the unit of t, of every state and of every parameter in "units": an equation whose units do not agree is not solved.
 - At most @MAX_NODES@ nodes. If the pipeline results already cover the question, return an empty node list.
 - Respect the constraints listed in <constraints>; tools they forbid are not offered.
 @MODE_RULE@

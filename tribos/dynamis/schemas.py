@@ -62,7 +62,8 @@ class DynamisSimulateOdeInput(ToolInput):
     step_size: float | None = Field(default=None, gt=0, description="Exact RK4 step in the time variable's units.")
     num_steps: int | None = Field(default=None, ge=1, le=9999, description="Exact number of RK4 steps, not output points.")
     analytic_reference: bool = Field(default=False, description="Compare the endpoint to a matrix-exponential solution if the system is autonomous affine linear.")
-    units: dict[str, str] | None = Field(default=None, description="Units of the supplied numerical state values, for labels (no numerical conversion is performed here).")
+    units: dict[str, str] | None = Field(default=None, description="Unit of t and of each state and parameter as given, '1' for a plain number, e.g. {'t':'s','T':'K','UA':'W/K'}. Checked before solving; nothing is converted.")
+    left_out: dict[str, str] | None = Field(default=None, description="Set by the program: quantities whose value is 1 that rhs may leave out, with their units.")
 
 
 class DynamisEquilibriumInput(ToolInput):

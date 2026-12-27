@@ -35,6 +35,9 @@ say whether it is a heat flux or a derivative, and the two differ by the factor 
 
 `dynamis_simulate_ode` takes helper quantities in `definitions` (`{"speed": "sqrt(vx**2 + vy**2)"}`) and ends at the moment
 an expression of the states becomes zero with `stop_when` (`"y"` for landing), so one call answers where a body lands.
+`units` holds the unit of `t`, of every state and of every parameter. The solver checks both sides of each equation with
+them (`tribos/dynamis/unit_check.py`) and refuses an equation whose units contradict each other; the refusal names the
+missing factor, and the planner sends a corrected call. `unit_check` in the result says what could not be decided.
 
 Each simulation is run twice, without a model call:
 
