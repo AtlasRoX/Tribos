@@ -2,6 +2,12 @@
 
 <!-- version list -->
 
+## v1.6.3 (2026-12-27)
+
+### Bug Fixes
+
+- **web**: The names of the tools under the question are never cut
+
 ## v1.6.2 (2026-12-27)
 
 ### Bug Fixes
