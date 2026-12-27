@@ -62,6 +62,9 @@ const MATCH_LABELS: Record<string, string> = {
 const KIND_LABELS: Record<string, string> = {
   ambiguous: "Ambiguous",
   mass: "Mass",
+  density: "Density",
+  area: "Area",
+  volume: "Volume",
   damping: "Damping",
   stiffness: "Stiffness",
   force: "Force",

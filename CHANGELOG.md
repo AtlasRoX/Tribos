@@ -2,6 +2,28 @@
 
 <!-- version list -->
 
+## v1.6.1 (2026-12-27)
+
+### Bug Fixes
+
+- **llm**: The NVIDIA client goes through the proxy of the environment
+
+- **sandbox**: Python calculations run in the installed application
+
+- **verify**: A value at another instant is no contradiction
+
+### Documentation
+
+- Remove the demo video credits from the README
+
+### Features
+
+- Lumo 1.3, web pages cannot pose as many sources or choose which curated
+  sentences count
+
+- **eval**: Tribos as an entry for the PLE engineering benchmark
+
+
 ## v1.6.0 (2026-12-26)
 
 ### Bug Fixes

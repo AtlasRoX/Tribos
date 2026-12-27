@@ -187,16 +187,21 @@ def validate_execution_outputs(
 
     # 1. Finite numerical values check
     finite_ok = _check_finite(result) and _check_finite(arrays)
+    missing_result = result is None and _check_finite(arrays)
     checks.append({
         "name": "finite_numerical_values",
         "passed": finite_ok,
         "detail": (
             "All numerical outputs and arrays are finite numbers."
             if finite_ok
+            else "The code set no `result`: there is nothing to check."
+            if missing_result
             else "NaN or Infinity detected in outputs."
         ),
     })
-    if not finite_ok:
+    if missing_result:
+        errors.append("The code set no `result`. Assign the values of the answer to `result`; printed text is not checked.")
+    elif not finite_ok:
         errors.append("Output contains non-finite numerical values (NaN or Inf).")
 
     # 2. Required fields / keys check

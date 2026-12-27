@@ -571,8 +571,8 @@ _QUANTITY_RE = re.compile(
     r"(?<![A-Za-z0-9_])"
     r"(?:([A-Za-z][A-Za-z0-9_\']*(?:\([0-9]+\))?)\s*=\s*)?"
     r"([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)\s*"
-    r"(m/s\^2|m/s2|m/s|km/s|km/h|m\^2|m\^3|mm|cm|km|nm|um|"
-    r"kg/m\^3|kg|g|mg|"
+    r"(m/s\^2|m/s²|m/s2|m\^3/s|m³/s|m/s|km/s|km/h|m\^2|m²|m\^3|m³|mm|cm|km|nm|um|"
+    r"kg/m\^3|kg/m³|kg|g|mg|"
     r"GPa|MPa|kPa|Pa|bar|atm|"
     r"GN|MN|kN|N\*s/m|N·s/m|N s/m|N/m|kN/m|N/mm|N|N\*m|N·m|"
     r"GeV|MeV|keV|eV|GJ|MJ|kJ|J|mJ|GW|MW|kW|W|mW|"
@@ -580,11 +580,13 @@ _QUANTITY_RE = re.compile(
     r"K|degC|°C|"
     r"kV|V|mV|kA|A|mA|uA|MOhm|kOhm|Ohm|Ω|mF|uF|nF|pF|F|mH|uH|H|T|"
     r"mol/L|mol|ms|s|m)\b"
+    # A unit that goes on ("4180 J/(kg K)", "3 N*m") is not read as its first part.
+    r"(?!\^|\s?[*·]\s?[A-Za-z]|/\s?[A-Za-z(])"
 )
 
 
 def _infer_physical_type(unit: str, param_name: str | None = None) -> str:
-    u = (unit or "").lower()
+    u = (unit or "").lower().replace("²", "^2").replace("³", "^3")
     p = (param_name or "").lower()
     if p.startswith("m") and u in ("kg", "g", "mg"):
         return "mass"
@@ -596,8 +598,14 @@ def _infer_physical_type(unit: str, param_name: str | None = None) -> str:
         return "force"
     if ("w" in p or "omega" in p) and "rad/s" in u:
         return "frequency"
-    if u in ("kg", "g", "mg", "kg/m^3"):
+    if u in ("kg", "g", "mg"):
         return "mass"
+    if u == "kg/m^3":
+        return "density"
+    if u == "m^2":
+        return "area"
+    if u == "m^3":
+        return "volume"
     if "s/m" in u or u == "kg/s":
         return "damping"
     if ("/m" in u or "n/mm" in u) and "s" not in u:

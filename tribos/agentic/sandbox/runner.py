@@ -593,8 +593,17 @@ _real_os_open = _os.open
 _DISK = {"left": int(_CFG.get("max_disk_bytes") or 0)}
 
 
+def _real(path):
+    # A Python started as \\?\C:\dir\python.exe names its folders with that prefix and its files with or without it, and
+    # realpath keeps it. Folders and files are compared without it: the two forms are the same place.
+    real = _os.path.realpath(path)
+    if real.startswith("\\\\?\\") and real[5:6] == ":":
+        real = _os.path.realpath(real[4:])
+    return real
+
+
 def _norm(path):
-    return _os.path.normcase(_os.path.realpath(path))
+    return _os.path.normcase(_real(path))
 
 
 def _read_roots():
@@ -651,7 +660,7 @@ def _check_access(file, writing):
     if text is None:
         return  # a file descriptor or buffer, not a path
     try:
-        real = _os.path.realpath(text if _os.path.isabs(text) else _os.path.join(_WORK, text))
+        real = _real(text if _os.path.isabs(text) else _os.path.join(_WORK, text))
     except Exception:
         raise PermissionError(f"invalid file path {text!r}")
     roots = _WRITE_ROOTS if writing else _READ_ROOTS
