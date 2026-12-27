@@ -21,7 +21,6 @@ import contextlib
 import hashlib  # noqa: F401
 import json  # noqa: F401
 import logging
-import os
 import re
 import time
 import uuid  # noqa: F401
@@ -373,8 +372,11 @@ _ZBL_RE = re.compile(r"\bZbl\s*:?\s*(\d{4}\.\d{5})", re.IGNORECASE)
 
 
 def _show_reasoning() -> bool:
-    """Raw model reasoning is kept server-side unless TRIBOS_SHOW_REASONING is set: it is not checked by the verifier."""
-    return os.getenv("TRIBOS_SHOW_REASONING", "").strip().lower() in ("1", "true", "yes", "on")
+    """The model's own reasoning is shown while it works, marked as unchecked: a long silent step looks like a stuck one.
+    TRIBOS_SHOW_REASONING=0 keeps it on the server."""
+    from ..config.settings import get_bool
+
+    return get_bool("TRIBOS_SHOW_REASONING")
 
 
 def _cite_marker(m: re.Match[str]) -> str:
@@ -1074,8 +1076,8 @@ class AuthoritativeOrchestrator:
 
         event_callback receives typed events as they happen:
         - {"type": "thought", "data": step}: an activity step was started or updated (upsert by step["id"])
-        - {"type": "reasoning_delta", "delta": str}: the model's own reasoning tokens, only with TRIBOS_SHOW_REASONING=1
-          (raw reasoning is not checked by the verifier and can restate prompt rules, so it is off by default)
+        - {"type": "reasoning_delta", "delta": str}: the model's own reasoning tokens, not with TRIBOS_SHOW_REASONING=0
+          (raw reasoning is not checked by the verifier and can restate prompt rules; the page says that it is unchecked)
         - {"type": "content_delta", "delta": str}: answer tokens
         - {"type": "content_reset", "reason": str}: discard streamed answer text (a revision follows)
 

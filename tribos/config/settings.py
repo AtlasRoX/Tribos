@@ -295,7 +295,7 @@ _SETTINGS: Sequence[Setting] = (
     # Off until an ablation shows that it helps: a rewrite can change what a checked answer says.
     Setting("TRIBOS_LLM_COPY_EDIT_ENABLED", "bool", False, "Let the model rewrite a badly presented answer once (one more call, kept only if every value and caveat survives). The deterministic clean-up always runs.", _PLAN),
     Setting("TRIBOS_REVISION", "bool", True, "Let the model revise an answer once when the verifier finds a defect. Contradicted statements are removed either way.", _PLAN),
-    Setting("TRIBOS_SHOW_REASONING", "bool", False, "Stream raw model reasoning to the client (it is not checked by the verifier).", _PLAN),
+    Setting("TRIBOS_SHOW_REASONING", "bool", True, "Show the model's own reasoning while it works on the answer (it is not checked by the verifier).", _PLAN),
     # --- Tool reliability and cache --------------------------------------------------------------------------------
     Setting("TRIBOS_RELIABILITY", "str", "auto", "Tool retry/breaker/cache policies: off, auto (off under pytest) or on.", _REL, choices=SWITCH, aliases=SWITCH_ALIASES),
     Setting("TRIBOS_TOOL_CACHE", "str", "auto", "Tool-result cache (needs TRIBOS_RELIABILITY): off, auto (off under pytest) or on.", _REL, choices=SWITCH, aliases=SWITCH_ALIASES),
@@ -336,6 +336,8 @@ _SETTINGS: Sequence[Setting] = (
             min=100, max=1000000),
     Setting("TRIBOS_PDE_MAX_GRID_2D", "int", 6400, "Largest number of grid points in a 2D PDE solve (80 x 80).", _SIM,
             min=100, max=1000000),
+    Setting("TRIBOS_SOLVER_TIMEOUT_S", "float", 300.0, "Seconds one ODE simulation or parameter scan may run. A run that stands "
+            "still ends earlier and says where.", _SIM, min=5.0, max=3600.0),
     Setting("TRIBOS_PDE_MAX_SECONDS", "float", 20.0, "Wall-clock limit of one PDE solve, convergence study included.",
             _SIM, min=1.0, max=600.0),
     Setting("TRIBOS_PDE_MAX_SNAPSHOTS", "int", 25, "Snapshots one PDE solve returns.", _SIM, min=2, max=200),

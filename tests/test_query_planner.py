@@ -310,8 +310,11 @@ async def test_vague_follow_up_in_a_thread_with_history_is_still_researched(monk
 
 
 @pytest.mark.asyncio
-async def test_model_reasoning_is_not_shown_by_default(monkeypatch, tmp_path):
+@pytest.mark.parametrize("setting, shown", [(None, True), ("0", False)])
+async def test_model_reasoning_is_shown_unless_switched_off(monkeypatch, tmp_path, setting, shown):
     monkeypatch.delenv("TRIBOS_SHOW_REASONING", raising=False)
+    if setting is not None:
+        monkeypatch.setenv("TRIBOS_SHOW_REASONING", setting)
 
     class Thinks:
         async def astream(self, _messages):
@@ -326,8 +329,8 @@ async def test_model_reasoning_is_not_shown_by_default(monkeypatch, tmp_path):
         events.append(ev)
 
     res = await orch.execute_inquiry("Find Navier-Stokes equations papers only.", thread_id="t-hidden", enable_web_search=False, event_callback=cb)
-    assert not [e for e in events if e["type"] == "reasoning_delta"] and res.reasoning == ""
-    assert "No gene was named." in "".join(e["delta"] for e in events if e["type"] == "content_delta")
+    assert bool([e for e in events if e["type"] == "reasoning_delta"]) is shown and bool(res.reasoning) is shown
+    assert "cite only" not in res.response and "No gene was named." in "".join(e["delta"] for e in events if e["type"] == "content_delta")
 
 
 # =============================================================================
