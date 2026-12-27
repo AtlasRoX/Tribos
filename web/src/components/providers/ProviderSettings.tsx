@@ -155,7 +155,7 @@ function ProviderPanel({ provider: p, editable, backendUrl, authHeaders, desktop
   );
 }
 
-/** The models offered in the model menu: those chosen now, plus the provider's own list once it is loaded. */
+/** The models offered in the list above: those chosen now, plus the provider's own list once it is loaded. */
 function ModelPicker({ provider, load, save }: {
   provider: AiProvider;
   load: () => Promise<ProviderModel[]>;
@@ -176,7 +176,7 @@ function ModelPicker({ provider, load, save }: {
 
   return (
     <fieldset className={styles.models}>
-      <legend className={styles.label}>Models in the model menu</legend>
+      <legend className={styles.label}>Models to choose from</legend>
       {rows.length > 12 && (
         <input className="field" type="search" placeholder="Find a model" aria-label={`Find a ${provider.name} model`} value={filter}
           onChange={(e) => setFilter(e.target.value)} />

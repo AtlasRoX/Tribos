@@ -4,6 +4,7 @@
 // export). Selection and deletion stay in the page, which owns the open conversation.
 
 import { useCallback, useState } from "react";
+import { saveFile } from "@/lib/saveFile";
 import { type InvestigationItem, localStorageService } from "@/services/localStorageService";
 import type { Message } from "@/types/chat";
 
@@ -38,12 +39,8 @@ export function useThreads() {
 
   const exportThread = useCallback((inv: InvestigationItem) => {
     const text = threadMarkdown(inv.title, localStorageService.getMessages(inv.id));
-    const url = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${inv.title.replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 60) || "conversation"}.md`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const name = inv.title.replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 60) || "conversation";
+    saveFile(new Blob([text], { type: "text/markdown" }), `${name}.md`);
   }, []);
 
   return { investigations, setInvestigations, refresh, rename, togglePin, moveToProject, exportThread };

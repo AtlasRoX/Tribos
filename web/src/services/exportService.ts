@@ -3,6 +3,7 @@
 import type { Message } from "@/types/chat";
 import type { ExportFormat, RerunMode, RerunReport, RunManifest } from "@/types/runs";
 import { apiFetch, detailOf, jsonInit, requestJson, type RequestOptions } from "./apiClient.ts";
+import { saveFile } from "../lib/saveFile.ts";
 import { makeZip, type ZipEntry } from "../lib/zip.ts";
 
 const EXTENSIONS: Record<ExportFormat, string> = {
@@ -66,20 +67,6 @@ export function exportableMessage(message: Message) {
   };
 }
 
-function triggerDownload(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.rel = "noopener";
-  a.style.display = "none";
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  // Revoke after the click has been handled; some browsers read the URL asynchronously.
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
 /** POST the message to /api/export/{fmt} and save the returned file. Throws with a readable message on failure. */
 export async function exportMessage(
   fmt: ExportFormat,
@@ -93,7 +80,7 @@ export async function exportMessage(
     failure("Export"),
   );
   const blob = await res.blob();
-  triggerDownload(blob, exportFilename(fmt, payload.question));
+  saveFile(blob, exportFilename(fmt, payload.question));
 }
 
 /** Fetch all report formats before downloading, so a failed renderer cannot silently omit a promised file. */
@@ -116,7 +103,7 @@ export async function exportEverything(
   payload: ExportPayload, backendUrl: string, headers: Record<string, string>, extras: ZipEntry[],
 ): Promise<void> {
   const archive = await everythingArchive(payload, backendUrl, headers, extras);
-  triggerDownload(new Blob([archive as BlobPart], { type: "application/zip" }), exportFilename("bundle", payload.question));
+  saveFile(new Blob([archive as BlobPart], { type: "application/zip" }), exportFilename("bundle", payload.question));
 }
 
 export function rerun(

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { Library, Paperclip, Upload } from "lucide-react";
+import { Clock, FileUp, ImagePlus, Library, Plus } from "lucide-react";
 import type { DatasetLimits, MessageAttachment } from "@/types/datasets";
 import { DatasetLibrary } from "@/components/DatasetLibrary";
 import { ProvenanceForm } from "@/components/ProvenanceForm";
@@ -18,7 +18,7 @@ import {
 } from "@/services/datasetService";
 import styles from "./Datasets.module.css";
 
-export interface ComposerAttachButtonProps {
+export interface ComposerAddMenuProps {
   attached: MessageAttachment[];
   onAttach: (a: MessageAttachment) => void;
   /** A library delete or provenance edit of a dataset; attached chips are dropped or refreshed. */
@@ -26,21 +26,31 @@ export interface ComposerAttachButtonProps {
   onUpdated?: (a: MessageAttachment) => void;
   backendUrl: string;
   authHeaders: (extra?: Record<string, string>) => Record<string, string>;
-  disabled?: boolean;
+  /** No files now: an answer is being written. */
+  filesDisabled?: boolean;
+  onPickImages: () => void;
+  imagesDisabled?: boolean;
+  /** The next question runs as a background job. */
+  background: boolean;
+  onBackground: (on: boolean) => void;
 }
 
 const MAX_ATTACHED = 5;
 
-/** Composer pill to upload a dataset/model with provenance, or attach one from the library. */
-export function ComposerAttachButton({
+/** The "+" of the composer: everything a question can be given besides its words, and how it is run. */
+export function ComposerAddMenu({
   attached,
   onAttach,
   onDeleted,
   onUpdated,
   backendUrl,
   authHeaders,
-  disabled,
-}: ComposerAttachButtonProps) {
+  filesDisabled,
+  onPickImages,
+  imagesDisabled,
+  background,
+  onBackground,
+}: ComposerAddMenuProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [pendingFile, setPendingFile] = useState<File | null>(null);
@@ -48,6 +58,8 @@ export function ComposerAttachButton({
   // A PDF uploading without the provenance form: "Uploading notes.pdf… 40%".
   const [uploading, setUploading] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const full = attached.length >= MAX_ATTACHED;
   const headers: AuthHeaders = (extra) => authHeaders(extra);
@@ -77,6 +89,7 @@ export function ComposerAttachButton({
       if (e.key === "Escape") {
         setMenuOpen(false);
         setNotice(null);
+        if (menuRef.current) triggerRef.current?.focus();
       }
     };
     document.addEventListener("mousedown", onDown);
@@ -93,10 +106,22 @@ export function ComposerAttachButton({
     return () => clearTimeout(t);
   }, [notice]);
 
+  // The first item that can be used takes the focus; on the start page the menu may reach below the window.
+  useEffect(() => {
+    if (!menuOpen) return;
+    menuRef.current?.scrollIntoView({ block: "nearest" });
+    menuRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+  }, [menuOpen]);
+
+  const choose = (action: () => void) => () => {
+    setMenuOpen(false);
+    action();
+  };
+
   // Arrow keys move between the enabled menu items (WAI-ARIA menu pattern).
   const moveFocus = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
-    const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'));
+    const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)'));
     if (!items.length) return;
     e.preventDefault();
     const at = items.indexOf(document.activeElement as HTMLButtonElement);
@@ -134,60 +159,55 @@ export function ComposerAttachButton({
   return (
     <div className={styles.attach} ref={rootRef}>
       <button
+        ref={triggerRef}
         type="button"
-        className={attached.length ? "composer-pill" : "composer-pill composer-pill-icon"}
+        className="composer-pill"
         onClick={() => {
           setNotice(null);
           setMenuOpen((o) => !o);
         }}
-        disabled={disabled}
         aria-haspopup="menu"
         aria-expanded={menuOpen}
-        aria-label={attached.length ? `Attach a dataset (${attached.length} attached)` : "Attach a dataset"}
-        title={`Attach a dataset (${extensionList(limits)})`}
-        data-active={attached.length > 0 ? "true" : undefined}
+        aria-label="Add to your question"
+        title="Add an image or a file, or run in the background"
       >
-        <Paperclip aria-hidden="true" />
-        {attached.length > 0 && (
-          <span>
-            {attached.length}
-            <span className="composer-pill-word"> attached</span>
-          </span>
-        )}
+        <Plus className={styles.plus} aria-hidden="true" />
       </button>
 
       {menuOpen && (
-        <div className={styles.menu} role="menu" aria-label="Attach" onKeyDown={moveFocus}>
-          <button
-            type="button"
-            role="menuitem"
-            className={styles.menuItem}
-            disabled={full}
-            autoFocus={!full}
-            onClick={() => {
-              setMenuOpen(false);
-              inputRef.current?.click();
-            }}
-          >
-            <Upload style={{ width: 14, height: 14 }} aria-hidden="true" />
-            Upload file…
+        <div ref={menuRef} className={styles.menu} role="menu" aria-label="Add to your question" onKeyDown={moveFocus}>
+          <button type="button" role="menuitem" className={styles.menuItem} disabled={imagesDisabled} onClick={choose(onPickImages)}>
+            <ImagePlus aria-hidden="true" />
+            <span className={styles.menuText}>
+              Image of the question
+              <span className={styles.menuHint}>You check what was read before it is sent</span>
+            </span>
           </button>
-          <button
-            type="button"
-            role="menuitem"
-            className={styles.menuItem}
-            autoFocus={full}
-            onClick={() => {
-              setMenuOpen(false);
-              setLibraryOpen(true);
-            }}
-          >
-            <Library style={{ width: 14, height: 14 }} aria-hidden="true" />
-            From library…
+          <button type="button" role="menuitem" className={styles.menuItem} disabled={filesDisabled || full} title={extensionList(limits)}
+            onClick={choose(() => inputRef.current?.click())}>
+            <FileUp aria-hidden="true" />
+            <span className={styles.menuText}>
+              File
+              <span className={styles.menuHint}>{full ? `Up to ${MAX_ATTACHED} files per question` : "A paper, measured data or a model"}</span>
+            </span>
           </button>
-          <div className={styles.menuHint}>
-            {full ? `Up to ${MAX_ATTACHED} datasets per question.` : extensionList(limits)}
-          </div>
+          <button type="button" role="menuitem" className={styles.menuItem} disabled={filesDisabled} onClick={choose(() => setLibraryOpen(true))}>
+            <Library aria-hidden="true" />
+            <span className={styles.menuText}>
+              From your library
+              <span className={styles.menuHint}>Files you added before</span>
+            </span>
+          </button>
+          <div className={styles.menuLine} role="separator" />
+          <button type="button" role="menuitemcheckbox" aria-checked={background} className={styles.menuItem}
+            onClick={choose(() => onBackground(!background))}>
+            <Clock aria-hidden="true" />
+            <span className={styles.menuText}>
+              Run in the background
+              <span className={styles.menuHint}>The answer waits for you in Jobs</span>
+            </span>
+            <span className={styles.menuSwitch} aria-hidden="true" />
+          </button>
         </div>
       )}
 

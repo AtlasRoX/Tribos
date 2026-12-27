@@ -10,6 +10,7 @@ import {
   Activity, BookOpen, Check, ChevronDown, Code2, Download, FileText, FlaskConical, Link2, Loader2, Play, RotateCcw,
   ScrollText, Sigma, Square, Trash2, X,
 } from "lucide-react";
+import { saveFile } from "@/lib/saveFile";
 import { MarkdownRenderer } from "@/components/MarkdownRenderer";
 import { UiBlockView } from "@/components/genui/GenUI";
 import { normalizeBlock, type UiBlock } from "@/lib/genui";
@@ -417,12 +418,7 @@ function ThesisReader({ c, backendUrl, authHeaders }: { c: Campaign; backendUrl:
     setError("");
     try {
       const { blob, filename } = await fetchThesis(backendUrl, authHeaders, c.campaign_id, format);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      saveFile(blob, filename);
     } catch (err) {
       setError(errorMessage(err, "The export failed."));
     } finally {

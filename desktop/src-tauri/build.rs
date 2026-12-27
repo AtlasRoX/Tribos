@@ -6,6 +6,7 @@ fn main() {
         "list_keys",
         "set_key",
         "open_data_folder",
+        "show_download",
     ])))
     .expect("tauri build script failed");
 }

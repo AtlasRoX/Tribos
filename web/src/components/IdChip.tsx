@@ -5,6 +5,7 @@
 
 import React, { useEffect, useState } from "react";
 import { Check, Copy } from "lucide-react";
+import { copyText } from "@/lib/clipboard";
 import styles from "./IdChip.module.css";
 
 export function IdChip({ label, id, className }: { label: string; id: string; className?: string }) {
@@ -16,12 +17,7 @@ export function IdChip({ label, id, className }: { label: string; id: string; cl
   }, [copied]);
 
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(id);
-      setCopied(true);
-    } catch {
-      // Clipboard blocked (insecure origin): select-and-copy by hand still works on the visible text.
-    }
+    if (await copyText(id)) setCopied(true);
   };
 
   return (

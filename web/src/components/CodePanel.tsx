@@ -8,6 +8,8 @@
 import { Check, Copy, Download, PanelRightClose } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
+import { copyText } from "@/lib/clipboard";
+import { saveFile } from "@/lib/saveFile";
 import { closeCode, extensionFor, languageName, selectFile, useCodePanel } from "@/lib/codePanel";
 
 import { panelStyles } from "@/components/panel/SidePanel";
@@ -37,23 +39,15 @@ export function CodePanel() {
   const lines = useMemo(() => (file ? file.code.replace(/\n$/, "").split("\n") : []), [file]);
 
   const copy = async () => {
-    if (!file) return;
-    try {
-      await navigator.clipboard.writeText(file.code);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
-    } catch {
-      /* clipboard unavailable: nothing to do */
-    }
+    if (!file || !(await copyText(file.code))) return;
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
   };
 
   const download = () => {
     if (!file) return;
     const name = /\.\w+$/.test(file.name) ? file.name : `${file.name}.${extensionFor(file.language)}`;
-    const url = URL.createObjectURL(new Blob([file.code], { type: "text/plain;charset=utf-8" }));
-    const a = Object.assign(document.createElement("a"), { href: url, download: name.replace(/[^\w.-]+/g, "_") });
-    a.click();
-    URL.revokeObjectURL(url);
+    saveFile(new Blob([file.code], { type: "text/plain;charset=utf-8" }), name.replace(/[^\w.-]+/g, "_"));
   };
 
   return (

@@ -2,6 +2,7 @@
 
 import React from "react";
 import { Download, FileCode2, FileSpreadsheet } from "lucide-react";
+import { saveFile } from "@/lib/saveFile";
 import type { ExecutionArtifacts } from "@/types/chat";
 import styles from "./ReproductionFiles.module.css";
 
@@ -29,17 +30,7 @@ export function trajectoryCsv(data: Record<string, any>): string | null {
   return [["t", ...names].join(","), ...rows].join("\n") + "\n";
 }
 
-function download(item: FileItem) {
-  const url = URL.createObjectURL(new Blob([item.content], { type: item.mime }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = item.name;
-  a.rel = "noopener";
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
+const download = (item: FileItem) => saveFile(new Blob([item.content], { type: item.mime }), item.name);
 
 /**
  * Files that reproduce the answer's computed results: the standalone verification script (RK4 convergence and energy

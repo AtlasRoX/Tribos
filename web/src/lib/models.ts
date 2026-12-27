@@ -35,7 +35,7 @@ export interface ModelGroup {
   models: ModelInfo[];
 }
 
-/** The model menu: usable models by provider, and the one in use even when it is not usable. */
+/** The model list in Settings: usable models by provider, and the one in use even when it is not usable. */
 export function modelGroups(models: readonly ModelInfo[], keys: SessionKeys, current: string): ModelGroup[] {
   const groups = new Map<string, ModelGroup>();
   for (const m of models) {
@@ -52,11 +52,6 @@ export function modelGroups(models: readonly ModelInfo[], keys: SessionKeys, cur
 export function modelLabel(model: Pick<ModelInfo, "id"> & { name?: string }): string {
   const name = model.name || model.id;
   return name.split("/").pop() || name;
-}
-
-/** The id under which the server offers a provider's model: some carry the provider in front ("groq:llama-3"). */
-export function offeredId(models: readonly ModelInfo[], provider: string, model: string): string | undefined {
-  return models.find((m) => m.provider === provider && (m.id === model || m.id === `${provider}:${model}`))?.id;
 }
 
 /** The user's choice after they set up or changed a provider. A model they chose stays while it works. Without a choice

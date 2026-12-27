@@ -2,6 +2,16 @@
 
 <!-- version list -->
 
+## v1.6.4 (2026-12-27)
+
+### Features
+
+- **desktop**: The page learns where a download was saved
+
+- **web**: Alerts say what became of a download, a copy or a background job
+
+- **web**: The row under the question keeps only what is needed for every question
+
 ## v1.6.3 (2026-12-27)
 
 ### Bug Fixes

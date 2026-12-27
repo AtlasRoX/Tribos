@@ -1,6 +1,7 @@
 "use client";
 
 import React, { createContext, useContext, useEffect, useId, useState } from "react";
+import { copyText } from "@/lib/clipboard";
 import { onUi } from "@/lib/uiEvents";
 import { Check, ChevronRight, Copy, PanelRightOpen } from "lucide-react";
 import { type CodeFile, openCode } from "@/lib/codePanel";
@@ -206,13 +207,9 @@ export function CopyButton({ text, label = "Copy" }: { text: string; label?: str
       type="button"
       className={styles.btn}
       onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(text);
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1600);
-        } catch {
-          // clipboard unavailable (insecure context)
-        }
+        if (!(await copyText(text))) return;
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1600);
       }}
       aria-label={copied ? "Copied" : label}
     >

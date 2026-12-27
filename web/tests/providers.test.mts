@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { activeModel, isUsable, keyFor, modelAfterSetup, modelGroups, modelLabel, offeredId } from "../src/lib/models.ts";
+import { activeModel, isUsable, keyFor, modelAfterSetup, modelGroups, modelLabel } from "../src/lib/models.ts";
 import { addProvider, checkKey, chooseModels, loadModels, removeProvider } from "../src/services/providerService.ts";
 import { ApiError } from "../src/services/apiClient.ts";
 
@@ -18,7 +18,7 @@ test("a key typed on the page goes only with a model of its own provider", () =>
   assert.equal(keyFor(MODELS, "unknown", keys), undefined);
 });
 
-test("the model menu shows usable models by provider, and the one in use", () => {
+test("the model list shows usable models by provider, and the one in use", () => {
   const ids = (keys: Record<string, string>, current: string) => modelGroups(MODELS, keys, current).map((g) => [g.label, g.models.map((m) => m.id)]);
   assert.deepEqual(ids({}, "gpt-x"), [["OpenAI", ["gpt-x"]]]);
   assert.deepEqual(ids({ anthropic: "k" }, "gpt-x"), [["OpenAI", ["gpt-x"]], ["Anthropic (Claude)", ["claude-x"]]]);
@@ -37,12 +37,9 @@ test("setting up a provider changes the model only when the one in use does not 
   assert.equal(activeModel("", "gpt-x"), "gpt-x");
 });
 
-test("a model is named by the last part of its id, and found again under the id the server offers", () => {
+test("a model is named by the last part of its id", () => {
   assert.equal(modelLabel({ id: "nvidia/nemotron-3.5", name: "nvidia/nemotron-3.5" }), "nemotron-3.5");
   assert.equal(modelLabel({ id: "claude-x", name: "Claude X" }), "Claude X");
-  assert.equal(offeredId(MODELS, "lab", "m1"), "lab:m1");
-  assert.equal(offeredId(MODELS, "openai", "gpt-x"), "gpt-x");
-  assert.equal(offeredId(MODELS, "openai", "m1"), undefined);
 });
 
 test("provider requests carry the token, and a failed check gives the server's reason", async (t) => {

@@ -3,6 +3,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, Copy, ExternalLink, TriangleAlert, X } from "lucide-react";
+import { copyText } from "@/lib/clipboard";
 import type { CitationEntry, ClaimSupport } from "@/types/citations";
 import { safeHref } from "@/lib/citations";
 import styles from "@/components/Citations.module.css";
@@ -163,13 +164,9 @@ export function CitationPopover({ id, entry, support, anchor, onClose }: Citatio
   if (typeof document === "undefined") return null;
 
   const copyId = async () => {
-    try {
-      await navigator.clipboard.writeText(entry.id);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1600);
-    } catch {
-      // Clipboard can be unavailable (insecure context); the id stays visible for manual copy.
-    }
+    if (!(await copyText(entry.id))) return;
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1600);
   };
 
   const passage = passages[tab] || null;

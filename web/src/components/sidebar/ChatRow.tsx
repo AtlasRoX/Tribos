@@ -5,6 +5,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { Download, Edit2, Hash, FolderInput, FolderMinus, MoreHorizontal, Pin, PinOff, Trash2 } from "lucide-react";
+import { pushAlert } from "@/lib/alerts";
 import { copyText } from "@/lib/clipboard";
 import type { InvestigationItem } from "@/services/localStorageService";
 import type { Project } from "@/types/agentic";
@@ -136,7 +137,10 @@ export function ChatRow({ inv, figure, active, running, projects, indent, handle
                 <Download style={{ width: 14, height: 14 }} /> Export
               </button>
               <button type="button" role="menuitem" className={styles.menuItem}
-                onClick={() => { void copyText(inv.id); close(); }}>
+                onClick={() => {
+                  void copyText(inv.id).then((ok) => ok && pushAlert({ tone: "success", title: "Chat ID copied" }));
+                  close();
+                }}>
                 <Hash style={{ width: 14, height: 14 }} /> Copy chat ID
               </button>
               <button type="button" role="menuitem" className={`${styles.menuItem} ${styles.menuDanger}`}

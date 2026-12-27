@@ -1599,19 +1599,22 @@ button.composer-pill {
 }
 
 .composer-pill > svg {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   flex-shrink: 0;
 }
 
-.composer-pill-icon {
-  justify-content: center;
-  width: 36px;
-  padding: 0;
+.composer-pill:not(:has(.composer-pill-label)) {
+  padding: 9px;
 }
 
-/* The row under the question. The names of the tools are shown whole or not at all; only the model's name may be cut.
-   What fits depends on the row and not on the window: the side bar and an open panel take width too. */
+.composer-pill > .composer-pill-off {
+  width: 14px;
+  height: 14px;
+}
+
+/* The row under the question: what it is given on the left, how it is answered on the right. Names are shown whole or
+   not at all. What fits depends on the row and not on the window: the side bar and an open panel take width too. */
 .composer-toolbar {
   container: composer-toolbar / inline-size;
   position: relative;
@@ -1622,19 +1625,11 @@ button.composer-pill {
   gap: 8px;
 }
 
-.composer-tools {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-}
-
+.composer-tools,
 .composer-settings {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
   gap: 4px;
-  min-width: 0;
 }
 
 .composer-settings > .send-btn {
@@ -1642,38 +1637,24 @@ button.composer-pill {
   margin-left: 4px;
 }
 
-@container composer-toolbar (max-width: 640px) {
-  .composer-pill:has(.composer-pill-label) {
-    justify-content: center;
-    width: 36px;
-    padding: 0;
+@container composer-toolbar (max-width: 480px) {
+  .composer-pill-background .composer-pill-label,
+  .composer-pill > .composer-pill-off {
+    display: none;
   }
 
+  .composer-pill-background {
+    padding: 9px;
+  }
+}
+
+@container composer-toolbar (max-width: 290px) {
   .composer-pill-label {
     display: none;
   }
-}
 
-@container composer-toolbar (max-width: 480px) {
-  .composer-pill-word {
-    display: none;
-  }
-}
-
-/* The smallest phones: all buttons stay on the row, a little closer together. */
-@container composer-toolbar (max-width: 330px) {
-  .composer-tools,
-  .composer-settings {
-    gap: 0;
-  }
-
-  .composer-pill-icon,
-  .composer-pill:has(.composer-pill-label) {
-    width: 10.9cqw;
-  }
-
-  .composer-pill:has(.composer-pill-word) {
-    padding: 0 6px;
+  .composer-pill {
+    padding: 9px;
   }
 }
 

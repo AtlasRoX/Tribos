@@ -10,6 +10,8 @@ import {
   ArrowLeft, ArrowRight, Ban, Check, CheckCircle2, ChevronDown, Circle, Download, FlaskConical, Link2, Loader2,
   PauseCircle, Play, Plus, RotateCcw, Search, Square, Trash2, XCircle,
 } from "lucide-react";
+import { copyText } from "@/lib/clipboard";
+import { saveFile } from "@/lib/saveFile";
 import { MarkdownRenderer } from "@/components/MarkdownRenderer";
 import { IdChip } from "@/components/IdChip";
 import { errorMessage, type AuthHeaders } from "@/services/apiClient";
@@ -268,25 +270,17 @@ export function ResearchProjects(props: ResearchViewProps) {
   const download = async (c: Campaign) => {
     try {
       const text = await fetchReport(backendUrl, authHeaders, c.campaign_id);
-      const url = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${c.title.replace(/[^\w\- ]+/g, "").trim().slice(0, 60) || c.campaign_id}.md`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      const name = c.title.replace(/[^\w\- ]+/g, "").trim().slice(0, 60) || c.campaign_id;
+      saveFile(new Blob([text], { type: "text/markdown" }), `${name}.md`);
     } catch (err) {
       setError(errorMessage(err, "Could not download the report."));
     }
   };
 
   const copyLink = async (id: string) => {
-    try {
-      await navigator.clipboard.writeText(`${window.location.origin}${researchPath(id)}`);
-      setLinkCopied(true);
-      setTimeout(() => setLinkCopied(false), 1400);
-    } catch {
-      // clipboard blocked; the address bar holds the same link
-    }
+    if (!(await copyText(`${window.location.origin}${researchPath(id)}`))) return;
+    setLinkCopied(true);
+    setTimeout(() => setLinkCopied(false), 1400);
   };
 
   const rounds = useMemo(() => {

@@ -1,8 +1,10 @@
 "use client";
 
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
-import { Archive, Check, ChevronDown, ClipboardCopy, Download, FileCode2, FileText, FileType, Loader2, Sigma } from "lucide-react";
+import { Archive, ChevronDown, ClipboardCopy, Download, FileCode2, FileText, FileType, Loader2, Sigma } from "lucide-react";
 
+import { copyFailed } from "@/lib/clipboard";
+import { pushAlert } from "@/lib/alerts";
 import styles from "@/components/Export.module.css";
 import { exportEverything, exportMessage } from "@/services/exportService";
 import type { Message } from "@/types/chat";
@@ -27,15 +29,16 @@ type ClientKey = "copy-md" | "copy-rich" | "copy-latex" | "zip";
 type ItemKey = ServerKey | ClientKey;
 
 // Downloads use the same backend renderers; clipboard actions run locally.
-const ITEMS: { key: ItemKey; label: string; hint?: string; Icon: React.ComponentType<{ className?: string }> }[] = [
+// The menu closes when an action is done; an alert says what was made (downloads: lib/saveFile.ts).
+const ITEMS: { key: ItemKey; label: string; hint?: string; copied?: string; Icon: React.ComponentType<{ className?: string }> }[] = [
   { key: "pdf", label: "PDF", hint: ".pdf", Icon: FileType },
   { key: "docx", label: "Word document", hint: ".docx", Icon: FileText },
   { key: "ipynb", label: "Jupyter notebook (.ipynb)", Icon: FileCode2 },
   { key: "md", label: "Markdown", hint: ".md", Icon: FileCode2 },
   { key: "zip", label: "Everything", hint: ".zip", Icon: Archive },
-  { key: "copy-md", label: "Copy as Markdown", Icon: ClipboardCopy },
-  { key: "copy-rich", label: "Copy for Word or Docs", Icon: ClipboardCopy },
-  { key: "copy-latex", label: "Copy as LaTeX", Icon: Sigma },
+  { key: "copy-md", label: "Copy as Markdown", copied: "Copied as Markdown", Icon: ClipboardCopy },
+  { key: "copy-rich", label: "Copy for Word or Docs", copied: "Copied: paste it into Word or Docs", Icon: ClipboardCopy },
+  { key: "copy-latex", label: "Copy as LaTeX", copied: "Copied as LaTeX", Icon: Sigma },
 ];
 const SERVER_KEYS: ItemKey[] = ["pdf", "docx", "md", "ipynb"];
 
@@ -69,8 +72,6 @@ async function runClient(key: ClientKey, message: Message, question: string): Pr
 export function ExportMenu({ message, question, backendUrl, authHeaders, disabled = false, compact = false }: ExportMenuProps) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<ItemKey | null>(null);
-  const [errors, setErrors] = useState<Partial<Record<ItemKey, string>>>({});
-  const [done, setDone] = useState<ItemKey | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -92,10 +93,9 @@ export function ExportMenu({ message, question, backendUrl, authHeaders, disable
     return () => document.removeEventListener("mousedown", onPointer);
   }, [open, close]);
 
-  const run = async (key: ItemKey) => {
+  const run = async ({ key, label, copied }: (typeof ITEMS)[number]) => {
     if (busy) return;
     setBusy(key);
-    setErrors((prev) => ({ ...prev, [key]: undefined }));
     try {
       if (key === "zip") {
         const extras: ZipEntry[] = [
@@ -114,12 +114,12 @@ export function ExportMenu({ message, question, backendUrl, authHeaders, disable
         await exportMessage(key as ServerKey, { question, message }, backendUrl, authHeaders());
       } else {
         await runClient(key as ClientKey, message, question);
-        setDone(key);
-        window.setTimeout(() => setDone((d) => (d === key ? null : d)), 1600);
       }
+      if (copied) pushAlert({ tone: "success", title: copied });
+      close(!!wrapRef.current?.contains(document.activeElement));
     } catch (err) {
-      const text = err instanceof Error ? err.message : "Export failed";
-      setErrors((prev) => ({ ...prev, [key]: text }));
+      if (copied) copyFailed();
+      else pushAlert({ tone: "error", title: `${label}: the file was not made`, detail: err instanceof Error ? err.message : "The export failed." });
     } finally {
       setBusy(null);
     }
@@ -168,14 +168,19 @@ export function ExportMenu({ message, question, backendUrl, authHeaders, disable
           }
         }}
       >
-        <Download style={{ width: 13, height: 13 }} aria-hidden="true" />{compact ? null : " Export"}
+        {busy
+          ? <Loader2 className={styles.spin} style={{ width: 13, height: 13 }} aria-hidden="true" />
+          : <Download style={{ width: 13, height: 13 }} aria-hidden="true" />}
+        {compact ? null : " Export"}
         <ChevronDown className={`${styles.chevron} ${open ? styles.chevronOpen : ""}`} aria-hidden="true" />
       </button>
       {open && (
         <div id={menuId} role="menu" aria-label="Export answer" className={styles.menu} onKeyDown={onMenuKeyDown}>
-          {ITEMS.map(({ key, label, hint, Icon }, i) => (
-            <React.Fragment key={key}>
+          {ITEMS.map((item, i) => {
+            const { key, label, hint, Icon } = item;
+            return (
               <button
+                key={key}
                 ref={(el) => {
                   itemRefs.current[i] = el;
                 }}
@@ -184,25 +189,18 @@ export function ExportMenu({ message, question, backendUrl, authHeaders, disable
                 className={styles.menuItem}
                 disabled={busy !== null && busy !== key}
                 aria-busy={busy === key}
-                onClick={() => run(key)}
+                onClick={() => void run(item)}
               >
                 {busy === key ? (
                   <Loader2 className={`${styles.menuIcon} ${styles.spin}`} aria-hidden="true" />
-                ) : done === key ? (
-                  <Check className={styles.menuIcon} aria-hidden="true" />
                 ) : (
                   <Icon className={styles.menuIcon} aria-hidden="true" />
                 )}
-                <span>{done === key ? (key === "zip" ? "Downloaded" : "Copied") : label}</span>
+                <span>{label}</span>
                 {hint && <span className={styles.menuHint}>{hint}</span>}
               </button>
-              {errors[key] && (
-                <div className={styles.menuError} role="alert">
-                  {errors[key]}
-                </div>
-              )}
-            </React.Fragment>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

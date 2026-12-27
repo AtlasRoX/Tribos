@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { saveFile } from "@/lib/saveFile";
 import { Disclosure, fmt, styles as ui } from "./agentic/ui";
 import styles from "./TrajectoryCharts.module.css";
 import { pathIndices } from "@/lib/decimate";
@@ -98,22 +99,11 @@ function standaloneSvg(svg: SVGSVGElement, title: string): string {
   return new XMLSerializer().serializeToString(clone);
 }
 
-function saveBlob(blob: Blob, name: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
 function exportChart(svg: SVGSVGElement | null, name: string, kind: "svg" | "png") {
   if (!svg) return;
   const markup = standaloneSvg(svg, `${name} over time`);
   const file = `trajectory-${name.replace(/[^A-Za-z0-9_-]+/g, "_")}`;
-  if (kind === "svg") return saveBlob(new Blob([markup], { type: "image/svg+xml" }), `${file}.svg`);
+  if (kind === "svg") return saveFile(new Blob([markup], { type: "image/svg+xml" }), `${file}.svg`);
   const img = new Image();
   const scale = 2;
   img.onload = () => {
@@ -124,7 +114,7 @@ function exportChart(svg: SVGSVGElement | null, name: string, kind: "svg" | "png
     if (!ctx) return;
     ctx.scale(scale, scale);
     ctx.drawImage(img, 0, 0);
-    canvas.toBlob((b) => b && saveBlob(b, `${file}.png`), "image/png");
+    canvas.toBlob((b) => b && saveFile(b, `${file}.png`), "image/png");
   };
   img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(markup);
 }

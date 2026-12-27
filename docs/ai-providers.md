@@ -28,7 +28,7 @@ a model of another provider.
 - The Windows app keeps keys in the Windows Credential Manager.
 - The web app keeps a key only until the page closes. To keep it, set the variable in the table on the server.
 
-**On a server:** set the key in `.env` and restart. Each provider with a key offers its models in the model menu.
+**On a server:** set the key in `.env` and restart. Each provider with a key offers its models under Settings, AI model.
 
 A key found in a Windows environment variable, such as `GROQ_API_KEY`, also makes its provider ready. Settings says so
 when a key comes from there.

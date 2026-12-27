@@ -45,6 +45,8 @@ export const listDesktopKeys = () => call<DesktopKey[]>("list_keys");
 /** Saves a key in the Windows Credential Manager and hands it to the running engine; "" deletes it. */
 export const setDesktopKey = (name: string, value: string) => call<void>("set_key", { name, value });
 export const openDesktopDataFolder = () => call<void>("open_data_folder");
+/** Shows a file that was downloaded since the app started in its folder; `id` comes from the shell (lib/saveFile.ts). */
+export const showDownload = (id: number) => call<void>("show_download", { id });
 
 /** The window has no title bar of its own: components/WindowControls.tsx draws the buttons. */
 export const windowAction = (action: "minimize" | "toggle_maximize" | "close") => call<void>(`plugin:window|${action}`);
