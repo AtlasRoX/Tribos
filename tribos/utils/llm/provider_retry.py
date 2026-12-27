@@ -21,6 +21,7 @@ import asyncio
 import logging
 import random
 import time
+import urllib.request
 from typing import Any
 
 import httpx
@@ -78,9 +79,51 @@ def _log(request: httpx.Request, attempt: int, started: float, response: httpx.R
     )
 
 
+def proxy_for(url: httpx.URL) -> str | None:
+    """The proxy this computer uses for the address (HTTPS_PROXY, ALL_PROXY, NO_PROXY or the system settings). httpx
+    reads them only for its own transport, so a client with a transport of ours has to look them up itself."""
+    found = urllib.request.getproxies()
+    proxy = found.get(url.scheme) or found.get("all")
+    if not proxy or urllib.request.proxy_bypass(url.host):
+        return None
+    return proxy if "://" in proxy else f"http://{proxy}"
+
+
+class _AsyncRoute(httpx.AsyncBaseTransport):
+    """Direct, or through the proxy the environment names for the address."""
+
+    def __init__(self) -> None:
+        self._by_proxy: dict[str | None, httpx.AsyncHTTPTransport] = {}
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        proxy = proxy_for(request.url)
+        if proxy not in self._by_proxy:
+            self._by_proxy[proxy] = httpx.AsyncHTTPTransport(proxy=proxy)
+        return await self._by_proxy[proxy].handle_async_request(request)
+
+    async def aclose(self) -> None:
+        for transport in self._by_proxy.values():
+            await transport.aclose()
+
+
+class _Route(httpx.BaseTransport):
+    def __init__(self) -> None:
+        self._by_proxy: dict[str | None, httpx.HTTPTransport] = {}
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        proxy = proxy_for(request.url)
+        if proxy not in self._by_proxy:
+            self._by_proxy[proxy] = httpx.HTTPTransport(proxy=proxy)
+        return self._by_proxy[proxy].handle_request(request)
+
+    def close(self) -> None:
+        for transport in self._by_proxy.values():
+            transport.close()
+
+
 class RetryingAsyncTransport(httpx.AsyncBaseTransport):
     def __init__(self, inner: httpx.AsyncBaseTransport | None = None, **policy: Any) -> None:
-        self._inner = inner or httpx.AsyncHTTPTransport()
+        self._inner = inner or _AsyncRoute()
         self._policy = _Policy(**policy)
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
@@ -112,7 +155,7 @@ class RetryingAsyncTransport(httpx.AsyncBaseTransport):
 
 class RetryingTransport(httpx.BaseTransport):
     def __init__(self, inner: httpx.BaseTransport | None = None, **policy: Any) -> None:
-        self._inner = inner or httpx.HTTPTransport()
+        self._inner = inner or _Route()
         self._policy = _Policy(**policy)
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:

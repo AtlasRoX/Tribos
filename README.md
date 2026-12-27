@@ -441,5 +441,4 @@ commented template.
 
 Made by **ChronoStrider Engineering**.
 
-Tribos stands on SymPy, SciPy, mpmath, Pint, Lean 4, Tesseract, KaTeX, FastAPI, Next.js and Tauri. Demo video: music by
-Sascha Ende ([ende.app](https://ende.app), CC BY 4.0); voiceover by [ElevenLabs](https://elevenlabs.io).
+Tribos stands on SymPy, SciPy, mpmath, Pint, Lean 4, Tesseract, KaTeX, FastAPI, Next.js and Tauri.
