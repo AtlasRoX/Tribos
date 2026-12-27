@@ -336,6 +336,8 @@ _SETTINGS: Sequence[Setting] = (
             min=100, max=1000000),
     Setting("TRIBOS_PDE_MAX_GRID_2D", "int", 6400, "Largest number of grid points in a 2D PDE solve (80 x 80).", _SIM,
             min=100, max=1000000),
+    Setting("TRIBOS_SOLVER_TIMEOUT_S", "float", 300.0, "Seconds one ODE simulation or parameter scan may run. A run that stands "
+            "still ends earlier and says where.", _SIM, min=5.0, max=3600.0),
     Setting("TRIBOS_PDE_MAX_SECONDS", "float", 20.0, "Wall-clock limit of one PDE solve, convergence study included.",
             _SIM, min=1.0, max=600.0),
     Setting("TRIBOS_PDE_MAX_SNAPSHOTS", "int", 25, "Snapshots one PDE solve returns.", _SIM, min=2, max=200),

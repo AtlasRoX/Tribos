@@ -91,7 +91,8 @@ async def ask(run: RunContext, system: str, messages: list[tuple[str, str]] | st
     chat += [AIMessage(content=t) if role == "assistant" else HumanMessage(content=t) for role, t in turns]
     reply: Any = None
     try:
-        llm = ao.get_llm(model_name=name, api_key=run.api_key, **llm_kwargs)
+        # The client's own limit (LLM_TIMEOUT, 60 s) would end a long reply before timeout_s does.
+        llm = ao.get_llm(model_name=name, api_key=run.api_key, timeout=timeout_s, **llm_kwargs)
         reply = await asyncio.wait_for(llm.ainvoke(chat), timeout_s)
     finally:
         if allocation is not None and budget is not None:

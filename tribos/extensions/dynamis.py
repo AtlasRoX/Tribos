@@ -26,10 +26,12 @@ from tribos.dynamis.schemas import (
 
 def _wrap_executor(tool_name: str, fn: Callable[..., dict[str, Any]]) -> Callable[..., Any]:
     def _exec(**kwargs: Any) -> Any:
+        from tribos.dynamis.stepping import one_time_limit
         from tribos.tools.registry import ErrorType, ToolResult
 
         try:
-            data = fn(**kwargs)
+            with one_time_limit():
+                data = fn(**kwargs)
             cid = str(data.get("canonical_id") or "")
             canonical_ids = {"computation_id": cid} if cid else {}
             return ToolResult(
@@ -125,6 +127,10 @@ def register_tools(registry: Any) -> None:
         ),
     ]
 
+    from tribos.dynamis.stepping import time_limit
+
+    # An integration stops itself at its time limit and says how far it came; the registry only stands behind that.
+    integrating = {"dynamis_simulate_ode", "dynamis_parameter_scan"}
     for name, desc, schema, fn, tags in specs:
         from .calibration import run_ode_fit_tool
 
@@ -136,7 +142,7 @@ def register_tools(registry: Any) -> None:
                 adapter_type=AdapterType.LOCAL_COMPUTE,
                 input_schema=schema,
                 canonical_id_types=["computation_id"],
-                timeout_seconds=60.0,
+                timeout_seconds=time_limit() + 30.0 if name in integrating else 60.0,
                 tags=tags + (["user_data"] if name == "dynamis_fit_parameters" else []),
                 is_async=False,
             ),

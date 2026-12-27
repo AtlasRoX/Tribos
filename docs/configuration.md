@@ -17,7 +17,7 @@ Precedence for state directories: a specific variable (`TRIBOS_MEMORY_DIR`, `TRI
 `TRIBOS_UPLOAD_ROOT`, `TRIBOS_JOBS_DIR`, `TRIBOS_TOOL_CACHE_DIR`) wins over `TRIBOS_DATA_DIR`; with
 neither set, every store keeps its historical location under the workspace.
 
-272 variables.
+273 variables.
 
 ## State directories
 
@@ -295,6 +295,7 @@ neither set, every store keeps its historical location under the workspace.
 | `TRIBOS_SIMULATE_MAX_CONCURRENT` | int (1 to 32) | `2` | `app/backend/routers/simulate.py` | Interactive simulation calls one user may have running at once. |
 | `TRIBOS_SIMULATE_RATE_PER_MIN` | int (1 to 10000) | `60` | `app/backend/routers/simulate.py` | Interactive simulation calls one user may make per minute. |
 | `TRIBOS_SIMULATE_TIMEOUT_S` | float (1 to 60) | `10.0` | `app/backend/routers/simulate.py` | Seconds one interactive simulate, bifurcation or vector-field call may run. |
+| `TRIBOS_SOLVER_TIMEOUT_S` | float (5 to 3600) | `300.0` | `tribos/dynamis/stepping.py` | Seconds one ODE simulation or parameter scan may run. A run that stands still ends earlier and says where. |
 
 ## TRIBOS_SANDBOX_*: Code sandbox
 

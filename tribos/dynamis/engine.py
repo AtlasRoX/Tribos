@@ -221,10 +221,15 @@ def integrate_system(
             [float(initial_state[n]) for n in names], t_span, step_size=step_size, num_steps=num_steps,
         )
         return solution, exprs, syms
+    from .stepping import Watch, refuse_undefined_start
+
+    start = np.array([float(initial_state[n]) for n in names])
+    refuse_undefined_start(np.asarray(function(float(t_span[0]), start), dtype=float), names)
+    watch = Watch(names, t_span)
     solution = integrate.solve_ivp(
         lambda t, y: np.asarray(function(t, y), dtype=float).ravel(), t_span,
         [float(initial_state[n]) for n in names], t_eval=times, method=method,
-        rtol=1e-8, atol=1e-10, dense_output=dense_output,
+        rtol=1e-8, atol=1e-10, dense_output=dense_output, events=watch,
     )
     if not solution.success or solution.y.shape[1] != len(times) or not np.isfinite(solution.y).all():
         # The step size collapsing while |y| has grown by many orders of magnitude is a singularity, not a solver
@@ -236,7 +241,7 @@ def integrate_system(
             peak = float(np.max(np.abs(dense(t_last))))
             if not np.isfinite(peak) or peak > 1e6 * y0:
                 raise FiniteTimeBlowUp(t_last, peak / y0, solution.message)
-        raise RuntimeError(f"ODE integration failed ({solution.message})")
+        raise RuntimeError(f"ODE integration failed ({solution.message}) {watch.where()}. {watch.advice()}")
     return solution, exprs, syms
 
 
@@ -291,6 +296,7 @@ def dynamis_simulate_ode(
     if not initial_state or not isinstance(initial_state, dict):
         raise ValueError("initial_state must be a non-empty dict of state variable -> initial float value.")
 
+    from .stepping import run_until
     from .unit_check import check_units
 
     unit_check = check_units(rhs, units, parameters, definitions, stop_when, left_out)  # as written; refuses what they rule out
@@ -314,13 +320,16 @@ def dynamis_simulate_ode(
     if stop_when:
         if fixed:
             raise ValueError("stop_when needs an adaptive method such as DOP853, not RK4.")
-        whole, _exprs, symbols = integrate_system(rhs, initial_state, (t0, tf), parameters, str(method), t_eval, dense_output=True)
+        t_symbol, symbols, derivatives = _build_ode_exprs(rhs, state_names, parameters)
         text = inline_definitions({"stop_when": str(stop_when)}, definitions)["stop_when"]
         condition = safe_parse_expr(text, local_dict={**{str(k): sp.Float(float(v)) for k, v in (parameters or {}).items()},
                                                       **dict(zip(state_names, symbols, strict=True))})
         if not condition.free_symbols or condition.free_symbols - set(symbols):
             raise ValueError(f"stop_when {stop_when!r} must be an expression of the states, such as \"y\" for the moment y is zero again.")
-        found = _first_crossing(whole, sp.lambdify(symbols, condition, modules=ARRAY_MODULES), t0, tf)
+        slope = sp.lambdify((t_symbol, symbols), derivatives, modules=ARRAY_MODULES)
+        found = run_until(lambda t, y: np.asarray(slope(t, y), dtype=float).ravel(), sp.lambdify(symbols, condition, modules=ARRAY_MODULES),
+                          _first_crossing, [float(initial_state[n]) for n in state_names], (t0, tf), str(method), state_names,
+                          rtol=1e-8, atol=1e-10)
         if found is None:
             raise ValueError(f"{stop_when} does not become zero between t = {t0:g} and {tf:g}. Give a longer t_span.")
         tf, stopped = found, {"when": f"{stop_when} = 0", "t": found, "note": "the final values are those at this moment"}
