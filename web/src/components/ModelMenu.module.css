@@ -6,7 +6,7 @@
 
 .trigger {
   min-width: 0;
-  max-width: 190px;
+  max-width: 270px;
 }
 
 .icon {
@@ -61,7 +61,7 @@
   border-top: 1px solid var(--border-subtle);
 }
 
-@media (max-width: 720px) {
+@container (max-width: 480px) {
   /* The menu lines up with the composer, not with this small button: it would leave the window on the left. */
   .root.root {
     position: static;
@@ -76,7 +76,10 @@
   }
 
   .root .trigger {
-    padding: 0 8px;
+    flex-shrink: 0;
+    justify-content: center;
+    width: min(36px, 10.9cqw);
+    padding: 0;
   }
 
   .root .trigger > svg:last-child {

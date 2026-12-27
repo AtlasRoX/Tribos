@@ -1594,13 +1594,87 @@ button.composer-pill {
 }
 
 .composer-pill {
-  min-width: 0;
+  flex-shrink: 0;
   white-space: nowrap;
 }
 
-.composer-pill-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
+.composer-pill > svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.composer-pill-icon {
+  justify-content: center;
+  width: 36px;
+  padding: 0;
+}
+
+/* The row under the question. The names of the tools are shown whole or not at all; only the model's name may be cut.
+   What fits depends on the row and not on the window: the side bar and an open panel take width too. */
+.composer-toolbar {
+  container: composer-toolbar / inline-size;
+  position: relative;
+  z-index: 100; /* its menus open over the conversation */
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.composer-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.composer-settings {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  min-width: 0;
+}
+
+.composer-settings > .send-btn {
+  flex-shrink: 0;
+  margin-left: 4px;
+}
+
+@container composer-toolbar (max-width: 640px) {
+  .composer-pill:has(.composer-pill-label) {
+    justify-content: center;
+    width: 36px;
+    padding: 0;
+  }
+
+  .composer-pill-label {
+    display: none;
+  }
+}
+
+@container composer-toolbar (max-width: 480px) {
+  .composer-pill-word {
+    display: none;
+  }
+}
+
+/* The smallest phones: all buttons stay on the row, a little closer together. */
+@container composer-toolbar (max-width: 330px) {
+  .composer-tools,
+  .composer-settings {
+    gap: 0;
+  }
+
+  .composer-pill-icon,
+  .composer-pill:has(.composer-pill-label) {
+    width: 10.9cqw;
+  }
+
+  .composer-pill:has(.composer-pill-word) {
+    padding: 0 6px;
+  }
 }
 
 .composer textarea::placeholder {
@@ -1677,13 +1751,6 @@ kbd {
 @media (max-width: 720px) {
   .composer-dock {
     padding: 6px 12px 8px;
-  }
-  /* Narrow screens: icon-only pills keep the toolbar on one row (names stay in aria-label/title). */
-  .composer-pill .composer-pill-label {
-    display: none;
-  }
-  .composer-pill {
-    padding: 6px 8px;
   }
 }
 

@@ -2846,15 +2846,8 @@ export default function TribosAssistant() {
                   <UnitHintsRow text={inputMessage} />
                 </div>
               )}
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: "8px",
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0, position: "relative" }}>
+              <div className="composer-toolbar">
+                <div className="composer-tools">
                   <ComposerAttachButton
                     attached={attachedDatasets}
                     onAttach={(a) => setAttachedDatasets((p) => (p.some((x) => x.id === a.id) ? p : [...p, a].slice(0, 5)))}
@@ -2867,15 +2860,13 @@ export default function TribosAssistant() {
 
                   <button
                     type="button"
-                    className="composer-pill"
+                    className="composer-pill composer-pill-icon"
                     onClick={() => imageInputRef.current?.click()}
                     disabled={canSteer || composerImages.length >= MAX_IMAGES}
                     title="Add an image of the question (or paste or drop one). Its text is read and checked against the image, and you review it before sending."
                     aria-label="Add an image of the question"
-                    style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}
                   >
-                    <ImagePlus style={{ width: 16, height: 16, flexShrink: 0 }} />
-                    <span className="composer-pill-label">Image</span>
+                    <ImagePlus aria-hidden="true" />
                   </button>
                   <input
                     ref={imageInputRef}
@@ -2897,11 +2888,9 @@ export default function TribosAssistant() {
                     onClick={() => setIsWebSearchEnabled((prev) => !prev)}
                     title={isWebSearchEnabled ? "Papers and the web are searched. Click to turn off" : "Search papers and the web for this question"}
                     aria-label={`Toggle web search, currently ${isWebSearchEnabled ? "enabled" : "disabled"}`}
-                    style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}
                   >
-                    <Globe style={{ width: 16, height: 16, flexShrink: 0 }} />
+                    <Globe aria-hidden="true" />
                     <span className="composer-pill-label">Search</span>
-                    
                   </button>
 
                   <button
@@ -2912,15 +2901,13 @@ export default function TribosAssistant() {
                     onClick={() => setRunInBackground((prev) => !prev)}
                     title={runInBackground ? "The next question runs in the background. Click to turn off" : "Run the next question in the background and keep working"}
                     aria-label={`Toggle background execution, currently ${runInBackground ? "enabled" : "disabled"}`}
-                    style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}
                   >
-                    <Clock style={{ width: 16, height: 16, flexShrink: 0 }} />
+                    <Clock aria-hidden="true" />
                     <span className="composer-pill-label">Background</span>
-                    
                   </button>
                 </div>
 
-                <div style={{ display: "flex", alignItems: "center", gap: "8px", flexShrink: 0 }}>
+                <div className="composer-settings">
                   <ModelMenu
                     groups={modelGroups(availableModels, sessionKeys, noModel ? "" : modelInUse)}
                     current={noModel ? "" : modelInUse}
