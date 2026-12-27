@@ -456,6 +456,8 @@ def compared_equations(answer: str, tool_results: Mapping[str, Any] | None) -> l
                 try:
                     if a is not None and (_has_rate(a) or _has_rate(b)):
                         left = _along(a, flow, defined)
+                        if left is not None and isinstance(a, sp.Symbol) and not left.free_symbols:
+                            continue  # "v_impact = sqrt(x'^2 + y'^2)" with v_impact = 25.93: a value at one moment
                         if left is not None and right is not None:
                             verdicts.append(flow.same(left, right))
                     elif conserved and right is not None and (first is None or isinstance(first, sp.Symbol)):

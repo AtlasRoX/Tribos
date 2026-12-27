@@ -48,13 +48,44 @@ def nothing_left_to_work_out(run: RunContext) -> bool:
     if not record:
         return False
     if record.get("answered"):
-        return not (record.get("flags") or record.get("stopped") or record.get("not_done"))
+        return not (_differing(run) or record.get("flags") or record.get("stopped") or record.get("not_done"))
     if not record.get("simulation"):
         return False
     if session_answered(run):
         data = run.tool_results[CODEACT].data
         return not data.get("doubts") and (data.get("second_run") or {}).get("agrees") is not False
     return True
+
+
+def _handed_over(run: RunContext) -> dict[str, Any]:
+    """The confirmed results of the engineering loop, as the writer gets them."""
+    from ...agentic.engineering_loop import SUMMARY_TOOL
+
+    return next((r.data for r in (run.tool_results or {}).values() if getattr(r, "tool_name", "") == SUMMARY_TOOL
+                 and getattr(r, "success", False) and isinstance(getattr(r, "data", None), dict)), {})
+
+
+def _differing(run: RunContext) -> list[str]:
+    return [str(d) for d in _handed_over(run).get("two_solutions_differ") or []]
+
+
+async def _compare_with_loop(run: RunContext, data: dict[str, Any]) -> None:
+    """The results of the engineering loop next to those of the Python session. One that the session contradicts is no longer
+    handed over as confirmed: the writer is told both values."""
+    from ...harness.result_consistency import against_session
+
+    handed = _handed_over(run)
+    rows = [r for r in handed.get("confirmed_results") or [] if isinstance(r, dict)]
+    found = against_session(rows, data.get("cells") or []) if rows and data.get("stopped") == "final answer" else None
+    if found is None:
+        return
+    said = [f"{d['quantity']}: the engineering steps gave {d['value']:g} {d['unit']}, the Python session {d['session']}" for d in found["differ"]]
+    if said:
+        names = {d["quantity"] for d in found["differ"]}
+        handed["confirmed_results"] = [r for r in rows if str(r.get("quantity") or "result")[:120] not in names]
+        handed["two_solutions_differ"] = said
+    await run.emit("two_solutions", "The two solutions differ" if said else "Compared the two solutions",
+                   "; ".join(said)[:600] if said else f"{found['agree']} of {found['of']} results also come from the Python session")
 
 
 def simulation_open(run: RunContext) -> bool:
@@ -144,9 +175,11 @@ def simulation_note(run: RunContext) -> list[str]:
     if not record:
         return []
     if record.get("answered"):
+        differ = [f"TWO SOLUTIONS DIFFER: {'; '.join(differing)}. Work out from the other computed results which value is right, state "
+                  "that one, and do not state the other."] if (differing := _differing(run)) else []
         given = "; ".join(f"{name} = {f'{value:.8g} {unit}'.strip()}" for name, value, unit in confirmed_values(run.tool_results)[:6])
         if not given:
-            return []
+            return differ
         other = value_as_given(run.tool_results)
         if other:
             words = " and ".join(f'"{w}"' for w in other.get("words") or [])
@@ -162,7 +195,7 @@ def simulation_note(run: RunContext) -> list[str]:
                           "and with these numbers. Call a quantity conserved only if these equations conserve it. ") if solved else ""
         return [f"COMPUTED RESULT: the tools computed {given}. {with_length}{with_equations}That is the final result of the answer, rounded sensibly. Do not "
                 "work it out again by hand: show the equations with their numbers and say how they were solved. If you find that the "
-                "computation used other numbers than the question gives, say which, and give no final value instead of another one."]
+                "computation used other numbers than the question gives, say which, and give no final value instead of another one.", *differ]
     if session_answered(run):
         twice = run.tool_results[CODEACT].data.get("second_run") or {}
         differ = [f"{v['value']:.6g} and then {v['again']:.6g}" for v in twice.get("values") or [] if not v["agrees"]]
@@ -284,6 +317,8 @@ async def run_codeact(run: RunContext) -> None:
     mark_layer(run, "codeact", worked=ok)
     await run.emit("codeact", "Worked the problem in Python",
                    f"{data['ok_cells']} of {data['steps']} cells ran; {data['stopped']}", status="done" if ok else "error")
+    if ok:
+        await _compare_with_loop(run, data)
 
 
 __all__ = ["halved_lengths", "nothing_left_to_work_out", "run_codeact", "run_last_program", "simulation_note", "simulation_open", "wants_codeact"]
