@@ -47,15 +47,28 @@
   transform: rotate(180deg);
 }
 
-@media (max-width: 480px) {
+/* The approach stays in the button's name for assistive technology and in the menu. */
+@container (max-width: 700px) {
   .triggerFramework {
     display: none;
+  }
+
+  .triggerText:has(.triggerFramework)::first-letter {
+    text-transform: uppercase;
+  }
+}
+
+@container (max-width: 480px) {
+  /* The menu lines up with the composer: next to this button it would leave the window on the left. */
+  .root {
+    position: static;
   }
 
   .trigger {
     padding: 0 6px;
   }
 
+  .triggerWord,
   .triggerChevron {
     display: none;
   }

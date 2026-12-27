@@ -97,7 +97,8 @@ export function ChatGPTEffortControl({
       >
         <span className={styles.triggerText}>
           {framework.id !== "auto" && <span className={styles.triggerFramework}>{framework.title}, </span>}
-          {framework.id !== "auto" ? effort.name.toLowerCase() : effort.name} effort
+          {framework.id !== "auto" ? effort.name.toLowerCase() : effort.name}
+          <span className={styles.triggerWord}> effort</span>
         </span>
         <ChevronDown className={styles.triggerChevron} aria-hidden="true" />
       </button>

@@ -135,7 +135,7 @@ export function ComposerAttachButton({
     <div className={styles.attach} ref={rootRef}>
       <button
         type="button"
-        className="composer-pill"
+        className={attached.length ? "composer-pill" : "composer-pill composer-pill-icon"}
         onClick={() => {
           setNotice(null);
           setMenuOpen((o) => !o);
@@ -146,10 +146,14 @@ export function ComposerAttachButton({
         aria-label={attached.length ? `Attach a dataset (${attached.length} attached)` : "Attach a dataset"}
         title={`Attach a dataset (${extensionList(limits)})`}
         data-active={attached.length > 0 ? "true" : undefined}
-        style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
       >
-        <Paperclip style={{ width: 13, height: 13, flexShrink: 0 }} aria-hidden="true" />
-        <span className="composer-pill-label">{attached.length ? `${attached.length} attached` : "Attach"}</span>
+        <Paperclip aria-hidden="true" />
+        {attached.length > 0 && (
+          <span>
+            {attached.length}
+            <span className="composer-pill-word"> attached</span>
+          </span>
+        )}
       </button>
 
       {menuOpen && (
