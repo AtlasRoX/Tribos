@@ -2,6 +2,12 @@
 
 <!-- version list -->
 
+## v1.6.5 (2026-12-27)
+
+### Bug Fixes
+
+- **dynamis**: Equations whose units do not agree are not solved
+
 ## v1.6.4 (2026-12-27)
 
 ### Features
