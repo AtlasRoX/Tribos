@@ -4,11 +4,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod backend;
+mod downloads;
 mod keys;
 
 use std::sync::Arc;
 
 use backend::{Backend, Endpoint, Runtime};
+use downloads::Downloads;
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, RunEvent, State, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_opener::OpenerExt;
@@ -48,6 +50,12 @@ fn open_data_folder(app: AppHandle, engine: State<'_, Engine>) -> Result<(), Str
     app.opener().open_path(engine.data_dir().to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
 }
 
+#[tauri::command(async)]
+fn show_download(id: usize, app: AppHandle, downloads: State<'_, Downloads>) -> Result<(), String> {
+    let path = downloads.path(id).ok_or("This file was not downloaded by Tribos")?;
+    app.opener().reveal_item_in_dir(path).map_err(|e| e.to_string())
+}
+
 fn is_page(url: &Url) -> bool {
     url.origin().ascii_serialization() == PAGE_ORIGIN
 }
@@ -78,7 +86,15 @@ fn main() {
                 .build(),
         )
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![backend_info, restart_backend, list_keys, set_key, open_data_folder])
+        .manage(Downloads::default())
+        .invoke_handler(tauri::generate_handler![
+            backend_info,
+            restart_backend,
+            list_keys,
+            set_key,
+            open_data_folder,
+            show_download
+        ])
         .setup(|app| {
             // Not %LOCALAPPDATA%\Tribos: that is where the per-user installer puts the program.
             let data_dir = app.path().app_local_data_dir()?.join("data");
@@ -101,6 +117,7 @@ fn main() {
                     }
                     inside
                 })
+                .on_download(downloads::on_download)
                 .on_new_window(move |url, _features| {
                     if url.scheme() == "blob" {
                         return NewWindowResponse::Allow; // a preview of a file the answer produced

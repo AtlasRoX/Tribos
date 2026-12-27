@@ -104,6 +104,8 @@ Never commit `.env`. Tests must not need the network: use the fakes in `tests/fa
   - The engine's port and token change on every launch. Browser storage must be filed under `DESKTOP_HISTORY_KEY`
     (`web/src/lib/desktop.ts`), never under the address.
   - The page may call only the commands listed in `build.rs` and granted in `capabilities/main.json`.
+  - Save files with `saveFile` (`web/src/lib/saveFile.ts`) and copy with `copyText` (`web/src/lib/clipboard.ts`): they
+    tell the user what happened. For any other short message use `pushAlert` (`web/src/lib/alerts.ts`).
   - Keep `import app.backend.main` light: heavy packages are imported on first use and warmed up after start.
 - **Research projects.** `tribos/agentic/campaign.py` stores and drives them. Loop mode (the default in the app) is `tribos/agentic/research/`: charter, parallel tests with independent replication, findings ledger, a judge with deterministic evidence rules, adaptive stopping, time estimate and a thesis. Thesis exports (Chromium PDF, DOCX, bundle) are `tribos/export/thesis.py`; the web view is `web/src/components/campaigns/ResearchLab.tsx`. See [docs/agentic/research-loop.md](docs/agentic/research-loop.md).
   - Between rounds only the `CampaignState` travels, worked out by `state_reducer.reduce_state` (pure code, fixed token ceiling). Never pass a transcript, an earlier analysis or a model-written summary to the judge or the planner.

@@ -13,6 +13,7 @@ loopback port; the port and the access token are new at every launch. The user n
 | `check_runtime.py` | Real operations that prove the bundled Python works |
 | `src-tauri/src/main.rs` | The window, and the commands the page may call |
 | `src-tauri/src/backend.rs` | Starts, watches and stops the engine |
+| `src-tauri/src/downloads.rs` | Tells the page where a download was saved, and shows it in its folder |
 | `src-tauri/src/keys.rs` | API keys in the Windows Credential Manager |
 | `src-tauri/build.rs`, `src-tauri/capabilities/main.json` | The list of those commands, and the permission for each |
 | `src-tauri/installer/hooks.nsh` | What the installer does before it copies or removes files |
