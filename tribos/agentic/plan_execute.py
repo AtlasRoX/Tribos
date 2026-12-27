@@ -27,6 +27,7 @@ import re
 from typing import Any
 
 from ..agents.evidence_need import is_closed_computation, is_self_contained
+from ..dynamis.unit_check import DISAGREE, NOT_STATED
 from .budget import BudgetExhausted
 from .config import AGENTIC, DEBATE, DIRECT_ROUTES, MATH_DIRECT_ROUTES, env_flag, env_float, env_int
 from .executor import PlanExecutor
@@ -53,6 +54,8 @@ from .planner import (
 from .runtime import AgentPhase, PhaseOutcome, register_phase
 
 logger = logging.getLogger(__name__)
+
+MAX_UNIT_CORRECTIONS = 2  # how often a plan is sent back because the units of a simulation do not agree
 
 
 def plan_mode() -> str:
@@ -123,6 +126,12 @@ def link_recoveries(nodes: list[PlanNode], tool_results: dict[str, Any]) -> list
             links.append({"step": node.id, "recovered_by": later.id, "tool": node.tool})
             break
     return links
+
+
+def unit_refusals(nodes: list[PlanNode]) -> list[str]:
+    """What the next plan has to correct in each call that was refused for its units."""
+    return [f"Send {n.tool} again, corrected ({n.id}: {n.purpose[:80]}). {n.error}" for n in nodes
+            if n.status == "error" and (n.error or "").startswith((DISAGREE, NOT_STATED))]
 
 
 def _dropped_ids(payload: dict[str, Any], graph: PlanGraph) -> set[str]:
@@ -449,10 +458,20 @@ class PlanExecutePhase(AgentPhase):
                 executor = PlanExecutor(state, results=results, failed=failed, prior_calls=prior_calls(state, all_nodes))
                 await executor.run(graph)
 
+                # A simulation refused for its units is corrected at once. It costs no replan: the joiner sees 200
+                # characters of an error and could finish without the simulation.
+                to_correct = unit_refusals(graph.nodes) if artifact.get("unit_corrections", 0) < MAX_UNIT_CORRECTIONS else []
+                if to_correct:
+                    artifact["unit_corrections"] = artifact.get("unit_corrections", 0) + 1
                 if mode == "react":
+                    missing = to_correct or None
                     round_no += 1
                     if round_no >= react_steps:
                         break
+                    continue
+                if to_correct:
+                    missing = to_correct
+                    round_no += 1
                     continue
                 if artifact["replans"] >= budget.max_replans or budget.exhausted():
                     break

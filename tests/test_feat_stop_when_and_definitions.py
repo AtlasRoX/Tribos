@@ -23,7 +23,7 @@ QUESTION = ("A sphere with a mass of 1.2 kg and a diameter of 120 mm leaves the 
 SPHERE = {"rhs": {"x": "vx", "y": "vy", "vx": "-k*speed*vx", "vy": "-g - k*speed*vy"}, "definitions": {"speed": "sqrt(vx**2 + vy**2)"},
           "initial_state": {"x": 0.0, "y": 0.0, "vx": 32 * math.cos(math.radians(28)), "vy": 32 * math.sin(math.radians(28))},
           "parameters": {"k": 0.5 * 1.225 * 0.35 * math.pi * 0.06**2 / 1.2, "g": 9.81}, "t_span": [0.0, 10.0], "method": "DOP853",
-          "stop_when": "y", "units": {"x": "m", "y": "m"}}
+          "stop_when": "y", "units": {"x": "m", "y": "m", "vx": "m/s", "vy": "m/s", "t": "s", "k": "1/m", "g": "m/s^2"}}
 
 
 def test_one_call_finds_where_the_sphere_lands():

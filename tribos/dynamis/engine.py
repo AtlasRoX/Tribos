@@ -157,6 +157,10 @@ def inline_definitions(rhs: dict[str, str], definitions: dict[str, str] | None) 
     bad = [n for n in definitions if not re.fullmatch(r"[A-Za-z_]\w*", str(n))]
     if bad:
         raise ValueError(f"Not a valid name in definitions: {', '.join(map(str, bad))}.")
+    from .unit_check import without_arguments
+
+    definitions = {str(n): str(e) for n, e in definitions.items()}
+    definitions = {n: without_arguments(e, definitions) for n, e in definitions.items()}
     pattern = re.compile(r"(?<![\w.])(" + "|".join(sorted(map(re.escape, definitions), key=len, reverse=True)) + r")(?!\w)")
 
     def written_out(text: str) -> str:
@@ -169,7 +173,7 @@ def inline_definitions(rhs: dict[str, str], definitions: dict[str, str] | None) 
             text = new
         raise ValueError("The definitions refer to each other in a circle.")
 
-    return {name: written_out(str(expr)) for name, expr in rhs.items()}
+    return {name: written_out(without_arguments(str(expr), definitions)) for name, expr in rhs.items()}
 
 
 def _first_crossing(solution: Any, function: Any, t0: float, tf: float) -> float | None:
@@ -250,11 +254,14 @@ def dynamis_simulate_ode(
     units: dict[str, str] | None = None,
     definitions: dict[str, str] | None = None,
     stop_when: str | None = None,
+    left_out: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Integrate a stated ODE system, using fixed-step RK4 or SciPy's adaptive solvers as requested.
 
     definitions: helper quantities worked out from the states, usable in rhs and stop_when. stop_when: an expression of the
-    states; the run ends at the first time after the start at which it becomes zero, and the final values are those there."""
+    states; the run ends at the first time after the start at which it becomes zero, and the final values are those there.
+    units: of t, the states and the parameters. An equation whose units contradict each other is not solved (unit_check).
+    left_out: quantities whose value is 1, with their units, that the equations may leave out."""
     invariant_expr_str: str | None = None
     preset_defaults: dict[str, float] = {}
     given_state = dict(initial_state or {})
@@ -284,6 +291,9 @@ def dynamis_simulate_ode(
     if not initial_state or not isinstance(initial_state, dict):
         raise ValueError("initial_state must be a non-empty dict of state variable -> initial float value.")
 
+    from .unit_check import check_units
+
+    unit_check = check_units(rhs, units, parameters, definitions, stop_when, left_out)  # as written; refuses what they rule out
     rhs = inline_definitions(rhs, definitions)
     state_names = list(rhs.keys())
     for name in state_names:
@@ -437,6 +447,8 @@ def dynamis_simulate_ode(
     }
     if cross_check is not None:
         result["cross_check"] = cross_check
+    if unit_check is not None:
+        result["unit_check"] = unit_check
     if blow_up is not None:
         result["blow_up"] = blow_up
     if analytic_reference:

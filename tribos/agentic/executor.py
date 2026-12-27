@@ -20,6 +20,7 @@ import time
 from collections.abc import Iterable
 from typing import Any
 
+from ..dynamis.unit_check import DISAGREE, quantities_of_one, states_units, unstated_units
 from ..tools.arg_repair import adjustment_text
 from .config import env_int
 from .control import RunCancelled
@@ -52,6 +53,8 @@ def tool_display_name(tool: str) -> str:
     return f"{agent} · {rest.replace('_', ' ')}" if rest else agent
 
 PHASE = "plan_execute"
+MAX_UNIT_REQUESTS = 2  # rounds of calls that are sent back because the units are not all stated
+ERROR_CHARS = 700  # a refusal for its units names the equation, both terms and what to correct
 
 
 def _explain_problem(problem: str, args: dict[str, Any]) -> str:
@@ -94,6 +97,7 @@ class PlanExecutor:
         self.dispatch_log: list[str] = []  # node ids in dispatch order (tests and the artifact use it)
         self.finish_log: list[str] = []
         self.known_ids: set[str] = set(self.results) | set(self.failed)
+        self._ask_for_units: bool | None = None  # settled by the first call of this round that lacks units
 
     async def _node_step(self, node: PlanNode, status: str, text: str) -> None:
         title = tool_display_name(node.tool) + (f": {node.purpose}" if node.purpose else "")
@@ -148,6 +152,18 @@ class PlanExecutor:
                     wired.setdefault(str(key), item)
         return {**args, "inputs": wired} if wired else args
 
+    def _units_to_add(self, tool: str, inputs: dict[str, Any]) -> str:
+        """The units a simulation lacks when the question gives its values with units. It is asked for in two rounds at
+        most; after them the call runs, and its result says what was not checked."""
+        if tool != "dynamis_simulate_ode" or not states_units(self.state.clean_query or self.state.query or ""):
+            return ""
+        request = unstated_units(inputs)
+        if request and self._ask_for_units is None:
+            rounds = int(self.state.bag.get("unit_requests") or 0)
+            self._ask_for_units = rounds < MAX_UNIT_REQUESTS
+            self.state.bag["unit_requests"] = rounds + 1
+        return request[:ERROR_CHARS] if request and self._ask_for_units else ""
+
     async def _run_node(self, node: PlanNode) -> None:
         t0 = time.perf_counter()
         state = self.state
@@ -160,6 +176,11 @@ class PlanExecutor:
             node.seconds = round(time.perf_counter() - t0, 3)
             return
         node.resolved_args = args if isinstance(args, dict) else dict(node.args)
+        if node.tool == "dynamis_simulate_ode":
+            # From the question, never from the model: it says which missing factor changes no number.
+            node.resolved_args = {k: v for k, v in node.resolved_args.items() if k != "left_out"}
+            if ones := quantities_of_one(self.state.clean_query or self.state.query or ""):
+                node.resolved_args["left_out"] = ones
         call_args = node.resolved_args
         entry = state.registry.get_entry(node.tool) if state.registry is not None else None
         inputs = validated_inputs(entry, call_args) if entry is not None else None
@@ -168,6 +189,10 @@ class PlanExecutor:
             # registry's own repairs: nothing is dispatched, and the planner sees why in the joiner's observations.
             problem = schema_problem(entry, call_args, set()) or "the arguments do not match the tool's schema"
             node.status, node.error = "error", f"rejected before dispatch: {_explain_problem(problem, call_args)}"[:300]
+            node.seconds = round(time.perf_counter() - t0, 3)
+            return
+        if inputs is not None and (request := self._units_to_add(node.tool, inputs)):
+            node.status, node.error = "error", request
             node.seconds = round(time.perf_counter() - t0, 3)
             return
         if inputs is not None:
@@ -202,7 +227,8 @@ class PlanExecutor:
             self.results[node.id] = res
         else:
             node.status = "error"
-            node.error = str(getattr(res, "error", "") or "tool call failed")[:300]
+            node.error = str(getattr(res, "error", "") or "tool call failed")
+            node.error = node.error[:ERROR_CHARS if node.error.startswith(DISAGREE) else 300]
 
     async def run(self, graph: PlanGraph) -> PlanGraph:
         pending: dict[str, PlanNode] = {n.id: n for n in graph.nodes if n.status == "pending"}
