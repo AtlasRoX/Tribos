@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field
 
 from app.backend import warmup
 from app.backend.auth import get_current_user
+from app.backend.routers.files import PASSIVE_CONTENT
 from tribos.agentic.campaign import (
     CAMPAIGN_ID_RE,
     STAGE_KEYS,
@@ -184,7 +185,8 @@ async def campaign_file(campaign_id: str = CampaignIdPath, name: str = Path(...,
     if os.path.dirname(path) != base or not os.path.isfile(path):
         raise HTTPException(status_code=404, detail="File not found")
     return FileResponse(path, media_type="image/svg+xml" if name.endswith(".svg") else "image/png",
-                        headers={"Cache-Control": "private, max-age=3600"})
+                        headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff",
+                                 "Content-Security-Policy": PASSIVE_CONTENT})
 
 
 @router.post("/{campaign_id}/cancel")

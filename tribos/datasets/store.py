@@ -25,6 +25,7 @@ from collections.abc import AsyncIterable, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 
+from tribos.config.settings import get_int
 from tribos.utils.files import replace_file
 
 from .models import (
@@ -128,10 +129,7 @@ def total_cap_bytes() -> int:
 
 
 def max_datasets() -> int:
-    try:
-        return int(os.getenv("TRIBOS_UPLOAD_MAX_DATASETS", "50"))
-    except ValueError:
-        return 50
+    return int(get_int("TRIBOS_UPLOAD_MAX_DATASETS"))
 
 
 def sanitize_display_name(filename: str) -> str:

@@ -13,6 +13,9 @@ from tribos.files.store import get_file_store
 
 router = APIRouter(prefix="/api/files", tags=["files"])
 
+# A file made by a run may be HTML or SVG: opened from this address it must not act as a page of the application.
+PASSIVE_CONTENT = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox"
+
 
 @router.get("/{file_id}")
 async def download_file(file_id: str, inline: bool = Query(default=False),
@@ -25,4 +28,5 @@ async def download_file(file_id: str, inline: bool = Query(default=False),
     return FileResponse(path, media_type=meta.get("media_type") or "application/octet-stream", headers={
         "Content-Disposition": f"{disposition}; filename=\"{meta['name']}\"; filename*=UTF-8''{quote(meta['name'])}",
         "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": PASSIVE_CONTENT,
     })

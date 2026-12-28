@@ -57,11 +57,12 @@ class PreflightGate:
             eq
             and isinstance(eq, str)
             and "=" in eq
-            and tool_name in ("dynamis_solve_ode", "dynamis_eval", "engcalc")
+            and tool_name != "physis_units"  # comparing the two sides is what that tool is called for
         ):
             res = cls.verify_equation_units(eq)
-            if not res.get("homogeneous", True):
-                reason = f"Dimensional mismatch in tool '{tool_name}' argument '{eq}': lhs={res.get('lhs_dim')} vs rhs={res.get('rhs_dim')}"
+            # An equation in symbols ("u_t = D*u_xx") has no units to compare and is no mismatch.
+            if not res.get("homogeneous", True) and res.get("lhs_dimensionality") and res.get("rhs_dimensionality"):
+                reason = f"Dimensional mismatch in tool '{tool_name}' argument '{eq}': lhs={res.get('lhs_dimensionality')} vs rhs={res.get('rhs_dimensionality')}"
                 return False, reason
 
         return True, "Pre-flight checks passed"

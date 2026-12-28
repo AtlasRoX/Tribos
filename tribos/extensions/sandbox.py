@@ -202,21 +202,32 @@ def run_calcula_python(code: str, dataset_ids: list[str] | None = None, timeout_
     return _run_python_impl(CALCULA_RUN_TOOL, code, dataset_ids or [], timeout_s, inputs)
 
 
+MAX_WHOLE_FILE_BYTES = 200 * 2**20
+
+
 def _describe_resolved_file(inp: Any) -> dict[str, Any]:
     ext = os.path.splitext(inp.path)[1].lower()
     if inp.kind == "table" or ext in (".csv", ".tsv", ".xlsx", ".parquet", ".json"):
         import pandas as pd
 
+        from tribos.datasets.validators import MAX_TABLE_ROWS
+
+        most = MAX_TABLE_ROWS + 1
+        if ext in (".parquet", ".json") and os.path.getsize(inp.path) > MAX_WHOLE_FILE_BYTES:
+            # These two are read whole, whatever the number of rows asked for.
+            raise ValueError(f"The file is larger than {MAX_WHOLE_FILE_BYTES // 2**20} MB; read it in parts in the sandbox.")
         if ext == ".tsv" or inp.sep == "\t":
-            df = pd.read_csv(inp.path, sep="\t")
+            df = pd.read_csv(inp.path, sep="\t", nrows=most)
         elif ext == ".xlsx":
-            df = pd.read_excel(inp.path)
+            df = pd.read_excel(inp.path, nrows=most)
         elif ext == ".parquet":
             df = pd.read_parquet(inp.path)
         elif ext == ".json":
             df = pd.read_json(inp.path)
         else:
-            df = pd.read_csv(inp.path)
+            df = pd.read_csv(inp.path, nrows=most)
+        partial = len(df) > MAX_TABLE_ROWS
+        df = df.head(MAX_TABLE_ROWS)
         cols = [{"name": str(c), "dtype": str(t), "missing": int(df[c].isna().sum())} for c, t in list(df.dtypes.items())[:100]]
         numeric = df.select_dtypes(include="number")
         summary_stats: dict[str, Any] = {}
@@ -231,6 +242,7 @@ def _describe_resolved_file(inp: Any) -> dict[str, Any]:
             "n_columns": int(df.shape[1]),
             "columns": cols,
             "summary_statistics": summary_stats,
+            **({"note": f"Only the first {MAX_TABLE_ROWS:,} rows were read; the counts and statistics are theirs."} if partial else {}),
             "head": df.head(5).to_dict(orient="records"),
         }
 
@@ -238,7 +250,11 @@ def _describe_resolved_file(inp: Any) -> dict[str, Any]:
         import h5py
 
         datasets_info: list[dict[str, Any]] = []
+        from tribos.datasets.validators import check_hdf5_structure
+
         with h5py.File(inp.path, "r") as f:
+            check_hdf5_structure(f)  # no links out of the file, no virtual or external data
+
             def _visit(name: str, obj: Any) -> None:
                 if isinstance(obj, h5py.Dataset) and len(datasets_info) < 100:
                     datasets_info.append({
@@ -366,7 +382,8 @@ def register_tools(registry: Any) -> None:
             input_schema=CalculaDescribeDatasetInput,
             canonical_id_types=["dataset_id", "computation_id"],
             timeout_seconds=30.0,
-            tags=["analysis", "dataset", "schema", "describe", "table", "hdf5", "mat"],
+            # `user_data`: it reads a file one user uploaded, so a recorded call is never replayed (provenance/rerun.py).
+            tags=["analysis", "dataset", "schema", "describe", "table", "hdf5", "mat", "user_data"],
         ),
         executor=describe_dataset,
     )

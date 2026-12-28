@@ -19,6 +19,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..utils.paths import harness_dir
+
 
 @dataclass
 class ConversationTurn:
@@ -50,7 +52,7 @@ class SessionMemory:
 
     def __init__(self, db_path: str | Path | None = None) -> None:
         if db_path is None:
-            db_dir = Path.home() / ".tribos_memory"
+            db_dir = harness_dir("session_memory.sqlite3")
             db_dir.mkdir(parents=True, exist_ok=True)
             self.db_path = str(db_dir / "session_memory.sqlite3")
         else:

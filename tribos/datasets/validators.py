@@ -441,15 +441,17 @@ def validate_table(
     except Exception as exc:
         raise ValidationFailure("table_unreadable", "The measurement table could not be parsed.") from exc
     # A table is an ordinary table (x, y measurements, results, a few rows): only a declared expression-matrix
-    # orientation, or gene and cell labels, make it a cells-by-genes matrix (audit AUDIT-108: a two-column `x,y`
-    # table was refused as "1 genes", a short one as "2 cells").
+    # orientation, or DNA barcodes next to gene names, make it a cells-by-genes matrix (audit AUDIT-108: a two-column
+    # `x,y` table was refused as "1 genes", a short one as "2 cells"). Names that read like genes are not enough: the
+    # sensor tags T101, PT102 and FT103 do as well.
     if orientation is None:
         row_labels = [str(v) for v in timecourse.iloc[:500, 0].tolist()] if len(timecourse.columns) else []
         col_labels = [str(c) for c in timecourse.columns[1:]]
         inferred_matrix, _basis = infer_table_orientation(row_labels, col_labels)
+        gene_axis, cell_axis = (col_labels, row_labels) if inferred_matrix == "cells_by_genes" else (row_labels, col_labels)
+        barcodes = sum(bool(_BARCODE_RE.match(label)) for label in cell_axis)
         # A matrix has many genes: one gene-like header ("y", "E_GPa") is not a reason to treat a table as one.
-        gene_axis = col_labels if inferred_matrix == "cells_by_genes" else row_labels
-        if inferred_matrix is None or len(gene_axis) < 5:
+        if inferred_matrix is None or len(gene_axis) < 5 or barcodes < 0.6 * len(cell_axis):
             table = timecourse
             if len(table.columns) > 1 and str(table.columns[0]).startswith("Unnamed: 0"):
                 table = table.set_index(table.columns[0])  # a written DataFrame index, not a data column

@@ -135,12 +135,21 @@ class SageBackend:
     def run(self, request: ExecutionRequest) -> dict[str, Any]:
         from tribos.axiom.sagemath import run_sagemath_code
 
-        report = run_sagemath_code(
-            request.code,
-            timeout_s=int(request.timeout_s or 120),
-            memory_mb=int(request.memory_mb or 2048),
-            max_output_kb=int(request.max_output_kb or 256),
-        )
+        from .runner import queue_wait_s, run_semaphore
+
+        timeout_s = int(request.timeout_s or 120)
+        slots = run_semaphore()  # the same limit on programs at one time as for Python
+        if not slots.acquire(timeout=queue_wait_s(timeout_s)):
+            return empty_report("error", "too many programs are running; try again shortly")
+        try:
+            report = run_sagemath_code(
+                request.code,
+                timeout_s=timeout_s,
+                memory_mb=int(request.memory_mb or 2048),
+                max_output_kb=int(request.max_output_kb or 256),
+            )
+        finally:
+            slots.release()
         # The Sage report uses its own key names; normalise them to the shared contract.
         return {
             "status": report.get("status", "error"),
@@ -153,6 +162,7 @@ class SageBackend:
             "error": report.get("error"),
             "violations": report.get("violations") or [],
             "limits": report.get("limits") or {},
+            "notes": report.get("notes") or [],
             "failure_class": report.get("failure_class"),
             "canonical_id": report.get("canonical_id", ""),
         }

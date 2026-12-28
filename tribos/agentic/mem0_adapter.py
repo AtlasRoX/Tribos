@@ -7,6 +7,8 @@ authoritative invalidation, and an outage-resilient durable event queue.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 import datetime
 import hashlib
@@ -31,6 +33,18 @@ MOCK_EMBEDDER_ERROR = (
     "The mock Mem0 embedder makes random vectors, so a search would recall unrelated memories. It is for tests only: "
     "set TRIBOS_MEM0_EMBEDDER_PROVIDER to huggingface, openai, gemini or langchain."
 )
+
+
+@contextmanager
+def _connection(path: str | Path) -> Iterator[sqlite3.Connection]:
+    """One transaction on a connection that is closed again: `with sqlite3.connect()` commits and leaves it open."""
+    conn = sqlite3.connect(path, timeout=5.0)
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 
 class Mem0Unavailable(RuntimeError):
@@ -104,7 +118,7 @@ class Mem0Adapter:
         return self._custom_embedder is None and self.embedder_provider == "mock" and "PYTEST_CURRENT_TEST" not in os.environ
 
     def _init_companion_db(self) -> None:
-        with sqlite3.connect(self.companion_db) as conn:
+        with _connection(self.companion_db) as conn:
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS memory_companion (
                     memory_id TEXT PRIMARY KEY,
@@ -212,7 +226,7 @@ class Mem0Adapter:
             raise ValueError("project_id must be a non-empty string")
 
     def _get_companion_entry(self, memory_id: str) -> dict[str, Any] | None:
-        with sqlite3.connect(self.companion_db) as conn:
+        with _connection(self.companion_db) as conn:
             conn.row_factory = sqlite3.Row
             row = conn.execute("SELECT * FROM memory_companion WHERE memory_id = ?", (memory_id,)).fetchone()
             return dict(row) if row else None
@@ -244,7 +258,7 @@ class Mem0Adapter:
         # Record into companion database for authoritative state tracking
         now = time.time()
         created_items = res.get("results") if isinstance(res, dict) else (res if isinstance(res, list) else [])
-        with sqlite3.connect(self.companion_db) as conn:
+        with _connection(self.companion_db) as conn:
             for item in created_items:
                 mid = item.get("id") or item.get("memory_id")
                 if mid:
@@ -282,7 +296,7 @@ class Mem0Adapter:
         results = raw.get("results", []) if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
 
         # Fetch companion states for invalidation and ownership check
-        with sqlite3.connect(self.companion_db) as conn:
+        with _connection(self.companion_db) as conn:
             conn.row_factory = sqlite3.Row
             rows = conn.execute(
                 "SELECT * FROM memory_companion WHERE user_id = ? AND project_id = ?",
@@ -357,7 +371,7 @@ class Mem0Adapter:
         raw = mem.get_all(user_id=str(user_id), filters=filters, limit=limit * 2)
         results = raw.get("results", []) if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
 
-        with sqlite3.connect(self.companion_db) as conn:
+        with _connection(self.companion_db) as conn:
             conn.row_factory = sqlite3.Row
             rows = conn.execute(
                 "SELECT * FROM memory_companion WHERE user_id = ? AND project_id = ?",
@@ -391,7 +405,7 @@ class Mem0Adapter:
         mem = self.get_memory()
         res = mem.update(memory_id, data)
 
-        with sqlite3.connect(self.companion_db) as conn:
+        with _connection(self.companion_db) as conn:
             conn.execute(
                 "UPDATE memory_companion SET updated_at = ? WHERE memory_id = ?",
                 (time.time(), str(memory_id)),
@@ -408,7 +422,7 @@ class Mem0Adapter:
         mem = self.get_memory()
         res = mem.delete(memory_id)
 
-        with sqlite3.connect(self.companion_db) as conn:
+        with _connection(self.companion_db) as conn:
             conn.execute("DELETE FROM memory_companion WHERE memory_id = ?", (str(memory_id),))
         return bool(res)
 
@@ -433,7 +447,7 @@ class Mem0Adapter:
             raise PermissionError(f"Memory {memory_id} not found or access denied.")
 
         now = time.time()
-        with sqlite3.connect(self.companion_db) as conn:
+        with _connection(self.companion_db) as conn:
             conn.execute("""
                 UPDATE memory_companion
                 SET status = 'invalidated', invalidation_reason = ?, invalidated_at = ?, superseded_by = ?, updated_at = ?
@@ -475,7 +489,7 @@ class DurableMemoryQueue:
 
     def _init_db(self) -> None:
         Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
-        with sqlite3.connect(self.db_path) as conn:
+        with _connection(self.db_path) as conn:
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS memory_events (
                     event_id TEXT PRIMARY KEY,
@@ -519,7 +533,7 @@ class DurableMemoryQueue:
             event_id = idempotency_key
 
         now = time.time()
-        with sqlite3.connect(self.db_path) as conn:
+        with _connection(self.db_path) as conn:
             conn.execute("""
                 INSERT OR IGNORE INTO memory_events
                 (event_id, user_id, project_id, operation, payload_json, state, attempts, error, lease_id, lease_expires_at, created_at, updated_at, next_retry_at)
@@ -533,7 +547,7 @@ class DurableMemoryQueue:
         lease_id = uuid.uuid4().hex[:12]
         expires_at = now + lease_duration_s
 
-        with sqlite3.connect(self.db_path) as conn:
+        with _connection(self.db_path) as conn:
             conn.row_factory = sqlite3.Row
             # Claim rows atomically
             conn.execute("""
@@ -601,7 +615,7 @@ class DurableMemoryQueue:
                     )
 
                 # Mark delivered
-                with sqlite3.connect(self.db_path) as conn:
+                with _connection(self.db_path) as conn:
                     conn.execute("""
                         UPDATE memory_events
                         SET state = 'delivered', attempts = ?, lease_id = NULL, lease_expires_at = NULL, updated_at = ?
@@ -612,7 +626,7 @@ class DurableMemoryQueue:
                 logger.warning("Mem0 event %s dispatch error (attempt %d): %s", event_id, attempts, exc)
                 delay = min(300.0, 2.0 ** attempts)
                 new_state = "pending" if attempts < 5 else "failed"
-                with sqlite3.connect(self.db_path) as conn:
+                with _connection(self.db_path) as conn:
                     conn.execute("""
                         UPDATE memory_events
                         SET state = ?, attempts = ?, error = ?, lease_id = NULL, lease_expires_at = NULL, updated_at = ?, next_retry_at = ?
@@ -658,7 +672,7 @@ class DurableMemoryQueue:
             params.append(state)
         query += " ORDER BY created_at DESC LIMIT 100"
 
-        with sqlite3.connect(self.db_path) as conn:
+        with _connection(self.db_path) as conn:
             conn.row_factory = sqlite3.Row
             rows = conn.execute(query, params).fetchall()
             return [dict(r) for r in rows]

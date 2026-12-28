@@ -36,6 +36,7 @@ logger = logging.getLogger(__name__)
 
 ALLOWED_TYPES = {"image/png", "image/jpeg", "image/webp", "image/bmp", "image/tiff", "application/pdf"}
 PDF_TYPE = "application/pdf"
+MAX_PAGE_SIDE = 20_000  # pixels
 PDF_SCALE = 2.0  # render scale (144 dpi): small print stays legible for recognition
 MAX_TEXT_CHARS = 8000
 _NUMBER_RE = re.compile(r"(?<![\w.])\d+(?:\.\d+)?(?![\w.])")
@@ -78,6 +79,36 @@ class ImageReading:
         return asdict(self)
 
 
+# A picture of a few hundred bytes can claim billions of pixels, and decoding it takes the memory it claims: the size
+# in the header is checked first. 120 megapixels take 360 MB.
+MAX_DECODE_PIXELS = 120_000_000
+
+
+def _check_claimed_size(data: bytes) -> None:
+    import io
+    import warnings
+
+    from PIL import Image, UnidentifiedImageError
+
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", Image.DecompressionBombWarning)
+            with Image.open(io.BytesIO(data)) as header:
+                w, h = header.size
+    except Image.DecompressionBombError as exc:
+        raise ImageReadError(f"The image has more than {MAX_DECODE_PIXELS // 10**6} megapixels.") from exc
+    except (UnidentifiedImageError, OSError, SyntaxError, ValueError) as exc:
+        raise ImageReadError("The file could not be decoded as an image.") from exc
+    if w * h > MAX_DECODE_PIXELS:
+        raise ImageReadError(f"The image has more than {MAX_DECODE_PIXELS // 10**6} megapixels.")
+
+
+def _page_scale(width: float, height: float) -> float:
+    """The render scale of a PDF page (in points): a page may be any size, its picture may not."""
+    area, side = max(width * height, 1.0), max(width, height, 1.0)
+    return float(min(PDF_SCALE, (ocr.MAX_PIXELS / area) ** 0.5, MAX_PAGE_SIDE / side))
+
+
 def _decode(data: bytes, content_type: str) -> Any:
     import cv2
     import numpy as np
@@ -87,6 +118,7 @@ def _decode(data: bytes, content_type: str) -> Any:
     limit = int(get_int("TRIBOS_VISION_MAX_MB")) * 1024 * 1024
     if len(data) > limit:
         raise ImageReadError(f"The image is larger than {limit // (1024 * 1024)} MB.")
+    _check_claimed_size(data)
     image = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
     if image is None:
         raise ImageReadError("The file could not be decoded as an image.")
@@ -176,7 +208,7 @@ def _pdf_pages(data: bytes) -> tuple[list[tuple[Any, str]], int]:
                 layer = page.get_textpage().get_text_range() or ""
             except Exception:  # noqa: BLE001 - no text layer
                 layer = ""
-            bitmap = page.render(scale=PDF_SCALE).to_pil().convert("RGB")
+            bitmap = page.render(scale=_page_scale(*page.get_size())).to_pil().convert("RGB")
             pages.append((np.ascontiguousarray(np.asarray(bitmap)[:, :, ::-1]), layer.replace("\r\n", "\n").strip()))
         return pages, total
     finally:
@@ -186,7 +218,7 @@ def _pdf_pages(data: bytes) -> tuple[list[tuple[Any, str]], int]:
 async def read_image(data: bytes, content_type: str = "", filename: str = "image") -> ImageReading:
     """Read one image, or each page of a PDF, into question text (see the module docstring)."""
     started = time.time()
-    key = (hashlib.sha256(data).hexdigest(), vlm.provider())
+    key = (hashlib.sha256(data).hexdigest(), vlm.provider(), (content_type or "").lower())
     cached = _CACHE.get(key)
     if cached is not None:
         _CACHE.move_to_end(key)
@@ -218,7 +250,7 @@ async def _read_uncached(data: bytes, content_type: str, filename: str) -> Image
     async def one(i: int, img: Any, layer: str) -> ImageReading:
         async with gate:
             draft = layer if len(layer) >= MIN_TEXT_LAYER_CHARS else None
-            return await _read_decoded(img, data + bytes([i]), filename, text_layer=draft)
+            return await _read_decoded(img, data + i.to_bytes(4, "big"), filename, text_layer=draft)
 
     readings = list(await asyncio.gather(*(one(i, img, layer) for i, (img, layer) in enumerate(pages))))
     first = readings[0]

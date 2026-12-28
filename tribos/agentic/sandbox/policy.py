@@ -194,6 +194,62 @@ def _is_text(node: ast.AST | None) -> bool:
     return isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and _is_text(node.func.value)
 
 
+_FORMAT_CALLS = ("format", "format_map", "vformat")
+_TEXT_BUILDERS = {"chr", "bytes", "bytearray", "decode", "translate", "replace", "fromhex", "format", "format_map"}
+_HOLE = "\x00"  # a part of a text that is only known at runtime
+
+
+def _pieces(node: ast.AST | None, names: dict[str, list[ast.AST]], depth: int = 0) -> list[str]:
+    """What a text expression can be, with _HOLE for each part that is not written out."""
+    if node is None or depth > 8:
+        return [_HOLE]
+    if isinstance(node, ast.Constant):
+        return [node.value if isinstance(node.value, str) else _HOLE]
+    if isinstance(node, ast.JoinedStr):
+        return ["".join(v.value if isinstance(v, ast.Constant) and isinstance(v.value, str) else _HOLE for v in node.values)]
+    if isinstance(node, ast.IfExp):
+        return (_pieces(node.body, names, depth + 1) + _pieces(node.orelse, names, depth + 1))[:16]
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _pieces(node.left, names, depth + 1), _pieces(node.right, names, depth + 1)
+        return [a + b for a in left for b in right][:16]
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult):
+        text = node.left if _is_text(node.left) else node.right
+        return [t * 2 for t in _pieces(text, names, depth + 1)]
+    if isinstance(node, ast.Name) and node.id in names:
+        return [t for value in names[node.id][:8] for t in _pieces(value, names, depth + 1)][:16]
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "join" and node.args):
+        parts = node.args[0]
+        if isinstance(parts, (ast.List, ast.Tuple)):
+            out = [""]
+            for i, part in enumerate(parts.elts):
+                between = _pieces(node.func.value, names, depth + 1)[0] if i else ""
+                out = [a + between + b for a in out for b in _pieces(part, names, depth + 1)][:16]
+            return out
+        if isinstance(parts, (ast.GeneratorExp, ast.ListComp)):
+            return _pieces(parts.elt, names, depth + 1)
+    return [_HOLE]
+
+
+def _open_field(text: str) -> bool:
+    """A replacement field whose name is not written out: "{0._" + x, or a brace that is never closed."""
+    i, depth, spec = 0, 0, False
+    while i < len(text):
+        c = text[i]
+        if depth == 0 and text[i:i + 2] in ("{{", "}}"):
+            i += 2
+            continue
+        if c == "{":
+            depth, spec = depth + 1, False
+        elif c == "}":
+            depth, spec = max(0, depth - 1), depth > 1
+        elif c == ":" and depth:
+            spec = True
+        elif c == _HOLE and depth and not spec:
+            return True
+        i += 1
+    return depth > 0
+
+
 def _query_reaches_objects(text: str) -> bool:
     """A DataFrame.query expression that does more than compare columns: '@' names, attributes, method calls."""
     if "@" in text or "__" in text:
@@ -221,6 +277,54 @@ class _Checker(ast.NodeVisitor):
         self.input_names = input_names
         self.allowed_roots = allowed_roots
         self.violations: list[str] = []
+        self.texts: dict[str, list[ast.AST]] = {}
+
+    def remember_names(self, tree: ast.AST) -> None:
+        """What each name of the code is bound to, for format templates that are put together in steps."""
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign):
+                targets, value = node.targets, node.value
+            elif isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)) and node.value is not None:
+                targets, value = [node.target], node.value
+            else:
+                continue
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    self.texts.setdefault(target.id, []).append(value)
+                elif isinstance(target, (ast.Tuple, ast.List)) and isinstance(value, (ast.Tuple, ast.List)):
+                    for t, v in zip(target.elts, value.elts, strict=False):
+                        if isinstance(t, ast.Name):
+                            self.texts.setdefault(t.id, []).append(v)
+
+    def _built(self, node: ast.AST | None, depth: int = 0) -> bool:
+        """The text is computed from characters, bytes or another template, so that nobody can read what it says."""
+        if isinstance(node, ast.Name):
+            return depth < 4 and any(self._built(v, depth + 1) for v in self.texts.get(node.id, []))
+        if isinstance(node, ast.Subscript):
+            return isinstance(node.slice, ast.Slice) and (_is_text(node.value) or self._built(node.value, depth)
+                                                          or any(_is_text(v) for v in self.texts.get(getattr(node.value, "id", ""), [])))
+        if isinstance(node, ast.BinOp):
+            if isinstance(node.op, ast.Mod):
+                return _is_text(node.left)
+            return self._built(node.left, depth) or self._built(node.right, depth)
+        if isinstance(node, ast.Call):
+            name = node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", "")
+            if name in _TEXT_BUILDERS:
+                return True
+            if name == "join" and node.args:
+                parts = node.args[0]
+                items = [parts.elt] if isinstance(parts, (ast.GeneratorExp, ast.ListComp)) else getattr(parts, "elts", [parts])
+                return any(self._built(p, depth) for p in items) or (
+                    isinstance(parts, ast.Call) and getattr(parts.func, "id", "") in ("map", "reversed", "sorted"))
+        return False
+
+    def _check_template(self, node: ast.AST, template: ast.AST | None) -> None:
+        """str.format() reads attributes of what it formats, so its template must be readable here: "{0._" + "_class__}" is not."""
+        texts = _pieces(template, self.texts)
+        if any(_FORMAT_DUNDER.search(t) for t in texts):
+            self.flag(node, "format strings that reach dunder attributes are not allowed")
+        elif self._built(template) or any(_open_field(t) for t in texts):
+            self.flag(node, "format() needs a template that is written out (use an f-string for computed parts)")
 
     def flag(self, node: ast.AST, message: str) -> None:
         line = getattr(node, "lineno", 0)
@@ -264,6 +368,8 @@ class _Checker(ast.NodeVisitor):
         elif node.attr in BANNED_ATTRIBUTES or node.attr in BANNED_NAMES:
             # Allowed packages re-export os/sys/subprocess as module attributes (pandas.io.common.os, ...).
             self.flag(node, f"attribute '.{node.attr}' is not allowed")
+        if node.attr in _FORMAT_CALLS:
+            self._check_template(node, node.value)
         self.generic_visit(node)
 
     def visit_Global(self, node: ast.Global) -> None:
@@ -293,6 +399,8 @@ class _Checker(ast.NodeVisitor):
                 self.flag(node, f"{name}() needs a plain string attribute name")
             elif target.value.startswith("__") or target.value in BANNED_ATTRIBUTES or target.value in BANNED_NAMES:
                 self.flag(node, f"{name}() of '{target.value}' is not allowed")
+            elif target.value in _FORMAT_CALLS:
+                self._check_template(node, node.args[0])
         if name == "open":
             self._check_open(node)
         if attr in WRITER_ATTRIBUTES:
@@ -304,10 +412,8 @@ class _Checker(ast.NodeVisitor):
         if (io_name and _IO_NAME_RE.match(io_name) and io_name not in WRITER_ATTRIBUTES
                 and io_name not in READER_FUNCTIONS and io_name not in READER_CLASSES):
             self._check_io_default_deny(node, io_name)
-        if attr in ("format", "format_map") and isinstance(func, ast.Attribute):
-            recv = func.value
-            if isinstance(recv, ast.Constant) and isinstance(recv.value, str) and "__" in recv.value:
-                self.flag(node, "format strings that reach dunder attributes are not allowed")
+        if attr in _FORMAT_CALLS and isinstance(func, ast.Attribute) and node.args and not _is_text(func.value):
+            self._check_template(node, node.args[0])  # str.format(template, x), Formatter().format(template, x)
         if attr == "query":
             self._check_query(node)
         if (attr or name) == "lambdify":
@@ -414,6 +520,7 @@ def check_code(
         return [f"syntax error at line {exc.lineno}: {exc.msg}"]
     allowed_roots = PROFILE_MODULE_ROOTS.get(profile, ALLOWED_MODULE_ROOTS)
     checker = _Checker({str(n) for n in (input_names or [])}, allowed_roots)
+    checker.remember_names(tree)
     checker.visit(tree)
     return checker.violations
 

@@ -19,13 +19,27 @@ import asyncio
 import json
 import logging
 import os
+import re
 import sys
+from collections.abc import Mapping
 from typing import Any
 
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
 PROTOCOL_VERSION = "2025-06-18"
+
+
+_SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL|DATABASE_URL|DSN", re.I)
+
+
+def _without_secrets(environ: Mapping[str, str]) -> dict[str, str]:
+    """The environment for a server that someone else wrote: without this program's keys. A server that needs one names it
+    in the `env` of its entry."""
+    from ..config.settings import REGISTRY
+
+    secret = {name.upper() for name, setting in REGISTRY.items() if setting.secret}
+    return {name: value for name, value in environ.items() if name.upper() not in secret and not _SECRET_NAME.search(name)}
 
 
 class MCPToolInput(BaseModel):
@@ -38,7 +52,7 @@ class StdioMCPClient:
     def __init__(self, name: str, command: list[str], cwd: str | None = None, env: dict[str, str] | None = None,
                  timeout_s: float = 60.0) -> None:
         self.name, self.command, self.cwd, self.timeout_s = name, command, cwd, timeout_s
-        self.env = {**os.environ, **(env or {})}
+        self.env = {**_without_secrets(os.environ), **(env or {})}
         self._proc: asyncio.subprocess.Process | None = None
         self._lock: asyncio.Lock | None = None
         self._loop: asyncio.AbstractEventLoop | None = None

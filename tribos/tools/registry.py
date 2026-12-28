@@ -11,7 +11,6 @@ import contextvars
 import functools
 import inspect
 import logging
-import os
 import threading
 import time
 from collections.abc import Callable
@@ -22,6 +21,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from tribos.config.settings import get_int
 from .tool_input import ToolInput, unknown_arguments
 
 logger = logging.getLogger(__name__)
@@ -98,7 +98,7 @@ _NATIVE_POOL: ThreadPoolExecutor | None = None
 def _native_pool() -> ThreadPoolExecutor:
     global _NATIVE_POOL
     if _NATIVE_POOL is None:
-        workers = max(1, int(os.getenv("TRIBOS_NATIVE_WORKERS", "4") or 4))
+        workers = int(get_int("TRIBOS_NATIVE_WORKERS"))
         _NATIVE_POOL = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="tribos-native")
     return _NATIVE_POOL
 
@@ -111,11 +111,7 @@ def _network_pool() -> ThreadPoolExecutor:
     until the socket gives up; a dedicated pool keeps such threads from exhausting asyncio's default executor."""
     global _NETWORK_POOL
     if _NETWORK_POOL is None:
-        try:
-            workers = int(os.getenv("TRIBOS_NETWORK_WORKERS", "16") or 16)
-        except ValueError:
-            workers = 16
-        _NETWORK_POOL = ThreadPoolExecutor(max_workers=max(1, workers), thread_name_prefix="tribos-net")
+        _NETWORK_POOL = ThreadPoolExecutor(max_workers=int(get_int("TRIBOS_NETWORK_WORKERS")), thread_name_prefix="tribos-net")
     return _NETWORK_POOL
 
 

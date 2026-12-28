@@ -160,7 +160,8 @@ async def export_message(fmt: ExportFormat, req: ExportRequest, user_id: str = D
         body = await asyncio.to_thread(_render, fmt, report)
     except ImportError as exc:
         lib = _LIBRARIES.get(fmt, "a renderer")
-        raise HTTPException(status_code=501, detail=f"{fmt.value} export needs {lib}, which is not available: {exc}") from exc
+        logger.warning("%s export is not available: %s", fmt.value, exc)
+        raise HTTPException(status_code=501, detail=f"{fmt.value} export needs {lib}, which is not available.") from exc
     filename = _filename(req.question, fmt)
     headers = {
         "Content-Disposition": f"attachment; filename=\"{filename}\"; filename*=UTF-8''{quote(filename)}",

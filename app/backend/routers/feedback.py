@@ -8,7 +8,6 @@ when the file is read (`latest_ratings`).
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import tempfile
@@ -20,10 +19,13 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
+from tribos.provenance.run_manifest import user_id_hash
 from app.backend.auth import get_current_user
+from app.backend.limits import UserRateLimiter
 
 router = APIRouter(prefix="/api/feedback", tags=["feedback"])
 _lock = threading.Lock()
+_rate = UserRateLimiter(60, 60.0)  # nobody rates an answer every second; the file grows by one line per call
 
 
 class FeedbackIn(BaseModel):
@@ -72,7 +74,8 @@ def latest_ratings(path: Path | None = None) -> dict[str, dict[str, Any]]:
 
 @router.post("")
 async def give_feedback(body: FeedbackIn, user_id: str = Depends(get_current_user)) -> dict[str, Any]:
-    row = {**body.model_dump(), "user": hashlib.sha256(user_id.encode()).hexdigest()[:16], "at": time.time()}
+    _rate.acquire_or_429(user_id, "Too many ratings in a short time; wait a moment before trying again.")
+    row = {**body.model_dump(), "user": user_id_hash(user_id), "at": time.time()}
     with _lock, feedback_path().open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(row, ensure_ascii=False) + "\n")
     return {"ok": True, "rating": body.rating}

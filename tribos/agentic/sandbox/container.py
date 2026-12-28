@@ -39,6 +39,7 @@ import tempfile
 import time
 from typing import Any
 
+from tribos.config.settings import get_int
 from .process import (
     RUN_PREFIX,
     dir_size_bytes,
@@ -50,6 +51,9 @@ from .process import (
 )
 
 logger = logging.getLogger(__name__)
+
+# What a program may print into the files on this computer before it is stopped.
+MAX_OUTPUT_FILE_BYTES = 64 * 1024 * 1024
 
 # The image the backend runs; pin it by digest in production.
 DEFAULT_IMAGE = "tribos-sandbox:local"
@@ -220,7 +224,7 @@ class ContainerBackend:
         return engine == "python"
 
     def run(self, request: Any) -> dict[str, Any]:
-        from .runner import _BOOTSTRAP, _empty, queue_wait_s, result_notes, run_semaphore
+        from .runner import _BOOTSTRAP, _empty, queue_wait_s, result_notes, run_semaphore, safe_input_name
 
         engine_path = _container_engine()
         if engine_path is None:
@@ -258,6 +262,8 @@ class ContainerBackend:
             # the ownership itself.
             _make_container_writable(out_dir)
             for name, src in dict(request.input_files or {}).items():
+                if not safe_input_name(name):
+                    return _empty("failed", f"invalid input file name {str(name)[:60]!r}")
                 if not src or not os.path.isfile(src):
                     return _empty("failed", f"input file {name} is not available")
                 shutil.copyfile(src, os.path.join(inputs_dir, name))
@@ -297,10 +303,10 @@ class ContainerBackend:
                 "install_guards": True,
                 "max_disk_bytes": max_disk_bytes,
                 "max_processes": max_processes,
-                "max_array_items": int(os.getenv("TRIBOS_SANDBOX_MAX_ARRAY_ITEMS", "25000")),
+                "max_array_items": int(get_int("TRIBOS_SANDBOX_MAX_ARRAY_ITEMS")),
                 "max_figures": int(request.max_figures if request.max_figures is not None else 6),
-                "figure_dpi": int(os.getenv("TRIBOS_SANDBOX_FIGURE_DPI", "120")),
-                "max_figure_bytes": int(os.getenv("TRIBOS_SANDBOX_MAX_FIGURE_BYTES", "3500000")),
+                "figure_dpi": int(get_int("TRIBOS_SANDBOX_FIGURE_DPI")),
+                "max_figure_bytes": int(get_int("TRIBOS_SANDBOX_MAX_FIGURE_BYTES")),
                 "max_tables": 5,
                 "max_table_rows": 50,
                 "allowed_modules": _allowed_modules(),
@@ -333,7 +339,7 @@ class ContainerBackend:
             # The container runtime's own stdout and stderr land here, in the run root. They are not inside
             # the io mount, which the container sees read-only.
             stdout_path, stderr_path = os.path.join(root, "stdout.txt"), os.path.join(root, "stderr.txt")
-            timed_out = False
+            timed_out = flooded = False
             try:
                 with open(stdout_path, "wb") as out_fh, open(stderr_path, "wb") as err_fh:
                     proc = subprocess.Popen(
@@ -350,10 +356,18 @@ class ContainerBackend:
                             request.on_spawn(proc)
                         except Exception:
                             pass
-                    try:
-                        proc.wait(timeout=timeout_s + 10)
-                    except subprocess.TimeoutExpired:
-                        timed_out = True
+                    # The runtime writes the program's output to these files on this computer, outside every limit of the
+                    # container: an endless print is stopped here.
+                    end = time.monotonic() + timeout_s + 10
+                    while True:
+                        try:
+                            proc.wait(timeout=0.25)
+                            break
+                        except subprocess.TimeoutExpired:
+                            flooded = max(os.path.getsize(stdout_path), os.path.getsize(stderr_path)) > MAX_OUTPUT_FILE_BYTES
+                            timed_out = time.monotonic() > end
+                            if flooded or timed_out:
+                                break
             finally:
                 if proc is not None and proc.poll() is None:
                     _stop_container(engine_path, container_name)
@@ -362,6 +376,15 @@ class ContainerBackend:
             seconds = round(time.perf_counter() - t0, 3)
             stdout = read_capped(stdout_path, max_output_bytes)
             stderr = read_capped(stderr_path, 8 * 1024, tail=True)
+            if flooded:
+                return _empty(
+                    "error",
+                    f"the program printed more than {MAX_OUTPUT_FILE_BYTES // (1024 * 1024)} MB and was stopped",
+                    stdout=stdout,
+                    stderr=stderr,
+                    seconds=seconds,
+                    limits={"backend": "container", "image": image},
+                )
             if timed_out:
                 return _empty(
                     "timeout",

@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from collections.abc import AsyncGenerator
 from typing import Any
 
@@ -27,6 +26,7 @@ from fastapi import APIRouter, Body, Depends, Header, HTTPException, Path, Query
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
 
+from tribos.config.settings import get_float
 from app.backend import warmup
 from app.backend.auth import get_current_user
 from app.backend.limits import RecentRequestIds
@@ -45,10 +45,7 @@ _SUBMITTING = "submitting"
 
 
 def _heartbeat_s() -> float:
-    try:
-        return max(0.05, float(os.getenv("TRIBOS_SSE_HEARTBEAT_S", "15")))
-    except ValueError:
-        return 15.0
+    return float(get_float("TRIBOS_SSE_HEARTBEAT_S"))
 
 
 def _check_id(job_id: str) -> None:
