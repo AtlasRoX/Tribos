@@ -134,6 +134,7 @@ export function PdeArtifact({ data }: { data: unknown }) {
   const f1 = useMemo(() => (is2d ? [] : frames1D(d)), [d, is2d]);
   const f2 = useMemo(() => (is2d ? frames2D(d) : []), [d, is2d]);
   const count = is2d ? f2.length : f1.length;
+  const sliderId = useId();
   const [index, setIndex] = useState<number | null>(null);
   const range = useMemo(() => (is2d ? valueRange(allValues2D(f2)) : valueRange(allValues1D(f1))), [is2d, f1, f2]);
   if (!count) return null;
@@ -187,9 +188,9 @@ export function PdeArtifact({ data }: { data: unknown }) {
         </div>
         {count > 1 && (
           <div className={styles.sliderRow}>
-            <label htmlFor="pde-time">Snapshot {at + 1} of {count}</label>
+            <label htmlFor={sliderId}>Snapshot {at + 1} of {count}</label>
             <input
-              id="pde-time"
+              id={sliderId}
               type="range"
               min={0}
               max={count - 1}

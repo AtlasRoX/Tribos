@@ -35,6 +35,7 @@ export function JobsPanel({
   refreshKey,
   onOpen,
   openDisabled,
+  ready = true,
 }: {
   backendUrl: string;
   authHeaders: AuthHeaders;
@@ -43,6 +44,8 @@ export function JobsPanel({
   onOpen: (job: JobSummary) => void;
   /** True while another answer is streaming; opening a job waits until it finishes. */
   openDisabled: boolean;
+  /** False until the address and the access token have been read. */
+  ready?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [jobs, setJobs] = useState<JobSummary[] | null>(null);
@@ -68,22 +71,22 @@ export function JobsPanel({
   }, [backendUrl]);
 
   useEffect(() => {
-    void load();
-  }, [load, refreshKey]);
+    if (ready) void load(); // not before the address and the token are known
+  }, [load, refreshKey, ready]);
 
   const { active, ended } = groupJobs(jobs ?? []);
   const activeCount = active.length;
 
   // Poll while the panel is open, or slowly while a job is still running (keeps the badge honest).
   useEffect(() => {
-    if (!open && activeCount === 0) return;
+    if (!ready || (!open && activeCount === 0)) return;
     const t = setInterval(() => void load(), open ? POLL_MS : POLL_MS * 4);
     return () => clearInterval(t);
-  }, [open, activeCount, load]);
+  }, [open, activeCount, load, ready]);
 
   useEffect(() => {
-    if (open) void load();
-  }, [open, load]);
+    if (open && ready) void load();
+  }, [open, load, ready]);
 
   const close = () => {
     setOpen(false);

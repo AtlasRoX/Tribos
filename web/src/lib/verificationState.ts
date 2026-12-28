@@ -79,7 +79,8 @@ function statementState(report: VerificationLike | null | undefined): Verificati
   const executionChecks = Array.isArray(report.numerical_execution_checks)
     ? report.numerical_execution_checks.filter((c: unknown): c is { name: string; passed: boolean } => Boolean(c && typeof c === "object" && "name" in c && "passed" in c && typeof c.passed === "boolean"))
     : [];
-  if (executionChecks.length && report.passed !== false && executionChecks.every((c) => c.passed) && defects.length === 0) {
+  const open = counts.contradicted + counts.unsupported + counts.not_checked;
+  if (executionChecks.length && report.passed !== false && executionChecks.every((c) => c.passed) && defects.length === 0 && open === 0) {
     return { kind: "checked", text: `${executionChecks.length} numerical execution checks passed; this does not certify every answer claim`, counts };
   }
   if (isPlaceholderReport(report)) {

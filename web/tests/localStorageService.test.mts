@@ -125,7 +125,7 @@ test("a full browser never deletes another investigation's conversation to make 
 });
 
 test("storage recovery: a fresh session reloads all intact investigations after failed writes", () => {
-  const { svc, localStorage } = setup(120_000);
+  const { svc } = setup(120_000);
   const ids: string[] = [];
   for (const id of ["alpha", "beta"]) {
     const thread = svc.createNewThread(id);

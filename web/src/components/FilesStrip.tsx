@@ -8,7 +8,7 @@ import React, { useState } from "react";
 import { Download, FileCode2, FileSpreadsheet, FileText, Image as ImageIcon, Loader2, PanelRightOpen } from "lucide-react";
 import { saveFile } from "@/lib/saveFile";
 import { openCode } from "@/lib/codePanel";
-import type { AuthHeaders } from "@/services/apiClient";
+import { ApiError, apiFetch, type AuthHeaders } from "@/services/apiClient";
 import styles from "./FilesStrip.module.css";
 
 export interface AnswerFile {
@@ -47,8 +47,9 @@ export function FilesStrip({ files, notes, backendUrl, authHeaders }: {
   const [error, setError] = useState("");
 
   const fetchBlob = async (f: AnswerFile, inline = false): Promise<Blob> => {
-    const res = await fetch(`${backendUrl}${f.url}${inline ? "?inline=1" : ""}`, { headers: authHeaders() });
-    if (!res.ok) throw new Error(res.status === 404 ? "This file is no longer available." : `Download failed (${res.status}).`);
+    const res = await apiFetch(`${backendUrl}${f.url}${inline ? "?inline=1" : ""}`, { headers: authHeaders() }, {
+      toError: (status) => new ApiError(status, status === 404 ? "This file is no longer available." : `Download failed (${status}).`),
+    });
     return res.blob();
   };
 

@@ -13,7 +13,7 @@ type Construction = { kind?: string; problem?: string; verdict?: string; best_pr
 export function ConstructionArtifact({ data }: { data: unknown }) {
   const d = (data && typeof data === "object" ? data : null) as Construction | null;
   if (!d || d.kind !== "construction_search" || !d.best_program) return null;
-  const candidate = JSON.stringify(d.candidate);
+  const candidate = JSON.stringify(d.candidate) ?? "";
   const beats = (d.verdict ?? "").startsWith("beats");
   return (
     <Card

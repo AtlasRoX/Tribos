@@ -6,6 +6,7 @@ import { Check, Copy, ExternalLink, TriangleAlert, X } from "lucide-react";
 import { copyText } from "@/lib/clipboard";
 import type { CitationEntry, ClaimSupport } from "@/types/citations";
 import { safeHref } from "@/lib/citations";
+import { onTabListKeyDown } from "@/lib/tabKeys";
 import styles from "@/components/Citations.module.css";
 
 export interface CitationPopoverProps {
@@ -256,13 +257,14 @@ export function CitationPopover({ id, entry, support, anchor, onClose }: Citatio
         {passage ? (
           <div className={styles.passageBlock}>
             {passages.length > 1 && (
-              <div className={styles.tabs} role="tablist" aria-label="Source passages">
+              <div className={styles.tabs} role="tablist" aria-label="Source passages" onKeyDown={onTabListKeyDown}>
                 {passages.map((p, i) => (
                   <button
                     key={p.passage_id || i}
                     type="button"
                     role="tab"
                     aria-selected={i === tab}
+                    tabIndex={i === tab ? 0 : -1}
                     className={`${styles.tab}${i === tab ? ` ${styles.tabActive}` : ""}`}
                     onClick={() => setTab(i)}
                   >

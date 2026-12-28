@@ -10,6 +10,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { copyText } from "@/lib/clipboard";
 import { saveFile } from "@/lib/saveFile";
+import { onTabListKeyDown } from "@/lib/tabKeys";
 import { closeCode, extensionFor, languageName, selectFile, useCodePanel } from "@/lib/codePanel";
 
 import { panelStyles } from "@/components/panel/SidePanel";
@@ -69,9 +70,9 @@ export function CodePanel() {
             </button>
           </header>
           {files.length > 1 && (
-            <div className={styles.tabs} role="tablist" aria-label="Files">
+            <div className={styles.tabs} role="tablist" aria-label="Files" onKeyDown={onTabListKeyDown}>
               {files.map((f, i) => (
-                <button key={`${f.name}-${i}`} type="button" role="tab" aria-selected={i === active}
+                <button key={`${f.name}-${i}`} type="button" role="tab" aria-selected={i === active} tabIndex={i === active ? 0 : -1}
                   className={`${styles.tab} ${i === active ? styles.tabActive : ""}`} onClick={() => selectFile(i)}>
                   {f.name}
                 </button>

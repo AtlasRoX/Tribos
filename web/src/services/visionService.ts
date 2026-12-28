@@ -164,6 +164,7 @@ export async function rotateImage(file: File): Promise<File> {
   ctx.translate(canvas.width, 0);
   ctx.rotate(Math.PI / 2);
   ctx.drawImage(bitmap, 0, 0);
+  bitmap.close();
   const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/png"));
   return blob ? new File([blob], file.name.replace(/\.[a-z]+$/i, "") + ".png", { type: "image/png" }) : file;
 }
@@ -181,6 +182,7 @@ export async function cropImage(file: File, box: { x: number; y: number; w: numb
   const ctx = canvas.getContext("2d");
   if (!ctx) return file;
   ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, sw, sh);
+  bitmap.close();
   const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/png"));
   return blob ? new File([blob], file.name.replace(/\.[a-z]+$/i, "") + "-crop.png", { type: "image/png" }) : file;
 }

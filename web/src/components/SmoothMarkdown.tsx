@@ -20,13 +20,15 @@ interface SmoothMarkdownProps {
   onReveal?: (text: string) => void;
   /** Computed values whose numbers in the final answer link to their cards. */
   linkedValues?: LinkedValue[];
+  /** The buttons beside the headings of the final answer. */
+  sectionActions?: boolean;
 }
 
 /**
  * Markdown revealed at a steady pace with a caret, ChatGPT/Claude style. Once the stream has ended and the
  * reveal has caught up, it renders exactly `content` through the regular (citation-aware) renderer.
  */
-export function SmoothMarkdown({ content, streaming, citations, initialText, onReveal, linkedValues }: SmoothMarkdownProps) {
+export function SmoothMarkdown({ content, streaming, citations, initialText, onReveal, linkedValues, sectionActions }: SmoothMarkdownProps) {
   const smooth = useSmoothText(content, streaming, ANSWER_SMOOTH_OPTIONS, { initialText });
 
   useEffect(() => {
@@ -35,7 +37,7 @@ export function SmoothMarkdown({ content, streaming, citations, initialText, onR
 
   // Reduced motion: no reveal animation, but live text still renders through the streaming view (static caret).
   if (!streaming && !smooth.animating) {
-    const final = <MarkdownRenderer content={content} citations={citations} linkedValues={linkedValues} />;
+    const final = <MarkdownRenderer content={content} citations={citations} linkedValues={linkedValues} sectionActions={sectionActions} />;
     // A hand-off whose final text was rewritten wholesale fades in rather than snapping.
     return smooth.rewrites ? <div className="smooth-crossfade">{final}</div> : final;
   }

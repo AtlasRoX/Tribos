@@ -207,9 +207,9 @@ export type ThesisFormat = "pdf" | "docx" | "md" | "html" | "bundle";
 
 /** The research thesis in one format, as a Blob plus its download name. */
 export async function fetchThesis(
-  backendUrl: string, authHeaders: AuthHeaders, id: string, format: ThesisFormat,
+  backendUrl: string, authHeaders: AuthHeaders, id: string, format: ThesisFormat, signal?: AbortSignal,
 ): Promise<{ blob: Blob; filename: string }> {
-  const res = await apiFetch(`${backendUrl}/api/campaigns/${enc(id)}/thesis?format=${format}`, { headers: authHeaders() });
+  const res = await apiFetch(`${backendUrl}/api/campaigns/${enc(id)}/thesis?format=${format}`, { headers: authHeaders(), signal });
   const cd = res.headers.get("content-disposition") || "";
   const m = /filename="([^"]+)"/.exec(cd);
   return { blob: await res.blob(), filename: m ? m[1] : `${id}.${format === "bundle" ? "zip" : format}` };
