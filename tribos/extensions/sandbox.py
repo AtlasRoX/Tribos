@@ -160,6 +160,8 @@ def _run_python_impl(
         "error": job_res.error or (job_res.stderr if job_res.exit_code != 0 else None),
         "timings": job_res.timings,
     }
+    if job_res.notes:
+        report["notes"] = job_res.notes
     if job_res.repaired_code:
         report["repaired_code"] = job_res.repaired_code
         report["repair_reason"] = job_res.repair_reason

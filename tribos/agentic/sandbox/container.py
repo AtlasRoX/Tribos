@@ -220,7 +220,7 @@ class ContainerBackend:
         return engine == "python"
 
     def run(self, request: Any) -> dict[str, Any]:
-        from .runner import _BOOTSTRAP, _empty, queue_wait_s, run_semaphore
+        from .runner import _BOOTSTRAP, _empty, queue_wait_s, result_notes, run_semaphore
 
         engine_path = _container_engine()
         if engine_path is None:
@@ -411,6 +411,7 @@ class ContainerBackend:
                 "error": payload.get("error"),
                 "violations": [],
                 "limits": limits,
+                "notes": result_notes(payload),
             }
         except Exception as exc:  # noqa: BLE001
             logger.warning("Container sandbox run failed: %s", exc, exc_info=True)

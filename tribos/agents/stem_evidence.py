@@ -610,6 +610,8 @@ def render_calcula(res: Any) -> list[str]:
     if stdout:
         out.append(f"<stdout>{_text(stdout)}</stdout>")
         body += 1
+    if body and d.get("notes"):
+        out.append(_notes(d["notes"]))
     for t in (d.get("tables") or [])[:3]:
         if isinstance(t, dict):
             out.append(
@@ -899,16 +901,23 @@ def render_computed_results(res: Any) -> list[str]:
     return out
 
 
+def _notes(notes: Any) -> str:
+    """What the sandbox noticed about a script's calls, such as a solver that stopped before the end of its span."""
+    return "".join(f'<note from="sandbox">{_text(n, 600)}</note>' for n in (notes if isinstance(notes, list) else [])[:3])
+
+
 def render_codeact(res: Any) -> list[str]:
     """The model's Python notebook for the question: printed values are computed; its summary is not checked."""
     d = _data(res)
     out = ['<python_session note="cells the model wrote and the sandbox ran for this question; printed outputs are '
            'computed values you may use; the session summary is the model\'s own reading, not a proof; numerical '
-           'exploration is evidence, not proof">']
+           'exploration is evidence, not proof; where a note from the sandbox contradicts an output or the summary, '
+           'the note is right; a printed value that does not follow from the equation or balance the answer states for it is a '
+           'mistake of the cell: work the value out from that equation and state that one, never the printed one">']
     for n, c in enumerate(d.get("cells") or [], 1):
         body = c.get("stdout") if c.get("status") == "ok" else c.get("error")
         out.append(f'<cell n="{n}" status="{_attr(c.get("status"))}"><code>{_text(c.get("code"), 1500)}</code>'
-                   f"<output>{_text(body, 1500)}</output></cell>")
+                   f"<output>{_text(body, 1500)}</output>{_notes(c.get('notes'))}</cell>")
     if d.get("final"):
         out.append(f"<session_summary>{_text(d['final'], 2500)}</session_summary>")
     twice = d.get("second_run")

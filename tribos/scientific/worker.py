@@ -147,6 +147,7 @@ class ExecutionJobResult:
     reused: bool = False
     reused_from_job_id: str | None = None
     error: str | None = None
+    notes: list[str] = field(default_factory=list)  # what the sandbox noticed about the script's calls
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -866,6 +867,7 @@ class PythonExecutionWorker:
                 repair_reason=repair_reason,
                 reused=False,
                 error=report.get("error") or ("; ".join(validation_report["errors"]) if validation_report.get("errors") else None),
+                notes=list(dict.fromkeys(n["text"] for n in report.get("notes") or [])),
             )
 
             # Cache successful, valid executions (unless stochastic)

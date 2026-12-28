@@ -80,6 +80,7 @@ def empty_report(status: str, error: str | None, **extra: Any) -> dict[str, Any]
         "error": error,
         "violations": [],
         "limits": {},
+        "notes": [],
     }
     out.update(extra)
     return out

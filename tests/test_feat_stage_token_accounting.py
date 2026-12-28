@@ -107,7 +107,7 @@ def _cells(monkeypatch: pytest.MonkeyPatch) -> None:
 
     class Session(PythonSession):
         def run(self, code: str) -> Any:
-            cell = SimpleNamespace(status="ok", stdout="4", error="", result=None, figures=[],
+            cell = SimpleNamespace(status="ok", stdout="4", error="", result=None, figures=[], notes=[],
                                    to_dict=lambda: {"status": "ok", "stdout": "4", "code": code})
             self.history.append(cell)
             return cell
