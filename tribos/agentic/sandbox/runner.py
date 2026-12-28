@@ -491,7 +491,85 @@ def _guarded_import(name, globals=None, locals=None, fromlist=(), level=0):
     _guard_string_evaluators()
     if root in _READER_ROOTS:
         _harden_pandas()
+    if root == "scipy":
+        _note_early_ends()
     return module
+
+
+_REST_SECONDS = [3.0]  # what is left, for the whole script, to work out the states at the end of the spans
+_NOTES = {}  # (outermost line, innermost line) of the call in the script -> what the script has to know about it
+
+
+def _note_early_ends():
+    """solve_ivp says in `status` that it ended before the end of t_span. A script that reads y[:, -1] as the state at the
+    end of t_span does not see that, so it is noted beside the output."""
+    integrate = _sys.modules.get("scipy.integrate")
+    plain = getattr(integrate, "solve_ivp", None)
+    if plain is None or getattr(plain, "notes_early_ends", False):
+        return
+
+    def solve_ivp(fun, t_span, *args, **kwargs):
+        out = plain(fun, t_span, *args, **kwargs)
+        try:
+            _note_early_end(out, float(t_span[1]), lambda: _state_at_end(plain, fun, t_span, args, kwargs))
+        except Exception:  # a note is an extra: it never costs the result
+            pass
+        return out
+
+    solve_ivp.__doc__ = plain.__doc__
+    solve_ivp.notes_early_ends = True
+    integrate.solve_ivp = solve_ivp
+
+
+def _state_at_end(solve, fun, t_span, args, kwargs):
+    """The state at the end of t_span without the events, or "" when it cannot be had in the time that is left."""
+    started = _time.perf_counter()
+
+    def timed(*a):
+        if _time.perf_counter() - started > _REST_SECONDS[0]:
+            raise TimeoutError
+        return fun(*a)
+
+    options = {k: v for k, v in kwargs.items() if k not in ("events", "t_eval", "dense_output")}
+    shown, _sys.stdout = _sys.stdout, _io.StringIO()  # what the equations print was printed by the script's own run
+    try:
+        out = solve(timed, t_span, *args[:2], **options) if len(args) <= 6 else None
+    except Exception:
+        out = None
+    finally:
+        _sys.stdout = shown
+        _REST_SECONDS[0] -= _time.perf_counter() - started
+    if out is None or out.status != 0 or len(out.y) > 8:
+        return ""
+    values = [float(row[-1]) for row in out.y]
+    return ", ".join(f"{v:.8g}" for v in values) if all(_math.isfinite(v) for v in values) else ""
+
+
+def _note_early_end(out, t_end, state_at_end):
+    if out.status == 0 or len(_NOTES) >= 40:
+        return
+    lines, frame = [], _sys._getframe(2)
+    while frame is not None:
+        if frame.f_code.co_filename == "<analysis>":
+            lines.append(frame.f_lineno)
+        frame = frame.f_back
+    if not lines or (lines[-1], lines[0]) in _NOTES:
+        return
+    if out.status == 1:  # the latest event is the one that stopped a run forwards in time
+        t = max(float(e[-1]) for e in out.t_events if len(e))
+        if abs(t - t_end) <= 1e-9 * max(1.0, abs(t_end)):
+            return
+        t = f"{t:.8g}"
+        text = (f"solve_ivp stopped at t = {t}, where its terminal event was met, and not at t = {t_end:.8g}, the end of t_span. "
+                f"Its last values, y[:, -1], are those at t = {t}. The state at t = {t_end:.8g} needs a run without the terminal event.")
+        state = state_at_end()
+        if state:
+            text += f" Such a run gives y = [{state}] at t = {t_end:.8g}."
+    else:
+        reached = f" It reached t = {float(out.t[-1]):.8g}." if len(out.t) else ""
+        text = (f"solve_ivp failed before t = {t_end:.8g}, the end of t_span: {str(out.message)[:150]}{reached} "
+                f"Its last values, y[:, -1], are not those at t = {t_end:.8g}.")
+    _NOTES[(lines[-1], lines[0])] = text
 
 
 def _numpy_compat():
@@ -1165,6 +1243,7 @@ def _main():
         fig_warnings.append(f"Figure extraction error: {type(_ex).__name__}")
     payload = {"status": status, "error": error, "result": result, "tables": tables, "figures": figures,
                "warnings": fig_warnings,
+               "notes": [{"line": key[0], "text": text} for key, text in _NOTES.items()],
                "exec_seconds": round(seconds, 3), "limits": _LIMITS,
                "stdout_truncated": bool(getattr(_sys.stdout, "truncated", False))}
     try:
@@ -1205,6 +1284,13 @@ def _read_capped(path: str, limit: int, tail: bool = False) -> str:
     return read_capped(path, limit, tail=tail)
 
 
+def result_notes(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """What the sandbox noticed about the script's own calls: [{line, text}], kept apart from what the script printed."""
+    notes = payload.get("notes")
+    return [{"line": int(n["line"]), "text": str(n.get("text") or "")[:600]} for n in (notes if isinstance(notes, list) else [])[:40]
+            if isinstance(n, dict) and isinstance(n.get("line"), int)]
+
+
 def _empty(status: str, error: str | None, **extra: Any) -> dict[str, Any]:
     out: dict[str, Any] = {
         "status": status,
@@ -1217,6 +1303,7 @@ def _empty(status: str, error: str | None, **extra: Any) -> dict[str, Any]:
         "error": error,
         "violations": [],
         "limits": {},
+        "notes": [],
     }
     out.update(extra)
     return out
@@ -1421,6 +1508,7 @@ def run_code(
             "error": payload.get("error"),
             "violations": [],
             "limits": limits,
+            "notes": result_notes(payload),
         }
     except Exception as exc:  # noqa: BLE001
         logger.warning("Sandbox run failed: %s", exc, exc_info=True)

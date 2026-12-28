@@ -20,6 +20,7 @@ from typing import Any
 
 MAX_CELLS = 16
 MAX_HISTORY_CHARS = 24_000
+MAX_NOTES = 3
 _LINE_RE = re.compile(r'(File "<analysis>", line |line )(\d+)')
 
 
@@ -33,10 +34,13 @@ class CellResult:
     result: Any = None
     # Matplotlib figures the cell drew ({name, png_base64, axes, ...}); kept out of to_dict (they are large).
     figures: list[dict[str, Any]] = field(default_factory=list)
+    # What the sandbox noticed about this cell's calls, such as a solver that stopped early.
+    notes: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {"code": self.code, "status": self.status, "stdout": self.stdout, "error": self.error,
-                "seconds": round(self.seconds, 3), "figures": len(self.figures)}
+                "seconds": round(self.seconds, 3), "figures": len(self.figures),
+                **({"notes": list(self.notes)} if self.notes else {})}
 
 
 @dataclass
@@ -76,9 +80,11 @@ class PythonSession:
         error = _LINE_RE.sub(lambda m: f"{m.group(1)}{max(1, int(m.group(2)) - offset)}", error)
         if report.get("violations"):
             error = (error + "\n" + "; ".join(str(v) for v in report["violations"])[:600]).strip()
+        # A note about a line of the replayed cells was given with the cell it belongs to.
+        notes = list(dict.fromkeys(n["text"] for n in report.get("notes") or [] if n["line"] > offset))[:MAX_NOTES]
         cell = CellResult(code=code, status=str(report.get("status") or "failed"), stdout=stdout, error=error[:4000],
                           seconds=float(report.get("seconds") or 0.0), result=report.get("result"),
-                          figures=[f for f in (report.get("figures") or []) if isinstance(f, dict)])
+                          figures=[f for f in (report.get("figures") or []) if isinstance(f, dict)], notes=notes)
         self.history.append(cell)
         if cell.status == "ok":
             self.cells.append(code)

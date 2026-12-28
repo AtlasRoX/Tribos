@@ -39,6 +39,9 @@ _FUNCTIONS: dict[str, Any] = {
 _OTHER_CASE = re.compile(
     r"\b(?:without|if|were|would|neglect\w*|ignor\w*|small[- ]angle|linear\w*|approximat\w*|no (?:drag|damping|friction)|ideal\w*|undamped|"
     r"in general|instead|not)\b", re.I)
+# A part of the process with other conditions: "With Q_in = 0", "after the pump failure". An initial value, x(0) = 0 or
+# x_0 = 0, is none.
+_OTHER_STAGE = re.compile(r"(?<![)\d])(?<!0\})\s*=\s*0(?![\d.])|\b(?:stop(?:s|ped)?|fail(?:s|ed|ure)?|(?:shut|switched|turned) off)\b", re.I)
 _CONSERVED = re.compile(r"\b(?:conserved|invariant|first integral|constant of (?:the )?motion|integral of (?:the )?motion)\b", re.I)
 _SCALES = (*(10.0**n for n in range(-9, 10) if n), 60.0, 3600.0, 1 / 60.0, 1 / 3600.0)  # the same equation in another unit
 
@@ -354,7 +357,7 @@ def _definitions(rows: Sequence[_Written], states: Iterable[str]) -> dict[str, s
             continue
         name, numbers = _plain(head.name), [v for t in row.terms[1:] if (v := _number(t)) is not None]
         value: sp.Expr | None = sp.Float(numbers[-1]) if numbers else _parse(row.terms[1])
-        if value is None:
+        if value is None or value.is_zero:  # "with Q_in = 0": another stage of the process, not the value of Q_in
             continue
         old = out.get(name, value)
         if old is not None and old.is_number and value.is_number:
@@ -464,6 +467,8 @@ def compared_equations(answer: str, tool_results: Mapping[str, Any] | None) -> l
                         verdicts.append(flow.keeps(right))
                 except (ValueError, TypeError, AttributeError, KeyError, NameError, SyntaxError):
                     continue
+            if True not in verdicts and (_OTHER_STAGE.search(lead) or _OTHER_STAGE.search(row.after)):
+                continue
             if True in verdicts or False in verdicts:
                 rate = a is not None and (_has_rate(a) or _has_rate(b))
                 out.append({"kind": "equation" if rate else "conserved", "stated": f"{row.tex[i]} = {row.tex[i + 1]}"[:200],

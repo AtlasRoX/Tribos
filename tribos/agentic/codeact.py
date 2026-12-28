@@ -21,6 +21,7 @@ from .sandbox.session import PythonSession
 CODE_RE = re.compile(r"```(?:python|py)?[ \t]*\n(.*?)```", re.S | re.I)
 FINAL_RE = re.compile(r"FINAL ANSWER:\s*(.*)", re.S | re.I)
 OBS_CHARS = 2500
+EXTRA_STEPS = 2  # when the last block that ran has a note: a correction must not fail for want of a step
 
 SYSTEM = """You solve the user's problem by working in a persistent Python session, like a careful mathematician with a notebook.
 
@@ -29,9 +30,10 @@ Each reply: one or two sentences of reasoning, then exactly ONE ```python``` blo
 - Check results a second, independent way before relying on them (substitute back, a different method, a brute-force count on small cases).
 - Seed any randomness. Keep each block short and fast (seconds). No network, no file writes outside the working directory.
 - Exploring examples or testing a conjecture numerically is evidence, never proof: say so.
+- A formula you write by hand for a steady state, a limit or a check has to follow from the same equations as the run: compute it by setting the rates to zero, and compare it with the run.
 - If a block fails, read the error and fix that block; do not repeat it unchanged.
 
-- A system that changes in time: integrate it with scipy.integrate.solve_ivp (rtol 1e-9, atol 1e-11), use an event for the moment a condition is met (landing, a peak), and repeat with another method.
+- A system that changes in time: integrate it with scipy.integrate.solve_ivp (rtol 1e-9, atol 1e-11), use an event for the moment a condition is met (landing, a peak), and repeat with another method. An event with terminal = True ends the run there: y[:, -1] is then the state at the event, not at the end of t_span. For the state at a later time leave terminal unset and read the event from t_events and y_events.
 
 When the printed results answer the question, reply with no code block and start with "FINAL ANSWER:", then state the results, which were checked and how, and what remains unproved."""
 
@@ -54,8 +56,11 @@ async def solve(question: str, ask: Callable[[str, list[tuple[str, str]]], Await
     if context.strip():
         opening += f"\n\nAlready established (from other tools):\n{context.strip()[:4000]}"
     messages: list[tuple[str, str]] = [("user", opening)]
-    final, stopped, remarked = "", "step limit", False
-    for step in range(1, max_steps + 1):
+    final, stopped, remarked, asked, extended = "", "step limit", False, False, False
+    noted: tuple[int, str] | None = None  # the last block that ran, when it has a note
+    step = 0
+    while step < max_steps:
+        step += 1
         try:
             reply = await ask(SYSTEM, messages)
         except BudgetExhausted as exc:  # what the earlier cells printed still counts
@@ -64,6 +69,12 @@ async def solve(question: str, ask: Callable[[str, list[tuple[str, str]]], Await
         messages.append(("assistant", reply))
         code = CODE_RE.search(reply)
         if code is None:
+            if noted is not None and not asked and step < max_steps:
+                asked = True
+                messages.append(("user", f"Block {noted[0]} is the last one that ran, and it has this note: {noted[1]}\nDoes a result use "
+                                         "its last values as the state at another time? Then correct that result, and those that follow "
+                                         "from it, in one more block. If not, repeat the FINAL ANSWER."))
+                continue
             m = FINAL_RE.search(reply)
             final, stopped = (m.group(1) if m else reply).strip(), "final answer"
             break
@@ -71,7 +82,11 @@ async def solve(question: str, ask: Callable[[str, list[tuple[str, str]]], Await
         if on_cell is not None:
             await on_cell(step, cell.to_dict())
         if cell.status == "ok":
+            if cell.notes and not extended:
+                max_steps, extended = max_steps + EXTRA_STEPS, True
+            noted = (step, cell.notes[0]) if cell.notes else None
             observation = f"Output of block {step}:\n{cell.stdout[:OBS_CHARS] or '(nothing printed)'}"
+            observation += "".join(f"\n\nNote on block {step}: {note}" for note in cell.notes)
             said = remark(code.group(1)) if remark is not None and not remarked else ""
             if said:
                 observation, remarked = f"{observation}\n\n{said}", True

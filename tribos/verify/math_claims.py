@@ -659,7 +659,8 @@ def _strip_unit(term: list[Tok]) -> tuple[list[Tok], str]:
 
 
 def _literal_ulp(term: list[Tok]) -> float | None:
-    """For a term that is only a number (optionally signed, optionally x 10^n): one unit in its last printed place."""
+    """For a term that is only a number (optionally signed, optionally x 10^n): one unit in its last printed place. A
+    percentage with decimals ("1.57%") is as precise as its decimals; a whole one is read as exact, like an integer."""
     toks = [t for t in term if not (t.kind == "sym" and t.value in ("{", "}"))]
     if toks and toks[0].kind == "sym" and toks[0].value in ("-", "+"):
         toks = toks[1:]
@@ -668,6 +669,8 @@ def _literal_ulp(term: list[Tok]) -> float | None:
     mant = toks[0].value
     exp = 0
     rest = toks[1:]
+    if "." in mant and len(rest) == 1 and rest[0].kind == "sym" and rest[0].value == "%":
+        exp, rest = -2, []
     if rest:
         is_mult = (
             len(rest) >= 3
@@ -1573,13 +1576,16 @@ class _Auditor:
 
     def _inherited_abs(self, a: _Term, b: _Term, base_diff: complex) -> float:
         """How much the comparison can move from rounding in the values it uses that were bound from printed decimals:
-        each such value is moved by half its last place and the change of (a - b) is summed."""
+        each such value is moved by half its last place and the change of (a - b) is summed. A value that is itself a
+        formula passes on the rounding in it: Q = C A sqrt(2 g h) with h = 1.5586."""
         names: set[str] = set()
         stack = [e for e in (a.expr, b.expr) if e is not None]
         seen_funcs: set[str] = set()
-        while stack:  # symbols used directly and inside the bodies of the functions applied
+        while stack:  # symbols used directly, in the formulas they stand for and in the bodies of the functions applied
             e = stack.pop()
-            names |= {canonical_name(s.name) for s in e.free_symbols}  # type: ignore[attr-defined]
+            new = {canonical_name(s.name) for s in e.free_symbols} - names  # type: ignore[attr-defined]
+            names |= new
+            stack += [v for v in map(self.env.values.get, new) if isinstance(v, sp.Basic) and v.free_symbols]
             for app in e.atoms(AppliedUndef):
                 d = split_deriv(type(app).__name__)
                 c = canonical_name(d[0] if d else type(app).__name__)
