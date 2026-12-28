@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useId, useState } from "react";
 import { AlertCircle, Check, ChevronRight, CircleDashed, Loader2, MinusCircle } from "lucide-react";
 import { ThoughtStep } from "@/types/chat";
 import type { QueryPlanExtra } from "@/types/queryPlan";
 import { QueryPlanChips } from "@/components/QueryPlanChips";
+import { ReasoningView } from "@/components/ReasoningView";
 import { WorkingWave } from "@/components/home/WorkingWave";
 import { displayStatus, stepLiveness } from "@/components/agentic/thoughts";
 import { formatSeconds } from "@/lib/duration";
@@ -57,21 +58,6 @@ function StepIcon({ status }: { status: ThoughtStep["status"] }) {
   return <Check style={{ width: 14, height: 14 }} aria-label="Done" />;
 }
 
-/** Keeps a scroll container pinned to the bottom while content grows, unless the reader scrolled up. */
-function useStickToBottom(dep: unknown, enabled: boolean) {
-  const ref = useRef<HTMLDivElement>(null);
-  const pinned = useRef(true);
-  useEffect(() => {
-    const el = ref.current;
-    if (el && enabled && pinned.current) el.scrollTop = el.scrollHeight;
-  }, [dep, enabled]);
-  const onScroll = () => {
-    const el = ref.current;
-    if (el) pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
-  };
-  return { ref, onScroll };
-}
-
 export function ThinkingProcess({
   thoughts,
   reasoning = "",
@@ -88,7 +74,6 @@ export function ThinkingProcess({
   const expanded = userExpanded ?? (isStreaming && !answerStarted);
   // Live reasoning is revealed smoothly while the panel is open; a closed panel or a saved message shows it as is.
   const shownReasoning = useSmoothText(reasoning, isStreaming, REASONING_SMOOTH_OPTIONS, { enabled: expanded }).text;
-  const reasoningScroll = useStickToBottom(shownReasoning, isStreaming);
 
   const steps = thoughts || [];
   const hasReasoning = reasoning.trim().length > 0;
@@ -110,19 +95,7 @@ export function ThinkingProcess({
     label = durationSeconds !== undefined ? `${verb} for ${formatSeconds(durationSeconds)}` : `${verb} through ${steps.length} ${steps.length === 1 ? "step" : "steps"}`;
   }
 
-  const reasoningBlock = hasReasoning ? (
-    <>
-      <div className="thinking-reasoning-note">The model&apos;s own thoughts, not checked</div>
-      <div
-        ref={reasoningScroll.ref}
-        onScroll={reasoningScroll.onScroll}
-        className={`thinking-reasoning${isStreaming && expanded ? " thinking-reasoning-live" : ""}`}
-        aria-label="Model reasoning"
-      >
-        {shownReasoning.trim()}
-      </div>
-    </>
-  ) : null;
+  const reasoningBlock = hasReasoning ? <ReasoningView text={shownReasoning} live={isStreaming} /> : null;
 
   // Show the model's reasoning under the step that produced it (synthesis), else at the end.
   const reasoningAnchor = steps.findIndex((s) => s.id === "synthesis");
