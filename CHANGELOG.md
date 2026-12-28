@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v1.6.7 (2026-12-28)
+
+### Bug Fixes
+
+- **sandbox**: A solver run that stops early says so
+
+- **verify**: Correct values of a later stage are not marked as wrong
+
 ## v1.6.6 (2026-12-27)
 
 ### Bug Fixes
