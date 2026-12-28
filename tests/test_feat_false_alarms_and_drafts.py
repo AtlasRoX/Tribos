@@ -27,6 +27,9 @@ def _failed(text, question=QUESTION):
     r"$100\times\frac{3.3930}{216.0}=1.5708\%$",
     r"$\frac{50}{200}\times100=25\%$",
     r"$0.25\times100\%=25\%$",
+    r"$100(3.36/216)=1.56\%$",
+    r"$100\frac{3.36}{216}=1.56\%$",
+    r"$(3.36/216)100=1.56\%$",
 ])
 def test_times_hundred_gives_a_percentage(text):
     audit = audit_answer(text, query=QUESTION)
@@ -36,6 +39,7 @@ def test_times_hundred_gives_a_percentage(text):
 @pytest.mark.parametrize("percent", ["15.708", "1.68", "0.015708", "157.08"])
 def test_a_wrong_percentage_is_still_wrong(percent):
     assert _failed(r"$$\frac{3.3930}{216.0}\times 100=%s\%%$$" % percent)
+    assert _failed(r"$$100(3.3930/216.0)=%s\%%$$" % percent)
 
 
 def test_the_value_asked_for_does_not_contradict_the_value_given():
@@ -177,6 +181,14 @@ def test_minutes_that_round_the_seconds_are_right_in_every_notation(unit):
     text = rf"$$t_{{95\%}}=3249.27\ {unit % 's'}\approx %s\ {unit % 'min'}.$$"
     assert not _failed(text.replace("%s", "54.2"), TANK)
     assert _failed(text.replace("%s", "55.2"), TANK)
+
+
+def test_a_unit_that_stands_behind_the_formula_belongs_to_the_result():
+    text = r"The heater gives $Q_{\mathrm{heater}}t=60\times10^3(3600)=%s$ %s."
+    assert not _failed(text % ("216", "MJ"), TANK)
+    assert not _failed(text % ("216.0", "MJ"), TANK)
+    for value, unit in (("219", "MJ"), ("216", "kJ"), ("216", "in total")):
+        assert _failed(text % (value, unit), TANK)
 
 
 def test_a_feed_that_is_switched_off_does_not_contradict_the_feed():

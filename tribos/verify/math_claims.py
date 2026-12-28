@@ -83,6 +83,8 @@ logger = logging.getLogger(__name__)
 
 PASSED, FAILED, INCONCLUSIVE, UNSUPPORTED, DEFINITION = "passed", "failed", "inconclusive", "unsupported", "definition"
 CONDITION = "condition"  # "x > 2" for a free x: it says where the next statements hold, and can be neither true nor false
+# "= 216$ MJ": the word behind a formula. `_Statement.after` can still begin with the formula's last characters.
+_UNIT_BEHIND_RE = re.compile(r"[^$\n]{0,3}\$+[ \t]*([A-Za-zµμΩ]+(?:[/·][A-Za-zµμΩ]+)*)(?![\w^])")
 _ANOTHER_MOMENT = "the value is the question's; the function was only stated at another moment"
 MAX_STATEMENTS = 400
 MAX_TOOL_NUMBERS = 50_000
@@ -692,8 +694,11 @@ def _factor_hundred(toks: list[Tok]) -> int | None:
             return None
         elif depth == 0 and t.kind == "num" and t.value in ("100", "100.0"):
             before, after = toks[i - 1] if i else None, toks[i + 1] if i + 1 < len(toks) else None
-            if any(n is not None and n.value in ("times", "cdot", "*", "×", "·") for n in (before, after)) and (
-                    after is None or after.value not in ("^", ".")):
+            product = any(n is not None and n.value in ("times", "cdot", "*", "×", "·") for n in (before, after))
+            # "100(3.36/216)", "100\\frac{3.36}{216}" and "(3.36/216)100" are products without a sign.
+            product = product or (after is not None and after.value in ("(", "[", "frac", "dfrac", "tfrac")) or (
+                before is not None and before.value in (")", "]"))
+            if product and (after is None or after.value not in ("^", ".")):
                 return i
     return None
 
@@ -2485,6 +2490,8 @@ class _Auditor:
                     status, detail = INCONCLUSIVE, "one of the two values is the question's, the other another setting of it"
             if status == FAILED and i == 1 and len(terms) == 2 and rel in ("eq", "approx") and self._gives_the_start(a, b):
                 status, detail = INCONCLUSIVE, _ANOTHER_MOMENT
+            if status == FAILED and i == len(rels) and rel in ("eq", "approx") and self._unit_in_the_text(a, b, st):
+                status, detail = PASSED, ""
             if quantified is None and rel in ("lt", "gt", "le", "ge") and self._rounding_decides(terms, rels, i, status):
                 status, detail = INCONCLUSIVE, "true or false only because a computed value was rounded"
             if quantified is None and status in ("equation", INCONCLUSIVE):
@@ -2764,6 +2771,16 @@ class _Auditor:
         value = _as_complex(b.expr)
         return value is not None and any(s.dims != 1 and any(math.isclose(value.real, given, rel_tol=1e-9) for given in (s.value, s.bare))
                                          for s in self.stated)
+
+    def _unit_in_the_text(self, a: _Term, b: _Term, st: _Statement) -> bool:
+        """"$60\\times10^3(3600) = 216$ MJ": the unit of the result stands after the formula. Whether the result in that
+        unit is the number that the left side gives in SI numbers."""
+        m = _UNIT_BEHIND_RE.match(st.after)
+        size = factor(m.group(1)) if m and not b.unit and b.size is None and a.size is None else None
+        left, right = (_as_complex(t.expr) if t.expr is not None else None for t in (a, b))
+        if size is None or left is None or right is None or not right:
+            return False
+        return abs(left - right * size) <= max((b.ulp or 0.0) * size, 5e-4 * abs(right * size))
 
     def _another_setting(self, name: str, new: _Term, st: _Statement) -> bool:
         """"Q_h = 60 kW" of the question's process and "Q_h = 28.45 kW" as the power it asks for: one letter for two
