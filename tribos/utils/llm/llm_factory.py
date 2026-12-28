@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import SecretStr
 
+from tribos.config.settings import get_float
 from . import providers
 from .providers import allowed_model_ids, default_model, is_allowed_model, usable_key
 
@@ -40,7 +41,7 @@ def _chat_openai() -> Any:
 
 # Silence allowed between bytes when a model reasons deeply before answering (LLM_DEEP_REASONING_TIMEOUT, seconds).
 DEEP_REASONING_EFFORTS = ("high", "xhigh", "max", "ultra")
-DEEP_REASONING_READ_TIMEOUT_S = float(os.getenv("LLM_DEEP_REASONING_TIMEOUT", "900.0"))
+DEEP_REASONING_READ_TIMEOUT_S = float(get_float("LLM_DEEP_REASONING_TIMEOUT"))
 
 
 def get_supported_models() -> list[dict[str, Any]]:
@@ -58,10 +59,14 @@ class ModelNotAllowedError(LLMUnavailableError):
 
 # Per-request client timeout. Reasoning models on NVIDIA NIM routinely take 20-60 s for a planning or
 # critique reply, so the old 10 s default (x2 with one retry) killed every non-streaming agent phase at ~21 s.
-DEFAULT_LLM_TIMEOUT_S = float(os.getenv("LLM_TIMEOUT", "60.0"))
+DEFAULT_LLM_TIMEOUT_S = float(get_float("LLM_TIMEOUT"))
 
 # The model that answers an NVIDIA request when no NVIDIA key is configured but an OpenAI key is.
 FALLBACK_MODEL = "gpt-4o"
+
+
+def _retries(asked: Any) -> int:
+    return 1 if asked is None else max(0, int(asked))  # 0 means: do not try again
 
 
 def fallback_enabled() -> bool:
@@ -154,7 +159,7 @@ def get_llm(
         # The model sends no bytes while it reasons, and deep reasoning on a hard proof lasts minutes: the 60 s
         # read timeout ended the request mid-thought (ReadTimeout). The stream's total limit still applies.
         timeout = max(timeout, DEEP_REASONING_READ_TIMEOUT_S)
-    retries = int(kwargs.pop("max_retries", None) or 1)
+    retries = _retries(kwargs.pop("max_retries", None))
     headroom, sent_temperature = provider.thinking_headroom, temperature if provider.sends_temperature else None
     if provider.id == "openai" and not _is_openai_reasoning(model):
         headroom, effort = 0, ""
@@ -215,7 +220,11 @@ def _openai_fallback(selected: str, temperature: float, kwargs: dict[str, Any]) 
     kwargs.pop("reasoning_effort", None)
     # The same request bounds as every other client: without them the SDK waits 10 min and retries twice.
     timeout = float(kwargs.pop("timeout", None) or DEFAULT_LLM_TIMEOUT_S)
-    retries = int(kwargs.pop("max_retries", None) or 1)
+    retries = _retries(kwargs.pop("max_retries", None))
+    from .compat import http_clients
+
+    sync_http, async_http = http_clients()
+    kwargs = {"http_client": sync_http, "http_async_client": async_http, **kwargs}
     client = _chat_openai()(model=FALLBACK_MODEL, api_key=SecretStr(usable_key(os.getenv("OPENAI_API_KEY")) or ""),
                             temperature=temperature, timeout=timeout, max_retries=retries, **kwargs)
     _record_client(requested=selected, served=FALLBACK_MODEL, provider="openai", base_url=None, key_source="server",
@@ -235,9 +244,9 @@ DeltaCallback = Callable[[str], Awaitable[None]]
 _REASONING_FIELDS = ("reasoning_content", "reasoning")
 
 # Read timeout between streamed chunks. Generous because reasoning models can pause before answering.
-STREAM_READ_TIMEOUT = float(os.getenv("LLM_STREAM_TIMEOUT", "120.0"))
+STREAM_READ_TIMEOUT = float(get_float("LLM_STREAM_TIMEOUT"))
 # Wall-clock cap on one whole streamed completion; the read timeout alone never ends a slow, steady stream.
-STREAM_TOTAL_TIMEOUT = float(os.getenv("LLM_STREAM_TOTAL_TIMEOUT", "1800.0"))  # runs have no time limit; 30 min guards a hung stream
+STREAM_TOTAL_TIMEOUT = float(get_float("LLM_STREAM_TOTAL_TIMEOUT"))  # runs have no time limit; 30 min guards a hung stream
 
 
 class LLMStreamTimeoutError(TimeoutError):
@@ -306,7 +315,8 @@ async def astream_with_reasoning(
     on_reasoning: DeltaCallback | None = None,
     on_text: DeltaCallback | None = None,
     total_timeout: float | None = None,
-    on_finish: Callable[[str], None] | None = None,
+    on_finish: Callable[[str], Any] | None = None,
+    on_usage: Callable[[dict[str, int]], Any] | None = None,
 ) -> tuple[str, str]:
     """
     Stream a completion, forwarding the model's real reasoning and answer text as they arrive.
@@ -316,7 +326,7 @@ async def astream_with_reasoning(
     `astream`, then `ainvoke`. Returns (answer_text, reasoning_text). total_timeout (default
     STREAM_TOTAL_TIMEOUT) bounds the whole stream; pass stream_timeout(run remaining seconds). on_finish receives
     the provider's finish reason ("stop", "length", ...) when the stream reports one: "length" means the answer was
-    cut off at max_tokens.
+    cut off at max_tokens. on_usage receives {"input_tokens", "output_tokens"} as the provider counted them.
     """
     limit = STREAM_TOTAL_TIMEOUT if total_timeout is None else max(0.0, float(total_timeout))
     text_parts: list[str] = []
@@ -347,6 +357,7 @@ async def astream_with_reasoning(
                     "model": llm.model_name,
                     "messages": _to_openai_messages(messages),
                     "stream": True,
+                    "stream_options": {"include_usage": True},
                 }
                 if llm.temperature is not None:
                     params["temperature"] = llm.temperature
@@ -363,8 +374,20 @@ async def astream_with_reasoning(
                 read_timeout = STREAM_READ_TIMEOUT
                 with contextlib.suppress(TypeError, ValueError):
                     read_timeout = max(read_timeout, float(getattr(llm, "request_timeout", None) or 0))
-                stream = await client.with_options(timeout=read_timeout).chat.completions.create(**params)
+                create = client.with_options(timeout=read_timeout).chat.completions.create
+                try:
+                    stream = await create(**params)
+                except Exception as exc:  # noqa: BLE001 - a server that does not know the option is asked without it
+                    if getattr(exc, "status_code", None) not in (400, 422) or "stream_options" not in str(exc):
+                        raise
+                    params.pop("stream_options")
+                    stream = await create(**params)
                 async for chunk in stream:
+                    counted = getattr(chunk, "usage", None)
+                    if on_usage is not None and counted is not None:
+                        sent, written = getattr(counted, "prompt_tokens", None), getattr(counted, "completion_tokens", None)
+                        if isinstance(sent, int) and isinstance(written, int) and sent > 0:
+                            on_usage({"input_tokens": sent, "output_tokens": written})
                     if not chunk.choices:
                         continue
                     if on_finish is not None and getattr(chunk.choices[0], "finish_reason", None):

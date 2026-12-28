@@ -20,8 +20,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
+import threading
 import time
 import urllib.request
+import weakref
 from typing import Any
 
 import httpx
@@ -198,12 +200,32 @@ def already_retried(llm: Any, exc: BaseException) -> bool:
     return isinstance(transport, RetryingAsyncTransport) and type(exc).__name__ in RETRIED_BY_TRANSPORT
 
 
+_sync_pool: dict[tuple[float, int, float], httpx.Client] = {}
+_async_pool: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[tuple[float, int, float], httpx.AsyncClient]] = (
+    weakref.WeakKeyDictionary())
+_pool_lock = threading.Lock()
+
+
 def provider_http_clients(timeout_s: float) -> tuple[httpx.Client, httpx.AsyncClient]:
     """(sync, async) httpx clients whose transport applies the bounded retry policy; for ChatOpenAI's http_client /
     http_async_client, with the SDK's own retries set to 0."""
     timeout = httpx.Timeout(timeout_s, connect=15.0)
-    return (httpx.Client(transport=RetryingTransport(), timeout=timeout),
-            httpx.AsyncClient(transport=RetryingAsyncTransport(), timeout=timeout))
+    # Kept between calls, as in compat.http_clients: a client per call left its connections open and paid a new TLS
+    # handshake for every step of a run. An async client belongs to its event loop. The retry settings are part of the
+    # key, so a change in Settings takes effect.
+    key = (timeout_s, get_int("TRIBOS_LLM_RETRY_ATTEMPTS"), get_float("TRIBOS_LLM_RETRY_DEADLINE_S"))
+    with _pool_lock:
+        client = _sync_pool.get(key)
+        if client is None or client.is_closed:
+            client = _sync_pool[key] = httpx.Client(transport=RetryingTransport(), timeout=timeout)
+        try:
+            per_loop = _async_pool.setdefault(asyncio.get_running_loop(), {})
+        except RuntimeError:  # no loop is running: the caller's own loop will use it
+            return client, httpx.AsyncClient(transport=RetryingAsyncTransport(), timeout=timeout)
+        async_client = per_loop.get(key)
+        if async_client is None or async_client.is_closed:
+            async_client = per_loop[key] = httpx.AsyncClient(transport=RetryingAsyncTransport(), timeout=timeout)
+        return client, async_client
 
 
 __all__ = ["RETRYABLE_STATUS", "RetryingAsyncTransport", "RetryingTransport", "provider_http_clients", "request_id"]

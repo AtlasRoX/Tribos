@@ -29,6 +29,7 @@ from .charter import (
     PHYSICAL_NOTE,
     RUN_NOTE,
     InputNeeded,
+    ProjectStopped,
     add_tests,
     goal_items,
     validate_charter,
@@ -505,8 +506,8 @@ class ResearchLoop:
                 t.update(status="pending", last_error=str(finding.get("error"))[:600])
                 t["attempts"] = max(0, int(t.get("attempts") or 1) - 1)
                 self.end_stage(rec, "failed", "the model service was unreachable")
-                raise RuntimeError(f"{t['id']} could not run: the model service was unreachable "
-                                   f"({str(finding.get('error'))[:120]}). Resume continues from this test.")
+                raise ProjectStopped(f"{t['id']} could not run: the model service was unreachable. "
+                                     "Resume continues from this test.")
             t["last_error"] = str(finding.get("error") or "failed")[:600]
             self.activity(f"{t['id']} failed: {t['last_error'][:160]}", t["id"])
             self.save()
@@ -540,8 +541,8 @@ class ResearchLoop:
             logger.warning("research.judge failed: %s", exc)
             rnd.pop("analysis", None)
             self.end_stage(rec, "failed", f"the judge could not be reached ({type(exc).__name__})")
-            raise RuntimeError(f"Round {r} could not be judged: the model was unreachable ({type(exc).__name__}). "
-                               "Resume continues from this round.") from exc
+            raise ProjectStopped(f"Round {r} could not be judged: the model was unreachable ({type(exc).__name__}). "
+                                 "Resume continues from this round.") from exc
         accepted = apply_judgement(self.c, raw)
         added = add_tests(self.c["charter"], accepted["new_tests"], r + 1, "judge: gaps and discrepancies")
         after = progress_snapshot(self.c)
@@ -670,7 +671,7 @@ class ResearchLoop:
                 logger.warning("research.thesis failed: %s", exc, exc_info=True)
         self.c["thesis"] = {"status": "failed", "error": f"{type(last).__name__}: {str(last)[:300]}"}
         self.end_stage(rec, "failed", self.c["thesis"]["error"])
-        raise RuntimeError(f"the thesis could not be written ({type(last).__name__})")
+        raise ProjectStopped(f"The thesis could not be written ({type(last).__name__}).")
 
     async def run(self) -> None:
         init_loop_state(self.c)

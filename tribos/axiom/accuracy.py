@@ -243,17 +243,54 @@ def precision_check(expression: str, values: dict[str, Any] | None = None,
 # Counterexample search
 # ---------------------------------------------------------------------------------------------------------------
 
+_DECIMAL_RE = re.compile(r"(?<![\w.])(\d+\.\d*|\.\d+|\d+(?=[eE][+-]?\d))(?:[eE]([+-]?\d+))?(?![\d.])")
+
+
+def _parse_exact(expression: str) -> sp.Expr:
+    """The expression with its decimals as fractions: as a float, 1 + 1e-50 is 1."""
+    def fraction(m: re.Match[str]) -> str:
+        if abs(int(m[2] or 0)) > 300:
+            raise ValueError(f"the number {m[0]} is out of range")
+        q = Fraction(m[0])
+        return f"({q.numerator}/{q.denominator})"
+
+    return _parse(_DECIMAL_RE.sub(fraction, str(expression)))
+
+
+def _exact_sign(d: sp.Expr) -> int | None:
+    """-1, 0 or 1 for a real number, None when 60 digits do not tell it from zero and it cannot be shown to be zero."""
+    if d.is_Rational:
+        return int(sp.sign(d))
+    value = sp.N(d, 60, maxn=400)
+    if not value.is_real:
+        return None
+    if value.is_Float and value._prec > 40 and abs(value) > sp.Float("1e-45", 60) * (1 + sum(abs(sp.N(t, 15)) for t in sp.Add.make_args(d))):
+        return 1 if value > 0 else -1
+    return 0 if sp.simplify(d) == 0 else None
+
+
 def _claim_checker(claim: str) -> tuple[Any, str]:
     """A function point -> True (holds) / False (fails) / None (undecidable here), and the claim's normal form."""
     text = str(claim or "").strip()
     pred = re.fullmatch(r"(isprime|is_integer|is_square)\s*\((.*)\)", text, re.S)
     if pred:
-        name, inner = pred.group(1), _parse(pred.group(2))
+        name, inner = pred.group(1), _parse_exact(pred.group(2))
 
         def check_pred(sub: dict[sp.Symbol, Any]) -> bool | None:
-            v = sp.nsimplify(inner.subs(sub))
-            if not v.is_Rational:
+            v = inner.subs(sub)
+            if v.has(sp.zoo, sp.nan, sp.oo, -sp.oo):
                 return None
+            if not v.is_Rational:
+                near = sp.N(v, 60)
+                if not near.is_real:
+                    return None
+                whole = sp.Integer(sp.floor(near + sp.Rational(1, 2)))
+                sign = _exact_sign(v - whole)
+                if sign is None:
+                    return None
+                if sign:
+                    return False  # not an integer
+                v = whole
             if name == "is_integer":
                 return bool(v.is_Integer)
             if not v.is_Integer:
@@ -268,24 +305,16 @@ def _claim_checker(claim: str) -> tuple[Any, str]:
     if len(parts) != 3:
         raise ValueError("state the claim as 'lhs <op> rhs' (op one of <, <=, >, >=, ==, !=) or isprime(...), "
                          "is_integer(...), is_square(...)")
-    lhs, op, rhs = _parse(parts[0]), parts[1], _parse(parts[2])
+    lhs, op, rhs = _parse_exact(parts[0]), parts[1], _parse_exact(parts[2])
     diff = sp.simplify(lhs - rhs) if op in ("==", "!=") else lhs - rhs
 
     def check_rel(sub: dict[sp.Symbol, Any]) -> bool | None:
         d = diff.subs(sub)
         if d.has(sp.zoo, sp.nan, sp.oo, -sp.oo):
             return None
-        dv = sp.nsimplify(d) if d.is_number and not d.is_Rational else d
-        if dv.is_Rational:
-            q = Fraction(int(dv.p), int(dv.q))
-        else:
-            val = sp.N(d, 60)
-            if not val.is_real:
-                return None
-            if abs(val) < sp.Float("1e-45", 60):
-                q = Fraction(0)
-            else:
-                q = Fraction(str(val))
+        q = _exact_sign(d) if d.is_number else None
+        if q is None:
+            return None
         return {"<": q < 0, "<=": q <= 0, ">": q > 0, ">=": q >= 0, "==": q == 0, "!=": q != 0}[op]
 
     return check_rel, f"{lhs} {op} {rhs}"
@@ -367,7 +396,7 @@ def counterexample_search(claim: str, domain: dict[str, dict[str, Any]], *, samp
         if not ok:
             point = {n: (v if isinstance(v, int) else str(v)) for n, v in zip(names, p, strict=True)}
             return {"status": "counterexample", "claim": normal, "counterexample": point, "checked": checked,
-                    "note": "The claim is false: it fails at this point (checked in exact arithmetic)."}
+                    "note": "The claim is false: it fails at this point (exact arithmetic; irrational values to 60 digits)."}
     if exhaustive and checked >= (total or 0) and undecidable == 0:
         return {"status": "verified_exhaustively", "claim": normal, "checked": checked, "exhaustive": True,
                 "note": f"The claim holds at every one of the {checked} points of the stated finite domain (exhaustive "
@@ -375,7 +404,8 @@ def counterexample_search(claim: str, domain: dict[str, dict[str, Any]], *, samp
     return {"status": "none_found", "claim": normal, "checked": checked, "undecidable_points": undecidable,
             "exhaustive": False,
             "note": f"No counterexample in {checked} points (edges, then seeded random samples). This is evidence, not a "
-                    "proof: the claim may still fail elsewhere."}
+                    "proof: the claim may still fail elsewhere."
+                    + (f" At {undecidable} of them the claim could not be decided." if undecidable else "")}
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -503,9 +533,14 @@ def distribution_tests(data: list[float], *, alpha: float = 0.05, bootstrap: int
                                                  "(Lilliefors)"}
     boots = max(200, min(int(bootstrap), 20000))
     sample = x if n <= 20000 else rng.choice(x, 20000, replace=False)
-    idx = rng.integers(0, sample.size, size=(boots, sample.size))
-    bmeans = sample[idx].mean(axis=1)
-    bmeds = np.median(sample[idx], axis=1)
+    # In blocks of at most two million draws: all resamples of a large sample at once took several GB.
+    block = max(1, 2_000_000 // sample.size)
+    means, medians = [], []
+    for start in range(0, boots, block):
+        drawn = sample[rng.integers(0, sample.size, size=(min(block, boots - start), sample.size))]
+        means.append(drawn.mean(axis=1))
+        medians.append(np.median(drawn, axis=1))
+    bmeans, bmeds = np.concatenate(means), np.concatenate(medians)
     lo_q, hi_q = 100 * alpha / 2, 100 * (1 - alpha / 2)
     qq_n = min(n, 200)
     probs = (np.arange(1, qq_n + 1) - 0.5) / qq_n

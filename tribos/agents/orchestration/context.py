@@ -11,13 +11,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import time
 from collections import defaultdict
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from typing import Any
 
+from tribos.config.settings import get_float
 from ...agentic import config as agent_config
 from ...agentic.control import RunCancelled, RunControl
 from ...tools.registry import ErrorType, ToolResult
@@ -31,19 +31,13 @@ EventCallback = Callable[[dict[str, Any]], Coroutine[Any, Any, None]]
 def heartbeat_interval() -> float:
     """Seconds between liveness re-emits of a step waiting on a long model call (TRIBOS_PROGRESS_HEARTBEAT_S,
     default 5; 0 switches them off)."""
-    try:
-        return max(0.0, float(os.getenv("TRIBOS_PROGRESS_HEARTBEAT_S", "") or 5.0))
-    except ValueError:
-        return 5.0
+    return float(get_float("TRIBOS_PROGRESS_HEARTBEAT_S"))
 
 
 def cancel_grace_seconds() -> float:
     """How long a cancelled or deadline-expired model call is waited for before it is abandoned
     (TRIBOS_CANCEL_GRACE_S, default 2)."""
-    try:
-        return max(0.0, float(os.getenv("TRIBOS_CANCEL_GRACE_S", "") or 2.0))
-    except ValueError:
-        return 2.0
+    return float(get_float("TRIBOS_CANCEL_GRACE_S"))
 
 
 def orchestrator_module() -> Any:
@@ -66,6 +60,10 @@ def mark_layer(run: Any, layer: str, worked: bool = False) -> None:
     layers = artifacts.setdefault(PIPELINE_LAYERS, {})
     if worked or layer not in layers:
         layers[layer] = "worked" if worked else "entered"
+
+
+class CutOffError(RuntimeError):
+    """A reply that was to replace a complete text ended at its output limit: the complete text stands."""
 
 
 @dataclass

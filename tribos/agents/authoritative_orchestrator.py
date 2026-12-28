@@ -65,7 +65,7 @@ from ..utils.llm.llm_factory import (  # noqa: F401
 from ..utils.llm.providers import KeyRefusedError
 from ..utils.memory import get_research_memory_engine
 from ..utils.memory.research_memory import MemoryContextPackage  # noqa: F401
-from ..utils.text import fold_typography
+from ..utils.text import fold_typography, shorten_blanks
 from ..verify.verifier import TribosVerifier, VerificationReport  # noqa: F401
 from . import query_planner
 from .citations import build_citation_map  # noqa: F401
@@ -238,14 +238,16 @@ _TRANSIENT_STREAM_ERRORS = ("ReadError", "RemoteProtocolError", "APIConnectionEr
 
 async def stream_buffered_with_retry(llm: Any, messages: list[Any], parts: list[str], *, on_reasoning: Any = None,
                                      attempts: int = 2, before_retry: Callable[[int], None] | None = None,
-                                     timeout_s: float | None = None) -> tuple[str, str]:
+                                     timeout_s: float | None = None, on_finish: Callable[[str], Any] | None = None,
+                                     on_usage: Callable[[dict[str, int]], Any] | None = None) -> tuple[str, str]:
     """A buffered (not shown live) completion, retried once from scratch when the connection drops mid-stream
     ("ReadError"): the buffer is cleared, so nothing partial or duplicated is kept.
 
     before_retry(attempt) runs before each retry: a retry is another provider call, so an agentic caller settles
     the dropped call and admits the retry there (it raises BudgetExhausted when the retry cannot be afforded).
     timeout_s bounds each stream by the run's remaining time (None: STREAM_TOTAL_TIMEOUT); the retry's pause and
-    attempt never extend past it."""
+    attempt never extend past it. on_finish and on_usage: see astream_with_reasoning; a caller that replaces a complete
+    text must look at the finish reason, since a reply cut off at its limit ("length") is half a text."""
     t_end = None if timeout_s is None else time.perf_counter() + max(0.0, timeout_s)
     for i in range(attempts):
         parts.clear()
@@ -253,7 +255,7 @@ async def stream_buffered_with_retry(llm: Any, messages: list[Any], parts: list[
         async def buffer(delta: str) -> None:
             parts.append(delta)
 
-        kwargs: dict[str, Any] = {}
+        kwargs: dict[str, Any] = {k: v for k, v in (("on_finish", on_finish), ("on_usage", on_usage)) if v is not None}
         if t_end is not None:
             kwargs["total_timeout"] = stream_timeout(max(0.0, t_end - time.perf_counter()))
         try:
@@ -662,7 +664,7 @@ class AuthoritativeOrchestrator:
     def _sanitize_answer(cls, text: str) -> str:
         """Answer text: internal names stripped, copied evidence keys rewritten as plain prose and the evidence
         block's own markup (<agent_evidence>, <untrusted_data>, <tool_output>, ...) removed."""
-        return clean_internal_keys(cls._sanitize_agent_names(strip_evidence_markup(normalize_typography(text))))
+        return clean_internal_keys(cls._sanitize_agent_names(strip_evidence_markup(normalize_typography(shorten_blanks(text, 200)))))
 
     # Progress labels for each tool step while it runs; the finished label comes from _describe_tool_result.
     _RUNNING_TITLES = {
@@ -974,8 +976,11 @@ class AuthoritativeOrchestrator:
                     or tool_results.get("calcula_run_sagemath")
                     or tool_results.get("derivation")
                 )
-                if (dyn is not None and dyn.success) or (ax is not None and ax.success):
+                if ax is not None and ax.success:
                     return out("completed", requested, "steady_state_response", "Steady-state amplitude and response computed.")
+                if dyn is not None and dyn.success:
+                    return out("partial", requested, "time_course", "The time course was computed; no step checked that it "
+                               "had settled into the steady state by its end.")
                 return out("failed", requested, "time_course" if dyn is not None and dyn.success else None,
                            ((first_fail.error if first_fail else "") or "The steady state was not computed.")[:300], match=False)
             if dyn is not None and dyn.success:

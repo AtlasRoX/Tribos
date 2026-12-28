@@ -29,7 +29,7 @@ def run_drafts(monkeypatch, tmp_path, first, *, run_seconds: float, reserve: flo
         asked[0] = str(kwargs.get("reasoning_effort") or "")
         return plain_llm(*args, **kwargs)
 
-    async def fake(llm, messages, on_reasoning=None, on_text=None, total_timeout=None, on_finish=None):
+    async def fake(llm, messages, on_reasoning=None, on_text=None, total_timeout=None, on_finish=None, on_usage=None):
         if "[phase:" in str(getattr(messages[0], "content", ""))[:40]:
             return await real(llm, messages, on_reasoning=on_reasoning, on_text=on_text, on_finish=on_finish)
         efforts.append(asked[0])

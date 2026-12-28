@@ -206,6 +206,16 @@ def _distinct(found: list[Quantity]) -> list[Quantity]:
     return list({(q.value, q.ulp, q.unit, q.shared_unit, q.relation): q for q in found}.values())
 
 
+def _states_fact(shown: Quantity, fact: Quantity, known: tuple[Quantity, ...]) -> bool:
+    """Whether the edit states a computed result as it is. Most computed results are plain numbers: the unit it is given
+    must then be one that the draft or the question uses, and "> 5" is no way to state a computed 5."""
+    if not rounds_to(shown, fact) or shown.relation not in ("", fact.relation):
+        return False
+    if fact.unit or not shown.unit:
+        return shown.unit == fact.unit
+    return any(shown.unit in (q.unit, q.shared_unit) for q in known)
+
+
 def changed_quantities(draft: str, edited: str, question: str, computed: str) -> str | None:
     """The first quantity the edit changes, drops, adds or swaps, in words."""
     before, after = quantities(draft), quantities(edited)
@@ -215,8 +225,8 @@ def changed_quantities(draft: str, edited: str, question: str, computed: str) ->
             return f"the edit changes or drops {q.text}"
     asked, facts = quantities(question), quantities(computed)
     for e in distinct_after:
-        # Computed results are plain numbers without units.
-        if not any(_same(e, q) for q in (*distinct_before, *asked)) and not any(rounds_to(e, f) for f in facts):
+        if not any(_same(e, q) for q in (*distinct_before, *asked)) and not any(
+                _states_fact(e, f, (*distinct_before, *asked)) for f in facts):
             return f"the edit introduces numbers not in the draft or the computed results: {e.text}"
     swapped = _swapped(before, after)
     return f"the edit gives {swapped} the name of another value" if swapped else None
@@ -307,7 +317,7 @@ def changed_meaning(draft: str, edited: str) -> str | None:
     if swapped:
         return f"the edit replaces {swapped}"
     levels, levels_after = ({(a or b).lower() for a, b in _CONFIDENCE_RE.findall(t)} for t in (draft, edited))
-    if levels and levels_after and levels != levels_after:
+    if levels and levels != levels_after:
         return "the edit changes the stated confidence"
     unchanged = {s.text for s in after}
     windows = [*after, *(a.joined(b) for a, b in zip(after, after[1:]))]  # a caveat may be split in two
@@ -318,7 +328,8 @@ def changed_meaning(draft: str, edited: str) -> str | None:
         # sentence most like this one must be the one that denies it.
         for target in sentence.negated:
             overlap = [(len(sentence.words & s.words), target in s.negated) for s in after if target in s.words]
-            if overlap and not max(overlap)[1]:
+            closest = max((n for n, _ in overlap), default=0)
+            if any(n == closest and not denies for n, denies in overlap):  # also when two are equally like it
                 return f"the edit moves a negation ('not {target}…')"
         if not any(sentence.negated <= w.negated and (w.hedged or not sentence.hedged)
                    and len(sentence.words & w.words) >= 0.6 * len(sentence.words) for w in windows):

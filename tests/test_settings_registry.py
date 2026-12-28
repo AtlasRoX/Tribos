@@ -234,7 +234,7 @@ def test_unregistered_names_need_an_explicit_default(monkeypatch):
 def test_secret_values_are_never_logged(monkeypatch, caplog):
     monkeypatch.setenv("TRIBOS_MAX_RUNS", "s3cr3t-value")
     with caplog.at_level(logging.WARNING, logger="tribos.config.settings"):
-        assert get_int("TRIBOS_MAX_RUNS") == 500
+        assert get_int("TRIBOS_MAX_RUNS") == 5000
     assert "s3cr3t-value" in caplog.text  # not a secret: the bad value helps the operator
     caplog.clear()
     # A secret read through a numeric accessor (a misuse) still never echoes its value.

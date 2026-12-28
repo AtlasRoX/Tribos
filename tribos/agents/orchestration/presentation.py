@@ -223,6 +223,7 @@ async def _copy_edit(run: RunContext, question: str, draft: str, issues: list[An
     alloc = None
     if budget is not None:
         from .agent_rounds import generation_allocation
+        from .llm_call import settle_reply
 
         alloc, why = generation_allocation(budget, "presentation", len(EDITOR_SYSTEM_PROMPT) + len(request), len(draft))
         if alloc is None:
@@ -231,12 +232,13 @@ async def _copy_edit(run: RunContext, question: str, draft: str, issues: list[An
 
     mark_layer(run, "llm_copy_edit")
     await run.emit("presentation", title="Editing the answer for the reader", status="running")
-    edited = ""
+    edited, reply = "", None
     try:
         llm_kwargs = dict(ao._edit_llm_kwargs(run.synthesis_model))
         if alloc is not None:
             llm_kwargs["max_tokens"] = alloc.output_cap
-        llm = ao.get_llm(model_name=run.synthesis_model, api_key=run.api_key, **llm_kwargs)
+        # The client's own limit (LLM_TIMEOUT, 60 s) would end a long edit before EDITOR_TIMEOUT_S does.
+        llm = ao.get_llm(model_name=run.synthesis_model, api_key=run.api_key, timeout=EDITOR_TIMEOUT_S, **llm_kwargs)
         reply = await asyncio.wait_for(
             llm.ainvoke([SystemMessage(content=EDITOR_SYSTEM_PROMPT), HumanMessage(content=request)]), EDITOR_TIMEOUT_S
         )
@@ -246,7 +248,7 @@ async def _copy_edit(run: RunContext, question: str, draft: str, issues: list[An
         return None, f"the editor call failed ({type(exc).__name__})"
     finally:
         if alloc is not None and budget is not None:
-            budget.settle(alloc, output_chars=len(edited) or None)
+            settle_reply(budget, alloc, reply)
     mark_layer(run, "llm_copy_edit", worked=True)
     ok, why = accept_edit(question, draft, edited, computed)
     await run.emit("presentation", title="Edited the answer for the reader" if ok else "Kept the answer as written",

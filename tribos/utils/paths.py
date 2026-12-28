@@ -31,6 +31,16 @@ def data_root() -> Path | None:
     return Path(os.path.expanduser(raw)) if raw else None
 
 
+def harness_dir(filename: str) -> Path:
+    """The folder of a harness database: `<TRIBOS_DATA_DIR>/harness`, else `~/.tribos_memory`. An installation that already
+    has the file in the home folder keeps using it there, so that setting a data root hides nothing."""
+    home = Path.home() / ".tribos_memory"
+    root = data_dir("harness")
+    if root is None or (not (root / filename).exists() and (home / filename).exists()):
+        return home
+    return root
+
+
 def data_dir(sub: str) -> Path | None:
     """`<TRIBOS_DATA_DIR>/<sub>`, or None when TRIBOS_DATA_DIR is not set (callers keep their default)."""
     root = data_root()

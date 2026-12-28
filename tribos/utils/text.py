@@ -40,6 +40,15 @@ def fold_typography(text: str | None) -> str:
     return _DECIMAL_DOT_RE.sub(".", text.translate(TYPOGRAPHY_FOLD)) if text else (text or "")
 
 
+_BLANK_LINES_RE = re.compile(r"\n(?:[^\S\n]*\n){3,}")
+
+
+def shorten_blanks(text: str | None, most: int = 40) -> str:
+    """`text` with at most `most` blanks in a row and at most two empty lines. A model that is stuck writes thousands of
+    them, and the patterns of the checks need time that grows with the square or the cube of their number."""
+    return _BLANK_LINES_RE.sub("\n\n\n", re.sub(rf"[^\S\n]{{{most + 1},}}", " " * most, text)) if text else (text or "")
+
+
 def fold_typography_with_map(text: str) -> tuple[str, list[int]]:
     """(folded text, offsets): offsets[i] is the index in `text` of folded[i]; offsets[len(folded)] == len(text).
 

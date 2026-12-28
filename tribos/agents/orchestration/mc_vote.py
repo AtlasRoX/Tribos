@@ -54,6 +54,10 @@ def tally(first: str, others: list[str]) -> tuple[str, Counter[str]]:
     return (first if first in winners else sorted(winners)[0]), counts
 
 
+# At temperature 0 every vote is the same draft again.
+VOTE_TEMPERATURE = 0.7
+
+
 async def mc_vote(run: RunContext) -> None:
     """Replace the draft by one choosing the majority option of `TRIBOS_MC_VOTES` independent drafts."""
     k = votes_setting()
@@ -83,7 +87,8 @@ async def mc_vote(run: RunContext) -> None:
             return
     await run.emit("mc_vote", f"Drafting {len(allocations)} more answers to vote on the option", status="running")
     results = await asyncio.gather(
-        *(ask(run, run.system_prompt, prompt, timeout_s=DRAFT_TIMEOUT_S, model=run.synthesis_model, allocation=a)
+        *(ask(run, run.system_prompt, prompt, timeout_s=DRAFT_TIMEOUT_S, model=run.synthesis_model, allocation=a,
+              temperature=VOTE_TEMPERATURE)
           for a in allocations), return_exceptions=True)
     texts = [t for t in results if isinstance(t, str) and t]
     for t in results:

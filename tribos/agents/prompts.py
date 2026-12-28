@@ -519,6 +519,8 @@ def build_evidence_block(
         budget = max(literature_char_budget, _MIN_PASSAGE_CHARS)
         excerpted = 0
         gated = _gate_literature(query, shown, gate_report)
+        if gated is None and _gate_on():
+            shown = _screened(shown)
         if gated is not None:
             # The context gate (agents/context_gate.py): only the query-relevant sentences with Lumo K >= 1.
             for i, p in enumerate(shown, 1):
@@ -652,9 +654,29 @@ def _variants(gated: Any) -> list[str]:
 MAX_DISAGREEMENTS = 3
 
 
+def _screened(shown: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The passages for the ungated path. What the gate never lets through stays out here too: sentences that address
+    the model, and passages of unverified or retracted sources."""
+    from .context_gate import SOURCE_WEIGHTS, instruction_in, passage_class, split_sentences
+
+    kept = []
+    for p in shown:
+        if SOURCE_WEIGHTS.get(passage_class(p), 1) < 1:
+            continue
+        text = str(p.get("passage_text") or "")
+        sentences = split_sentences(text)
+        clean = [s for s in sentences if not instruction_in(s)]
+        # Instructions can also be split over two sentences: then the passage as a whole reads like one.
+        if len(clean) == len(sentences) and instruction_in(text):
+            continue
+        if clean:
+            kept.append(p if len(clean) == len(sentences) else {**p, "passage_text": " ".join(clean)})
+    return kept
+
+
 def _gate_literature(query: str, shown: list[dict[str, Any]], report: dict[str, Any] | None) -> Any:
     """The gated literature passages (context_gate.gate), or None when the gate is off, has no question to rank by,
-    or admits nothing relevant (then the passages are excerpted as before, so the answer still has evidence)."""
+    or admits nothing relevant (then the passages are excerpted, so the answer still has evidence, after _screened)."""
     from ..config.settings import get_int
 
     if not shown or not query.strip() or not _gate_on():

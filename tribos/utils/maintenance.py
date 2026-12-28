@@ -7,7 +7,7 @@ Periodic retention sweep for local state, triggered lazily (no scheduler or app-
   (`tribos.tools.reliability.purge_expired_cache`);
 - jobs: finished jobs older than TRIBOS_JOB_TTL_DAYS (default 30) deleted with their events
   (`tribos.agentic.jobs.purge_finished_jobs`);
-- run store: only the newest TRIBOS_MAX_RUNS (default 500) manifests kept (`RunStore.prune`);
+- run store: only the newest TRIBOS_MAX_RUNS (default 5000) manifests kept (`RunStore.prune`);
 - solver runs: only the newest TRIBOS_CONTINUUM_MAX_RUNS (default 200) kept (`tribos.continuum.store.prune`);
 - procedural memory, when it is on: smoke tests that are due run again (`tribos.memory.procedural.maintenance`).
 
@@ -31,6 +31,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from tribos.config.settings import get_float
 from tribos.utils.files import replace_file
 from tribos.utils.paths import WORKSPACE_ROOT, data_root
 
@@ -53,11 +54,7 @@ def maintenance_enabled() -> bool:
 
 
 def interval_s() -> float:
-    try:
-        hours = float(os.getenv("TRIBOS_MAINTENANCE_INTERVAL_H", "") or 6.0)
-    except ValueError:
-        hours = 6.0
-    return max(0.0, hours) * 3600.0
+    return float(get_float("TRIBOS_MAINTENANCE_INTERVAL_H")) * 3600.0
 
 
 def stamp_path() -> Path:

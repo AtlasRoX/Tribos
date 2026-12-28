@@ -48,6 +48,7 @@ from ..utils.text import (  # noqa: F401
     find_folded,
     fold_typography,
     sentence_spans,
+    shorten_blanks,
 )
 from .digit_groups import join_digit_groups
 
@@ -1635,6 +1636,7 @@ _STAGES = re.compile(r"\b(?:process|stage|phase|step)\s*(?:2|ii|two)\b|\bsecond\
                      r"\b(?:fail(?:s|ed|ure)|stops?|stopped|(?:shut|switched|turned)\s+off|afterwards)\b", re.IGNORECASE)
 
 
+_ASKS_AMOUNT_RE = re.compile(r"\bhow\s+(?:many|much|long|far|old|fast|tall|often)\b", re.IGNORECASE)
 _DEGREE_NAMES = {"degC": "°C", "celsius": "°C", "degF": "°F", "deg": "°"}
 
 
@@ -1743,6 +1745,8 @@ class TribosVerifier:
             logger.warning("Extensions unavailable for verification: %s", exc)
 
         response_markdown = self._normalize_typography(response_markdown)
+        answer_hash = hashlib.sha256((response_markdown or "").encode("utf-8")).hexdigest()[:16]
+        response_markdown, query = shorten_blanks(response_markdown), shorten_blanks(query)
         tool_results = tool_results or {}
         defects: list[DefectItem] = []
         verified_ids: list[str] = []
@@ -2051,7 +2055,13 @@ class TribosVerifier:
         # -------------------------------------------------------------
         # 2d. A NUMERICAL RUN THE ANSWER REPORTS BUT NO TOOL MADE (tribos.verify.run_claims)
         # -------------------------------------------------------------
-        from .run_claims import doubts, replaced_results, unrun_calculations, value_without_a_run, working_with_another_length
+        from .run_claims import (
+            doubts,
+            replaced_results,
+            unrun_calculations,
+            value_without_a_run,
+            working_with_another_length,
+        )
         from .run_equations import other_equations
 
         for sentence in unrun_calculations(response_markdown, tool_results):
@@ -2184,7 +2194,14 @@ class TribosVerifier:
         # repeats none of the story ("breakfast", "friends", "market").
         used = len(query_numbers & set(re.findall(r"\d+(?:\.\d+)?", resp_lower)))
         calculated = bool(math_audit is not None and math_audit.counts()["passed"] and used and used * 2 >= len(query_numbers))
-        if subject_size and matched / subject_size < 0.25 and not (self_contained or strict_form or calculated):
+        # "How much does she make per day?" - "She makes $18 a day.": the value alone answers it, and whether it is right is
+        # for the mathematical checks.
+        shares = used or set(query_words) & set(re.split(r"\W+", resp_lower))  # whole words: "2" is no part of "25"
+        # An answer of a few words, or one that shares a word or a number with the question: "The circuit resonates where
+        # 5 * 5 = 25." is about something else.
+        counted = bool(len(query_numbers) >= 2 and _ASKS_AMOUNT_RE.search(subject_query) and re.search(r"\d", resp_lower)
+                       and (len(resp_lower.split()) <= 4 or (shares and len(resp_lower.split()) <= 60)))
+        if subject_size and matched / subject_size < 0.25 and not (self_contained or strict_form or calculated or counted):
             defects.append(
                 DefectItem(
                     category="COMPLETION",
@@ -2500,7 +2517,7 @@ class TribosVerifier:
             status=report_status,
             math_audit=math_audit.to_dict() if math_audit is not None else None,
             units=math_audit.units if math_audit is not None else {},
-            answer_hash=hashlib.sha256((response_markdown or "").encode("utf-8")).hexdigest()[:16],
+            answer_hash=answer_hash,
             record_revision=math_audit.record_revision if math_audit is not None else "",
         )
 

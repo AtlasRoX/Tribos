@@ -14,7 +14,8 @@ from dataclasses import dataclass
 
 # Internal identifiers: sub-question ids, requested-item ids.
 _ID_HEADING = re.compile(r"(?m)^(#{1,6}\s*)\[?\s*(?:q|req-?)\d+\s*\]?\s*[:.)\-–—]?\s*")
-_ID_INLINE = re.compile(r"\[\s*(?:q|req-?)\d+\s*\]|\((?:see\s+)?(?:q|req-?)\d+\)|\b(?:sub-?question\s+)?q\d+\b(?=[\s,;:.)\]–-]*(?:[–-]\s*q\d+|above|below)?)", re.I)
+# "Q1 = 500 kJ" is a heat and "q1 = 40 W/m²" a flux: only a small q that is given no value is an id.
+_ID_INLINE = re.compile(r"\[\s*(?:q|req-?)\d+\s*\]|\((?:see\s+)?(?:q|req-?)\d+\)|\b(?:sub-?question\s+)?(?-i:q)\d+\b(?!\s*(?:=|≈|\\approx))(?=[\s,;:.)\]–-]*(?:[–-]\s*q\d+|above|below)?)", re.I)
 _BG_TAG = re.compile(r"\(?\b(?:established|textbook)\s+background\b\)?\s*[:,—–-]?\s*", re.I)
 
 # Pipeline vocabulary that tells the reader about the machinery instead of the answer.
@@ -213,7 +214,7 @@ _SHORT_ANSWER = 1500  # characters
 _CLOSING_BOX = re.compile(
     r"\n\s*\n(?:(?:Thus|Hence|So|Therefore|Finally)\b[^\n\\$]{0,60}\n?\s*)?(?:\\\[|\$\$)\s*\\boxed\s*\{(?P<box>[^\n]*)\}"
     r"\s*[.,]?\s*(?:\\\]|\$\$)\s*[.]?\s*$")
-_BOX_NUMBER = re.compile(r"(?<![\d.])\d+(?:\.\d+)?")
+_BOX_NUMBER = re.compile(r"(?:(?<![\w.)}\]])[-−])?(?<![\d.])\d+(?:\.\d+)?")  # with its sign: -2 is not 2
 
 
 def _drop_step_headings(text: str, question: str) -> str:

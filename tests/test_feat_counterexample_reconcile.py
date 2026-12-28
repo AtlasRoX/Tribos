@@ -17,7 +17,8 @@ def _reconciled(answer: str, witness: Any) -> dict[str, Any]:
                           tool_results={"agent.math_agent.result": tool})
     reconcile_math_artifacts_with_answer(run)  # type: ignore[arg-type]
     out = run.execution_artifacts["math_agent"]
-    assert tool.success is (out["status"] == "verified")
+    assert run.tool_results["agent.math_agent.result"].success is (out["status"] == "verified")
+    assert tool.success  # the object that the cache and the run record hold is not changed
     return out
 
 

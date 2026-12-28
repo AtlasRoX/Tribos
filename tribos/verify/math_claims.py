@@ -31,6 +31,7 @@ the checker computed, which the bounded correction loop sends back to the writer
 from __future__ import annotations
 
 import bisect
+import cmath
 import hashlib
 import logging
 import math
@@ -45,7 +46,7 @@ import sympy as sp
 from sympy.core.function import AppliedUndef
 
 from .agreement import false_agreements
-from .conclusions import phase_conflicts, value_conflicts
+from .conclusions import number_conflicts, phase_conflicts, value_conflicts
 from .digit_groups import decimal_commas_as_points
 from .given_values import Printed, assignments, printed_numbers, stated_values
 from .latex_math import (
@@ -1872,7 +1873,15 @@ class _Auditor:
                     and left_value is not None and right_value is not None
                     and abs(left_value - right_value) <= 5e-3 * max(abs(left_value), abs(right_value))):
                 return INCONCLUSIVE, "the two sides differ by less than 0.5%"
+            if rel in ("eq", "approx") and self._states_unlike_units(a, b):
+                return FAILED, f"{_short(a.text)} and {_short(b.text)} have different units"  # and not "100 is not 1"
         return status, detail
+
+    @staticmethod
+    def _states_unlike_units(a: _Term, b: _Term) -> bool:
+        """"100 cm = 100 s": two plain values, each with its own unit written out, of different kinds."""
+        return all((t.ulp is not None or t.integer_literal) and t.size is not None and t.size[1] != 1 and states_every_unit(t.source) for t in (a, b)) \
+            and not same_dimensions(a.size[1], b.size[1])  # type: ignore[index]
 
     def _another_start(self, st: _Statement, terms: list[_Term], rels: list[str]) -> bool:
         """"x(0) = 0" and later "x(0) = 5" under the same heading: one of the two starts is wrong. Only values at zero
@@ -1986,6 +1995,8 @@ class _Auditor:
                 if c_val.is_number:
                     num_c = float(c_val)
                     c_name = canonical_name(sym.name)
+                    if _false_bound_of_constant(c_name, num_c, rel if not fr else _TURNED[rel]):
+                        return INCONCLUSIVE, f"false when {sym.name} is the mathematical constant; the text does not say what it is"
                     if (not fr and rel in ("ge", "gt")) or (not fl and rel in ("le", "lt")):
                         cur_low = self.env.bounds.get(c_name, (None, None))[0]
                         self.env.bounds[c_name] = (num_c if cur_low is None else max(cur_low, num_c), self.env.bounds.get(c_name, (None, None))[1])
@@ -2265,6 +2276,37 @@ class _Auditor:
             return "function", name, tuple(e.args)  # type: ignore[arg-type]
         return None
 
+    @staticmethod
+    def _over_complex_numbers(left: sp.Expr, right: sp.Expr, rel: str, z: sp.Symbol) -> tuple[str, str]:
+        """Refuted by a point where it fails; proven only by an algebraic identity, never by points where it holds."""
+        many_valued = any(isinstance(p.exp, sp.Expr) and p.exp.is_integer is not True and p.base.has(z) for p in (left - right).atoms(sp.Pow)) \
+            or (left - right).has(sp.log, sp.asin, sp.acos, sp.atan, sp.asinh, sp.acosh, sp.atanh, sp.arg)
+        tolerance = 1e-2 if (left - right).atoms(sp.Float) else 1e-9  # a printed decimal is rounded
+        agreed = 0
+        for x, y in ((0.37, 1.13), (-1.71, 0.59), (2.3, -0.83), (-0.9, -2.1), (1.5, 0.0), (-2.25, 0.0), (0.0, 1.9)):
+            point = sp.Rational(str(x)) + sp.I * sp.Rational(str(y))
+            try:
+                lv, rv = complex(sp.N(left.subs(z, point), 30)), complex(sp.N(right.subs(z, point), 30))
+            except (TypeError, ValueError, ArithmeticError):
+                continue
+            if not (cmath.isfinite(lv) and cmath.isfinite(rv)):
+                continue
+            size, at = 1.0 + abs(lv) + abs(rv), f"at {z} = {_fmt(complex(x, y))}"
+            if rel in ("eq", "ne"):
+                fails, why = (abs(lv - rv) > tolerance * size) == (rel == "eq"), f"{_fmt(lv)} vs {_fmt(rv)}"
+            elif max(abs(lv.imag), abs(rv.imag)) > tolerance * size:
+                fails, why = True, "a side is not real there, and only real numbers have an order"
+            else:
+                gap = (lv - rv).real * (1 if rel in ("gt", "ge") else -1)
+                fails, why = gap < -tolerance * size, f"{_fmt(lv)} vs {_fmt(rv)}"
+            if fails:
+                return (INCONCLUSIVE, f"false {at} for the principal values of its functions") if many_valued else (
+                    FAILED, f"false over the complex numbers: {at}, {why}")
+            agreed += 1
+        if rel == "eq" and agreed >= 5 and sp.count_ops(left - right) <= 80 and sp.simplify(left - right) == 0:
+            return PASSED, "an identity over the complex numbers"
+        return INCONCLUSIVE, f"an assertion over the complex numbers was not decided; it holds at {agreed} points that were tried"
+
     def _quantified_compare(self, a: _Term, b: _Term, rel: str, st: _Statement) -> tuple[str, str] | None:
         """A quantified conclusion is an assertion, not another assumption to add to the domain."""
         if not st.quantifiers:
@@ -2291,6 +2333,9 @@ class _Auditor:
                     symbols |= terms[i].free_symbols | terms[i+1].free_symbols
             if len(symbols) != 1:
                 return INCONCLUSIVE, "multivariate quantified assertion was not decided"
+            if st.domain == "complex":
+                return self._over_complex_numbers(left, right, rel, next(iter(symbols))) if not conditions else (
+                    INCONCLUSIVE, "an assertion over the complex numbers was not decided")
             original = next(iter(symbols))
             variable = sp.Symbol(original.name, real=True)
             conclusion = relations[rel](left, right).xreplace({original: variable})
@@ -3257,6 +3302,23 @@ def _named_constants(text: str) -> dict[str, sp.Expr]:
     return out
 
 
+# The letters that often mean a constant, with its value. "e < 2.7" is false for Euler's number and may be a condition on an
+# eccentricity: without a name it is undecided, and never skipped.
+_LETTER_CONSTANTS = {"e": math.e, "phi": (1 + math.sqrt(5)) / 2, "varphi": (1 + math.sqrt(5)) / 2}
+_TURNED = {"lt": "gt", "gt": "lt", "le": "ge", "ge": "le"}
+
+
+def _false_bound_of_constant(name: str, bound: float, rel: str) -> bool:
+    value = _LETTER_CONSTANTS.get(name)
+    if value is None or abs(bound - value) > 0.05 * value:
+        return False
+    return not {"lt": value < bound, "le": value <= bound, "gt": value > bound, "ge": value >= bound}[rel]
+
+
+# "For all $z\in\mathbb{C}$, $...$" and "For all complex $z$, $...$".
+_PROSE_COMPLEX_RE = re.compile(
+    r"(?i)\bfor\s+(?:all|every|any|each)\s+(?:complex(?:\s+numbers?)?\s*\$\s*([A-Za-z])\s*\$|"
+    r"\$\s*([A-Za-z])\s*\\in\s*(?:\\mathbb\s*\{?\s*C\s*\}?|\\C\b|ℂ)\s*\$)[\s,:]*(?:we have|it holds that|one has)?[\s,:]*$")
 _PROSE_FORALL_RE = re.compile(
     r"(?i)\bfor\s+(?:all|every|any|each)\s+(real|positive|negative|non-?negative)(?:\s+real)?(?:\s+(?:numbers?|values?(?:\s+of)?))?"
     r"\s*\$\s*([A-Za-z])\s*\$[\s,:]*(?:we have|it holds that|one has)?[\s,:]*$")
@@ -3269,6 +3331,10 @@ _RANGES = {"positive": ">0", "negative": "<0", "nonnegative": "\\ge 0", "real": 
 
 def _prose_quantifier(prefix: str, suffix: str) -> tuple[str, str, str] | None:
     """(variable, condition, the text before without the quantifier) of "For all real $x$, $...$" and "$...$ for all real $x$"."""
+    over_complex = _PROSE_COMPLEX_RE.search(prefix)
+    if over_complex is not None:
+        rest = prefix[:over_complex.start()]
+        return None if _DENIES_RE.search(rest) else (over_complex[1] or over_complex[2], "complex", rest)
     before, after = _PROSE_FORALL_RE.search(prefix), _FORALL_AFTER_RE.match(suffix)
     found = before or after
     if found is None:
@@ -3324,8 +3390,10 @@ def audit_answer(
 ) -> MathAudit:
     """Check every mathematical statement in `response` (see the module docstring). `changing`: the names that change
     with time in the whole answer, when `response` is one section of it."""
+    from ..utils.text import shorten_blanks
     from .result_record import build_result_record
 
+    response, query = shorten_blanks(response), shorten_blanks(query)
     tool_results = tool_results or {}
     if record is None:
         record = build_result_record(query, tool_results)
@@ -3437,8 +3505,8 @@ def audit_answer(
             for v in re.findall(r"\\(?:forall|exists)\s*([A-Za-z])", q):
                 auditor.unknowns.add(canonical_name(v))
         if said_for_all is not None and not quantifiers and _split_relations(list(clean_tokens)) is not None:
-            quantifiers, domain = [f"\\forall {said_for_all[0]}"], "real"
-            assumptions = [said_for_all[1]] if said_for_all[1] else []
+            quantifiers, domain = [f"\\forall {said_for_all[0]}"], "complex" if said_for_all[1] == "complex" else "real"
+            assumptions = [said_for_all[1]] if said_for_all[1] not in ("", "complex") else []
 
         for piece in _split_statements(clean_tokens, names):
             clean_part_tex = re.sub(r"^\s*#{1,6}\s*", "", _tex(piece)).strip()
@@ -3507,7 +3575,7 @@ def audit_answer(
             kind="agreement", status=FAILED, detail=issue["reason"], source_text=issue["statement"],
             position=issue["position"]))
     segments = [*_segments(md), *_plain_segments(md)]
-    conflicts = [*value_conflicts(md, segments, query or ""), *phase_conflicts(md, query or "")]
+    conflicts = [*value_conflicts(md, segments, query or ""), *number_conflicts(md, segments, query or ""), *phase_conflicts(md, query or "")]
     for i, issue in enumerate(conflicts):
         auditor.claims.append(MathClaim(claim_id=f"conclusion-{i}", text=issue["statement"], context="Conclusion",
             kind="conclusion", status=issue["status"], detail=issue["reason"], source_text=issue["statement"],

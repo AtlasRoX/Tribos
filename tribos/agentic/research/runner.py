@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -44,7 +45,30 @@ INDEPENDENT REPLICATION: another scientist already ran this experiment. Re-imple
 
 PROOF_SYSTEM = """You are a mathematician writing a complete, rigorous proof for a research report.
 
-Write: a precise statement (with every hypothesis), then a proof in clear steps that a referee can check, citing standard results by name. If the statement is false or cannot be proved with the information available, say so plainly and explain what can be proved instead. Use LaTeX ($...$, $$...$$). No preamble."""
+Write: a precise statement (with every hypothesis), then a proof in clear steps that a referee can check, citing standard results by name. If the statement is false or cannot be proved with the information available, say so plainly and explain what can be proved instead. Use LaTeX ($...$, $$...$$). No preamble.
+
+The first line is exactly one of these, and the text follows from the second line on:
+VERDICT: PROVED (the statement as given is proved below)
+VERDICT: REFUTED (a counterexample to it, or a proof of its negation, is given below)
+VERDICT: OPEN (neither)"""
+
+_VERDICT_RE = re.compile(r"^\W*VERDICT\W+(PROVED|REFUTED|OPEN)\b[^\n]*\n?", re.I)
+_SAID_FALSE_RE = re.compile(r"^(?:[^.\n]{0,80}\b(?:the|this)\s+(?:\w+\s+)?(?:statement|claim|conjecture|assertion)\b[^.\n]{0,40}\bis\s+(?:false|not\s+true)\b)", re.I)
+
+
+def read_verdict(written: str) -> tuple[str, str]:
+    """("proved" | "refuted" | "open" | "", the text without the verdict line). A proof may say "suppose the claim is
+    false" or build a counterexample to a converse: only the verdict, or a first sentence that calls the statement
+    false, refutes it."""
+    text = (written or "").strip()
+    m = _VERDICT_RE.match(text)
+    if m:
+        return m.group(1).lower(), text[m.end():].strip()
+    if not text:
+        return "", ""
+    first = re.sub(r"^[#*\s]+", "", text)
+    said = _SAID_FALSE_RE.match(first)
+    return ("refuted" if said and not re.search(r"\b(?:suppose|assume|if|were|contradiction)\b", said.group(0), re.I) else "proved"), text
 
 
 def _test_prompt(test: dict[str, Any], goal: str, context: str) -> str:
@@ -214,9 +238,12 @@ async def run_prove(model: ResearchModel, test: dict[str, Any], *, goal: str, co
         written = ""
         logger.info("research proof text failed: %s", exc)
     verified = lean.get("status") == "verified"
-    false_claim = bool(written) and any(w in written.lower()[:600] for w in ("is false", "counterexample", "cannot be proved"))
-    tier = "formal" if verified else ("reasoned" if written and not false_claim else "none")
-    status = "passed" if (verified or (written and not false_claim)) else ("refuted" if false_claim else "failed")
+    verdict, written = read_verdict(written)
+    if verified and verdict != "proved":
+        written = ""  # the kernel checked the statement: a text that says otherwise is not its proof
+    proved = verdict == "proved" and bool(written)
+    tier = "formal" if verified else ("reasoned" if proved else "none")
+    status = "passed" if verified or proved else ("refuted" if verdict == "refuted" and written else "failed")
     return {"id": finding_id, "test_id": test["id"], "kind": "prove", "status": status, "tier": tier,
             "summary": (written.split("\n\n", 1)[0] if written else str(lean.get("error") or ""))[:1500],
             "quantities": [], "series": [], "cells": [], "figures": [],

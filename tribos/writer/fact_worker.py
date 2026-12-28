@@ -22,6 +22,7 @@ import os
 import re
 import subprocess  # nosec B404 - only this Python interpreter, with a fixed argument list and no shell
 import sys
+import tempfile
 import threading
 import time
 from typing import Any, BinaryIO
@@ -113,9 +114,10 @@ class _Worker:
     def __init__(self) -> None:
         from ..agentic.sandbox.process import process_group_kwargs
 
+        self.errors = tempfile.TemporaryFile()  # noqa: SIM115 - lives as long as the process; a pipe nobody reads could block it
         self.process = subprocess.Popen(  # nosec B603 - this interpreter, a fixed argument list, no shell
             [sys.executable, "-P", "-c", _BOOT], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, env=_child_env(), **process_group_kwargs(),
+            stderr=self.errors, env=_child_env(), **process_group_kwargs(),
         )
         self._send(json.dumps(sys.path))
 
@@ -149,12 +151,26 @@ class _Worker:
         if expired.is_set():
             raise TimeoutError(f"{module}: stopped after {seconds:.0f} s")
         if not line:
-            raise FactWorkerError(f"{module}: the process ended without an answer")
+            raise FactWorkerError(f"{module}: the process ended without an answer{self._last_error()}")
         reply = json.loads(line)
         if reply.get("error"):
             raise FactWorkerError(f"{module}: {reply['error']}")
         data = reply.get("data")
         return data if isinstance(data, dict) else None
+
+    def _last_error(self) -> str:
+        """The last line the process wrote to its error output, so that a crash is not only "no answer"."""
+        try:
+            self.process.wait(timeout=1.0)
+        except subprocess.TimeoutExpired:
+            pass
+        try:
+            size = self.errors.seek(0, os.SEEK_END)
+            self.errors.seek(max(0, size - 4000))
+            lines = self.errors.read().decode("utf-8", "replace").strip().splitlines()
+        except (OSError, ValueError):
+            return ""
+        return f" ({lines[-1].strip()[:300]})" if lines else ""
 
     def alive(self) -> bool:
         return self.process.poll() is None
@@ -163,6 +179,7 @@ class _Worker:
         from ..agentic.sandbox.process import kill_tree
 
         kill_tree(self.process, grace_s=0.0)
+        self.errors.close()
 
 
 _idle: list[_Worker] = []

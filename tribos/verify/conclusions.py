@@ -1,9 +1,10 @@
 r"""Conclusions in words that contradict the working beside them.
 
 Equations are re-evaluated by math_claims; the sentence that states the result in words was not compared with anything:
-"$F = ma = 6$ N. Therefore, the force is 60 N." passed. Two checks, both on what the answer itself says:
+"$F = ma = 6$ N. Therefore, the force is 60 N." passed. Three checks, all on what the answer itself says:
 
 - `value_conflicts`: the value of a concluding sentence that no equation of the answer ends in;
+- `number_conflicts`: the same for a named quantity without a unit (an efficiency, a Reynolds number);
 - `phase_conflicts`: "the current lags the voltage" in a circuit the same answer calls capacitive (or works out to be).
 
 A value can come from a step that was not written down, so a conflict is called false only where nothing else explains it (a
@@ -46,6 +47,17 @@ _NAMES = {
     "current": "I", "voltage": "V", "resistance": "R", "mass": "m", "time": "t", "temperature": "T", "charge": "Q", "stress": "sigma",
     "distance": "d", "momentum": "p", "torque": "tau", "frequency": "f", "volume": "V", "area": "A",
 }
+# Quantities without a unit, with the symbols they are written with.
+_PURE = {
+    "efficiency": ("eta", "e"), "probability": ("P", "p"), "strain": ("varepsilon", "epsilon"), "power factor": ("cosphi", "cosvarphi", "PF", "pf"),
+    "factor of safety": ("n", "N", "SF", "FS", "FOS"), "safety factor": ("n", "N", "SF", "FS", "FOS"), "refractive index": ("n",),
+    "friction factor": ("f",), "coefficient of friction": ("mu",), "coefficient of performance": ("COP",), "reynolds number": ("Re",),
+    "mach number": ("M", "Ma"), "biot number": ("Bi",), "nusselt number": ("Nu",), "prandtl number": ("Pr",), "froude number": ("Fr",),
+}
+_STATES_PURE = re.compile(
+    rf"(?i)\bthe\s+(?:resulting\s+|required\s+|overall\s+)?({'|'.join(_PURE)})\s+(?:is|equals)\s+(?:then\s+|about\s+|approximately\s+|"
+    rf"roughly\s+)?({_NUMBER}){_POWER}\s*(\\?%)?\s*(?=[.,;:!]?\s*$)")
+_PURE_END = re.compile(rf"({_NUMBER}){_POWER}\s*(\\?%)?")
 
 
 @dataclass(frozen=True)
@@ -148,6 +160,45 @@ def value_conflicts(text: str, segments: Iterable[Segment], question: str = "") 
         out.append({**item, "status": FALSE if false else OPEN, "reason": (
             f"the sentence says {value.text}, the working gives {last.text}" if false
             else f"{value.text} is not the result of any equation in the answer")})
+    return out
+
+
+def _pure(found: re.Match[str], first: int) -> float:
+    number, tex_power, e_power, percent = (found[first + k] for k in range(4))
+    return float(number) * 10.0 ** int(tex_power or e_power or 0) * (0.01 if percent else 1.0)
+
+
+def number_conflicts(text: str, segments: Iterable[Segment], question: str = "") -> list[dict[str, Any]]:
+    """The same for a named quantity without a unit: "$\\eta = 0.42$. Therefore, the efficiency is 0.24." Only a value that
+    stands nowhere else in the answer or the question, as a number or as a percentage, contradicts the working."""
+    ends: list[tuple[str, float]] = []
+    for _pos, body, _table in segments:
+        parts = re.split(r"\\approx|≈|\\simeq|=", body)
+        found = _PURE_END.fullmatch(_plain(parts[-1]).strip(" .,;")) if len(parts) > 1 else None
+        if found:
+            ends.append((re.split(r"[_(]", re.sub(r"[\\{}\s$&]", "", parts[0]))[0], _pure(found, 1)))
+    out: list[dict[str, Any]] = []
+    start = 0
+    for end in [*(m.end() for m in _SENTENCE_END.finditer(text)), len(text)] if ends else []:
+        raw, begin = text[start:end], start
+        start = end
+        sentence = " ".join(_plain(raw).split())
+        stated = _STATES_PURE.search(sentence) if _CONCLUDES.match(sentence) and "=" not in sentence and "|" not in sentence else None
+        if stated is None or _OTHER_QUANTITY.search(sentence):
+            continue
+        value = _pure(stated, 2)
+        alike = [v for head, v in ends if head in _PURE[stated[1].lower()]]
+        rest = _plain(text[:begin] + "\n" + text[end:] + "\n" + question)
+        known = [*(v for _h, v in ends), *(float(m[0]) for m in re.finditer(r"(?<![\w.])\d+\.?\d*", rest))]
+        if not alike or len({round(v, 12) for v in alike}) != 1 or not value:
+            continue
+        # Half a unit of the last written digit: 0.42 for 0.4238.
+        digits = stated[2].partition(".")[2]
+        margin = 0.51 * abs(value / float(stated[2])) * 10.0 ** -len(digits) if float(stated[2]) else 0.0
+        if any(abs(k * scale - value) <= max(margin, 0.01 * abs(value)) for k in known for scale in (1.0, 0.01, 100.0)):
+            continue
+        out.append({"statement": sentence[:200], "position": begin, "status": FALSE,
+                    "reason": f"the sentence says {stated[2]}{'%' if stated[5] else ''}, the working gives {alike[-1]:.6g}"})
     return out
 
 

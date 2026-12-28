@@ -226,7 +226,7 @@ def deterministic_script(inp: Any, query: str) -> str:
 def _system_prompt(inputs: list[Any]) -> str:
     names = ", ".join(i.name for i in inputs)
     return (
-        "[phase:analyst] You are a computational biologist working in a Python notebook sandbox (CodeAct): you write "
+        "[phase:analyst] You are a data analyst for engineering and science working in a Python notebook sandbox (CodeAct): you write "
         "one code cell at a time, it is executed, and you see its output before writing the next one.\n"
         "Rules:\n"
         "1. Start with a short numbered plan, then write the code for the next step only.\n"
@@ -486,7 +486,7 @@ class AnalystPhase(AgentPhase):
                 data=compact,
                 error=None if status == "ok" else str(art.get("error") or "analysis failed")[:300],
                 error_type=None if status == "ok" else ErrorType.INTERNAL_ERROR,
-                metadata={"sandbox": "subprocess", "author": author},
+                metadata={"sandbox": str((art.get("limits") or {}).get("backend") or "subprocess"), "author": author},
             ),
             phase=PHASE_KEY,
             purpose=f"sandboxed analysis of {inp.display_name}",

@@ -52,6 +52,7 @@ PROTECTED: tuple[str, ...] = (
     "tribos/agentic/guardrails.py",
     "tribos/agentic/nli.py",
     "tribos/writer/editor.py",
+    "tribos/writer/edit_guard.py",
     "tribos/writer/genui.py",
     "tribos/agents/prompts.py",
     "tribos/evals/*",

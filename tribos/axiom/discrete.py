@@ -474,6 +474,8 @@ def calcula_statistics(
             r = ss.pearsonr(xs, ys)
             result = {"r": float(r.statistic), "p_value": float(r.pvalue)}
     elif op == "confidence_interval":
+        if not 0 < confidence < 1:
+            raise ValueError("confidence is a fraction between 0 and 1, for example 0.95.")
         n, mean, sd = len(xs), pystats.fmean(xs), pystats.stdev(xs)
         half = float(ss.t.ppf(0.5 + confidence / 2, n - 1)) * sd / math.sqrt(n)
         result = {"mean": mean, "lower": mean - half, "upper": mean + half, "confidence": confidence}

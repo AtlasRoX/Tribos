@@ -268,8 +268,17 @@ def _proofs_md(campaign: dict[str, Any]) -> str:
     if not proofs:
         return "No statement in this project reached a written or formal proof."
     out = []
-    for i, f in enumerate(proofs, 1):
+    theorems = disproved = 0
+    for f in proofs:
         p = f["proof"]
+        if f.get("status") == "refuted":
+            disproved += 1
+            out += [f"**Disproved claim {disproved}** (written argument; finding {f['id']}). {_statement(p['statement'])}", ""]
+            if p.get("text"):
+                out += [f"**Why it fails.** {p['text'].strip()}", ""]
+            continue
+        theorems += 1
+        i = theorems
         if p.get("lean_status") == "verified":
             level = "Lean-verified"
         else:

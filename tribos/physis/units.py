@@ -129,6 +129,7 @@ def check_equation_set(text: str) -> dict[str, Any]:
     ureg = get_unit_registry()
     checks: list[dict[str, Any]] = []
     symbolic: list[str] = []
+    unread: list[str] = []
     for segment in re.split(r"[;\n]+", text or ""):
         units: list[str] = []
         for part in (p.strip() for p in re.split(r"==?", segment)):
@@ -139,7 +140,8 @@ def check_equation_set(text: str) -> dict[str, Any]:
                 continue
             try:
                 _parse_side_expression(ureg, part)
-            except Exception:  # noqa: BLE001 - not a unit expression: skipped, never fatal for the other pairs
+            except Exception:  # noqa: BLE001 - not a unit expression: named as unread, never fatal for the other pairs
+                unread.append(part)
                 continue
             units.append(part)
         checks.extend(check_dimensional_homogeneity(f"{a} = {b}") for a, b in zip(units, units[1:], strict=False))
@@ -156,6 +158,7 @@ def check_equation_set(text: str) -> dict[str, Any]:
         "dimensionality": checks[0]["dimensionality"] if ok else "not homogeneous: " + "; ".join(bad),
         "compatible": ok,
         "equation_homogeneous": ok,
+        **({"not_checked": [*symbolic, *unread][:20]} if symbolic or unread else {}),
         "canonical_id": _canonical_unit_id(f"eqset:{(text or '').strip()}"),
     }
 

@@ -198,11 +198,11 @@ def _sync_sub_questions(agent_state: Any, items: list[dict[str, Any]], tool_resu
         sq_text = str(sq.text or "").lower()
         for it in items:
             it_text = str(it.get("item") or "").lower()
-            if it_text in sq_text or sq_text in it_text:
+            if it_text and sq_text and (it_text in sq_text or sq_text in it_text):
                 match = it
                 break
-        if match is None and idx < len(items):
-            match = items[idx]
+        if match is None and idx < len(items) and len(items) == len(subs):
+            match = items[idx]  # the same number of parts, in the same order; otherwise the state of another part
 
         if match is not None:
             it_status = match.get("status", "addressed")

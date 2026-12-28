@@ -126,7 +126,8 @@ async def test_manifest_records_validated_tool_calls(offline, with_plot, runs_di
     assert len(text) < 15_000
     assert m["started_at"] <= m["finished_at"]
     assert m["response_sha256"] == hashlib.sha256(res.response.encode("utf-8")).hexdigest()
-    assert m["user_id_hash"] == hashlib.sha256(b"alice").hexdigest()[:16] and "alice" not in m["user_id_hash"]
+    # Salted: the plain hash of a name can be found by trying names.
+    assert re.fullmatch(r"[0-9a-f]{16}", m["user_id_hash"]) and m["user_id_hash"] != hashlib.sha256(b"alice").hexdigest()[:16]
     assert m["environment"]["app_version"] and HEX64.match(m["environment"]["source_fingerprint"])
     assert m["synthesis"]["llm_ok"] is False and HEX64.match(m["synthesis"]["system_prompt_sha256"])
     assert set(m["verification"]) >= {"first_pass", "final", "correction_attempted"}

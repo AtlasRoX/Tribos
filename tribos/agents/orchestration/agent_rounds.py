@@ -4,28 +4,25 @@
 from __future__ import annotations
 
 import difflib
-import os
 import re
 import time
 from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
+from tribos.config.settings import get_int
 from ...agentic.budget import Allocation, BudgetExhausted, RunDeadlineExceeded, estimate_tokens
 from ...agentic.control import RunCancelled
 from . import draft as draft_stage
 from . import section_repair
-from .context import RunContext, logger, orchestrator_module
+from .context import CutOffError, RunContext, logger, orchestrator_module
 
 _GAP_FEEDBACK_PREFIX = "Gap re-retrieval"
 _SECTION_EVIDENCE_CHARS = 8000
 
 
 def configured_rewrite_cap() -> int:
-    try:
-        return max(1, int(os.getenv("TRIBOS_REWRITE_MAX_OUTPUT_TOKENS", "") or 8192))
-    except ValueError:
-        return 8192
+    return int(get_int("TRIBOS_REWRITE_MAX_OUTPUT_TOKENS"))
 
 
 def rewrite_output_cap(budget: object, prompt_chars: int) -> int:
@@ -180,6 +177,8 @@ async def _try_section_repair(run: RunContext, feedback: list[str], draft: str, 
         chars = len(system) + len(user)
         alloc = budget.admit("synthesis", chars, max_tokens, min_output=min(max_tokens, 256))
         parts: list[str] = []
+        finish: list[str] = []
+        usage: dict[str, int] = {}
         try:
             llm = ao.get_llm(model_name=run.synthesis_model, api_key=run.api_key, max_tokens=alloc.output_cap,
                              **ao._edit_llm_kwargs(run.synthesis_model))
@@ -188,12 +187,15 @@ async def _try_section_repair(run: RunContext, feedback: list[str], draft: str, 
                 ao.stream_buffered_with_retry(
                     llm, [SystemMessage(content=system), HumanMessage(content=user)], parts, attempts=1,
                     timeout_s=budget.remaining_seconds() if budget.time_limited else None,
+                    on_finish=finish.append, on_usage=usage.update,
                 ),
             )
         except BaseException:
             budget.settle(alloc, output_chars=len("".join(parts)), failed=True)
             raise
-        budget.settle(alloc, output_chars=len(text or "".join(parts)) + len(reasoning or ""))
+        budget.settle(alloc, output_chars=len(text or "".join(parts)) + len(reasoning or ""), **usage)
+        if finish[-1:] == ["length"]:
+            raise CutOffError("the section reached the output limit")
         return run.orch._sanitize_answer(text or "".join(parts))
 
     per_section = min(1200, configured_rewrite_cap())
@@ -303,6 +305,8 @@ async def draft_rounds(run: RunContext) -> None:
             await emit(round_id, "Rewriting the answer with the new evidence", status="running", extra={"model": synthesis_model})
             unchanged = False
             round_parts: list[str] = []
+            finish: list[str] = []
+            usage: dict[str, int] = {}
             holder = {"alloc": alloc}
             cap = alloc.output_cap
             try:
@@ -346,11 +350,14 @@ async def draft_rounds(run: RunContext) -> None:
                         on_reasoning=on_reasoning,
                         before_retry=before_retry,
                         timeout_s=budget.remaining_seconds() if budget.time_limited else None,
+                        on_finish=finish.append, on_usage=usage.update,
                     ),
                 )
                 # AGT-010: the rewrite's output (and its reasoning) counts against the token budget; its admitted
                 # allocation is replaced by what it actually wrote.
-                budget.settle(holder["alloc"], output_chars=len(round_text or "".join(round_parts)) + len(round_reasoning or ""))
+                budget.settle(holder["alloc"], output_chars=len(round_text or "".join(round_parts)) + len(round_reasoning or ""), **usage)
+                if finish[-1:] == ["length"]:
+                    raise CutOffError("the rewrite reached the output limit")  # the complete draft before it stands
                 rewritten = orch._sanitize_answer(round_text or "".join(round_parts))
                 ratio = change_ratio(candidate_response, rewritten) if rewritten.strip() else 0.0
                 # A rewrite that changed under 5% of the text has converged: another round would cost a full resend

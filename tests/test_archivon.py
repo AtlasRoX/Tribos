@@ -46,6 +46,15 @@ SAMPLE_ARXIV_ATOM = """<?xml version="1.0" encoding="UTF-8"?>
 """
 
 
+async def _no_lookup(_url: str) -> None:
+    """The address check looks the host up; these tests answer for the network themselves."""
+
+
+@pytest.fixture(autouse=True)
+def _hosts_are_public(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("tribos.tools.web_search._check_public_url", _no_lookup)
+
+
 def test_identifiers_extraction_and_normalization() -> None:
     text = (
         "Compare arXiv:1706.03762v5 and hep-th/9905111v2 with DOI 10.1103/PhysRevLett.116.061102, "
