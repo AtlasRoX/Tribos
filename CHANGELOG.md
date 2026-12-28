@@ -2,6 +2,20 @@
 
 <!-- version list -->
 
+## v1.6.8 (2026-12-28)
+
+### Bug Fixes
+
+- **ci**: Workflows get no more rights or keys than they need
+
+- **lumo**: Uploads and university pages weigh like any web page
+
+- **security**: Close the holes an audit found
+
+- **verify**: Wrong statements that passed are found, and right ones are left alone
+
+- **web**: Deleting asks in a dialog of Tribos, and failed checks are not hidden
+
 ## v1.6.7 (2026-12-28)
 
 ### Bug Fixes
