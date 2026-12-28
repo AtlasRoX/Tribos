@@ -1314,6 +1314,9 @@ html.light .welcome-emblem {
   -webkit-line-clamp: 3;
   line-clamp: 3;
   overflow: hidden;
+  /* The cut text fades out instead of stopping at a hard edge. */
+  -webkit-mask-image: linear-gradient(to bottom, #000 45%, rgba(0, 0, 0, 0.3));
+  mask-image: linear-gradient(to bottom, #000 45%, rgba(0, 0, 0, 0.3));
 }
 
 .thinking-step-more {
@@ -1322,34 +1325,100 @@ html.light .welcome-emblem {
   border: 0;
   background: none;
   font-size: 12px;
-  color: var(--text-muted);
+  color: var(--accent);
   cursor: pointer;
 }
 
 .thinking-step-more:hover {
-  color: var(--text-main);
+  color: var(--accent-strong);
   text-decoration: underline;
 }
 
-.thinking-reasoning-note {
+/* The model's own thoughts (components/ReasoningView.tsx): a small window of a few lines, without a box, whose text
+   fades out where it is cut. "Show all" turns it into a scrollable area. */
+.reasoning {
   margin-top: 8px;
+}
+
+.reasoning-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
   font-size: 12px;
   color: var(--text-muted);
 }
 
-.thinking-reasoning {
+.thinking-step-more.reasoning-toggle {
+  margin-top: 0;
+  flex-shrink: 0;
+}
+
+.reasoning-window {
+  --reasoning-line: 21px;
+  max-width: 72ch;
+  max-height: calc(var(--reasoning-line) * 5 + 10px);
   margin-top: 6px;
-  max-height: 340px;
+  overflow: hidden;
+  overflow: clip;
+}
+
+.reasoning-window[data-fade="top"] {
+  /* The last 10px fade too: a new line glides in there. At rest that strip is the empty padding of the text. */
+  -webkit-mask-image: linear-gradient(to bottom, transparent, rgba(0, 0, 0, 0.45) 35%, #000 70%, #000 calc(100% - 10px), transparent);
+  mask-image: linear-gradient(to bottom, transparent, rgba(0, 0, 0, 0.45) 35%, #000 70%, #000 calc(100% - 10px), transparent);
+}
+
+.reasoning-window[data-fade="bottom"] {
+  -webkit-mask-image: linear-gradient(to top, transparent, rgba(0, 0, 0, 0.45) 35%, #000 70%);
+  mask-image: linear-gradient(to top, transparent, rgba(0, 0, 0, 0.45) 35%, #000 70%);
+}
+
+.reasoning-window[data-open="true"] {
+  /* Low enough that "Show less" stays on screen with the newest line in view. */
+  max-height: min(42vh, 460px);
+  padding-right: 12px;
   overflow-y: auto;
-  padding: 10px 14px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface-hover);
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 10px, #000 calc(100% - 10px), transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 10px, #000 calc(100% - 10px), transparent);
+}
+
+.reasoning-window[data-open="true"] .reasoning-text {
+  padding-top: 10px;
+}
+
+/* The mask would hide a ring outside the area, so the focus mark is a line on its left edge. */
+.reasoning-window:focus-visible {
+  outline: none;
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.reasoning-window:focus-visible .reasoning-text {
+  padding-left: 10px;
+}
+
+.reasoning-text {
+  padding-bottom: 10px;
   font-size: 13px;
-  line-height: 1.65;
+  line-height: var(--reasoning-line);
   color: var(--text-muted);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.reasoning-text p + p {
+  margin-top: 10px;
+}
+
+.reasoning-text strong {
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.reasoning-text code {
+  font-family: var(--font-mono);
+  font-size: 12px;
 }
 
 .spin {
@@ -1370,7 +1439,7 @@ html.light .welcome-emblem {
 .markdown-streaming > .markdown-content > blockquote:last-child > p:last-child::after,
 .markdown-streaming > .markdown-content > :is(ul, ol):last-child > li:last-child:not(:has(> p, > ul, > ol))::after,
 .markdown-streaming > .markdown-content > :is(ul, ol):last-child > li:last-child > p:last-child::after,
-.thinking-reasoning-live::after {
+.reasoning-text-live > p:last-child::after {
   content: "";
   display: inline-block;
   width: 0.5em;
@@ -1384,7 +1453,7 @@ html.light .welcome-emblem {
   pointer-events: none;
 }
 
-.thinking-reasoning-live::after {
+.reasoning-text-live > p:last-child::after {
   width: 0.45em;
   height: 0.9em;
   background: currentColor;
@@ -1453,7 +1522,7 @@ html.light .welcome-emblem {
   .markdown-streaming > .markdown-content > blockquote:last-child > p:last-child::after,
   .markdown-streaming > .markdown-content > :is(ul, ol):last-child > li:last-child:not(:has(> p, > ul, > ol))::after,
   .markdown-streaming > .markdown-content > :is(ul, ol):last-child > li:last-child > p:last-child::after,
-  .thinking-reasoning-live::after,
+  .reasoning-text-live > p:last-child::after,
   .smooth-crossfade,
   .markdown-streaming > .markdown-content > *,
   .markdown-streaming > .markdown-content li,
