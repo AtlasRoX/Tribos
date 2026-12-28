@@ -72,6 +72,10 @@ For a goal about a physical system add three more fields to the object:
 "missing_inputs": [{"input": "inlet temperature", "question": "What is the inlet temperature?", "tests": ["T1"]}] - only an input without which a simulation would be meaningless and that the goal neither states nor lets you choose (geometry, material, load, restraint, unit). Leave the list empty when a usual value can be assumed: state the assumption in the test instead."""
 
 
+class ProjectStopped(RuntimeError):
+    """The project cannot go on now. The message is written for the user, unlike that of any other exception."""
+
+
 class InputNeeded(RuntimeError):
     """The project waits for the user: a planned simulation has no value for an input it cannot do without."""
 

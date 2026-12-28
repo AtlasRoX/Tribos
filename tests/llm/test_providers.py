@@ -19,6 +19,12 @@ def own_store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     return tmp_path
 
 
+@pytest.fixture(autouse=True)
+def no_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The names in these tests do not exist; test_feat_audit_second_batch.py covers the check of their addresses."""
+    monkeypatch.setattr(providers, "_refuse_metadata_host", lambda _url: None)
+
+
 @pytest.fixture
 def made(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     """The arguments of every client that would have been created."""

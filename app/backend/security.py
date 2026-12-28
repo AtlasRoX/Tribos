@@ -150,6 +150,22 @@ async def _send_json(send: Send, status: int, detail: str) -> None:
     await send({"type": "http.response.body", "body": body})
 
 
+# Sent with every answer, unless the route sets its own: a browser takes no file for another type than the one stated,
+# shows no page of this server inside another site, and does not tell another site which address led to it.
+_SAFE_HEADERS = ((b"x-content-type-options", b"nosniff"), (b"x-frame-options", b"DENY"), (b"referrer-policy", b"no-referrer"))
+
+
+def _with_safe_headers(send: Send) -> Send:
+    async def sending(message: Message) -> None:
+        if message.get("type") == "http.response.start":
+            headers = list(message.get("headers") or [])
+            named = {bytes(k).lower() for k, _ in headers}
+            message = {**message, "headers": headers + [(k, v) for k, v in _SAFE_HEADERS if k not in named]}
+        await send(message)
+
+    return sending
+
+
 class SecurityMiddleware:
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -158,6 +174,7 @@ class SecurityMiddleware:
         if scope.get("type") != "http":
             await self.app(scope, receive, send)
             return
+        send = _with_safe_headers(send)
         method = str(scope.get("method") or "GET").upper()
         path = str(scope.get("path") or "")
         headers = _headers(scope)

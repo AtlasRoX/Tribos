@@ -29,6 +29,9 @@ on:
 # The offline suite needs no keys: tests/conftest.py removes every key-like variable and blocks non-loopback
 # network access; @pytest.mark.network cases only run with TRIBOS_LIVE_TESTS=1.
 
+permissions:
+  contents: read
+
 jobs:
   # Code quality checks. Blocking: ruff's pyflakes (F) and syntax (E9) rules, bandit at high severity, and the
   # generated environment reference (every TRIBOS_* the code reads must be a registered setting, and

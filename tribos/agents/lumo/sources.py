@@ -16,12 +16,13 @@ FORUM_HOSTS = ("reddit.com", "quora.com", "stackexchange.com", "stackoverflow.co
 OFFICIAL_HOSTS = ("nist.gov", "iso.org", "iec.ch", "bipm.org", "astm.org", "ansi.org", "ietf.org", "w3.org", "cen.eu", "europa.eu", "who.int",
                   "nasa.gov", "noaa.gov", "epa.gov", "fda.gov", "nrc.gov", "faa.gov")
 INTERNAL_HOSTS = ("doi.org", "nature.com", "science.org", "sciencedirect.com", "springer.com", "wiley.com", "acs.org", "aps.org", "iop.org",
-                  "ieeexplore.ieee.org", "aip.org", "tandfonline.com", "cambridge.org", "oup.com", "zbmath.org", "ams.org", "siam.org",
-                  "zenodo.org")
+                  "ieeexplore.ieee.org", "aip.org", "tandfonline.com", "cambridge.org", "oup.com", "zbmath.org", "ams.org", "siam.org")
 # Sites that keep the works of many independent authors under one address. Only there does an identifier make a web page a work of its own.
 WORK_HOSTS = INTERNAL_HOSTS + ("arxiv.org", "biorxiv.org", "medrxiv.org", "chemrxiv.org", "ncbi.nlm.nih.gov", "europepmc.org", "semanticscholar.org",
                                "openreview.net", "aclanthology.org", "acm.org", "plos.org", "mdpi.com", "frontiersin.org", "jstor.org",
-                               "ssrn.com", "osf.io", "hal.science")
+                               "ssrn.com", "osf.io", "hal.science", "zenodo.org", "figshare.com")
+# doi.org leads to every registered work. These prefixes belong to servers where anyone can post without review.
+_UNREVIEWED_DOI = re.compile(r"/10\.(?:1101/(?:20\d\d\.|\d{6}(?!\d))|(?:48550|64898|26434|5281|6084|2139|31219|31234|31235|21203|20944|36227|22541)/)")
 _LEVELS = {
     "official": ("report", "standard", "technical report", "regulation"),
     "internal": ("journal", "conference", "peer-reviewed", "textbook", "reference", "handbook", "encyclopedia"),
@@ -58,7 +59,10 @@ def _on(host: str, names: tuple[str, ...]) -> bool:
 
 
 def url_class(url: str) -> str:
-    """Source class of a web page, from its host alone: "nist.gov.example.com" and "nist.gov@example.com" are example.com."""
+    """Source class of a web page, from its host: "nist.gov.example.com" and "nist.gov@example.com" are example.com.
+
+    A university gives its students and staff pages without reading them, and a repository takes what is uploaded: both
+    are web pages here. Name the class yourself (`source_class`, `classify=`) for those you know."""
     host = host_of(url)
     if not host:
         return "external"
@@ -66,8 +70,8 @@ def url_class(url: str) -> str:
         return "unverified"
     if _on(host, OFFICIAL_HOSTS) or host.endswith(".gov"):
         return "official"
-    if _on(host, INTERNAL_HOSTS) or host.endswith(".edu") or re.search(r"\.ac\.[a-z]{2}$", host):
-        return "internal"
+    if _on(host, INTERNAL_HOSTS):
+        return "external" if host.endswith("doi.org") and _UNREVIEWED_DOI.search(unquote(url)) else "internal"
     return "external"
 
 

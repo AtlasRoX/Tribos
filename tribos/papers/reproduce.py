@@ -23,6 +23,8 @@ import sympy as sp
 from tribos.axiom.engine import safe_parse_expr
 
 MIN_RELATIVE_TOLERANCE = 0.005
+# "= 1.25", "= 1.2e-5", "= 1.2 × 10^{-5}", "= 1.2 \\times 10^-5": the decimals and the power of ten.
+_STATED_RE = re.compile(r"=\s*[-+−]?\s*\d*(?:\.(\d*))?(?:[eE]([-+−]?\d+)|\s*(?:×|x|\*|·|\\times|\\cdot)\s*10\s*(?:\^|\*\*)?\s*\{?\s*([-+−–]?\d+))?")
 _CALL_RE = re.compile(r"^([A-Za-z]\w*)\(([^()]+)\)$")
 
 
@@ -41,9 +43,12 @@ def _si(value: float, unit: str) -> tuple[float, str | None]:
 
 def _stated_tolerance(value: float, text: str) -> float:
     """The relative tolerance a stated number allows: half a unit of its last digit, at least 0.5%."""
-    m = re.search(r"=\s*[-+]?(\d*)\.?(\d*)", text)
-    decimals = len(m.group(2)) if m else 0
-    half_unit = 0.5 * 10 ** (-decimals)
+    m = _STATED_RE.search(text)
+    decimals = len(m.group(1) or "") if m else 0
+    power = next((int(re.sub(r"[−–]", "-", p)) for p in m.groups()[1:] if p), 0) if m else 0
+    if not -300 < power < 300:
+        return MIN_RELATIVE_TOLERANCE
+    half_unit = 0.5 * 10.0 ** (power - decimals)
     return max(MIN_RELATIVE_TOLERANCE, half_unit / abs(value)) if value else MIN_RELATIVE_TOLERANCE
 
 

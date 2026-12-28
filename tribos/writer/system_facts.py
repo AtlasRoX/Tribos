@@ -62,6 +62,12 @@ def _double_pendulum(q: str) -> dict[str, Any] | None:
         m = re.search(rf"\b{name}\s*=\s*({_NUM})", q)
         return float(m.group(1)) if m else default
 
+    def stated(name: str) -> bool:
+        return bool(re.search(rf"\b{name}\s*=\s*{_NUM}", q))
+
+    # What the question leaves open gets the usual value, and the result says so: with other lengths it is another motion.
+    assumed = [text for name, text in (("m", "both masses are 1 kg"), ("l", "both lengths are 1 m"))
+               if not stated(name) and not (stated(f"{name}1") and stated(f"{name}2"))]
     mass, length, damping, grav = value("m", 1.0), value("l", 1.0), value("b", 0.0), value("g", 9.81)
     m1, m2 = value("m1", mass), value("m2", mass)
     l1, l2 = value("l1", length), value("l2", length)
@@ -96,7 +102,7 @@ def _double_pendulum(q: str) -> dict[str, Any] | None:
                                                                    "g": grav},
             "init": {"th1": float(a1), "th2": float(a2), "w1": 0.0, "w2": 0.0, "W": 0.0}, "span": span,
             "label": "damped double pendulum (equations derived from the Lagrangian)", "preset": "double pendulum",
-            "log_time": False, "energy": sp.simplify(energy), "energy_states": ["th1", "th2", "w1", "w2"]}
+            "log_time": False, "energy": sp.simplify(energy), "energy_states": ["th1", "th2", "w1", "w2"], "assumed": assumed}
 
 
 def parse_system(question: str) -> dict[str, Any] | None:
@@ -128,7 +134,10 @@ def parse_system(question: str) -> dict[str, Any] | None:
         if m.group(1) in rhs_text:
             init[m.group(1)] = float(m.group(2))
     for m in _PARAM_RE.finditer(q):
-        name, value = m.group(1), float(m.group(2)) / (float(m.group(3)) if m.group(3) else 1.0)
+        divisor = float(m.group(3)) if m.group(3) else 1.0
+        if not divisor:
+            return None  # "k = 1/0"
+        name, value = m.group(1), float(m.group(2)) / divisor
         if name not in rhs_text and name not in ("t", "T") and not re.fullmatch(r"[a-z]\(0\)", name):
             params[name] = value
     if any(s not in init for s in states):
@@ -260,6 +269,8 @@ def compute_system_facts(question: str) -> dict[str, Any] | None:
                                 f"work {energy_balance['damping_work']:.8g} (E + W drifts by {drift:.2e})",
                        "passed": drift < 1e-6 * max(1.0, abs(energy[0]))})
     notes = ["Integrated as stated: " + "; ".join(f"d{s}/dt = {sp.sstr(rhs[s])}" for s in states) + "."]
+    if spec.get("assumed"):
+        notes.insert(0, "Assumed, because the question does not say it: " + " and ".join(spec["assumed"]) + ". Say so in the answer.")
     if stiff:
         notes.append("The Jacobian at the start has rates spread over many orders of magnitude (a stiff system), so "
                      "implicit methods (Radau, BDF) were used; an explicit method would need tiny steps.")

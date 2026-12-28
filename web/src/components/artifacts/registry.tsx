@@ -18,7 +18,6 @@ import { ScientificExecutionArtifact } from "./ScientificExecutionArtifact";
 import { MonteCarloArtifact } from "./MonteCarloArtifact";
 import { PythonSessionArtifact } from "./PythonSessionArtifact";
 import { ConstructionArtifact } from "./ConstructionArtifact";
-import { FEATURE_ARTIFACT_KEYS } from "./artifactKeys";
 
 export type FeatureArtifactProps = {
   /** The value of execution_artifacts[key] for this message. */

@@ -229,13 +229,13 @@ _DATASET_ID_RE = re.compile(r"ds_[0-9a-f]{12}")
 
 MAX_MESSAGE_CHARS = 20_000
 MAX_THREAD_ID_CHARS = 200
-SSE_HEARTBEAT_SECONDS = float(os.getenv("TRIBOS_SSE_HEARTBEAT_S", "15"))
+SSE_HEARTBEAT_SECONDS = float(get_float("TRIBOS_SSE_HEARTBEAT_S"))
 
 # Each orchestration runs many tools and model calls; one user cannot start an unbounded number at once.
-_chat_slots = UserConcurrencyLimiter(int(os.getenv("TRIBOS_MAX_CONCURRENT_CHATS_PER_USER", "2")))
+_chat_slots = UserConcurrencyLimiter(int(get_int("TRIBOS_MAX_CONCURRENT_CHATS_PER_USER")))
 _CHAT_BUSY_DETAIL = "You already have the maximum number of questions running; wait for one to finish."
 # Title generation calls the model too; over this per-user limit a request gets the heuristic title instead.
-_title_slots = UserConcurrencyLimiter(int(os.getenv("TRIBOS_MAX_CONCURRENT_TITLES_PER_USER", "2")))
+_title_slots = UserConcurrencyLimiter(int(get_int("TRIBOS_MAX_CONCURRENT_TITLES_PER_USER")))
 # client_request_id of each user's running questions: a retried POST of a question that is still running (the web
 # client's JSON fallback after a dropped stream) gets 409 instead of starting a second run on a second slot.
 _running_requests = RecentRequestIds()
@@ -625,7 +625,7 @@ async def health_check() -> dict[str, Any]:
     to authenticated callers by /api/health/details."""
     observed_readiness = await _service_readiness()
     return {
-        "status": "healthy",
+        "status": "degraded" if DISABLED_ROUTERS else "healthy",
         "service": "Tribos Engineering R&D API",
         "llm_providers": _provider_flags(),
         "mcp_connectivity": {
@@ -646,7 +646,7 @@ async def health_details(user_id: str = Depends(get_current_user)) -> dict[str, 
     credentials, query strings and fragments removed."""
     observed_readiness = await _service_readiness()
     return {
-        "status": "healthy",
+        "status": "degraded" if DISABLED_ROUTERS else "healthy",
         "service": "Tribos Engineering R&D API",
         "llm_providers": {
             **{k: {**v} for k, v in _provider_flags().items()},
@@ -1094,6 +1094,9 @@ async def chat_stream_endpoint(req: ChatRequest, user_id: str = Depends(get_curr
                 await queue.put({"type": "error", "detail": _internal_error(request_id), "request_id": request_id})
 
         task = asyncio.create_task(worker())
+        # The place is free again when the run has ended, not when the reader has gone: a run that is still being
+        # cancelled uses the computer.
+        task.add_done_callback(lambda _task: release())
 
         try:
             async for frame in sse_frames(queue, SSE_HEARTBEAT_SECONDS):
@@ -1102,7 +1105,6 @@ async def chat_stream_endpoint(req: ChatRequest, user_id: str = Depends(get_curr
             if not task.done():
                 logger.info("Client disconnected from chat stream. Cancelling worker task %s.", task)
                 task.cancel()
-            release()
 
     return StreamingResponse(
         event_generator(),

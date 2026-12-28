@@ -302,7 +302,7 @@ def test_a_draft_cut_off_at_the_output_limit_is_continued_not_left_mid_sentence(
     calls: list[int] = []
     real = orch_module.astream_with_reasoning
 
-    async def fake(llm, messages, on_reasoning=None, on_text=None, total_timeout=None, on_finish=None):
+    async def fake(llm, messages, on_reasoning=None, on_text=None, total_timeout=None, on_finish=None, on_usage=None):
         system = str(getattr(messages[0], "content", ""))
         if "[phase:" in system[:40]:
             return await real(llm, messages, on_reasoning=on_reasoning, on_text=on_text, on_finish=on_finish)

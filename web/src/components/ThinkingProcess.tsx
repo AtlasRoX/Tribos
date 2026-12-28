@@ -107,7 +107,7 @@ export function ThinkingProcess({
     else label = running?.title || steps[steps.length - 1]?.title || "Starting";
   } else {
     const verb = hasReasoning ? "Thought" : "Worked";
-    label = durationSeconds !== undefined ? `${verb} for ${formatSeconds(durationSeconds)}` : `${verb} through ${steps.length} steps`;
+    label = durationSeconds !== undefined ? `${verb} for ${formatSeconds(durationSeconds)}` : `${verb} through ${steps.length} ${steps.length === 1 ? "step" : "steps"}`;
   }
 
   const reasoningBlock = hasReasoning ? (

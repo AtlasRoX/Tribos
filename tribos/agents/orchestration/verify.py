@@ -3,6 +3,7 @@ reported verification result."""
 
 from __future__ import annotations
 
+import copy
 import re
 from typing import Any
 
@@ -13,7 +14,7 @@ from ...agentic.control import RunCancelled
 from ...config.settings import get_bool
 from ...utils.output_contract import writer_rule
 from ...verify.verifier import VerificationReport
-from .context import RunContext, logger, mark_layer, orchestrator_module
+from .context import CutOffError, RunContext, logger, mark_layer, orchestrator_module
 
 
 # A sentence that throws a witness out because it lies outside the claim's domain. Only words about the domain count:
@@ -23,8 +24,10 @@ _NUMBER_KIND = (r"(?:(?:non[\s-]?negative|non[\s-]?zero|positive|negative|natura
                 r"valid|admissible|allowed|permitted)\s+)*(?:integers?|numbers?|reals?|rationals?|naturals?|"
                 r"witness(?:es)?|candidates?|counter-?examples?)")
 # Not "the domain of f": a point where a function is undefined can be the counterexample itself.
-_DOMAIN_WORDS = (r"(?:\w+(?:['’]s)?\s+){0,4}?domain\b(?!\s+of\s+(?:(?:the\s+)?(?:function|map|expression)\b|"
-                 r"(?!the\b|all\b)\$?\\?\w{1,3}\b))")
+# So "domain of" counts only for the claim's own domain ("of the statement", "of the positive integers").
+_DOMAIN_WORDS = (r"(?:\w+(?:['’]s)?\s+){0,4}?domain\b(?!\s+of\s+(?!(?:(?:the|this|that|our|all|any)\s+)*(?:\w+\s+)?"
+                 r"(?:claim|statement|conjecture|hypothesis|proposition|theorem|assertion|problem|question|quantif\w+|"
+                 r"validity|interest|definition|search|variables?|integers?|numbers?|reals?|rationals?|naturals?)\b))")
 _NUMBER_SET = r"\$?\s*(?:\\mathbb\b|[ℤℕℚℝ]|[ZNQR]\b)"
 _OUT_OF_DOMAIN_RE = re.compile(
     rf"\b(?:out(?:side)?[\s-]+of|outside|violates?)[\s-]+{_DOMAIN_WORDS}|"
@@ -134,13 +137,12 @@ def reconcile_math_artifacts_with_answer(run: RunContext) -> None:
         # Invalidate in tool_results as well
         for key, res in list(run.tool_results.items()):
             if "math_agent" in key or getattr(res, "tool_name", "") == "axiom_solve_problem":
+                # A copy: the same result object is held by the tool cache and the run record.
+                res = res.model_copy() if hasattr(res, "model_copy") else copy.copy(res)
                 res.success = False
                 res.error = rejection_reason
-                if res.metadata is None:
-                    res.metadata = {}
-                res.metadata["invalidated"] = True
-                res.metadata["historical"] = True
-                res.metadata["verification_status"] = "rejected"
+                res.metadata = {**(res.metadata or {}), "invalidated": True, "historical": True, "verification_status": "rejected"}
+                run.tool_results[key] = res
 
         if run.agent_state is not None:
             run.agent_state.artifacts["math_agent"] = art
@@ -343,6 +345,8 @@ async def check_and_correct(run: RunContext) -> None:
             budget = agent_state.budget if agent_state is not None else None
             holder: dict[str, Any] = {"alloc": revision_alloc}
             revised_parts: list[str] = []
+            finish: list[str] = []
+            usage: dict[str, int] = {}
             try:
                 llm_kwargs = dict(ao._edit_llm_kwargs(synthesis_model))
                 if revision_alloc is not None:
@@ -370,13 +374,17 @@ async def check_and_correct(run: RunContext) -> None:
                     ao.stream_buffered_with_retry(
                         llm, correction_messages, revised_parts, on_reasoning=on_reasoning, before_retry=before_retry,
                         timeout_s=budget.remaining_seconds() if budget is not None and budget.time_limited else None,
+                        on_finish=finish.append, on_usage=usage.update,
                     ),
                 )
                 if holder["alloc"] is not None and budget is not None:
                     budget.settle(
                         holder["alloc"],
                         output_chars=len(corrected_text or "".join(revised_parts)) + len(corrected_reasoning or ""),
+                        **usage,
                     )
+                if finish[-1:] == ["length"]:
+                    raise CutOffError("the revision reached the output limit")  # half an answer never replaces a whole one
                 # The correction request escapes the draft, so the model may echo entities ("&lt;0.001"): decode them.
                 revised = prefer_primary_reports(
                     verifier_mod.unescape_entities(orch._sanitize_answer(corrected_text or "".join(revised_parts))), tool_results
@@ -407,7 +415,9 @@ async def check_and_correct(run: RunContext) -> None:
                 if revised_text and (
                     draft_empty
                     or revised_report.passed
-                    or revised_report.verification_score >= verification_report.verification_score
+                    or score_improved
+                    or (revised_report.verification_score == verification_report.verification_score
+                        and len(revised_report.defects) <= len(verification_report.defects))
                 ):
                     if not text_changed and not provenance_improved:
                         # Zero textual change and no provenance improvement: terminate unproductive repair loop

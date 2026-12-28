@@ -22,6 +22,10 @@ How each switch reaches the pipeline (`environment`, `agent_options`, `removed_p
     procedural_memory   the run option and TRIBOS_PROCEDURAL_MEMORY_ENABLED, with a frozen copy of a skill store
     orchestration mode  the run's `framework`
 
+Three settings are the same in every configuration and are pinned to their defaults: the second solution of a question with
+one result (TRIBOS_SECOND_SOLVE, a part of the verification), the Lean check of "prove ..." questions (TRIBOS_FORMAL; the
+manifest records whether Lean was there) and one draft for a choose-one question (TRIBOS_MC_VOTES).
+
 Every rollout is a process of its own, so a switch cannot reach another run or the caller's environment. What really ran
 is read back from the run's own record (`layers_that_ran`): a layer that ran although it was off stops the experiment.
 """
@@ -191,6 +195,10 @@ class LayerToggleConfig(BaseModel):
             "TRIBOS_LLM_COPY_EDIT_ENABLED": "1" if self.llm_copy_edit else "0",
             "TRIBOS_REVISION": "1" if self.revision else "0",
             "TRIBOS_LLM_FALLBACK": "0",  # never answer with another model than the pinned one
+            # The same in every configuration. Written out, so that a new default cannot change what a configuration means.
+            "TRIBOS_SECOND_SOLVE": "1",
+            "TRIBOS_FORMAL": "1",
+            "TRIBOS_MC_VOTES": "1",
         }
 
     def agent_options(self, spec: RunSpec) -> dict[str, Any]:

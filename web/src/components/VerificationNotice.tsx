@@ -246,12 +246,13 @@ export function AnswerTrust({ report, outcome }: VerificationNoticeProps & { out
   const state = verificationState(report);
   const claims: ClaimCheck[] = (Array.isArray(report?.claims) ? report.claims : []).filter((c) => c.claim_type !== "operational");
   const problems = state.kind === "problems";
+  const partial = outcome?.task_status === "partial" ? "Part of the question was not completed. " : "";
   const text = !problems || state.text
     ? state.text
     : claims.length
       ? claimSummary(claimCounts(claims), claims.length, report?.defects?.length ?? 0).summary
       : "Parts of this answer could not be checked";
-  const Icon = problems ? AlertTriangle : state.kind === "verified" || state.kind === "checked" ? CircleCheck : CircleDashed;
+  const Icon = problems || partial ? AlertTriangle : state.kind === "verified" || state.kind === "checked" ? CircleCheck : CircleDashed;
   const expandable = problems || claims.length > 0;
   if (answerMissing(outcome)) {
     return (
@@ -268,7 +269,7 @@ export function AnswerTrust({ report, outcome }: VerificationNoticeProps & { out
       <button type="button" className="answer-trust-line" aria-expanded={expandable ? open : undefined}
         aria-controls={expandable ? panelId : undefined} disabled={!expandable} onClick={() => setOpen((o) => !o)}>
         <Icon style={{ width: 15, height: 15, flexShrink: 0 }} aria-hidden="true" />
-        <span>{text}</span>
+        <span>{partial}{text}</span>
         {expandable && <ChevronRight className="verify-chevron" style={{ width: 14, height: 14, flexShrink: 0 }} aria-hidden="true" />}
       </button>
       {open && (

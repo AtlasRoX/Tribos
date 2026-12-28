@@ -51,7 +51,17 @@ def _compact(data: Any) -> str:
             text = str(data)
         if len(text) <= _MAX_JSON_CHARS:
             return text
-    return text[:_MAX_JSON_CHARS] + " ...(truncated: the rest of this result is not shown)"
+    # With more names than room for values ("key_0": ..., 1000 times) the shares would show none of them.
+    if not isinstance(data, dict) or not data or sum(len(str(k)) + 30 for k in data) > _MAX_JSON_CHARS:
+        return text[:_MAX_JSON_CHARS] + " ...(truncated: the rest of this result is not shown)"
+    # Every field keeps a share, the short ones first, so that a long field cannot push out a warning or a unit.
+    fields = {str(k): json.dumps(v, default=str, ensure_ascii=False) for k, v in _shorten(data, 2, 160).items()}
+    left, shown = _MAX_JSON_CHARS, {}
+    for n, (k, v) in enumerate(sorted(fields.items(), key=lambda kv: len(kv[1]))):
+        share = max(0, left // (len(fields) - n) - len(k) - 6)
+        shown[k] = v if len(v) <= share else v[:max(0, share - 16)] + " ...(truncated)"
+        left -= len(shown[k]) + len(k) + 6
+    return "{" + ", ".join(f'"{k}": {shown[k]}' for k in fields) + "}"
 
 
 def render_result(key: str, result: Any, label: dict[str, str]) -> str:

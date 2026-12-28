@@ -64,7 +64,8 @@ _CACHE_LOCK = threading.Lock()
 
 # "file.lean:3:7: error: unknown identifier 'x'" (Lean 4 prints the path it was given, then line:column).
 _MESSAGE_RE = re.compile(r"^(?P<file>[^\n]*?):(?P<line>\d+):(?P<col>\d+):\s*(?P<severity>error|warning|info):\s*(?P<text>.*)$")
-_SORRY_RE = re.compile(r"(?<![\w.'])(sorry|admit)(?![\w'])")
+# `sorryAx` is what `sorry` stands for: named directly, it proves anything as well.
+_SORRY_RE = re.compile(r"(?<![\w.'])(sorry|admit)(?![\w'])|(?<![\w'])(sorryAx)(?![\w'])")
 # Any `axiom` declaration, wherever it stands: after attributes (`@[simp] axiom`), modifiers, other commands on the
 # same line, or inside a namespace. Model-written code never needs one: Lean's own axioms are in the library already.
 _AXIOM_RE = re.compile(r"(?<![\w.'«])axiom(?![\w'»])\s+([^\s:({\[]+)")
@@ -75,9 +76,10 @@ STANDARD_AXIOMS = frozenset({"propext", "Classical.choice", "Quot.sound"})
 _COMMENT_RE = re.compile(r"/-.*?-/|--[^\n]*", re.S)
 # Top-level declarations whose axioms are audited, and the scopes that qualify their names.
 _ITEM_RE = re.compile(
-    r"(?m)^[ \t]*(?:(?P<scope>namespace|section|end)\b[ \t]*(?P<sname>[^\s]*)"
-    r"|(?:@\[[^\]]*\]\s*)*(?:(?:private|protected|noncomputable|nonrec)\s+)*(?:theorem|lemma)\s+(?P<name>[^\s:({\[]+))")
-_EXAMPLE_RE = re.compile(r"(?m)^([ \t]*(?:@\[[^\]]*\]\s*)*)example(?=[\s({\[:])")
+    r"(?m)^[ \t]*(?P<scope>namespace|section|end)\b[ \t]*(?P<sname>[^\s]*)"
+    r"|(?<![\w.'«])(?:theorem|lemma)\s+(?P<name>[^\s:({\[]+)")
+# Lean takes several commands on one line, so a declaration is found wherever it stands.
+_EXAMPLE_RE = re.compile(r"(?<![\w.'«])example(?=[\s({\[:])")
 _AXIOM_REPORT_RE = re.compile(r"'(?P<name>[^']+)' (?:depends on axioms: \[(?P<axioms>[^\]]*)\]|does not depend on any axioms)")
 AUDIT_MARKER = "-- Tribos axiom audit: the axioms each theorem rests on, as recorded by the kernel"
 
@@ -115,7 +117,7 @@ def with_axiom_audit(code: str, nonce: str = "") -> tuple[str, list[tuple[str, i
     def name_example(m: re.Match[str]) -> str:
         nonlocal count
         count += 1
-        return f"{m.group(1)}theorem tribos_example_{count}"
+        return f"theorem tribos_example_{count}"
 
     named = _EXAMPLE_RE.sub(name_example, code).rstrip("\n")
     names = declared_theorems(named)
@@ -173,7 +175,7 @@ def parse_messages(output: str) -> list[dict[str, Any]]:
 def uses_unproved(code: str) -> list[str]:
     """What makes code not a proof even when it compiles: sorry, admit, or a new axiom (comments ignored)."""
     body = _COMMENT_RE.sub(" ", code)
-    found = sorted({m.group(1) for m in _SORRY_RE.finditer(body)})
+    found = sorted({m.group(0) for m in _SORRY_RE.finditer(body)})
     # Every axiom declaration, whatever its name: `axiom choice : 2 + 2 = 5` is a new axiom, not Classical.choice.
     found += sorted({f"axiom {m.group(1).strip()}" for m in _AXIOM_RE.finditer(body)})
     # Escape hatches that make the kernel trust compiled code instead of checking a proof term (reward hacking in

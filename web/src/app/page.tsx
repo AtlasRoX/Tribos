@@ -2,9 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
-  Check,
   Clock,
-  Copy,
   Cpu,
   GitBranch,
   Hourglass,
@@ -15,11 +13,9 @@ import {
   Network,
   Workflow,
   RefreshCw,
-  Search,
   Navigation,
   Send,
   Route,
-  Settings,
   Square,
   SquarePen,
   Sun,
@@ -89,6 +85,7 @@ import settingsStyles from "@/components/settings/Settings.module.css";
 import { jobQuestion } from "@/lib/jobs";
 import { pushAlert } from "@/lib/alerts";
 import { useJobAlerts } from "@/hooks/useJobAlerts";
+import { askConfirm } from "@/lib/confirm";
 import { ApprovalCard, ClarificationChips, SteeringNotes, type SteerNote } from "@/components/agentic/LiveRunControls";
 import { ProjectDialog } from "@/components/projects/ProjectDialog";
 import { ProjectView } from "@/components/projects/ProjectView";
@@ -113,9 +110,9 @@ import { ArtifactRenderFallback, ErrorBoundary, MessageRenderFallback } from "@/
 import { useFocusTrap } from "@/lib/useFocusTrap";
 import { stepAfterDraft } from "@/lib/liveStep";
 import { generateDynamicTitle, plainMath } from "@/lib/dynamicTitle";
-import { normalizeLegacyAgentName, normalizeThoughtAgents } from "@/lib/legacyNames";
+import { normalizeThoughtAgents } from "@/lib/legacyNames";
 import { DEFAULT_MODEL_ID, migrateSavedModel } from "@/lib/modelMigration";
-import { activeModel, isUsable, keyFor, modelAfterSetup, modelGroups, modelLabel, NO_KEYS, providerOf, type SessionKeys } from "@/lib/models";
+import { activeModel, isUsable, keyFor, modelAfterSetup, modelGroups, modelLabel, NO_KEYS, type SessionKeys } from "@/lib/models";
 import { checkKey, fetchProviders, type AiProvider, type ProviderList } from "@/services/providerService";
 import { finalizeThoughts, mergeThought } from "@/components/agentic/thoughts";
 import { renderableAnswer, resolveAnswer } from "@/lib/assistantAnswer";
@@ -508,8 +505,9 @@ export default function TribosAssistant() {
     updateAuthToken(authToken, remember);
   };
 
-  const authHeaders = (extra: Record<string, string> = {}): Record<string, string> =>
-    authToken ? { ...extra, Authorization: `Bearer ${authToken}` } : extra;
+  // One function per token: effects that load data depend on it, and a new one at every render made them load again.
+  const authHeaders = useCallback((extra: Record<string, string> = {}): Record<string, string> =>
+    authToken ? { ...extra, Authorization: `Bearer ${authToken}` } : extra, [authToken]);
   const [theme, setTheme] = useState<"dark" | "light">("dark");
 
   // Memory Vault State
@@ -592,8 +590,9 @@ export default function TribosAssistant() {
   };
 
   useEffect(() => {
+    if (!credentialsLoaded || !backendUrl) return; // the address and the token are not known yet
     fetchMemoryVault();
-  }, [backendUrl, authToken]);
+  }, [backendUrl, authToken, credentialsLoaded]);
 
   useEffect(() => {
     if (showMemoryVault) {
@@ -637,7 +636,7 @@ export default function TribosAssistant() {
   };
 
   const handleClearAllMemory = async () => {
-    if (!window.confirm("Forget everything Tribos remembers? This cannot be undone. Your chats stay.")) return;
+    if (!(await askConfirm({ title: "Forget everything Tribos remembers?", detail: "This cannot be undone. Your chats stay.", confirmLabel: "Forget everything" }))) return;
     try {
       await apiFetch(`${backendUrl}/api/memory/clear`, { method: "DELETE", headers: authHeaders() }, pageApi);
       setMemorySearchResults([]);
@@ -724,7 +723,7 @@ export default function TribosAssistant() {
   const [streamingThreadId, setStreamingThreadId] = useState<string | null>(null);
   const sidebar = useSidebarState();
   const sidebarPanel = usePanelWidth("sidebar", { initial: 260, min: 200, max: 440, maxViewport: 0.4 });
-  const projectsApi = useProjects(backendUrl, authHeaders);
+  const projectsApi = useProjects(backendUrl, authHeaders, credentialsLoaded && Boolean(backendUrl));
   // The project page on screen (instead of the conversation), and the create/edit dialog.
   const [projectViewId, setProjectViewId] = useState<string | null>(null);
   const [projectDialog, setProjectDialog] = useState<{ project: Project | null } | null>(null);
@@ -793,7 +792,7 @@ export default function TribosAssistant() {
     if (route.kind === "chat") {
       const inv = localStorageService.getInvestigations().find((i) => i.id === route.id);
       if (!inv) {
-        if (!quiet) window.alert(`No conversation with ID ${route.id} in this browser's history.`);
+        if (!quiet) pushAlert({ tone: "error", title: "This chat was not found", detail: `No conversation with ID ${route.id} in this browser's history.` });
         return false;
       }
       setResearch(null);
@@ -826,12 +825,12 @@ export default function TribosAssistant() {
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
-  const handleDeleteInvestigation = (id: string) => {
+  const handleDeleteInvestigation = async (id: string) => {
     if (streamingThreadId === id) {
-      window.alert("This chat is still running. Stop it before you delete it.");
+      pushAlert({ tone: "info", title: "This chat is still running", detail: "Stop it before you delete it." });
       return;
     }
-    if (!window.confirm("Delete this chat? Its messages and what Tribos remembers from it are removed.")) return;
+    if (!(await askConfirm({ title: "Delete this chat?", detail: "Its messages and what Tribos remembers from it are removed.", confirmLabel: "Delete chat" }))) return;
     // Server memory is scoped to the thread; without this it outlives the conversation (orphaned).
     void deleteServerThreadMemory(id).then(() => fetchMemoryVault());
     localStorageService.deleteInvestigation(id);
@@ -857,13 +856,8 @@ export default function TribosAssistant() {
     refreshLocalStorageStats();
   };
 
-  const handleClearAllLocalHistory = () => {
-    if (
-      !window.confirm(
-        "Delete all chats saved on this device? This cannot be undone."
-      )
-    )
-      return;
+  const handleClearAllLocalHistory = async () => {
+    if (!(await askConfirm({ title: "Delete all chats saved on this device?", detail: "This cannot be undone.", confirmLabel: "Delete all chats" }))) return;
     localStorageService.clearAllLocalData();
     const invs = localStorageService.getInvestigations();
     setInvestigations(invs);
@@ -1856,6 +1850,7 @@ export default function TribosAssistant() {
       }
       if (isTypingTarget(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === "[" || e.key === "]") {
+        if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return; // the cards are behind it
         e.preventDefault();
         emitUi("tribos:cards", { open: e.key === "]" });
       }
@@ -2285,6 +2280,7 @@ export default function TribosAssistant() {
               backendUrl={backendUrl}
               authHeaders={authHeaders}
               refreshKey={`${jobsRefreshKey}:${authToken}`}
+              ready={credentialsLoaded && Boolean(backendUrl)}
               onOpen={(job) => void handleOpenJob(job)}
               openDisabled={isProcessing}
             />
@@ -2467,6 +2463,7 @@ export default function TribosAssistant() {
                                     : undefined
                                 }
                                 onReveal={handleSavedReveal}
+                                sectionActions={msg.agent !== "System"}
                                 linkedValues={linkedValuesFrom(msg.execution_artifacts)}
                               />
                             ) : (
@@ -2560,7 +2557,7 @@ export default function TribosAssistant() {
                       />
                     )}
 
-                    {isAssistant && !showDetails && hasThoughts && msg.agent !== "System" && msg.task_status?.task_status !== "failed" &&
+                    {isAssistant && !showDetails && (hasThoughts || Boolean(msg.verification_report) || msg.task_status?.task_status === "partial") && msg.agent !== "System" && msg.task_status?.task_status !== "failed" &&
                       msg.task_status?.task_status !== "needs_input" && <AnswerTrust report={msg.verification_report} outcome={msg.task_status} />}
 
                     {isAssistant && (

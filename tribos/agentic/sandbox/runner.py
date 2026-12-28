@@ -39,6 +39,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from tribos.config.settings import get_int
 from .policy import (
     ALLOWED_MODULE_ROOTS,
     BANNED_ATTRIBUTES,
@@ -63,11 +64,17 @@ from .process import (
 
 logger = logging.getLogger(__name__)
 
-MAX_FIGURES = int(os.getenv("TRIBOS_SANDBOX_MAX_FIGURES", "6"))
+MAX_FIGURES = int(get_int("TRIBOS_SANDBOX_MAX_FIGURES"))
 MAX_TABLES = 5
 MAX_TABLE_ROWS = 50
-MAX_FIGURE_BYTES = int(os.getenv("TRIBOS_SANDBOX_MAX_FIGURE_BYTES", "3500000"))
+MAX_FIGURE_BYTES = int(get_int("TRIBOS_SANDBOX_MAX_FIGURE_BYTES"))
 _INPUT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
+
+
+def safe_input_name(name: Any) -> bool:
+    """A plain file name that stays inside the input folder."""
+    return bool(_INPUT_NAME_RE.fullmatch(str(name))) and safe_relative_path(str(name))
+
 # Kept for backwards compatibility: the allowlist itself now lives in process.py.
 _ENV_ALLOWLIST = ("PATH", "SYSTEMROOT", "SystemRoot", "WINDIR", "PATHEXT")
 
@@ -1391,7 +1398,7 @@ def run_code(
         return _empty("failed", "the test-only sandbox escape hatch is not available in a production run")
     inputs = dict(input_files or {})
     for name in inputs:
-        if not _INPUT_NAME_RE.match(str(name)) or not safe_relative_path(str(name)):
+        if not safe_input_name(name):
             return _empty("failed", f"invalid input file name {str(name)[:60]!r}")
     if not _unsafe_skip_policy:
         violations = check_code(code, inputs.keys())
@@ -1450,9 +1457,9 @@ def run_code(
             # the budget is spent. RLIMIT_FSIZE additionally caps a single file on POSIX.
             "max_disk_bytes": max_disk_bytes,
             "max_processes": max_processes,
-            "max_array_items": int(os.getenv("TRIBOS_SANDBOX_MAX_ARRAY_ITEMS", "25000")),
+            "max_array_items": int(get_int("TRIBOS_SANDBOX_MAX_ARRAY_ITEMS")),
             "max_figures": max(0, int(max_figures)),
-            "figure_dpi": int(os.getenv("TRIBOS_SANDBOX_FIGURE_DPI", "120")),
+            "figure_dpi": int(get_int("TRIBOS_SANDBOX_FIGURE_DPI")),
             "max_figure_bytes": MAX_FIGURE_BYTES,
             "max_tables": MAX_TABLES,
             "max_table_rows": MAX_TABLE_ROWS,
@@ -1507,7 +1514,7 @@ def run_code(
             return _empty("timeout", f"the analysis exceeded the {timeout_s:g} s time limit and was stopped",
                           stdout=stdout, stderr=stderr, seconds=seconds)
         # The parent's backstop against a write budget the child could not enforce itself.
-        written = dir_size_bytes(work)
+        written = dir_size_bytes(work) + dir_size_bytes(tmp)
         if max_disk_bytes > 0 and written > max_disk_bytes:
             return _empty("error",
                           f"the analysis wrote {written} bytes, over the {max_disk_bytes} byte budget",

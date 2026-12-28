@@ -67,6 +67,9 @@ on:
         description: "Gate thresholds"
         default: "retrieval.hit_rate=0.7,answer.pass_rate=0.75"
 
+permissions:
+  contents: read
+
 jobs:
   offline:
     name: Harness + offline plan gate + cassette replay
@@ -120,13 +123,20 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen --extra dev
       - name: Run evaluation
-        run: >
-          uv run python -m tribos.evals run
-          --suite "${{ inputs.suites || 'math,physics,engineering,behavior' }}"
-          --level "${{ inputs.levels || 'retrieval,answer' }}"
-          ${{ inputs.limit && format('--limit {0} --seed 1', inputs.limit) || '' }}
-          --judge --concurrency 2
-          --fail-under "${{ inputs.fail_under || 'retrieval.hit_rate=0.7,answer.pass_rate=0.75' }}"
+        # The inputs reach the script as variables, never as script text: this job holds API keys.
+        env:
+          SUITES: ${{ inputs.suites || 'math,physics,engineering,behavior' }}
+          LEVELS: ${{ inputs.levels || 'retrieval,answer' }}
+          LIMIT: ${{ inputs.limit }}
+          FAIL_UNDER: ${{ inputs.fail_under || 'retrieval.hit_rate=0.7,answer.pass_rate=0.75' }}
+        run: |
+          limit=()
+          if [ -n "$LIMIT" ]; then
+            [[ "$LIMIT" =~ ^[0-9]+$ ]] || { echo "::error::limit must be a whole number"; exit 1; }
+            limit=(--limit "$LIMIT" --seed 1)
+          fi
+          uv run python -m tribos.evals run --suite "$SUITES" --level "$LEVELS" "${limit[@]}" \
+            --judge --concurrency 2 --fail-under "$FAIL_UNDER"
       - name: Upload report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

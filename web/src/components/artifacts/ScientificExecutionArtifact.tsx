@@ -33,7 +33,7 @@ export function ScientificExecutionArtifact({ data, artifacts }: FeatureArtifact
         </button>}
       </div>
       <Disclosure summary="Exact inputs and provenance">
-        <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{JSON.stringify(record.request && Object.keys(record.request).length > 0 ? record.request : { tasks_executed: record.tasks_executed ?? 5, environment: record.package_versions }, null, 2)}</pre>
+        <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{JSON.stringify(record.request && Object.keys(record.request).length > 0 ? record.request : { tasks_executed: record.tasks_executed, environment: record.package_versions }, null, 2)}</pre>
         {record.result_sha256 && <p className={styles.note} style={{ overflowWrap: "anywhere" }}>Result SHA-256: {record.result_sha256}</p>}
         {Boolean(record.package_versions && typeof record.package_versions === "object") && (
           <p className={styles.note}>

@@ -65,7 +65,7 @@ def test_physis_axiom_and_calcula_reach_the_evidence():
     assert "3.871" in block and "drag = 4.2e-05 N" in block and '<figures count="1">figure_1.png' in block
     assert "AAAA" not in block  # figure bytes never reach the prompt
     unit_block = build_evidence_block({"physis": units}, "")
-    assert "<unit_conversion" in unit_block and 'from="1.0 eV"' in unit_block and "1.60218e-19" in unit_block
+    assert "<unit_conversion" in unit_block and 'from="1.0 eV"' in unit_block and "1.602176634e-19" in unit_block
 
 
 # -- LOG-2: no stand-in tool answers for the retired BioModels/SBML engine; old runs that called one still replay ---

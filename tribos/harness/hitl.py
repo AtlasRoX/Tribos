@@ -21,6 +21,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..utils.paths import harness_dir
+
 
 @dataclass
 class ArtifactReview:
@@ -40,7 +42,7 @@ class ArtifactHITLManager:
 
     def __init__(self, db_path: str | Path | None = None) -> None:
         if db_path is None:
-            db_dir = Path.home() / ".tribos_memory"
+            db_dir = harness_dir("hitl_reviews.sqlite3")
             db_dir.mkdir(parents=True, exist_ok=True)
             self.db_path = str(db_dir / "hitl_reviews.sqlite3")
         else:

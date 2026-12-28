@@ -142,7 +142,7 @@ _SETTINGS: Sequence[Setting] = (
     # --- Retention and maintenance -------------------------------------------------------------------------------
     Setting("TRIBOS_FILES_TTL_DAYS", "float", 30.0, "Files answers produced are deleted after this many days (0 keeps them).", _RET, min=0.0, max=36500.0),
     Setting("TRIBOS_JOB_TTL_DAYS", "float", 30.0, "Finished jobs older than this many days are purged (0 keeps them).", _RET, min=0.0, max=36500.0),
-    Setting("TRIBOS_MAX_RUNS", "int", 500, "Newest run manifests kept across users (0 = unlimited).", _RET, min=0),
+    Setting("TRIBOS_MAX_RUNS", "int", 5000, "Newest run manifests kept across users (0 = unlimited).", _RET, min=0),
     Setting("TRIBOS_MAX_RUNS_PER_USER", "int", 500, "Maximum stored run manifests kept per user (0 = unlimited).", _RET, min=0),
     Setting("TRIBOS_USER_HASH_SALT", "str", None, "Deployment salt for hashing user identifiers in exported run manifests.", _RET, secret=True),
     Setting("TRIBOS_MAINTENANCE", "str", "auto", "Retention sweep switch: off, auto (off under pytest) or on.", _RET, choices=SWITCH, aliases=SWITCH_ALIASES),

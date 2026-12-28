@@ -54,7 +54,7 @@ export function useCodePanel(): CodePanelState {
 const EXTENSIONS: Record<string, string> = {
   python: "py", py: "py", lean: "lean", lean4: "lean", typescript: "ts", ts: "ts", tsx: "tsx", javascript: "js",
   js: "js", json: "json", bash: "sh", sh: "sh", latex: "tex", tex: "tex", julia: "jl", r: "R", cpp: "cpp", c: "c",
-  rust: "rs", go: "go", sql: "sql", yaml: "yaml", toml: "toml", markdown: "md", md: "md",
+  rust: "rs", go: "go", "c++": "cpp", "c#": "cs", csharp: "cs", java: "java", matlab: "m", fortran: "f90", sql: "sql", yaml: "yaml", toml: "toml", markdown: "md", md: "md",
 };
 
 export function extensionFor(language: string): string {
@@ -62,7 +62,7 @@ export function extensionFor(language: string): string {
 }
 
 const LANGUAGES: Record<string, string> = { python: "Python", py: "Python", lean: "Lean", lean4: "Lean", latex: "LaTeX", tex: "LaTeX", json: "JSON", csv: "CSV",
-  javascript: "JavaScript", js: "JavaScript", typescript: "TypeScript", ts: "TypeScript", bash: "Shell", sh: "Shell", cpp: "C++", c: "C", rust: "Rust", sql: "SQL" };
+  javascript: "JavaScript", js: "JavaScript", typescript: "TypeScript", ts: "TypeScript", bash: "Shell", sh: "Shell", cpp: "C++", "c++": "C++", "c#": "C#", csharp: "C#", c: "C", rust: "Rust", sql: "SQL" };
 
 /** "Python" for "python" or "py"; an unlisted name is kept as it is. */
 export const languageName = (id: string): string => LANGUAGES[id.toLowerCase()] ?? id;

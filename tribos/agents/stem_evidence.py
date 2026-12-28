@@ -231,7 +231,7 @@ def _dynamis_other(tool: str, d: dict[str, Any]) -> list[str]:
     if "optimal_point" in d:
         return [
             f'<dynamis_optimum tool="{_attr(tool)}" objective="{_attr(d.get("objective"))}" '
-            f'goal="{"minimum" if d.get("minimize", True) else "maximum"}" value="{_attr(num(d.get("optimal_value")))}" '
+            f'goal="{"minimum" if d.get("minimize", True) else "maximum"}" value="{_attr(num(d.get("optimal_value"), RESULT_DIGITS))}" '
             f'converged="{_attr(str(bool(d.get("converged"))).lower())}">{_json(d.get("optimal_point") or {})}</dynamis_optimum>'
         ]
     if "roots" in d:
@@ -392,11 +392,11 @@ def render_engineering_calc(res: Any) -> list[str]:
             )
     for r in (d.get("results") or [])[:30]:
         if isinstance(r, dict):
-            shown = (f' display="{_attr(num(r.get("display_value")))} {_attr(r.get("display_unit"))}"'
+            shown = (f' display="{_attr(num(r.get("display_value"), RESULT_DIGITS))} {_attr(r.get("display_unit"))}"'
                      if r.get("display_unit") else "")
             unc = r.get("uncertainty") if isinstance(r.get("uncertainty"), dict) else None
             out.append(
-                f'<result name="{_attr(r.get("name"))}" label="{_attr(r.get("label"))}" value="{_attr(num(r.get("value")))}" '
+                f'<result name="{_attr(r.get("name"))}" label="{_attr(r.get("label"))}" value="{_attr(num(r.get("value"), RESULT_DIGITS))}" '
                 f'unit="{_attr(r.get("unit"))}"{shown}'
                 + (f' with_uncertainty="{_attr(unc.get("formatted"))}"' if unc else "") + "/>"
             )
@@ -518,8 +518,8 @@ def render_physis(res: Any) -> list[str]:
         if d.get("input_unit"):
             out.append(
                 f'<unit_conversion from="{_attr(d.get("input_value"))} {_attr(d.get("input_unit"))}" '
-                f'to="{_attr(num(d.get("converted_value")))} {_attr(d.get("converted_unit"))}" '
-                f'base_si="{_attr(num(d.get("base_si_value")))} {_attr(d.get("base_si_unit"))}" '
+                f'to="{_attr(num(d.get("converted_value"), RESULT_DIGITS))} {_attr(d.get("converted_unit"))}" '
+                f'base_si="{_attr(num(d.get("base_si_value"), RESULT_DIGITS))} {_attr(d.get("base_si_unit"))}" '
                 f'dimensionality="{_attr(d.get("dimensionality") or "")}" compatible="{_attr(str(bool(d.get("compatible", True))).lower())}"/>'
             )
         check = d.get("equation_check") if isinstance(d.get("equation_check"), dict) else d
@@ -529,6 +529,8 @@ def render_physis(res: Any) -> list[str]:
                 f'homogeneous="{_attr(str(bool(check.get("equation_homogeneous"))).lower())}">'
                 f"{_text(check.get('dimensionality') or '')}</dimensional_check>"
             )
+            if check.get("not_checked"):
+                out.append(f"<warning>Not checked, since these parts are no unit expressions: {_text('; '.join(map(str, check['not_checked'])), 300)}</warning>")
         if d.get("error"):
             out.append(f"<error>{_text(d['error'], 300)}</error>")
     elif "materials" in d:
@@ -556,7 +558,7 @@ def render_physis(res: Any) -> list[str]:
     elif "nominal_value" in d and "standard_uncertainty" in d:
         out.append(f'<physis tool="{_attr(tool)}" method="{_attr(d.get("method") or "both")}">')
         out.append(
-            f'<uncertainty_result nominal_value="{_attr(num(d.get("nominal_value")))}" '
+            f'<uncertainty_result nominal_value="{_attr(num(d.get("nominal_value"), RESULT_DIGITS))}" '
             f'standard_uncertainty="{_attr(num(d.get("standard_uncertainty")))}" '
             f'expanded_uncertainty="{_attr(num(d.get("expanded_uncertainty")))}" '
             f'coverage_factor="{_attr(num(d.get("coverage_factor") or 2.0))}" '

@@ -644,12 +644,9 @@ def _user_hash_salt() -> str:
 
 
 def user_id_hash(user_id: str) -> str:
-    salt = (os.getenv("TRIBOS_USER_HASH_SALT") or "").strip()
-    if salt:
-        import hmac
+    import hmac
 
-        return hmac.new(salt.encode("utf-8"), str(user_id).encode("utf-8"), hashlib.sha256).hexdigest()[:16]
-    return hashlib.sha256(str(user_id).encode("utf-8")).hexdigest()[:16]
+    return hmac.new(_user_hash_salt().encode("utf-8"), str(user_id).encode("utf-8"), hashlib.sha256).hexdigest()[:16]
 
 
 @functools.lru_cache(maxsize=1)

@@ -19,7 +19,6 @@ user's task id is TaskNotFound (-32001). Streaming and push notifications are no
 from __future__ import annotations
 
 import logging
-import os
 import uuid
 from typing import Any
 from urllib.parse import urlsplit
@@ -40,7 +39,7 @@ from app.backend.routers.mcp import (
 )
 from tribos.agentic import config as agent_config
 from tribos.agentic.jobs import JOB_ID_RE, JobError, get_job_manager
-from tribos.config.settings import get_str
+from tribos.config.settings import get_float, get_str
 
 logger = logging.getLogger("tribos.backend.a2a")
 
@@ -218,7 +217,7 @@ async def _send_message(user_id: str, params: dict[str, Any]) -> dict[str, Any]:
         raise RpcError(INTERNAL_ERROR if exc.status_code != 422 else INVALID_PARAMS, str(exc)) from exc
     config = params.get("configuration") if isinstance(params.get("configuration"), dict) else {}
     if config.get("blocking"):
-        timeout = float(os.getenv("TRIBOS_A2A_BLOCKING_TIMEOUT_S", "300") or 300)
+        timeout = float(get_float("TRIBOS_A2A_BLOCKING_TIMEOUT_S"))
         await manager.wait(job["job_id"], timeout)
     return task_view(manager.get(job["job_id"], user_id) or job)
 

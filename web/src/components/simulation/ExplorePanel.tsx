@@ -12,6 +12,7 @@ import { Section, fmt, styles as ui } from "../agentic/ui";
 import { useApi } from "../ApiContext";
 import { TrajectoryCharts } from "../TrajectoryCharts";
 import { type SimSpec, type SliderRange, createLatestRunner, exploredSpec, fromSlider, inferRange, timeCourse, toSlider } from "@/lib/simulationExplore";
+import { onTabListKeyDown } from "@/lib/tabKeys";
 import { shownError, simulate } from "@/services/simulateService";
 import { BifurcationTab } from "./BifurcationTab";
 import { PhasePortrait } from "./PhasePortrait";
@@ -105,9 +106,9 @@ export function ExplorePanel({ spec, original }: { spec: SimSpec; original: unkn
 
   return (
     <Section title="Explore" meta={busy ? "running…" : result ? "explored run" : "original run"}>
-      <div className={styles.tabs} role="tablist" aria-label="Explore views">
+      <div className={styles.tabs} role="tablist" aria-label="Explore views" onKeyDown={onTabListKeyDown}>
         {(["time", "phase", "bifurcation"] as Tab[]).map((t) => (
-          <button key={t} type="button" role="tab" aria-selected={tab === t} className={tab === t ? styles.tabOn : styles.tab}
+          <button key={t} type="button" role="tab" aria-selected={tab === t} tabIndex={tab === t ? 0 : -1} className={tab === t ? styles.tabOn : styles.tab}
             onClick={() => setTab(t)}>
             {t === "time" ? "Time course" : t === "phase" ? "Phase portrait" : "Bifurcation"}
           </button>

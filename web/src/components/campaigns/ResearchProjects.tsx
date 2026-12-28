@@ -11,6 +11,7 @@ import {
   PauseCircle, Play, Plus, RotateCcw, Search, Square, Trash2, XCircle,
 } from "lucide-react";
 import { copyText } from "@/lib/clipboard";
+import { askConfirm } from "@/lib/confirm";
 import { saveFile } from "@/lib/saveFile";
 import { MarkdownRenderer } from "@/components/MarkdownRenderer";
 import { IdChip } from "@/components/IdChip";
@@ -445,8 +446,8 @@ export function ResearchProjects(props: ResearchViewProps) {
               onCopyLink={() => void copyLink(detail.campaign_id)}
               onStop={() => void act(() => cancelCampaign(backendUrl, authHeaders, detail.campaign_id))}
               onResume={() => void act(() => resumeCampaign(backendUrl, authHeaders, detail.campaign_id))}
-              onDelete={() => {
-                if (window.confirm(`Delete "${detail.title}", its findings and its thesis?`)) {
+              onDelete={async () => {
+                if (await askConfirm({ title: `Delete "${detail.title}"?`, detail: "Its findings and its thesis are deleted as well.", confirmLabel: "Delete project" })) {
                   void act(() => deleteCampaign(backendUrl, authHeaders, detail.campaign_id), () => onOpenProject(null));
                 }
               }}
@@ -496,8 +497,8 @@ export function ResearchProjects(props: ResearchViewProps) {
                   </button>
                   <button type="button" className={`${styles.btn} ${styles.iconOnly} ${styles.danger}`} disabled={busy}
                     title="Delete project" aria-label="Delete project"
-                    onClick={() => {
-                      if (window.confirm(`Delete "${detail.title}" and its stage records?`)) {
+                    onClick={async () => {
+                      if (await askConfirm({ title: `Delete "${detail.title}"?`, detail: "Its stage records are deleted as well.", confirmLabel: "Delete project" })) {
                         void act(() => deleteCampaign(backendUrl, authHeaders, detail.campaign_id), () => onOpenProject(null));
                       }
                     }}>

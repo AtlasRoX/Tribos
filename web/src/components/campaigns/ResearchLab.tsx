@@ -11,6 +11,8 @@ import {
   ScrollText, Sigma, Square, Trash2, X,
 } from "lucide-react";
 import { saveFile } from "@/lib/saveFile";
+import { onTabListKeyDown } from "@/lib/tabKeys";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { MarkdownRenderer } from "@/components/MarkdownRenderer";
 import { UiBlockView } from "@/components/genui/GenUI";
 import { normalizeBlock, type UiBlock } from "@/lib/genui";
@@ -76,13 +78,6 @@ function LeanStatement({ f }: { f: Finding }) {
         : <p className={styles.dNote}>The formal statement was not recorded; read it in the Lean source.</p>}
     </div>
   );
-}
-
-function fmtValue(v: unknown): string {
-  if (typeof v === "number") return Number.isInteger(v) ? String(v) : String(Number(v.toPrecision(10)));
-  if (Array.isArray(v)) return v.slice(0, 8).map(fmtValue).join(", ") + (v.length > 8 ? " …" : "");
-  if (v && typeof v === "object") return Object.entries(v as Record<string, unknown>).slice(0, 4).map(([k, x]) => `${k}: ${fmtValue(x)}`).join("; ");
-  return String(v ?? "");
 }
 
 // Loop orbit -----------------------------------------------------------------------------------------------------
@@ -407,11 +402,11 @@ function ThesisReader({ c, backendUrl, authHeaders }: { c: Campaign; backendUrl:
   const ready = c.thesis?.status === "succeeded";
   useEffect(() => {
     if (!ready) return;
-    let stop = false;
-    fetchThesis(backendUrl, authHeaders, c.campaign_id, "md")
-      .then(({ blob }) => blob.text()).then((t) => { if (!stop) setMd(t); })
-      .catch((err) => { if (!stop) setError(errorMessage(err, "Could not load the thesis.")); });
-    return () => { stop = true; };
+    const ctl = new AbortController();
+    fetchThesis(backendUrl, authHeaders, c.campaign_id, "md", ctl.signal)
+      .then(({ blob }) => blob.text()).then((t) => { if (!ctl.signal.aborted) setMd(t); })
+      .catch((err) => { if (!ctl.signal.aborted) setError(errorMessage(err, "Could not load the thesis.")); });
+    return () => ctl.abort();
   }, [ready, backendUrl, authHeaders, c.campaign_id, c.thesis?.written_at]);
   const download = async (format: ThesisFormat) => {
     setBusy(format);
@@ -558,15 +553,17 @@ export function ResearchLab(props: ResearchLabProps) {
         <LoopOrbit c={c} />
       </header>
 
-      <nav className={styles.tabs} role="tablist" aria-label="Project views">
+      <nav className={styles.tabs} role="tablist" aria-label="Project views" onKeyDown={onTabListKeyDown}>
         {tabs.map((t) => (
-          <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} className={styles.tab} onClick={() => setTab(t.key)}>
+          <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} tabIndex={tab === t.key ? 0 : -1} className={styles.tab} onClick={() => setTab(t.key)}>
             {t.icon}<span>{t.label}</span>{t.badge !== undefined && <span className={styles.badge}>{t.badge}</span>}
           </button>
         ))}
       </nav>
 
       <div className={styles.panel} role="tabpanel">
+        <ErrorBoundary name={`Research view "${tab}"`} resetKey={`${tab}:${c.updated_at ?? ""}`}
+          fallback={<p className={styles.error}>This view could not be displayed. The project itself is unchanged; the other views still work.</p>}>
         {tab === "overview" && <Overview c={c} onFinding={goFinding} />}
         {tab === "findings" && <Findings c={c} focus={focus} backendUrl={backendUrl} authHeaders={authHeaders} />}
         {tab === "proofs" && <Proofs c={c} />}
@@ -587,6 +584,7 @@ export function ResearchLab(props: ResearchLabProps) {
             {!(c.activity ?? []).length && <li className={styles.muted}>Starting…</li>}
           </ol>
         )}
+        </ErrorBoundary>
       </div>
 
       {!isActive(c) && c.charter && (

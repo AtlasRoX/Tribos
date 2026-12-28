@@ -1,0 +1,72 @@
+.dialog {
+  width: 400px;
+  max-width: calc(100vw - 32px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  background: var(--bg-surface-solid);
+  color: var(--text-main);
+  box-shadow: 0 24px 60px -16px rgba(6, 18, 28, 0.55);
+}
+
+.dialog::backdrop {
+  background: rgba(6, 18, 28, 0.5);
+}
+
+.body {
+  padding: 20px;
+}
+
+.title {
+  margin: 0;
+  font-size: var(--text-base, 15px);
+  font-weight: 600;
+  color: var(--text-heading);
+  overflow-wrap: anywhere;
+}
+
+.detail {
+  margin: 8px 0 0;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.actions button {
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-main);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.cancel:hover {
+  background: var(--bg-surface-hover);
+}
+
+.actions .confirm {
+  border-color: color-mix(in srgb, var(--danger) 55%, transparent);
+  color: var(--danger);
+}
+
+.actions .confirm:hover {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+
+.actions button:focus-visible {
+  outline: 2px solid var(--nvidia-green);
+  outline-offset: 2px;
+}

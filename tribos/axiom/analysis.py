@@ -10,6 +10,7 @@ problem's inputs, so the verifier can call it with the problem statement instead
 
 from __future__ import annotations
 
+import cmath
 import math
 import re
 from typing import Any, Literal
@@ -253,6 +254,8 @@ def axiom_tangent(expression: str, point: str, variable: str = "x") -> dict[str,
     fa, slope = sp.simplify(f.subs(x, a)), sp.simplify(sp.diff(f, x).subs(x, a))
     if fa.has(sp.zoo, sp.nan) or slope.has(sp.zoo, sp.nan):
         raise ValueError(f"f or f' is undefined at {variable} = {a}.")
+    if fa.is_real is False or slope.is_real is False:
+        raise ValueError(f"f has no real value or slope at {variable} = {a}, so its graph has no tangent there.")
     tangent = sp.expand(fa + slope * (x - a))
     normal = sp.expand(fa - (x - a) / slope) if slope != 0 else None
     verified = check_tangent(f, x, a, slope)
@@ -355,7 +358,8 @@ def _fd_partial(expr: sp.Expr, syms: list[sp.Symbol], pt: list[float], idx: tupl
 
 def check_vector_calculus(op: str, field_in: Any, syms: list[sp.Symbol], res: Any) -> bool:
     n = len(syms)
-    for pt in ([0.71, 1.23, 0.57, 1.9][:n], [1.37, 0.43, 1.11, 0.66][:n]):
+    for start, step in ((0.71, 0.37), (1.37, 0.23)):
+        pt = [round(0.4 + (start + step * i) % 1.6, 2) for i in range(n)]  # as many coordinates as there are variables
         subs = dict(zip(syms, [sp.Rational(str(p)) for p in pt], strict=True))
 
         def same(sym_expr: sp.Expr, fd: complex | None, subs: dict = subs) -> bool:
@@ -509,7 +513,7 @@ def axiom_nintegrate(expression: str, lower: str, upper: str, variable: str = "x
         "result": f"{value:.15g}" if isinstance(value, float) else str(value),
         "error_estimate": float(err1),
         "second_method": (c2.real if c2 is not None and abs(c2.imag) < 1e-14 else (str(c2) if c2 is not None else None)),
-        "verified": bool(agree and math.isfinite(c1.real)),
+        "verified": bool(agree and cmath.isfinite(c1)),
         "verification": "tanh-sinh and Gauss-Legendre agree" if agree else "the two quadrature rules disagree",
         "canonical_id": _canonical_id("axiom_nintegrate", {"f": expression, "a": str(a), "b": str(b)}),
     }

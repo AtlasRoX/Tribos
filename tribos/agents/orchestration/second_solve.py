@@ -126,14 +126,17 @@ def run_program(code: str, letters: str = "") -> tuple[str, str]:
 def _given_back(question: str, result: str) -> str:
     """The quantity of the question that a program returned as its result; "" when the result is none of them. The plate
     programs of 2026-12-26 found no root of their equation, summed nothing and returned the 35 °C of the fluid."""
-    from ...harness.engineering_gates import given_quantities
+    from ...harness.engineering_gates import convert_unit, given_quantities
     from ...verify.answer_match import _same_value, values
 
     found = values(result)
     if len(found) != 1:
         return ""
-    return next((text for text, value, unit in given_quantities(question)
-                 if unit and value == found[0][0] and _same_value((value, unit), found[0])), "")
+    number, unit = found[0]
+    # The same quantity in another unit ("0.04 m" for 40 mm) or without one. A bare number is compared exactly.
+    return next((text for text, value, given in given_quantities(question)
+                 if given and _same_value((value, given), (number, unit))
+                 and (convert_unit(value, given, unit) is not None if unit and unit != given else value == number)), "")
 
 
 async def solve_from_question(run: RunContext) -> Second:

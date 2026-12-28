@@ -3,6 +3,7 @@ import { Google_Sans, Google_Sans_Code } from "next/font/google";
 import "katex/dist/katex.min.css";
 import "./globals.css";
 import { Alerts } from "@/components/Alerts";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { AgentationProvider } from "@/components/AgentationProvider";
 import { WindowControls } from "@/components/WindowControls";
 
@@ -77,6 +78,7 @@ export default function RootLayout({
       <body suppressHydrationWarning>
         {children}
         <Alerts />
+        <ConfirmDialog />
         <WindowControls />
         {/* Dev-only feedback toolbar: it posts to a local agentation server and must not ship to users. */}
         {process.env.NODE_ENV === "development" && <AgentationProvider />}

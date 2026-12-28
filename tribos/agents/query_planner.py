@@ -32,6 +32,7 @@ from typing import Any, cast
 
 from pydantic import BaseModel
 
+from tribos.config.settings import get_float
 from ..tools.web_search import find_urls
 from .entity_lexicon import (
     ENGLISH_WORD_SYMBOLS,
@@ -2136,10 +2137,7 @@ def _apply_followup(
 
 
 def search_plan_wait_s() -> float:
-    try:
-        return max(0.0, float(os.getenv("TRIBOS_SEARCH_PLAN_WAIT_S", SEARCH_PLAN_WAIT_S)))
-    except ValueError:
-        return SEARCH_PLAN_WAIT_S
+    return float(get_float("TRIBOS_SEARCH_PLAN_WAIT_S", SEARCH_PLAN_WAIT_S))
 
 
 async def finalize_search_plan(ctx: QueryContext) -> SearchPlan:

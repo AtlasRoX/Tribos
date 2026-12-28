@@ -238,10 +238,12 @@ async def diff_revisions(
     for rev in revs:
         if rev is None or get_project_store().role(rev.project_id, user) is None:
             raise HTTPException(status_code=404, detail="Revision not found")
+    if revs[0].project_id != revs[1].project_id:  # type: ignore[union-attr]
+        raise HTTPException(status_code=422, detail="The two revisions belong to different projects.")
     try:
         return _mem_engine.diff_answer_revisions(req.rev_id_a, req.rev_id_b)
     except Exception as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(status_code=404, detail="Revision not found") from exc
 
 
 # Artifact-Level HITL Sign-Off (F-19) ---------------------------------------------------------

@@ -15,6 +15,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from tribos.config.settings import get_float
+
 FILE_ID_RE = re.compile(r"^f_[0-9a-f]{20}$")
 MAX_FILE_BYTES = 25 * 1024 * 1024
 
@@ -47,10 +49,7 @@ class FileStore:
         self.root = Path(root or default_files_dir()).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        try:
-            ttl = float(os.getenv("TRIBOS_FILES_TTL_DAYS") or 30) if ttl_days is None else ttl_days
-        except ValueError:
-            ttl = 30.0
+        ttl = float(get_float("TRIBOS_FILES_TTL_DAYS")) if ttl_days is None else ttl_days
         if ttl > 0:
             self.purge(ttl)
 

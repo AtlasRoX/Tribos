@@ -10,6 +10,9 @@ on:
       - "tribos/**"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   # Build the package
   build:

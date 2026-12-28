@@ -43,7 +43,7 @@ neither set, every store keeps its historical location under the workspace.
 | `TRIBOS_JOB_TTL_DAYS` | float (0 to 36500) | `30.0` | `tribos/agentic/jobs.py` | Finished jobs older than this many days are purged (0 keeps them). |
 | `TRIBOS_MAINTENANCE` | off \| auto \| on | `auto` | `tribos/utils/maintenance.py` | Retention sweep switch: off, auto (off under pytest) or on. |
 | `TRIBOS_MAINTENANCE_INTERVAL_H` | float (>= 0) | `6.0` | `tribos/utils/maintenance.py` | Hours between retention sweeps. |
-| `TRIBOS_MAX_RUNS` | int (>= 0) | `500` | `tribos/provenance/run_store.py` | Newest run manifests kept across users (0 = unlimited). |
+| `TRIBOS_MAX_RUNS` | int (>= 0) | `5000` | `tribos/provenance/run_store.py` | Newest run manifests kept across users (0 = unlimited). |
 | `TRIBOS_MAX_RUNS_PER_USER` | int (>= 0) | `500` | `tribos/provenance/run_store.py` | Maximum stored run manifests kept per user (0 = unlimited). |
 | `TRIBOS_USER_HASH_SALT` | str | (secret, unset) | `tribos/provenance/run_manifest.py` | Deployment salt for hashing user identifiers in exported run manifests. |
 

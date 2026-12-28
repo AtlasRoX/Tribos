@@ -333,7 +333,7 @@ function useMarkdownComponents(citations?: CitationMap, sectionActions = false):
       },
       // `node` is the hast element react-markdown passes along; it must not reach the DOM as an attribute.
       code({ className, children, node: _node, ...props }) {
-        const match = /language-(\w+)/.exec(className || "");
+        const match = /language-([^\s]+)/.exec(className || "");
         const isInline = !match && !String(children).includes("\n");
 
         if (isInline) {

@@ -577,6 +577,7 @@ class JobManager:
         self.store.update(job_id, status=status, error=error, result=result, finished_at=time.time())
         self._status_event(job_id, status, run_id=control.run_id)
         self._append(job_id, final_event)
+        self._seq.pop(job_id, None)  # finished: the store knows the last number, and a server runs for months
 
     def get(self, job_id: str, user_id: str, with_result: bool = True) -> dict[str, Any] | None:
         job = self.store.get(job_id, user_id, with_result=with_result)

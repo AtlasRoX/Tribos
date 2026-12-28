@@ -70,11 +70,12 @@ def settle_reply(budget: Any, allocation: Allocation, reply: Any) -> None:
 
 async def ask(run: RunContext, system: str, messages: list[tuple[str, str]] | str, *,
               phase: str = "stage", timeout_s: float = DEFAULT_TIMEOUT_S, model: str | None = None,
-              allocation: Allocation | None = None) -> str:
+              allocation: Allocation | None = None, temperature: float | None = None) -> str:
     """The model's reply to `messages` ([(role, text)] with role "user" or "assistant", or one user text).
 
     The call is charged to the run budget under `phase` before it is made, unless the caller admitted it already and
-    passes its allocation. The reply is capped to the allocation, which is settled here to what the call used, also
+    passes its allocation. `temperature` is for callers that want several different replies to one request (the default is
+    the most likely one). The reply is capped to the allocation, which is settled here to what the call used, also
     after a failure. Raises BudgetExhausted, without calling the model, when it does not fit."""
     from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
@@ -87,6 +88,8 @@ async def ask(run: RunContext, system: str, messages: list[tuple[str, str]] | st
     llm_kwargs = dict(ao._edit_llm_kwargs(name))
     if allocation is not None:
         llm_kwargs["max_tokens"] = allocation.output_cap
+    if temperature is not None:
+        llm_kwargs["temperature"] = temperature
     chat: list[Any] = [SystemMessage(content=system)]
     chat += [AIMessage(content=t) if role == "assistant" else HumanMessage(content=t) for role, t in turns]
     reply: Any = None

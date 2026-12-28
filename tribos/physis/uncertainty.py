@@ -6,10 +6,12 @@ vectorized Monte Carlo propagation, unit handling with Pint, and NIST CODATA con
 
 from __future__ import annotations
 
+import contextlib
 import math
 from typing import Any
 
 import numpy as np
+import pint
 import sympy as sp
 
 from tribos.axiom.engine import safe_parse_expr
@@ -20,9 +22,9 @@ from tribos.physis.units import get_unit_registry
 _NAMED_UNIT_PREFERENCE: tuple[str, ...] = (
     "meter", "second", "kilogram", "ampere", "kelvin", "mole", "candela",
     "newton", "pascal", "joule", "watt", "coulomb", "volt", "farad", "ohm", "henry",
-    "hertz", "tesla", "weber", "siemens", "becquerel", "gray", "sievert", "lumen", "lux",
-    "liter", "gram",
+    "hertz", "tesla", "weber", "siemens", "lux",
 )
+_RADIATION_UNITS = frozenset({"becquerel", "gray", "sievert"})
 
 
 def _canonical_unit_name(unit: Any, ureg: Any) -> str:
@@ -40,7 +42,10 @@ def _canonical_unit_name(unit: Any, ureg: Any) -> str:
     matches: list[str] = []
     for name, definition in ureg._units.items():
         try:
-            if ureg.Unit(name).dimensionality != dimensionality:
+            # The number belongs to the SI base units, so a name counts only when it is worth exactly one of them: a
+            # cubic metre is not a liter, and m²/s² is not a gray.
+            if ureg.Unit(name).dimensionality != dimensionality or name in _RADIATION_UNITS or (
+                    float(ureg.Quantity(1.0, name).to_base_units().magnitude) != 1.0):
                 continue
         except Exception:  # noqa: BLE001
             continue
@@ -51,9 +56,7 @@ def _canonical_unit_name(unit: Any, ureg: Any) -> str:
     preferred = [m for m in _NAMED_UNIT_PREFERENCE if m in matches]
     if preferred:
         return preferred[0]
-    # A single short ASCII candidate is safe to report; otherwise keep the expansion.
-    short = [m for m in matches if m.isascii() and len(m) <= 12]
-    return short[0] if len(short) == 1 else str(unit)
+    return str(unit)
 
 
 def _lookup_codata(symbol: str) -> dict[str, Any] | None:
@@ -67,6 +70,55 @@ def _lookup_codata(symbol: str) -> dict[str, Any] | None:
 
 
 _VARIABLE_KEYS = {"value", "uncertainty", "unit", "distribution"}
+# Letters that name a variable (width, velocity, force) far more often than the constant: never filled in.
+_NOT_FILLED = frozenset({"b", "u", "F"})
+
+
+def _in_si(value: float, unit: str, ureg: Any) -> tuple[Any, float]:
+    """(the quantity in SI base units, the SI units one unit of a difference stands for): 20 degC is 293.15 K, and an
+    uncertainty of 1 degC is 1 K."""
+    if not unit:
+        return ureg.Quantity(value), 1.0
+    units = ureg.parse_units(unit)
+    zero, one, two = (float(ureg.Quantity(x, units).to_base_units().magnitude) for x in (0.0, 1.0, 2.0))
+    if not math.isclose(two - one, one - zero, rel_tol=1e-9):
+        raise ValueError(f"{unit} is not a linear unit; give the value in a linear one")
+    return ureg.Quantity(value, units).to_base_units(), one - zero
+
+
+def _result_unit(shown: Any, si: Any, ureg: Any) -> tuple[str, float]:
+    """(name of the result's unit, how many of it make one SI base unit). A result that comes out in one plain unit
+    keeps it (centimeter); a compound one is given in SI, by its name where it has one (newton)."""
+    if si.dimensionless:
+        return ("radian" if str(si.units) == "radian" else ""), 1.0
+    units = getattr(shown, "units", None)
+    if units is not None and list(units._units.values()) == [1] and ureg.Quantity(1.0, units)._is_multiplicative:
+        size = float(ureg.Quantity(1.0, units).to_base_units().magnitude)
+        if size != 1.0:
+            return str(units), 1.0 / size
+    return _canonical_unit_name(si.units, ureg), 1.0
+
+
+def _correlation_factor(names: list[str], pairs: dict[tuple[str, str], float]) -> np.ndarray | None:
+    """L with L L^T = the correlation matrix, also when it is singular (r = 1); None when nothing is correlated."""
+    if not pairs:
+        return None
+    matrix = np.array([[1.0 if a == b else pairs.get((a, b), 0.0) for b in names] for a in names])
+    values, vectors = np.linalg.eigh(matrix)
+    if values.min() < -1e-9:
+        raise ValueError("The correlation coefficients contradict each other: no set of variables can have them all "
+                         "(the correlation matrix is not positive semidefinite).")
+    return np.asarray(vectors * np.sqrt(np.clip(values, 0.0, None)))
+
+
+def _coefficient(names: tuple[Any, Any], r: Any, known: dict[str, Any]) -> float:
+    value = float(r)
+    if not -1.0 <= value <= 1.0:
+        raise ValueError(f"A correlation coefficient lies between -1 and 1, not {value:g} ({names[0]}, {names[1]}).")
+    unknown = [str(n) for n in names if n not in known]
+    if unknown or names[0] == names[1]:
+        raise ValueError(f"A correlation names two different variables of the expression, not {names[0]} and {names[1]}.")
+    return value
 
 
 def format_uncertainty_result(
@@ -145,8 +197,8 @@ def propagate_uncertainty(
     # Autofill CODATA constants if requested
     autofilled: list[str] = []
     if autofill_constants:
-        for sym_name in free_syms:
-            if sym_name not in vars_clean and sym_name in _SYMBOL_TO_CODATA_KEY:
+        for sym_name in sorted(free_syms):
+            if sym_name not in vars_clean and sym_name in _SYMBOL_TO_CODATA_KEY and sym_name not in _NOT_FILLED:
                 const_data = _lookup_codata(sym_name)
                 if const_data and "value" in const_data:
                     c_val = float(const_data["value"])
@@ -164,30 +216,33 @@ def propagate_uncertainty(
     if missing:
         raise ValueError(f"Variables {sorted(missing)} in expression '{expression}' have no values or uncertainties.")
 
-    # Unit analysis with Pint
+    # Everything is computed in SI base units: 50 cm + 1 m is 1.5 m, not 51 of anything.
+    warnings: list[str] = [f"{k} was not given: the value of the constant ({vars_clean[k]['value']:g} {vars_clean[k]['unit']}) was used."
+                           for k in autofilled]
     ureg = get_unit_registry()
     has_units = any(bool(v.get("unit")) for v in vars_clean.values())
-    resulting_unit_str = ""
     unit_compatible = True
+    given = {k: (float(v["value"]), float(v["uncertainty"])) for k, v in vars_clean.items()}
+    to_si = dict.fromkeys(vars_clean, 1.0)  # SI units per unit of the variable
+    resulting_unit_str, per_si = "", 1.0  # the unit of the result, and how many of it make one SI unit
     if has_units:
         try:
-            # Build pint quantities for nominal evaluation
-            unit_env: dict[str, Any] = {}
-            for k, v in vars_clean.items():
-                u_str = v.get("unit", "")
-                if u_str:
-                    unit_env[k] = ureg.Quantity(v["value"], ureg.parse_units(u_str))
-                else:
-                    unit_env[k] = ureg.Quantity(v["value"])
-            # Lambdify with pint-compatible functions
-            sym_list = [sp.Symbol(k) for k in vars_clean.keys()]
-            f_unit = sp.lambdify(sym_list, expr, modules=["numpy", {"pi": math.pi, "e": math.e}])
-            nominal_q = f_unit(*(unit_env[k] for k in vars_clean.keys()))
+            si = {k: _in_si(v["value"], v["unit"], ureg) for k, v in vars_clean.items()}
+            f_unit = sp.lambdify([sp.Symbol(k) for k in vars_clean], expr, modules=["numpy", {"pi": math.pi, "e": math.e}])
+            nominal_q = f_unit(*(q for q, _ in si.values()))  # raises when the units do not go together
+            shown_q = nominal_q
+            with contextlib.suppress(pint.errors.PintError):  # a difference of two temperatures in degC is ambiguous
+                shown_q = f_unit(*(ureg.Quantity(given[k][0], ureg.parse_units(v["unit"] or "dimensionless"))
+                                   for k, v in vars_clean.items()))
+            for k, (q, slope) in si.items():
+                vars_clean[k]["value"], vars_clean[k]["uncertainty"] = float(q.magnitude), vars_clean[k]["uncertainty"] * slope
+                to_si[k] = slope
             if isinstance(nominal_q, ureg.Quantity):
-                resulting_unit_str = _canonical_unit_name(nominal_q.units, ureg)
-        except Exception:
+                resulting_unit_str, per_si = _result_unit(shown_q, nominal_q, ureg)
+        except (pint.errors.PintError, TypeError, ValueError, AttributeError) as exc:
             unit_compatible = False
-            resulting_unit_str = ""
+            warnings.append(f"The units do not go together in this expression ({str(exc)[:160]}): the numbers were used as given, "
+                            "without units, so the result has no unit and may be wrong.")
 
     # 1. Linear Propagation (first-order GUM)
     nominal_vals = {sp.Symbol(k): vars_clean[k]["value"] for k in vars_clean}
@@ -225,19 +280,17 @@ def propagate_uncertainty(
         for c in correlations:
             v1 = c.get("var1") or c.get("x")
             v2 = c.get("var2") or c.get("y")
-            r = float(c.get("r") or c.get("coefficient") or c.get("correlation", 0.0))
-            if v1 and v2 and v1 in vars_clean and v2 in vars_clean:
-                corr_matrix[(v1, v2)] = r
-                corr_matrix[(v2, v1)] = r
+            r = _coefficient((v1, v2), c.get("r") or c.get("coefficient") or c.get("correlation", 0.0), vars_clean)
+            corr_matrix[(v1, v2)] = corr_matrix[(v2, v1)] = r
     elif isinstance(correlations, dict):
         for pair_key, r_val in correlations.items():
             parts = str(pair_key).replace(":", ",").split(",")
             if len(parts) == 2:
                 v1, v2 = parts[0].strip(), parts[1].strip()
-                if v1 in vars_clean and v2 in vars_clean:
-                    r = float(r_val)
-                    corr_matrix[(v1, v2)] = r
-                    corr_matrix[(v2, v1)] = r
+                r = _coefficient((v1, v2), r_val, vars_clean)
+                corr_matrix[(v1, v2)] = corr_matrix[(v2, v1)] = r
+
+    factor = _correlation_factor(var_symbols, corr_matrix)
 
     # Total variance: sum c_i^2 u_i^2 + 2 sum c_i c_j u_i u_j r_ij
     total_var = sum(var_contributions.values())
@@ -252,7 +305,15 @@ def propagate_uncertainty(
 
     total_var = max(0.0, total_var)
     linear_std_unc = math.sqrt(total_var)
+
+    # From here on the results are in the unit they are shown in.
+    nominal_val *= per_si
+    linear_std_unc *= per_si
     linear_expanded_unc = 2.0 * linear_std_unc
+    for k in var_symbols:
+        sensitivities[k] *= per_si * to_si[k]
+        contributions[k] *= per_si
+        var_contributions[k] *= per_si**2
 
     # Budget percentage
     budget = []
@@ -262,8 +323,8 @@ def propagate_uncertainty(
         budget.append(
             {
                 "variable": k,
-                "value": vars_clean[k]["value"],
-                "std_uncertainty": std_uncs[k],
+                "value": given[k][0],
+                "std_uncertainty": std_uncs[k] / to_si[k],
                 "unit": vars_clean[k].get("unit", ""),
                 "distribution": vars_clean[k].get("distribution", "normal"),
                 "sensitivity": sensitivities[k],
@@ -284,30 +345,18 @@ def propagate_uncertainty(
 
     # 2. Monte Carlo Propagation
     mc_result: dict[str, Any] | None = None
-    warnings: list[str] = []
 
     if method in ("monte_carlo", "both"):
         rng = np.random.default_rng(seed)
         n = max(1000, min(n_samples, 500000))
 
-        # Check if correlations exist
-        has_correlations = len(corr_matrix) > 0
-        if has_correlations and len(var_symbols) > 1:
-            cov = np.zeros((len(var_symbols), len(var_symbols)))
-            for i, v1 in enumerate(var_symbols):
-                for j, v2 in enumerate(var_symbols):
-                    if i == j:
-                        cov[i, j] = 1.0
-                    else:
-                        cov[i, j] = corr_matrix.get((v1, v2), 0.0)
-            try:
-                L = np.linalg.cholesky(cov)
-                z = rng.standard_normal((len(var_symbols), n))
-                correlated_z = L @ z
-            except np.linalg.LinAlgError:
-                correlated_z = rng.standard_normal((len(var_symbols), n))
-        else:
-            correlated_z = rng.standard_normal((len(var_symbols), n))
+        correlated_z = rng.standard_normal((len(var_symbols), n))
+        if factor is not None:
+            correlated_z = factor @ correlated_z
+            uneven = sorted({k for pair, r in corr_matrix.items() if r for k in pair if vars_clean[k]["distribution"] == "uniform"})
+            if uneven:
+                warnings.append(f"The Monte Carlo run draws the uniform variables {', '.join(uneven)} independently of the "
+                                "others; only the first-order result takes their correlation into account.")
 
         # Map to distributions
         sample_dict: dict[str, np.ndarray] = {}
@@ -340,7 +389,10 @@ def propagate_uncertainty(
                 samples_y = np.full(n, float(samples_y))
             else:
                 samples_y = np.asarray(samples_y, dtype=float)
-            samples_y = samples_y[np.isfinite(samples_y)]
+            finite = np.isfinite(samples_y)
+            if not finite.all():
+                warnings.append(f"{100 * (1 - finite.mean()):.2g}% of the Monte Carlo samples have no finite value and were left out.")
+            samples_y = samples_y[finite] * per_si
         except Exception as exc:
             samples_y = np.array([])
             warnings.append(f"Monte Carlo evaluation encountered an error: {exc}")
@@ -354,7 +406,7 @@ def propagate_uncertainty(
 
             # Skewness
             m3 = float(np.mean((samples_y - mc_mean) ** 3))
-            mc_skew = float(m3 / (mc_std**3)) if mc_std > 1e-12 else 0.0
+            mc_skew = float(m3 / (mc_std**3)) if mc_std > 0 else 0.0
 
             # Histogram
             counts, bin_edges = np.histogram(samples_y, bins=25)
@@ -373,7 +425,7 @@ def propagate_uncertainty(
             }
 
             # Check nonlinearity
-            if method == "both" and linear_std_unc > 1e-12:
+            if method == "both" and linear_std_unc > 0:
                 std_diff_pct = abs(mc_std - linear_std_unc) / linear_std_unc
                 mean_diff_pct = abs(mc_mean - nominal_val) / linear_std_unc
                 if std_diff_pct > 0.05 or mean_diff_pct > 0.1 or abs(mc_skew) > 0.25:

@@ -20,6 +20,7 @@ from typing import Any, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
+from tribos.config.settings import get_float, get_int
 from .budget import (  # noqa: F401
     Allocation,
     BudgetExhausted,
@@ -377,21 +378,14 @@ def output_reserve_tokens() -> int:
     """Output tokens allocated per agent call when it is admitted (TRIBOS_AGENT_OUTPUT_RESERVE_TOKENS, default
     4096, never above TRIBOS_AGENT_MAX_OUTPUT_TOKENS). It is also the call's max_tokens, so it must cover the
     longest JSON reply (plans, hypotheses) and, with TRIBOS_AGENT_THINKING=on, the model's reasoning."""
-    try:
-        value = int(os.getenv("TRIBOS_AGENT_OUTPUT_RESERVE_TOKENS", "") or 4096)
-    except ValueError:
-        value = 4096
+    value = int(get_int("TRIBOS_AGENT_OUTPUT_RESERVE_TOKENS"))
     configured = _env_output_cap()
     return max(1, min(value, configured) if configured else value)
 
 
 def _env_output_cap() -> int:
     """TRIBOS_AGENT_MAX_OUTPUT_TOKENS: an explicit per-reply cap for agent calls (0/unset = budget-derived only)."""
-    try:
-        value = int(os.getenv("TRIBOS_AGENT_MAX_OUTPUT_TOKENS", "") or 0)
-    except ValueError:
-        return 0
-    return max(0, value)
+    return int(get_int("TRIBOS_AGENT_MAX_OUTPUT_TOKENS"))
 
 
 def provider_usage(reply: Any) -> tuple | None:
@@ -463,7 +457,7 @@ class AgentLLM:
         self.budget = budget
         # One agent model call (a plan, critique or JSON verdict). 180 s by default: runs have no time limit, and a
         # long planning prompt was hitting the old 90 s cap.
-        self.timeout_seconds = timeout_seconds or float(os.getenv("TRIBOS_AGENT_CALL_TIMEOUT", "180"))
+        self.timeout_seconds = timeout_seconds or float(get_float("TRIBOS_AGENT_CALL_TIMEOUT"))
         self._llm: Any = None
         self._unavailable: str | None = None if factory is not None else "no model factory"
 

@@ -23,6 +23,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from tribos.config.settings import get_int
 from tribos.utils.files import replace_file
 
 logger = logging.getLogger(__name__)
@@ -53,18 +54,12 @@ def _default_root() -> Path:
 
 def max_runs() -> int:
     """TRIBOS_MAX_RUNS: global cap over all users, evicted fairly (default 5000; 0 = unlimited)."""
-    try:
-        return max(0, int(os.getenv("TRIBOS_MAX_RUNS", "") or 5000))
-    except ValueError:
-        return 5000
+    return int(get_int("TRIBOS_MAX_RUNS"))
 
 
 def max_runs_per_user() -> int:
     """TRIBOS_MAX_RUNS_PER_USER: newest manifests kept per user (default 500; 0 = unlimited)."""
-    try:
-        return max(0, int(os.getenv("TRIBOS_MAX_RUNS_PER_USER", "") or 500))
-    except ValueError:
-        return 500
+    return int(get_int("TRIBOS_MAX_RUNS_PER_USER"))
 
 
 class RunStoreError(ValueError):

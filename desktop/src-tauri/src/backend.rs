@@ -106,8 +106,12 @@ impl Backend {
         let token = new_token()?;
         std::fs::create_dir_all(self.data_dir.join("logs"))
             .map_err(|e| format!("Cannot create the data folder: {e}"))?;
-        let stderr = std::fs::File::create(self.data_dir.join("logs/backend-stderr.log"))
-            .map_err(|e| format!("Cannot write to the data folder: {e}"))?;
+        // The log of the run before is kept: after a crash the user starts the app again, and the reason would be gone.
+        let log = self.data_dir.join("logs/backend-stderr.log");
+        if std::fs::metadata(&log).is_ok_and(|m| m.len() > 0) {
+            let _ = std::fs::rename(&log, self.data_dir.join("logs/backend-stderr.previous.log"));
+        }
+        let stderr = std::fs::File::create(&log).map_err(|e| format!("Cannot write to the data folder: {e}"))?;
 
         let mut command = Command::new(&self.runtime.python);
         command

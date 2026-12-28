@@ -7,7 +7,9 @@
 import React, { useState } from "react";
 import { Pencil, Plus, Trash2, UserMinus, X } from "lucide-react";
 import { useProjectResource } from "@/hooks/useProjectResource";
+import { askConfirm } from "@/lib/confirm";
 import { safeColor, threadsIn } from "@/lib/sidebarData";
+import { onTabListKeyDown } from "@/lib/tabKeys";
 import {
   addProjectFile, addProjectMember, getProjectActivity, listProjectFiles, listProjectMembers, removeProjectFile,
   removeProjectMember, updateProjectMemberRole,
@@ -129,7 +131,7 @@ function MembersTab({ backendUrl, auth, project, currentUser, onLeft }: {
             ) : <span className={styles.itemMeta}>{m.role}</span>}
             {owner && m.role !== "owner" && (
               <button type="button" className={styles.iconBtn} aria-label={`Remove ${m.user_id}`}
-                onClick={() => window.confirm(`Remove ${m.user_id} from the project?`) && void act(() => removeProjectMember(backendUrl, auth, project.id, m.user_id))}>
+                onClick={async () => (await askConfirm({ title: `Remove ${m.user_id} from the project?`, confirmLabel: "Remove" })) && void act(() => removeProjectMember(backendUrl, auth, project.id, m.user_id))}>
                 <UserMinus style={{ width: 13, height: 13 }} />
               </button>
             )}
@@ -149,7 +151,7 @@ function MembersTab({ backendUrl, auth, project, currentUser, onLeft }: {
           <button type="submit" className={styles.btn}><Plus style={{ width: 12, height: 12 }} /> Add member</button>
         </form>
       ) : currentUser ? (
-        <button type="button" className={styles.btn} onClick={() => window.confirm("Leave this project?") &&
+        <button type="button" className={styles.btn} onClick={async () => (await askConfirm({ title: "Leave this project?", confirmLabel: "Leave project" })) &&
           removeProjectMember(backendUrl, auth, project.id, currentUser).then(onLeft, (err) => setError(errorMessage(err, "Could not leave.")))}>
           Leave project
         </button>
@@ -215,9 +217,9 @@ export function ProjectView(props: ProjectViewProps) {
         </div>
       )}
       {project.description && <p className={styles.hint}>{project.description}</p>}
-      <div className={styles.tabs} role="tablist" aria-label="Project sections">
+      <div className={styles.tabs} role="tablist" aria-label="Project sections" onKeyDown={onTabListKeyDown}>
         {TABS.map((t) => (
-          <button key={t} type="button" role="tab" aria-selected={tab === t} className={tab === t ? styles.tabOn : styles.tab} onClick={() => setTab(t)}>
+          <button key={t} type="button" role="tab" aria-selected={tab === t} tabIndex={tab === t ? 0 : -1} className={tab === t ? styles.tabOn : styles.tab} onClick={() => setTab(t)}>
             {t}
           </button>
         ))}

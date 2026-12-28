@@ -306,7 +306,7 @@ def execute_physis_uncertainty(
             metadata={
                 "method": method,
                 "unit": data.get("unit", ""),
-                "verified": True,
+                "verified": bool(data.get("unit_compatible")),
             },
         )
     except ValueError as exc:
@@ -418,8 +418,11 @@ def execute_physis_molecule(smiles: list[str], names: list[str] | None = None,
     except Exception as exc:  # noqa: BLE001 - RDKit raises its own exception types for malformed structures
         return ToolResult(success=False, tool_name="physis_molecule", error=f"{type(exc).__name__}: {exc}"[:500],
                           error_type=ErrorType.VALIDATION_ERROR)
-    return ToolResult(success=True, tool_name="physis_molecule", data=data, canonical_ids={},
-                      metadata={"engine": data["method"], "verified": True})
+    read = [m for m in data.get("molecules") or [] if not m.get("error")]
+    return ToolResult(success=bool(read), tool_name="physis_molecule", data=data, canonical_ids={},
+                      error=None if read else "None of the structures could be read.",
+                      error_type=None if read else ErrorType.VALIDATION_ERROR,
+                      metadata={"engine": data["method"], "verified": bool(read) and len(read) == len(data.get("molecules") or [])})
 
 
 class PhysisStereoInput(ToolInput):

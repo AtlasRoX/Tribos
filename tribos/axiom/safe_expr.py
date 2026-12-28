@@ -231,6 +231,41 @@ def _int_literal(node: ast.AST) -> int | None:
     return None
 
 
+def _int_bound(node: ast.AST) -> float | None:
+    """log10 of a bound on the size of an arithmetic of integer literals ((1+1), 10**5 + 1, 3*7), without computing
+    it; None when something else than integer literals is in it."""
+    value = _int_literal(node)
+    if value is not None:
+        return math.log10(abs(value)) if abs(value) > 1 else 0.0
+    if isinstance(node, ast.UnaryOp):
+        return _int_bound(node.operand)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv)):
+        left, right = _int_bound(node.left), _int_bound(node.right)
+        if left is None or right is None:
+            return None
+        if isinstance(node.op, ast.Mult):
+            return left + right
+        # The larger digit count of numerator and denominator: a quotient of integers is kept as a fraction.
+        return max(left, right) + (math.log10(2) if isinstance(node.op, (ast.Add, ast.Sub)) else 0.0)
+    return _literal_power_digits(node) if _power_parts(node) is not None else None
+
+
+def _small_int(node: ast.AST) -> int | None:
+    """The value of a short sum, difference or product of integer literals, or None."""
+    value = _int_literal(node)
+    if value is not None:
+        return value
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+        inner = _small_int(node.operand)
+        return None if inner is None else (-inner if isinstance(node.op, ast.USub) else inner)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Sub, ast.Mult)):
+        left, right = _small_int(node.left), _small_int(node.right)
+        if left is None or right is None or max(abs(left), abs(right)) > 10**30:
+            return None
+        return left + right if isinstance(node.op, ast.Add) else left - right if isinstance(node.op, ast.Sub) else left * right
+    return None
+
+
 # Functions SymPy evaluates eagerly on integer literals, whose cost grows with the argument's value: factorial(10**7)
 # runs for minutes. Arguments above 10**MAX_COMBINATORIAL_DIGITS are refused (the result would have ~10**5 digits).
 _EAGER_COMBINATORIAL = frozenset({"factorial", "factorial2", "binomial", "gamma", "subfactorial", "fibonacci",
@@ -250,14 +285,14 @@ def _power_parts(node: ast.AST) -> tuple[ast.AST, ast.AST] | None:
 def _literal_power_digits(node: ast.AST) -> float | None:
     """Approximate decimal digits of a literal integer (or literal power tower), without computing it; None when
     the node is not built from integer literals only. inf when the size itself is too large to represent."""
-    value = _int_literal(node)
+    value = _small_int(node)
     if value is not None:
         return math.log10(abs(value)) if abs(value) > 1 else 0.0
     parts = _power_parts(node)
     if parts is None:
-        return None
+        return _int_bound(node)
     base, exp = parts
-    base_val = _int_literal(base)
+    base_val = _small_int(base)
     if base_val is not None and abs(base_val) <= 1:
         return 0.0  # 0, 1 and -1 to any power stay small
     base_digits = _literal_power_digits(base)
@@ -266,7 +301,7 @@ def _literal_power_digits(node: ast.AST) -> float | None:
         return None
     if exp_digits > 15:
         return math.inf
-    exp_val = _int_literal(exp)
+    exp_val = _small_int(exp)
     exponent = float(exp_val) if exp_val is not None else 10.0**exp_digits
     if exponent <= 0:
         return 0.0

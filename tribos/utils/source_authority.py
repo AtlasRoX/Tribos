@@ -58,7 +58,6 @@ REPOSITORY_HOSTS = (
     "next-gen.materialsproject.org",
     "ui.adsabs.harvard.edu",
     "adsabs.harvard.edu",
-    "harvard.edu",
     "semanticscholar.org",
     "openalex.org",
     "crossref.org",
@@ -119,9 +118,7 @@ VENDOR_HOSTS = (
     "accesswire.com",
 )
 
-# Backwards-compatible host tuple aliases
-REGULATORY_HOSTS = STANDARDS_HOSTS
-FDA_HOSTS = ("nist.gov", "iso.org", "ieee.org", "asme.org", "astm.org")
+# Other names of the same lists
 REGISTRY_HOSTS = REPOSITORY_HOSTS
 MANUFACTURER_HOSTS = VENDOR_HOSTS
 

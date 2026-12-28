@@ -418,10 +418,12 @@ class ArchivonEngine:
         "unsupported" although the paper says it (docs/plans/tribos-research-upgrade-plan.md 2.8). A paper without an
         HTML version, or a failed fetch, adds nothing."""
         from ..config.settings import get_bool
+        from ..sources.keys import _ARXIV_ID_RE
+        from ..tools.web_search import _read_capped, public_stream
 
         if not get_bool("TRIBOS_ARCHIVON_FULLTEXT"):
             return []
-        targets = [p for p in passages if p.get("arxiv_id")][:max_papers]
+        targets = [p for p in passages if _ARXIV_ID_RE.fullmatch(str(p.get("arxiv_id") or ""))][:max_papers]
         if not targets or not terms:
             return []
         words = {t.lower() for t in terms if len(t) > 2}
@@ -429,14 +431,14 @@ class ArchivonEngine:
         async def fetch(p: dict[str, Any]) -> list[dict[str, Any]]:
             url = f"https://arxiv.org/html/{p['arxiv_id']}"
             try:
-                async with httpx.AsyncClient(transport=self.transport, timeout=min(8.0, self.timeout_s),
-                                             follow_redirects=True) as client:
-                    resp = await client.get(url, headers={"User-Agent": "Tribos/1.0 (research assistant)"})
-                if resp.status_code != 200 or "html" not in resp.headers.get("content-type", ""):
-                    return []
+                async with httpx.AsyncClient(transport=self.transport, timeout=min(8.0, self.timeout_s)) as client:
+                    async with public_stream(client, url, headers={"User-Agent": "Tribos/1.0 (research assistant)"}) as resp:
+                        if resp.status_code != 200 or "html" not in resp.headers.get("content-type", ""):
+                            return []
+                        page = await _read_capped(resp)
                 from bs4 import BeautifulSoup
 
-                soup = BeautifulSoup(resp.text, "html.parser")
+                soup = BeautifulSoup(page, "html.parser")
                 paras = [" ".join(el.get_text(" ", strip=True).split()) for el in soup.select("div.ltx_para p, section p")]
             except Exception:  # noqa: BLE001 - full text is an addition; the abstract passage stands without it
                 return []

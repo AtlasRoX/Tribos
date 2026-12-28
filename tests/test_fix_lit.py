@@ -45,6 +45,15 @@ class _FailingClients:
         return fail
 
 
+async def _no_lookup(_url: str) -> None:
+    """The address check looks the host up; these tests answer for the network themselves."""
+
+
+@pytest.fixture(autouse=True)
+def _hosts_are_public(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("tribos.tools.web_search._check_public_url", _no_lookup)
+
+
 def _engine(clients: Any) -> ArchivonEngine:
     engine = ArchivonEngine.__new__(ArchivonEngine)
     engine.clients = clients

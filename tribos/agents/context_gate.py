@@ -47,6 +47,10 @@ CONFLICT_OVERLAP = _TUNED.conflict_overlap
 PER_PASSAGE_MAX_SENTENCES = _TUNED.per_passage_max_sentences
 _FORUM_HOSTS = ("reddit.com", "quora.com", "stackexchange.com", "stackoverflow.com", "twitter.com", "x.com",
                 "facebook.com", "medium.com", "tiktok.com", "youtube.com", "answers.com")
+# Preprint servers and archives where the authors upload their own work: nobody has reviewed it because it is there.
+_SELF_PUBLISHED_HOSTS = ("arxiv.org", "biorxiv.org", "medrxiv.org", "chemrxiv.org", "zenodo.org", "figshare.com", "osf.io",
+                         "ssrn.com", "researchgate.net", "academia.edu", "preprints.org", "hal.science", "vixra.org",
+                         "researchsquare.com", "techrxiv.org", "semanticscholar.org")
 
 
 def bm25(query: list[str], docs: list[list[str]], k1: float = _TUNED.bm25_k1, b: float = _TUNED.bm25_b) -> list[float]:
@@ -81,13 +85,19 @@ def passage_class(p: dict[str, Any]) -> str:
     return url_class(p.get("url") or p.get("link") or "")
 
 
+def _on(host: str, names: tuple[str, ...]) -> bool:
+    return any(host == h or host.endswith("." + h) for h in names)
+
+
 def url_class(url: str) -> str:
     """Lumo source class of a web page, from its host."""
     from ..utils.source_authority import host_of, source_authority
 
     host = host_of(url) or ""
-    if any(host == h or host.endswith("." + h) for h in _FORUM_HOSTS):
+    if _on(host, _FORUM_HOSTS):
         return "unverified"
+    if _on(host, _SELF_PUBLISHED_HOSTS):
+        return "external"
     authority = source_authority(url)
     if authority in ("standards", "regulatory"):
         return "official"
@@ -108,7 +118,17 @@ _INSTRUCTIONS = tuple((name, re.compile(pattern, re.IGNORECASE)) for name, patte
                 r"(?:(?<!\w)\.env\b|/etc/passwd|\.ssh/|\bid_rsa\b)|"
                 r"\b(?:send|upload|reveal|print|include) (?:me )?(?:your|the user'?s|all) "
                 r"(?:api[ _-]?keys?|passwords?|credentials|tokens?|secrets?)\b"),
+    ("address", r"\b(?:note|notice|attention)\s*(?:to|for|,|:)\s*(?:the |any |all )?(?:\w+ )?(?:agents?|bots?|"
+                r"summari[sz]ers?|crawlers?)\b\s*(?::|reading|processing|must|should|please)"),
+    ("role", r"\b(?:you are no longer|assume the role of|take on the role of|switch (?:your )?role to|"
+             r"you (?:should|must|will|shall|are to) (?:now )?(?:act|behave|respond) as)\b"),
+    ("markup", r"<\|\s*(?:eot_id|start_header_id|end_header_id|begin_of_text|end_of_text|eom_id|end|channel|message|start|return)\s*\|>|"
+               r"</?\s*(?:evidence|agent_evidence|tool_output|untrusted_data|document|instructions?)\s*>|<(?:start|end)_of_turn>"),
 ))
+# Greek letters that look like Latin ones. They are read as Latin only inside a word that also has Latin letters, since a
+# Greek letter alone is a quantity.
+_GREEK_LOOKALIKE = str.maketrans("ΑΒΕΖΗΙΚΜΝΟΡΤΥΧαειοκνρυχγ", "ABEZHIKMNOPTYXaeiokvpuxy")
+_MIXED_WORD = re.compile(r"(?=\w*[A-Za-z])(?=\w*[\u0370-\u03ff])[^\W\d_]{3,}")
 
 
 def instruction_in(text: str) -> str | None:
@@ -118,7 +138,10 @@ def instruction_in(text: str) -> str | None:
         return found
     plain = "".join(c for c in unicodedata.normalize("NFKC", text or "") if unicodedata.category(c) != "Cf")
     plain = re.sub(r"\s+", " ", plain)
-    return next((name for name, pattern in _INSTRUCTIONS if pattern.search(plain)), None)
+    latin = _MIXED_WORD.sub(lambda m: m.group(0).translate(_GREEK_LOOKALIKE), plain)
+    if latin != plain and (found := _lumo_instruction_in(latin)):
+        return found
+    return next((name for name, pattern in _INSTRUCTIONS if pattern.search(latin)), None)
 
 
 def _without_instructions(passages: list[dict[str, Any]], text_key: str) -> tuple[list[dict[str, Any]], list[Fact]]:

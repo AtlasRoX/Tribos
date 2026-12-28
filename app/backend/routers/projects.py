@@ -364,6 +364,24 @@ def _writable_mem0() -> Any:
     return adapter
 
 
+async def _mem0_change(project_id: str, user_id: str) -> Any:
+    """The adapter, for a member who may change the project: 404 for a stranger, 403 for a viewer."""
+    _check_project(project_id)
+    role = await asyncio.to_thread(get_project_store().role, project_id, user_id)
+    if role is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if role not in ("owner", "editor"):
+        raise HTTPException(status_code=403, detail="Viewers cannot change the project's memories.")
+    return _writable_mem0()
+
+
+async def _mem0_call(fn: Any, *args: Any, **kwargs: Any) -> Any:
+    try:
+        return await asyncio.to_thread(fn, *args, **kwargs)
+    except PermissionError as exc:  # another user's memory, or none: which of the two is not said
+        raise HTTPException(status_code=404, detail="Memory not found") from exc
+
+
 @router.get("/{project_id}/mem0")
 async def get_project_mem0(
     project_id: str = ProjectIdPath,
@@ -395,13 +413,9 @@ async def add_project_mem0(
     user_id: str = Depends(get_current_user),
 ) -> dict[str, Any]:
     """Add a new memory node via Mem0 for this project."""
-    _check_project(project_id)
-    store = get_project_store()
-    if not await asyncio.to_thread(store.is_member, project_id, user_id):
-        raise HTTPException(status_code=404, detail="Project not found")
+    adapter = await _mem0_change(project_id, user_id)
     from tribos.agentic.mem0_adapter import Mem0Provenance
 
-    adapter = _writable_mem0()
     prov = Mem0Provenance(
         memory_type=req.memory_type,
         origin="api_user",
@@ -409,7 +423,7 @@ async def add_project_mem0(
         verification_status="user_verified",
         tags=req.tags,
     )
-    result = await asyncio.to_thread(
+    result = await _mem0_call(
         adapter.add, req.content, user_id=user_id, project_id=project_id, provenance=prov
     )
     return {"project_id": project_id, "result": result}
@@ -423,18 +437,14 @@ async def patch_project_mem0(
     user_id: str = Depends(get_current_user),
 ) -> dict[str, Any]:
     """Update or invalidate a Mem0 memory."""
-    _check_project(project_id)
-    store = get_project_store()
-    if not await asyncio.to_thread(store.is_member, project_id, user_id):
-        raise HTTPException(status_code=404, detail="Project not found")
-    adapter = _writable_mem0()
+    adapter = await _mem0_change(project_id, user_id)
     if req.invalidate:
-        result = await asyncio.to_thread(
+        result = await _mem0_call(
             adapter.invalidate, memory_id, reason=req.invalidation_reason or "invalidated by user",
             user_id=user_id, project_id=project_id,
         )
     elif req.content is not None:
-        result = await asyncio.to_thread(
+        result = await _mem0_call(
             adapter.update, memory_id, data=req.content, user_id=user_id, project_id=project_id
         )
     else:
@@ -449,10 +459,6 @@ async def delete_project_mem0(
     user_id: str = Depends(get_current_user),
 ) -> dict[str, Any]:
     """Delete a Mem0 memory node by ID."""
-    _check_project(project_id)
-    store = get_project_store()
-    if not await asyncio.to_thread(store.is_member, project_id, user_id):
-        raise HTTPException(status_code=404, detail="Project not found")
-    adapter = _writable_mem0()
-    result = await asyncio.to_thread(adapter.delete, memory_id, user_id=user_id, project_id=project_id)
+    adapter = await _mem0_change(project_id, user_id)
+    result = await _mem0_call(adapter.delete, memory_id, user_id=user_id, project_id=project_id)
     return {"project_id": project_id, "memory_id": memory_id, "result": result}

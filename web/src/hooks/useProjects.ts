@@ -8,11 +8,11 @@ import { createProject, deleteProject, isFeatureMissing, listProjects, patchProj
 import { type AuthHeaders, errorMessage } from "@/services/apiClient";
 import type { Project, ProjectInput, ProjectPatchInput } from "@/types/agentic";
 
-export function useProjects(backendUrl: string, authHeaders: AuthHeaders) {
+export function useProjects(backendUrl: string, authHeaders: AuthHeaders, ready = true) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [unavailable, setUnavailable] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // The page recreates its header helper on every render; the hook reads the latest one through a ref.
+  // The callbacks below stay the same when the token changes: they read the latest header helper through a ref.
   const authRef = useRef(authHeaders);
   useEffect(() => {
     authRef.current = authHeaders;
@@ -30,9 +30,10 @@ export function useProjects(backendUrl: string, authHeaders: AuthHeaders) {
     }
   }, [backendUrl, auth]);
 
+  // Not before the address and the token are known, and again when the token changes.
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    if (ready) void refresh();
+  }, [refresh, ready, authHeaders]);
 
   const create = useCallback(async (input: ProjectInput) => {
     const p = await createProject(backendUrl, auth, input);

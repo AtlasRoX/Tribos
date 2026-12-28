@@ -49,6 +49,8 @@ DEFAULT_BUDGET_SECONDS = 17.0
 MAX_QUERY_CHARS = 250
 _DASHES = str.maketrans(dict.fromkeys("‐‑‒–—―−", "-"))
 # DuckDuckGo's anti-bot interstitial ("Unfortunately, bots use DuckDuckGo too").
+# A check for humans that arrives with HTTP 200: it is respected, and no browser is started to get past it.
+_CHALLENGE_PAGE_RE = re.compile(r"cf-challenge|cf_chl_|challenge-platform|<title>\s*(?:just a moment|attention required)|g-recaptcha|h-captcha|px-captcha", re.I)
 _DDG_CHALLENGE_RE = re.compile(r"anomaly-modal|challenge-form|bots use DuckDuckGo", re.I)
 
 
@@ -97,9 +99,20 @@ class UnsafeURLError(ValueError):
     """The URL points at a non-public address or uses a scheme other than http(s)."""
 
 
+_NAT64 = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("64:ff9b:1::/48"))
+
+
 def _is_public_ip(ip: str) -> bool:
     addr = ipaddress.ip_address(ip)
-    return not (
+    if isinstance(addr, ipaddress.IPv6Address):
+        # An IPv6 address can carry an IPv4 one, and the packet goes there: that one decides.
+        if any(addr in net for net in _NAT64):
+            return _is_public_ip(str(ipaddress.IPv4Address(int(addr) & 0xFFFFFFFF)))
+        inner = addr.ipv4_mapped or addr.sixtofour or (addr.teredo[1] if addr.teredo else None)
+        if inner is not None:
+            return _is_public_ip(str(inner))
+    # is_global also rules out the shared address space of carriers and VPNs (100.64.0.0/10), which is not "private".
+    return addr.is_global and not (
         addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_reserved
         or addr.is_multicast or addr.is_unspecified
     )
@@ -425,6 +438,8 @@ class FreeWebSearchClient:
                             return {"url": url, "error": f"Unsupported content type {ctype.split(';')[0]}"}
                         html = await _read_capped(resp)
                         page = await asyncio.to_thread(_extract_article, html, current, max_chars)
+                        if _CHALLENGE_PAGE_RE.search(html[:20000]) and len(page["content"]) < SCRIPTED_PAGE_CHARS:
+                            return {"url": url, "error": "The site asks visitors to prove that they are human; its page was not read."}
                         if len(page["content"]) < SCRIPTED_PAGE_CHARS and "<script" in html.lower():
                             left = (timeout or RENDER_SECONDS) - (time.monotonic() - started)
                             rendered = await self._render(current, min(RENDER_SECONDS, left))

@@ -43,6 +43,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from tribos.config.settings import get_float, get_int
 from app.backend import warmup
 from app.backend.auth import get_current_user
 from app.backend.limits import UserConcurrencyLimiter
@@ -160,7 +161,7 @@ _INSTRUCTIONS = (
     "and reference data lookups."
 )
 
-_mcp_slots = UserConcurrencyLimiter(int(os.getenv("TRIBOS_MCP_MAX_CONCURRENT", "2") or 2))
+_mcp_slots = UserConcurrencyLimiter(int(get_int("TRIBOS_MCP_MAX_CONCURRENT")))
 
 
 class ResearchArgs(BaseModel):
@@ -184,7 +185,7 @@ def _get_registry() -> Any:
 async def _default_research_runner(user_id: str, args: ResearchArgs) -> dict[str, Any]:
     from tribos.agents.authoritative_orchestrator import get_authoritative_orchestrator
 
-    timeout = float(os.getenv("TRIBOS_MCP_RESEARCH_TIMEOUT_S", "900") or 900)
+    timeout = float(get_float("TRIBOS_MCP_RESEARCH_TIMEOUT_S"))
     orch = get_authoritative_orchestrator()
     res = await asyncio.wait_for(
         orch.execute_inquiry(

@@ -55,6 +55,10 @@ from tribos.axiom.schemas import (
 )
 
 
+# The outcomes of the tools without a `verified` field that are proofs; "undecided" and "none found" are not.
+_SETTLED = frozenset({"proved", "verified", "verified_exhaustively", "counterexample", "refuted"})
+
+
 def _wrap_executor(tool_name: str, fn: Callable[..., dict[str, Any]]) -> Callable[..., Any]:
     def _exec(**kwargs: Any) -> Any:
         from tribos.tools.registry import ErrorType, ToolResult
@@ -68,7 +72,7 @@ def _wrap_executor(tool_name: str, fn: Callable[..., dict[str, Any]]) -> Callabl
                 tool_name=tool_name,
                 data=data,
                 canonical_ids=canonical_ids,
-                metadata={"engine": "sympy", "verified": bool(data.get("verified", True))},
+                metadata={"engine": "sympy", "verified": bool(data.get("verified", data.get("status") in _SETTLED))},
             )
         except ValueError as exc:
             return ToolResult(

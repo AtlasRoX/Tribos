@@ -23,6 +23,7 @@ import json
 import logging
 import os
 import re
+import socket
 import tempfile
 import threading
 from collections.abc import Iterable, Mapping
@@ -308,6 +309,21 @@ def check_base_url(value: str) -> str:
     return text
 
 
+def _refuse_metadata_host(url: str) -> None:
+    """A name may lead to an address that check_base_url refuses (a cloud's metadata service). A name that cannot be looked
+    up now is accepted: the computer may be offline, and the first call will say so."""
+    try:
+        found = socket.getaddrinfo(urlsplit(url).hostname, None, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError):
+        return
+    for *_rest, address in found:
+        ip = ipaddress.ip_address(str(address[0]).split("%")[0])
+        ip = getattr(ip, "ipv4_mapped", None) or ip
+        # An IPv6 link-local address is what the name of a computer in the same network may give, next to its IPv4 one.
+        if ip.is_multicast or ip.is_unspecified or (ip.version == 4 and ip.is_link_local):
+            raise ProviderError("This address cannot be an AI provider.")
+
+
 def _clean_models(models: Iterable[str]) -> list[str]:
     out = list(dict.fromkeys(str(m).strip() for m in models if str(m).strip()))
     bad = next((m for m in out if not MODEL_ID_RE.fullmatch(m)), None)
@@ -323,6 +339,7 @@ def add_provider(name: str, base_url: str, models: Iterable[str] = (), needs_key
     if not name:
         raise ProviderError("Give the provider a name.")
     url, picked = check_base_url(base_url), _clean_models(models)
+    _refuse_metadata_host(url)
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:24].strip("-")
     if not re.match(r"[a-z]", slug) or len(slug) < 2:
         slug = f"ai-{slug}".rstrip("-")

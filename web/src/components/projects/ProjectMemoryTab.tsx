@@ -11,6 +11,7 @@ import { type AuthHeaders, errorMessage } from "@/services/apiClient";
 import type { FactReviewStatus, MemoryFact } from "@/types/agentic";
 import styles from "./Projects.module.css";
 import { SidePanel, panelStyles } from "@/components/panel/SidePanel";
+import { askConfirm } from "@/lib/confirm";
 import { timeWords } from "@/lib/jobList";
 
 const FILTERS: (FactReviewStatus | "all")[] = ["all", "pending", "approved", "rejected"];
@@ -114,7 +115,7 @@ export function ProjectMemoryTab({ backendUrl, auth, projectId, canWrite }: {
                   Invalidate
                 </button>
                 <button type="button" className={`${styles.btn} ${styles.danger}`} aria-label="Delete fact"
-                  onClick={() => window.confirm("Delete this fact and its review? Invalidating keeps it in the history.") && void act(() => deleteFact(backendUrl, auth, projectId, f.id))}>
+                  onClick={async () => (await askConfirm({ title: "Delete this fact and its review?", detail: "Invalidating keeps it in the history.", confirmLabel: "Delete fact" })) && void act(() => deleteFact(backendUrl, auth, projectId, f.id))}>
                   <Trash2 style={{ width: 12, height: 12 }} />
                 </button>
               </div>

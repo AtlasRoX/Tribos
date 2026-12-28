@@ -126,6 +126,10 @@ export class IdbHistoryStore implements KV {
     if (!this.db || !this.pending.size) return Promise.resolve(!!this.db);
     const batch = Array.from(this.pending.entries());
     this.pending.clear();
+    // What could not be written is tried again with the next change, unless that change replaced it.
+    const keep = () => {
+      for (const [k, v] of batch) if (!this.pending.has(k)) this.pending.set(k, v);
+    };
     return new Promise((resolve) => {
       try {
         const tx = this.db!.transaction(STORE, "readwrite");
@@ -135,11 +139,13 @@ export class IdbHistoryStore implements KV {
           else store.put(v, k);
         }
         tx.oncomplete = () => resolve(true);
-        tx.onerror = tx.onabort = () => {
+        tx.onabort = () => { // an error aborts the transaction, so this runs once for both
+          keep();
           this.onWriteError(tx.error);
           resolve(false);
         };
       } catch (e) {
+        keep();
         this.onWriteError(e);
         resolve(false);
       }

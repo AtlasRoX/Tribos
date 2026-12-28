@@ -831,6 +831,10 @@ def test_archivon_reads_full_text_paragraphs_of_arxiv_papers(monkeypatch):
         assert request.url.host == "arxiv.org" and request.url.path == "/html/2401.00001"
         return httpx.Response(200, text=html, headers={"content-type": "text/html"})
 
+    async def no_lookup(_url):
+        return None
+
+    monkeypatch.setattr("tribos.tools.web_search._check_public_url", no_lookup)
     engine = ArchivonEngine(transport=httpx.MockTransport(handler), check_integrity=False)
     passages = [{"arxiv_id": "2401.00001", "passage_id": "p1", "score": 1.0}, {"passage_id": "p2"}]
     out = asyncio.run(engine._full_text_passages(passages, ["navier", "stokes", "blow-up"]))

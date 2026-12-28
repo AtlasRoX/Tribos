@@ -355,7 +355,14 @@ class CampaignStore:
             except FileExistsError:
                 with contextlib.suppress(OSError):
                     if time.time() - os.path.getmtime(path) > _CLAIM_STALE_S:
-                        os.remove(path)  # left by a crash inside the lock
+                        # Left by a crash inside the lock. Renamed first: of two waiting processes only one gets it, and the
+                        # other cannot remove the new lock that the first one then takes.
+                        gone = f"{path}.{uuid.uuid4().hex}"
+                        os.rename(path, gone)
+                        if time.time() - os.path.getmtime(gone) > _CLAIM_STALE_S:
+                            os.remove(gone)
+                        else:  # a fresh lock that was taken in between: given back
+                            os.rename(gone, path)
                         continue
                 if time.monotonic() > deadline:
                     raise TimeoutError(f"campaign {campaign_id} is locked") from None
@@ -688,7 +695,7 @@ class CampaignManager:
         return fresh
 
     async def _drive(self, campaign_id: str) -> None:
-        from .research.charter import InputNeeded
+        from .research.charter import InputNeeded, ProjectStopped
 
         campaign = self.store.claim(campaign_id)
         if campaign is None or campaign.get("status") == "cancelled":
@@ -717,11 +724,12 @@ class CampaignManager:
             fresh.update(finished_at=time.time(), owner=None)
             self.store.save(fresh)
             raise
-        except InputNeeded as exc:
+        except (InputNeeded, ProjectStopped) as exc:
             campaign.update(status="failed", error=str(exc)[:2000])
         except Exception as exc:  # noqa: BLE001
             logger.error("Campaign %s failed", campaign_id, exc_info=True)
-            campaign.update(status="failed", error=f"{type(exc).__name__}: {exc}"[:300])
+            # The exception's text can hold a path or an address of this server: it is in the log.
+            campaign.update(status="failed", error=f"The project stopped on an internal error ({type(exc).__name__}).")
         finally:
             self._slot().release()
         campaign.update(finished_at=time.time(), owner=None)

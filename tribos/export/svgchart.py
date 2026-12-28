@@ -48,9 +48,23 @@ def _fmt(v: float) -> str:
     return f"{v:.4g}"
 
 
+def _drawable(series: dict[str, Any]) -> dict[str, Any]:
+    """The series without the points that have no place on paper: a result can hold nan and inf."""
+    points = [(a, b) for a, b in zip(series.get("x") or [], series.get("y") or [], strict=False) if _finite(a) and _finite(b)]
+    return {**series, "x": [a for a, _ in points], "y": [b for _, b in points]}
+
+
+def _finite(value: Any) -> bool:
+    try:
+        return math.isfinite(value)
+    except TypeError:
+        return False
+
+
 def line_chart(series: list[dict[str, Any]], *, title: str = "", width: int = 640, height: int = 360) -> str:
     """Series: [{name, x, y, x_label, y_label, log_x, log_y}] (at most 4 drawn)."""
-    series = [s for s in series if len(s.get("x") or []) >= 2][:4]
+    series = [_drawable(s) for s in series]
+    series = [s for s in series if len(s["x"]) >= 2][:4]
     if not series:
         return ""
     log_x = all(s.get("log_x") for s in series) and all(min(s["x"]) > 0 for s in series)
@@ -100,11 +114,16 @@ def line_chart(series: list[dict[str, Any]], *, title: str = "", width: int = 64
             d = "M" + " L".join(f"{x:.1f},{y:.1f}" for x, y in pts)
             out.append(f"<path d='{d}' fill='none' stroke='{color}' stroke-width='2' stroke-linejoin='round'/>")
     if len(series) > 1:
-        lx = left + 8
+        # In the corner with the fewest points under it.
+        drawn = [(sx(a), sy(b)) for s in series for a, b in zip(s["x"], s["y"], strict=False)
+                 if (a > 0 or not log_x) and (b > 0 or not log_y)]
+        box_w, box_h = 170, 16 * len(series) + 6
+        corners = [(x, y) for y in (top, top + ph - box_h) for x in (left + 8, left + pw - box_w)]
+        lx, ly = min(corners, key=lambda c: sum(c[0] <= x <= c[0] + box_w and c[1] <= y <= c[1] + box_h for x, y in drawn))
         for i, s in enumerate(series):
-            y = top + 10 + i * 16
+            y = ly + 12 + i * 16
             out.append(f"<rect x='{lx}' y='{y - 7}' width='14' height='4' rx='2' fill='{SERIES[i % len(SERIES)]}'/>")
-            out.append(f"<text x='{lx + 20}' y='{y}' {FONT} font-size='11' fill='{INK}'>{escape(str(s.get('name'))[:40])}</text>")
+            out.append(f"<text x='{lx + 20}' y='{y}' {FONT} font-size='11' fill='{INK}'>{escape(str(s.get('name'))[:26])}</text>")
     out.append("</svg>")
     return "".join(out)
 

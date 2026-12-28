@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 
 EXTRA_DRAFTS = {"low": 0, "medium": 2, "high": 2, "ultra": 4, "max": 4}
 DRAFT_TIMEOUT_S = 240.0
+ALTERNATIVE_TEMPERATURE = 0.7  # at 0 the alternatives repeat the draft that failed
 
 
 def _score(audit: Any) -> tuple[int, int]:
@@ -90,6 +91,12 @@ def _changes_other_results(draft: str, alternative: str, failures: list[str], qu
     return bool(lost & new)
 
 
+def _says_enough(score: tuple[int, int], text: str, first_score: tuple[int, int], draft: str) -> bool:
+    """A draft with no false statement because it hardly states anything is not better: a replacement keeps at least half
+    of the first draft's proven statements, and is not a fraction of its length."""
+    return -score[1] >= (-first_score[1] + 1) // 2 and len(text) >= len(draft) / 4
+
+
 async def best_of_n(run: RunContext) -> None:
     """Replace a first draft that has failed mathematical statements by the best of a few audited alternatives."""
     from ...config.settings import get_bool
@@ -143,7 +150,8 @@ async def best_of_n(run: RunContext) -> None:
                 revised = (_score(audit), text)
         except Exception as exc:  # noqa: BLE001
             logger.info("best-of-n: revision failed: %s", exc)
-        if revised is not None and _changes_other_results(draft, revised[1], failures, question):
+        if revised is not None and (_changes_other_results(draft, revised[1], failures, question)
+                                    or not _says_enough(revised[0], revised[1], first_score, draft)):
             revised = None
         if revised is not None and revised[0][0] == 0:
             await _keep(run, draft, first_score, [(first_score, draft), revised], revised, mode="revised")
@@ -158,7 +166,7 @@ async def best_of_n(run: RunContext) -> None:
     if allocations:
         await run.emit("best_of_n", f"Drafting {len(allocations)} alternatives: the first draft has "
                                     f"{first_score[0]} false statement(s)", status="running")
-    texts = await asyncio.gather(*(_write(run, run.synthesis_prompt, a) for a in allocations), return_exceptions=True)
+    texts = await asyncio.gather(*(_write(run, run.synthesis_prompt, a, ALTERNATIVE_TEMPERATURE) for a in allocations), return_exceptions=True)
     scored: list[tuple[tuple[int, int], str]] = [(first_score, draft)] + ([revised] if revised else [])
     for alternative in texts:
         if isinstance(alternative, str) and alternative:
@@ -166,7 +174,8 @@ async def best_of_n(run: RunContext) -> None:
                 audit = await asyncio.to_thread(audit_answer, alternative, question, run.tool_results)
             except Exception:  # noqa: BLE001
                 continue
-            if not _changes_other_results(draft, alternative, failures, question):
+            if (not _changes_other_results(draft, alternative, failures, question)
+                    and _says_enough(_score(audit), alternative, first_score, draft)):
                 scored.append((_score(audit), alternative))
     await _keep(run, draft, first_score, scored, min(scored, key=lambda s: s[0]), mode="best_of_n")
 
@@ -186,12 +195,13 @@ def _revision(run: RunContext, draft: str, audit: Any) -> list[tuple[str, str]]:
     return [("user", run.synthesis_prompt), ("assistant", draft), ("user", _REVISE_INSTRUCTION.format(failures=failures))]
 
 
-async def _write(run: RunContext, messages: list[tuple[str, str]] | str, allocation: Allocation | None) -> str:
+async def _write(run: RunContext, messages: list[tuple[str, str]] | str, allocation: Allocation | None,
+                 temperature: float | None = None) -> str:
     """One whole answer from the synthesis model, paid from its allocation (None: the run has no budget)."""
     from .llm_call import ask
 
     return (await ask(run, run.system_prompt, messages, timeout_s=DRAFT_TIMEOUT_S, model=run.synthesis_model,
-                      allocation=allocation)).strip()
+                      allocation=allocation, temperature=temperature)).strip()
 
 
 async def _keep(run: RunContext, draft: str, first_score: tuple[int, int], scored: list[tuple[tuple[int, int], str]],

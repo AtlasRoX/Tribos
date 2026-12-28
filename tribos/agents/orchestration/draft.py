@@ -13,6 +13,7 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
+from tribos.config.settings import get_int
 from ...agentic.budget import BudgetExhausted, RunDeadlineExceeded
 from ...agentic.control import RunCancelled
 from ...utils.run_notices import RUN_FAILED, RUN_INCOMPLETE
@@ -65,10 +66,7 @@ def first_draft_output_cap() -> int:
     """Output tokens (reasoning included) allocated to the first draft in agentic runs
     (TRIBOS_FIRST_DRAFT_MAX_OUTPUT_TOKENS, default 16000): it is admitted from the run budget and sent to the
     model as max_tokens, like every other agentic model call (audit F1)."""
-    try:
-        return max(256, int(os.getenv("TRIBOS_FIRST_DRAFT_MAX_OUTPUT_TOKENS", "") or 16_000))
-    except ValueError:
-        return 16_000
+    return int(get_int("TRIBOS_FIRST_DRAFT_MAX_OUTPUT_TOKENS"))
 
 
 def compute_draft_output_cap(closed_calc: bool, has_strict: bool, exact_items: int = 0) -> int:
@@ -585,6 +583,7 @@ async def write_first_draft(run: RunContext) -> None:
         # admitted from the run budget) leaves space for the answer; an easy problem stops long before the cap.
         want *= 2
     finish = [""]  # the provider's finish reason of the latest draft call
+    usage: dict[str, int] = {}  # and its token counts, where it reports them
 
     def on_finish(reason: str) -> None:
         finish[0] = reason
@@ -638,7 +637,7 @@ async def write_first_draft(run: RunContext) -> None:
         for attempt in (1, 2):
             try:
                 call = ao.astream_with_reasoning(llm, messages, on_reasoning=noted_reasoning, on_text=counted_text,
-                                                 on_finish=on_finish, **stream_kwargs)
+                                                 on_finish=on_finish, on_usage=usage.update, **stream_kwargs)
                 if thinking_limit is not None and attempt == 1:
                     call = thinking_limited(call, thinking_limit, lambda: streamed_chars[0] > 0)
                 drafted = await run.watched("synthesis", call)
@@ -653,9 +652,19 @@ async def write_first_draft(run: RunContext) -> None:
                 if attempt == 2 or type(exc).__name__ not in ao._TRANSIENT_STREAM_ERRORS or already_retried(llm, exc):
                     raise
                 logger.warning("First draft failed (%s); retrying once without extended reasoning", type(exc).__name__)
+                if alloc is not None:
+                    # The dropped call was read and partly written: it is settled as such, and the retry admitted anew.
+                    budget.settle(alloc, output_chars=streamed_chars[0] + len("".join(thoughts)), failed=True)
+                    alloc = None
+                    try:
+                        alloc = budget.admit("first_draft", len(system_prompt) + len(synthesis_prompt), want, min_output=min(1024, want))
+                    except BudgetExhausted as stop:
+                        raise DraftBudgetStop(str(stop)) from exc
+                    llm_kwargs["max_tokens"] = alloc.output_cap
                 if streamed_chars[0]:
                     await send({"type": "content_reset", "reason": "retry"})
                     streamed_chars[0] = 0
+                usage.clear()
                 await emit("synthesis", title="Model error; writing the answer again", text=type(exc).__name__,
                            status="running")
                 # A long silent reasoning pass is what times out (no bytes for minutes), so the retry answers directly.
@@ -665,7 +674,7 @@ async def write_first_draft(run: RunContext) -> None:
                 await asyncio.sleep(2.0)
         candidate_response = draft_text
         if alloc is not None:
-            budget.settle(alloc, output_chars=len(draft_text or "") + len(draft_reasoning or ""))
+            budget.settle(alloc, output_chars=len(draft_text or "") + len(draft_reasoning or ""), **usage)
             alloc = None
         if not (draft_text or "").strip():
             # A reasoning model can spend its whole output allocation thinking and return no answer text. Ask once more
@@ -680,6 +689,7 @@ async def write_first_draft(run: RunContext) -> None:
                 await send({"type": "content_reset", "reason": "retry"})
                 streamed_chars[0] = 0
             retry_kwargs: dict[str, Any] = {}
+            usage.clear()
             retry_prompt = with_notes(synthesis_prompt, draft_reasoning)
             messages = [messages[0], HumanMessage(content=retry_prompt)]
             if budget is not None:
@@ -700,10 +710,10 @@ async def write_first_draft(run: RunContext) -> None:
             draft_text, retry_reasoning = await run.watched(
                 "synthesis",
                 ao.astream_with_reasoning(llm, messages, on_reasoning=on_reasoning, on_text=counted_text, on_finish=on_finish,
-                                             **stream_kwargs),
+                                             on_usage=usage.update, **stream_kwargs),
             )
             if alloc is not None:
-                budget.settle(alloc, output_chars=len(draft_text or "") + len(retry_reasoning or ""))
+                budget.settle(alloc, output_chars=len(draft_text or "") + len(retry_reasoning or ""), **usage)
                 alloc = None
             candidate_response = draft_text
             if not (draft_text or "").strip():
@@ -717,6 +727,7 @@ async def write_first_draft(run: RunContext) -> None:
             await emit("synthesis", title="Continuing the answer: it reached the output limit",
                        text=f"{len(candidate_response.split())} words so far", status="running")
             finish[0] = ""
+            usage.clear()
             cont_kwargs: dict[str, Any] = {}
             if budget is not None:
                 try:
@@ -731,10 +742,10 @@ async def write_first_draft(run: RunContext) -> None:
             more, more_reasoning = await run.watched(
                 "synthesis",
                 ao.astream_with_reasoning(llm, cont_messages, on_reasoning=on_reasoning, on_text=counted_text,
-                                          on_finish=on_finish, **stream_kwargs),
+                                          on_finish=on_finish, on_usage=usage.update, **stream_kwargs),
             )
             if alloc is not None:
-                budget.settle(alloc, output_chars=len(more or "") + len(more_reasoning or ""))
+                budget.settle(alloc, output_chars=len(more or "") + len(more_reasoning or ""), **usage)
                 alloc = None
             if not (more or "").strip():
                 break

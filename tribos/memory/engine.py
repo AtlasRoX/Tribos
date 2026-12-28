@@ -9,6 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ..utils.paths import harness_dir
 from .session import AnswerRevision, ConversationTurn, SessionMemory
 
 
@@ -17,7 +18,7 @@ class TribosMemoryEngine:
 
     def __init__(self, base_dir: str | Path | None = None) -> None:
         if base_dir is None:
-            self.base_dir = Path.home() / ".tribos_memory"
+            self.base_dir = harness_dir("sessions.sqlite3")
         else:
             self.base_dir = Path(base_dir)
         self.base_dir.mkdir(parents=True, exist_ok=True)

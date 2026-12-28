@@ -103,6 +103,8 @@ function tidyMathContent(tex: string): string {
 const FENCE_LINE = /^\s*(```|~~~)/;
 // A line that is a bare LaTeX formula: only plain symbols before the first command ("v = \frac{d}{t}").
 const BARE_LATEX_LINE = /^[A-Za-z0-9_'()\s,=+-]*\\(?:frac|sqrt|tag|sum|int|partial|times|cdot|omega|alpha|beta|gamma|zeta)/;
+// "The ratio \frac{a}{b} is small": a sentence with a formula in it. Two words in a row before the command make it one.
+const PROSE_BEFORE_COMMAND = /^[^\\]*\b[A-Za-z]{2,}\s+[A-Za-z]{2,}\b[^\\]*\\/;
 const BARE_ENV_OPEN = /^\s*\\begin\{(aligned|align\*?|equation\*?|gathered|gather\*?|split|cases|array|[pbBvV]?matrix|multline\*?)\}/;
 
 /** Index of the next "$" not escaped and not part of "$$", from `from`; -1 when there is none. */
@@ -171,7 +173,7 @@ export function normalizeDisplayMath(text: string, { streaming = false }: { stre
         out.push("$$", "");
         envEnd = null;
       }
-    } else if (n === 0 && !line.includes("$") && BARE_LATEX_LINE.test(line) && !body.startsWith("#")) {
+    } else if (n === 0 && !line.includes("$") && BARE_LATEX_LINE.test(line) && !PROSE_BEFORE_COMMAND.test(line) && !body.startsWith("#")) {
       out.push("", "$$", body, "$$", "");
     } else {
       out.push(line);

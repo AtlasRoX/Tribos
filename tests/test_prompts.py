@@ -19,7 +19,7 @@ from tribos.tools.registry import ErrorType, ToolResult
 
 
 def _results():
-    long_passage = "In CodeBreaK 100, sotorasib achieved an objective response rate of 37.1% " + "x " * 1500 + "TAIL_MARKER"
+    long_passage = "In CodeBreaK 100, sotorasib achieved an objective response rate of 37.1% " + "in this group " * 220 + "TAIL_MARKER"
     return {
         "papersearch": ToolResult(
             success=True,

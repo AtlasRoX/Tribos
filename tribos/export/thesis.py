@@ -16,16 +16,19 @@ from __future__ import annotations
 import base64
 import datetime as _dt
 import functools
+import hashlib
 import html
 import io
 import json
 import logging
 import os
 import re
+import secrets
 import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree  # noqa: S405 - documents with a DOCTYPE or an entity are refused first
 
 from markdown_it import MarkdownIt
 
@@ -84,8 +87,50 @@ def _brand_uri(name: str) -> str:
     return _data_uri(str(Path(__file__).parent / "assets" / name)) or ""
 
 
+# What a chart needs, and nothing that runs, loads or links. A figure can come from code a model wrote.
+_SVG_TAGS = frozenset("svg g path rect circle ellipse line polyline polygon text tspan title desc defs clipPath "
+                      "linearGradient radialGradient stop marker".split())
+_SVG_ATTRS = frozenset("""viewBox width height x y x1 y1 x2 y2 cx cy r rx ry dx dy d points transform id class role
+    fill fill-opacity fill-rule stroke stroke-width stroke-opacity stroke-dasharray stroke-dashoffset stroke-linecap
+    stroke-linejoin stroke-miterlimit opacity font-family font-size font-weight font-style text-anchor letter-spacing
+    dominant-baseline alignment-baseline clip-path clip-rule clipPathUnits offset stop-color stop-opacity gradientUnits
+    gradientTransform markerWidth markerHeight refX refY orient marker-end marker-start preserveAspectRatio version
+    aria-label aria-hidden""".split())
+_SVG_NS = "http://www.w3.org/2000/svg"
+_SVG_URL_RE = re.compile(r"url\s*\((?!\s*#[\w-]+\s*\))", re.I)
+
+
+def _plain_svg(svg: str) -> str | None:
+    """The drawing written again from the elements and attributes above, or None when it holds anything else."""
+    if re.search(r"<!(?:DOCTYPE|ENTITY)", svg, re.I):
+        return None
+    try:
+        root = ElementTree.fromstring(svg)  # noqa: S314
+    except ElementTree.ParseError:
+        return None
+
+    def write(node: ElementTree.Element) -> str:
+        space, _, tag = str(node.tag).rpartition("}")
+        if tag not in _SVG_TAGS or space not in ("", "{" + _SVG_NS):
+            raise ValueError(tag)
+        attrs = ""
+        for name, value in node.attrib.items():
+            if name not in _SVG_ATTRS or _SVG_URL_RE.search(value) or "\\" in value:
+                raise ValueError(name)
+            attrs += f' {name}="{html.escape(value)}"'
+        inner = html.escape(node.text or "", quote=False)
+        inner += "".join(write(child) + html.escape(child.tail or "", quote=False) for child in node)
+        return f"<{tag}{attrs}>{inner}</{tag}>"
+
+    try:
+        return write(root) if str(root.tag).rpartition("}")[2] == "svg" else None
+    except (ValueError, RecursionError):
+        return None
+
+
 def _figure_html(alt: str, files_dir: str, name: str) -> str:
-    """One numbered figure: SVG inline (so it is set in Google Sans), PNG embedded as a data URI."""
+    """One numbered figure. A plain SVG drawing is set inline (so it is in Google Sans); any other SVG, and a PNG, is
+    embedded as an image, where a browser runs no script and loads nothing."""
     path = os.path.join(files_dir, name)
     num, _, caption = alt.partition(". ")
     label = html.escape(num) if num.startswith("Figure") else ""
@@ -95,8 +140,13 @@ def _figure_html(alt: str, files_dir: str, name: str) -> str:
             svg = Path(path).read_text(encoding="utf-8")
         except OSError:
             svg = ""
-        svg = re.sub(r"<\?xml[^>]*>", "", svg)
-        art = f'<div class="art svg">{svg}</div>' if svg.lstrip().startswith("<svg") else ""
+        svg = re.sub(r"<\?xml[^>]*>", "", svg).strip()
+        plain = _plain_svg(svg)
+        if plain:
+            art = f'<div class="art svg">{plain}</div>'
+        else:
+            uri = _data_uri(path) if "<svg" in svg else None
+            art = f'<div class="art"><img src="{uri}" alt="{html.escape(alt)}"/></div>' if uri else ""
     else:
         uri = _data_uri(path) if os.path.exists(path) else None
         art = f'<div class="art"><img src="{uri}" alt="{html.escape(alt)}"/></div>' if uri else ""
@@ -120,7 +170,7 @@ def _render_chapter(markdown: str, files_dir: str) -> str:
     for i, f in enumerate(figs):
         body = body.replace(f"<p>TRIBOSFIGURE{i}</p>", f)
     # Theorem statements and proofs written by the thesis assembler get theorem styling.
-    body = re.sub(r"<p><strong>(Theorem \d+)</strong> \(([^)]*)\)\.?", lambda m: (
+    body = re.sub(r"<p><strong>((?:Theorem|Disproved claim) \d+)</strong> \(([^)]*)\)\.?", lambda m: (
         f'<p class="thm"><span class="thm-label">{m.group(1)}</span><span class="thm-tier'
         f'{" lean" if "Lean-verified" in m.group(2) else ""}">{m.group(2)}</span><br>'), body)
     body = body.replace("<p><strong>Proof.</strong>", '<p class="proof"><em>Proof.</em>')
@@ -271,23 +321,31 @@ def _glance_html(campaign: dict[str, Any]) -> str:
                 continue
             shown = f"{v:.8g}" if isinstance(v, float) else str(v)
             tier = f.get("tier") or "none"
-            tiles.append(f'<div class="tile"><div class="k">{html.escape(q["name"].replace("_", " "))} · {f["id"]}</div>'
-                         f'<div class="v">{html.escape(shown)}</div><span class="t {tier}">{TIER_LABEL.get(tier, tier)}</span></div>')
+            tiles.append(f'<div class="tile"><div class="k">{html.escape(q["name"].replace("_", " "))} · {html.escape(str(f["id"]))}</div>'
+                         f'<div class="v">{html.escape(shown)}</div><span class="t {html.escape(tier)}">{html.escape(TIER_LABEL.get(tier, tier))}</span></div>')
             if len(tiles) >= 9:
                 break
         if len(tiles) >= 9:
             break
-    deliver = "".join(f'<li><span class="s {d.get("status", "open")}">{html.escape(d.get("status", "open"))}</span>'
-                      f'<span><b>{d["id"]}</b> {html.escape(d["title"])}'
+    deliver = "".join(f'<li><span class="s {html.escape(d.get("status", "open"))}">{html.escape(d.get("status", "open"))}</span>'
+                      f'<span><b>{html.escape(str(d["id"]))}</b> {html.escape(d["title"])}'
                       + (f' <span style="color:var(--muted)">— {html.escape(d["note"])}</span>' if d.get("note") else "")
                       + "</span></li>" for d in charter.get("deliverables") or [])
-    hyps = "".join(f'<li><span class="s {h.get("verdict", "untested")}">{html.escape(h.get("verdict", "untested"))}</span>'
-                   f'<span><b>{h["id"]}</b> {html.escape(h["statement"])}</span></li>' for h in charter.get("hypotheses") or [])
+    hyps = "".join(f'<li><span class="s {html.escape(h.get("verdict", "untested"))}">{html.escape(h.get("verdict", "untested"))}</span>'
+                   f'<span><b>{html.escape(str(h["id"]))}</b> {html.escape(h["statement"])}</span></li>' for h in charter.get("hypotheses") or [])
     return ('<section class="glance" id="glance"><h2>At a glance</h2>'
             + (f'<p class="headline">{html.escape(headline)}</p>' if headline else "")
             + (f'<h3>Key results</h3><div class="tiles">{"".join(tiles)}</div>' if tiles else "")
             + (f'<h3>Deliverables</h3><ul class="checklist">{deliver}</ul>' if deliver else "")
             + (f'<h3>Hypotheses</h3><ul class="checklist">{hyps}</ul>' if hyps else "") + "</section>")
+
+
+def _integrity(name: str, remote: bool) -> str:
+    """The hash a KaTeX file from another server must have: that of the vendored copy, which is the same release."""
+    if not remote:
+        return ""
+    digest = base64.b64encode(hashlib.sha384((ASSETS / name).read_bytes()).digest()).decode()
+    return f' integrity="sha384-{digest}" crossorigin="anonymous"'
 
 
 def thesis_html(campaign: dict[str, Any], files_dir: str, *, katex_href: str | None = None,
@@ -297,7 +355,13 @@ def thesis_html(campaign: dict[str, Any], files_dir: str, *, katex_href: str | N
 
     thesis = campaign.get("thesis") or {}
     chapters = thesis.get("chapters") or []
-    base = katex_href or ASSETS.as_uri()
+    base = html.escape(katex_href or ASSETS.as_uri())
+    remote = base.startswith("http")  # the published package, which keeps auto-render in contrib/
+    # Only the three scripts of this page run, whatever a chapter or a figure contains.
+    nonce = secrets.token_urlsafe(16)
+    origin = "file:" if base.startswith("file:") else "/".join(base.split("/")[:3])
+    policy = (f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline' {origin}; font-src data: {origin}; "
+              "img-src data:; base-uri 'none'; form-action 'none'")
     title = html.escape(thesis.get("title") or campaign.get("title") or "Research project")
     when = _dt.datetime.fromtimestamp(float(campaign.get("created_at") or 0), tz=_dt.UTC).strftime("%d %B %Y")
     charter = campaign.get("charter") or {}
@@ -330,14 +394,14 @@ def thesis_html(campaign: dict[str, Any], files_dir: str, *, katex_href: str | N
             body.append(_glance_html(campaign))
     mark, word = _brand_uri("tribos-mark.png"), _brand_uri("tribos-wordmark.png")
     return f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="{policy}"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
-<link rel="stylesheet" href="{base}/katex.min.css">
+<link rel="stylesheet" href="{base}/katex.min.css"{_integrity("katex.min.css", remote)}>
 <style>{_font_faces()}
 {CSS}</style>
-<script defer src="{base}/katex.min.js"></script>
-<script defer src="{base}/auto-render.min.js"></script>
-<script>
+<script nonce="{nonce}" defer src="{base}/katex.min.js"{_integrity("katex.min.js", remote)}></script>
+<script nonce="{nonce}" defer src="{base}/{'contrib/' if remote else ''}auto-render.min.js"{_integrity("auto-render.min.js", remote)}></script>
+<script nonce="{nonce}">
 window.__mathDone = false;
 document.addEventListener("DOMContentLoaded", function () {{
   try {{
@@ -446,34 +510,43 @@ def _fpdf_pdf(campaign: dict[str, Any], files_dir: str) -> bytes:
         pdf.add_font("DejaVu", "B", os.path.join(font_dir, "DejaVuSans-Bold.ttf"))
         pdf.add_font("DejaVu", "I", os.path.join(font_dir, "DejaVuSans-Oblique.ttf"))
         family = "DejaVu"
+
+    def shown(text: str) -> str:
+        """The built-in font has Latin letters only: another letter is shown as "?" and does not end the export."""
+        return text if family == "DejaVu" else text.encode("latin-1", "replace").decode("latin-1")
+
     pdf.add_page()
     pdf.set_font(family, "B", 20)
-    pdf.multi_cell(0, 10, thesis.get("title") or campaign.get("title") or "Research project", new_x="LMARGIN", new_y="NEXT")
+    pdf.multi_cell(0, 10, shown(thesis.get("title") or campaign.get("title") or "Research project"), new_x="LMARGIN", new_y="NEXT")
     pdf.set_font(family, "", 10)
-    pdf.multi_cell(0, 5, campaign.get("goal") or "", new_x="LMARGIN", new_y="NEXT")
+    pdf.multi_cell(0, 5, shown(campaign.get("goal") or ""), new_x="LMARGIN", new_y="NEXT")
     pdf.ln(4)
     pdf.set_font(family, "I", 8)
     pdf.multi_cell(0, 4, "Plain rendering (the typeset PDF needs Chromium); mathematics appears as LaTeX source.", new_x="LMARGIN", new_y="NEXT")
     for c in thesis.get("chapters") or []:
         pdf.add_page()
         pdf.set_font(family, "B", 15)
-        pdf.multi_cell(0, 8, c["title"], new_x="LMARGIN", new_y="NEXT")
+        pdf.multi_cell(0, 8, shown(c["title"]), new_x="LMARGIN", new_y="NEXT")
         pdf.ln(2)
         md = c["markdown"]
-        pngs = [m.group("src").split("/", 1)[-1] for m in _IMG_RE.finditer(md) if m.group("src").endswith(".png")]
+        figures = [m.group("src").split("/", 1)[-1] for m in _IMG_RE.finditer(md)]
         text = _IMG_RE.sub("", md)
-        body = _parser().render(text)
+        body = shown(_parser().render(text))
         body = re.sub(r"<(/?)(h[1-6])>", r"<\1b>", body)
         pdf.set_font(family, "", 9.5)
         try:
             pdf.write_html(body, font_family=family)
         except Exception:  # noqa: BLE001 - fall back to plain text for HTML fpdf2 cannot lay out
-            pdf.multi_cell(0, 5, re.sub(r"<[^>]+>", "", body), new_x="LMARGIN", new_y="NEXT")
-        for name in pngs:
+            pdf.multi_cell(0, 5, html.unescape(re.sub(r"<[^>]+>", "", body)), new_x="LMARGIN", new_y="NEXT")
+        for name in figures:
             p = os.path.join(files_dir, name)
             if _SAFE_FILE.match(name) and os.path.exists(p):
                 pdf.ln(2)
-                pdf.image(p, w=pdf.epw * 0.85)
+                try:
+                    pdf.image(p, w=pdf.epw * 0.85)
+                except Exception as exc:  # noqa: BLE001 - a drawing that fpdf2 cannot read
+                    logger.warning("The figure %s is not in the plain PDF: %s", name, exc)
+                    pdf.multi_cell(0, 5, shown(f"[Figure: see files/{name} of the bundle.]"), new_x="LMARGIN", new_y="NEXT")
     return bytes(pdf.output())
 
 
@@ -518,6 +591,8 @@ def thesis_docx(campaign: dict[str, Any], files_dir: str) -> bytes:
             path = os.path.join(files_dir, name)
             if name.endswith(".png") and _SAFE_FILE.match(name) and os.path.exists(path):
                 doc.add_picture(path, width=Inches(5.8))
+            elif _SAFE_FILE.match(name) and os.path.exists(path):  # Word files take no SVG drawing through this library
+                doc.add_paragraph(f"[Figure: files/{name} of the bundle, and the PDF, show this drawing.]")
             doc.add_paragraph().add_run(m.group("alt")).italic = True
             pos = m.end()
         add_markdown(doc, md[pos:], base_level=2)
