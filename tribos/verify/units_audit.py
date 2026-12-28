@@ -223,7 +223,7 @@ def audit_units(answer: str, question: str = "", changing: frozenset[str] | None
     bindings: dict[str, Any] = {}
     ambiguous: set[str] = set()
     rounding: dict[str, tuple[float, bool]] = {}
-    asked_at: set[str] = {"t"} if event_times(question) else set()  # "at t = 3600 s": one moment of several, not the value of t
+    asked_at: set[str] = {"t"} if len(event_times(question)) > 1 else set()  # "at t = 0", "at t = 3600 s": t names no one value
     report: dict[str, Any] = {"checked": 0, "consistent": 0, "inconsistent": [], "not_evaluated": 0}
     statements = _statements(answer)
     for source, items in (("question", _statements(question)), ("answer", statements)):

@@ -610,8 +610,9 @@ def render_calcula(res: Any) -> list[str]:
     if stdout:
         out.append(f"<stdout>{_text(stdout)}</stdout>")
         body += 1
-    if body and d.get("notes"):
+    if d.get("notes"):
         out.append(_notes(d["notes"]))
+        body += 1
     for t in (d.get("tables") or [])[:3]:
         if isinstance(t, dict):
             out.append(
@@ -913,7 +914,8 @@ def render_codeact(res: Any) -> list[str]:
            'computed values you may use; the session summary is the model\'s own reading, not a proof; numerical '
            'exploration is evidence, not proof; where a note from the sandbox contradicts an output or the summary, '
            'the note is right; a printed value that does not follow from the equation or balance the answer states for it is a '
-           'mistake of the cell: work the value out from that equation and state that one, never the printed one">']
+           'mistake of the cell: state the value that follows from the equation, with the numbers put into it so that it is '
+           'checked again, and say in one sentence that the cell printed another value">']
     for n, c in enumerate(d.get("cells") or [], 1):
         body = c.get("stdout") if c.get("status") == "ok" else c.get("error")
         out.append(f'<cell n="{n}" status="{_attr(c.get("status"))}"><code>{_text(c.get("code"), 1500)}</code>'

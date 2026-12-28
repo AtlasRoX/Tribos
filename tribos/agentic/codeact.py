@@ -57,7 +57,7 @@ async def solve(question: str, ask: Callable[[str, list[tuple[str, str]]], Await
         opening += f"\n\nAlready established (from other tools):\n{context.strip()[:4000]}"
     messages: list[tuple[str, str]] = [("user", opening)]
     final, stopped, remarked, asked, extended = "", "step limit", False, False, False
-    noted: tuple[int, str] | None = None  # the last block that ran, when it has a note
+    noted: tuple[int, str] | None = None  # the last block that ran without an error, when it has a note
     step = 0
     while step < max_steps:
         step += 1
@@ -71,7 +71,7 @@ async def solve(question: str, ask: Callable[[str, list[tuple[str, str]]], Await
         if code is None:
             if noted is not None and not asked and step < max_steps:
                 asked = True
-                messages.append(("user", f"Block {noted[0]} is the last one that ran, and it has this note: {noted[1]}\nDoes a result use "
+                messages.append(("user", f"Block {noted[0]} is the last one that ran without an error, and it has this note: {noted[1]}\nDoes a result use "
                                          "its last values as the state at another time? Then correct that result, and those that follow "
                                          "from it, in one more block. If not, repeat the FINAL ANSWER."))
                 continue

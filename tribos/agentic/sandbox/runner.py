@@ -511,7 +511,7 @@ def _note_early_ends():
     def solve_ivp(fun, t_span, *args, **kwargs):
         out = plain(fun, t_span, *args, **kwargs)
         try:
-            _note_early_end(out, float(t_span[1]), lambda: _state_at_end(plain, fun, t_span, args, kwargs))
+            _note_early_end(out, float(t_span[0]), float(t_span[1]), lambda: _state_at_end(plain, fun, t_span, args, kwargs))
         except Exception:  # a note is an extra: it never costs the result
             pass
         return out
@@ -519,6 +519,35 @@ def _note_early_ends():
     solve_ivp.__doc__ = plain.__doc__
     solve_ivp.notes_early_ends = True
     integrate.solve_ivp = solve_ivp
+
+
+def _kept(function, seen=None):
+    """[(put back, value)] for what a function of the script can change: its global names and those of its closure, and the
+    contents of the lists, dictionaries, sets and arrays among them; also for the functions it calls."""
+    seen = set() if seen is None else seen
+    code = getattr(function, "__code__", None)
+    if code is None or code.co_filename != "<analysis>" or id(function) in seen or len(seen) > 20:
+        return []
+    seen.add(id(function))
+    space, out, values = function.__globals__, [], list(function.__defaults__ or ())
+    for name in code.co_names:
+        if name in space:
+            values.append(space[name])
+            out.append((lambda v, n=name: space.__setitem__(n, v), space[name]))
+    for cell in function.__closure__ or ():
+        try:
+            values.append(cell.cell_contents)
+        except ValueError:  # not filled yet
+            continue
+        out.append((lambda v, c=cell: setattr(c, "cell_contents", v), cell.cell_contents))
+    for value in values:
+        if type(value) in (list, bytearray) or type(value).__name__ == "ndarray" and value.ndim:
+            out.append((lambda v, o=value: o.__setitem__(slice(None), v), value.copy()))
+        elif type(value) in (dict, set):
+            out.append((lambda v, o=value: (o.clear(), o.update(v)), value.copy()))
+        else:
+            out += _kept(value, seen)
+    return out
 
 
 def _state_at_end(solve, fun, t_span, args, kwargs):
@@ -530,14 +559,19 @@ def _state_at_end(solve, fun, t_span, args, kwargs):
             raise TimeoutError
         return fun(*a)
 
+    if len(args) > 2:  # options given by position: their order is not repeated here
+        return ""
     options = {k: v for k, v in kwargs.items() if k not in ("events", "t_eval", "dense_output")}
+    kept = _kept(fun)  # a counter or a list that the equations fill holds what the script's own run put there
     shown, _sys.stdout = _sys.stdout, _io.StringIO()  # what the equations print was printed by the script's own run
     try:
-        out = solve(timed, t_span, *args[:2], **options) if len(args) <= 6 else None
+        out = solve(timed, t_span, *args, **options)
     except Exception:
         out = None
     finally:
         _sys.stdout = shown
+        for put_back, value in kept:
+            put_back(value)
         _REST_SECONDS[0] -= _time.perf_counter() - started
     if out is None or out.status != 0 or len(out.y) > 8:
         return ""
@@ -545,7 +579,7 @@ def _state_at_end(solve, fun, t_span, args, kwargs):
     return ", ".join(f"{v:.8g}" for v in values) if all(_math.isfinite(v) for v in values) else ""
 
 
-def _note_early_end(out, t_end, state_at_end):
+def _note_early_end(out, t_start, t_end, state_at_end):
     if out.status == 0 or len(_NOTES) >= 40:
         return
     lines, frame = [], _sys._getframe(2)
@@ -555,8 +589,9 @@ def _note_early_end(out, t_end, state_at_end):
         frame = frame.f_back
     if not lines or (lines[-1], lines[0]) in _NOTES:
         return
-    if out.status == 1:  # the latest event is the one that stopped a run forwards in time
-        t = max(float(e[-1]) for e in out.t_events if len(e))
+    if out.status == 1:
+        ends = [float(e[-1]) for e in out.t_events if len(e)]  # the last one in the direction of the run stopped it
+        t = min(ends) if t_end < t_start else max(ends)
         if abs(t - t_end) <= 1e-9 * max(1.0, abs(t_end)):
             return
         t = f"{t:.8g}"
@@ -1288,7 +1323,7 @@ def result_notes(payload: dict[str, Any]) -> list[dict[str, Any]]:
     """What the sandbox noticed about the script's own calls: [{line, text}], kept apart from what the script printed."""
     notes = payload.get("notes")
     return [{"line": int(n["line"]), "text": str(n.get("text") or "")[:600]} for n in (notes if isinstance(notes, list) else [])[:40]
-            if isinstance(n, dict) and isinstance(n.get("line"), int)]
+            if isinstance(n, dict) and type(n.get("line")) is int]
 
 
 def _empty(status: str, error: str | None, **extra: Any) -> dict[str, Any]:

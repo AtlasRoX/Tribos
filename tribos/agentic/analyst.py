@@ -253,7 +253,7 @@ def _observation(report: dict[str, Any]) -> str:
         parts.append(f"error:\n{report['error']}")
     if report.get("stdout"):
         parts.append(f"stdout:\n{str(report['stdout'])[:2500]}")
-    parts += [f"note: {n['text']}" for n in (report.get("notes") or [])[:3]]
+    parts += [f"note: {n.get('text') if isinstance(n, dict) else n}" for n in (report.get("notes") or [])[:3]]
     if report.get("result") is not None:
         parts.append("result: " + json.dumps(report["result"], default=str)[:2500])
     for t in (report.get("tables") or [])[:3]:

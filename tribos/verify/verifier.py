@@ -1550,6 +1550,7 @@ class _SimVariable(NamedTuple):
     unit: str  # the unit the tool stated for this variable ("" when none)
     fixed_point: bool  # an equilibrium value rather than a trajectory
     t_end: float | None = None  # the time its run ended at
+    stopped: bool = False  # a condition ended the run (stop_when), before the time span that was asked for
 
 
 def _num_or_none(v: Any) -> float | None:
@@ -1593,7 +1594,7 @@ def simulation_variables(tool_results: dict[str, Any]) -> tuple[list[_SimVariabl
             out.append(_SimVariable(
                 str(key), str(name), _num_or_none(s.get("initial")), _num_or_none(s.get("final")),
                 min(lows) if lows else None, max(highs) if highs else None, _num_or_none(s.get("mean")),
-                str(units.get(name) or ""), False, t_end,
+                str(units.get(name) or ""), False, t_end, bool(data.get("stopped")),
             ))
     return out, time_course, equilibrium, t_final
 
@@ -1624,24 +1625,36 @@ _STATE_NUMBER_RE = re.compile(
 # that end "**12.00**" or "*12.00*" are no operator.
 _GOES_ON = re.compile(r"(?:\s|\\[,;:! ])*(?:[/^+×·]|\*\s*[\d\\]|\*[A-Za-z(]|\*\*\d|-\s*[\d\\]|\\(?:cdot|times|ln|log|sqrt|d?frac|sin|cos|tan|exp|left)\b)|[A-Za-z(]")
 _DEGREES = re.compile(r"\s*(?:°(?!\s*[CFK])|\^\s*\{?\s*\\circ\s*\}?(?!\s*(?:\\(?:text|mathrm)\s*\{\s*)?[CF]\b)|(?:\\text\s*\{\s*)?deg(?:rees?)?\b)")
+_CELSIUS = re.compile(r"[\s$*]*(?:\\[,;:! ]\s*)*(?:°\s*C\b|\^\s*\{?\s*\\circ\s*\}?\s*\{?\s*(?:\\(?:text|mathrm|rm)\b\s*\{?)?\s*C\b)")
 _RATE_OF = re.compile(r"\\d{1,3}ot\s*(?:\{\s*)?$")
 _ARGUMENT_LIST = re.compile(r"[A-Za-z]\w*\s*\([^()]*,\s*$")
 # What links a name to a negative value: without it, the minus of "[T(t)-20]" subtracts.
-_LINKS_VALUE = re.compile(r"[=≈:|~]|[A-Za-z]")
-# Directly before a name: the moment that is asked for ("until h = 0.30 m"), not a result.
-_CONDITION_BEFORE = re.compile(r"\b(?:when|until|once|if|where)\s+[\s$\\(*_]*$", re.IGNORECASE)
+_LINKS_VALUE = re.compile(r"[=≈:|~]|\*\*|[A-Za-z]")
+# The question or the answer has more than one stage: the end of one is the start of the next.
+_STAGES = re.compile(r"\b(?:process|stage|phase|step)\s*(?:2|ii|two)\b|\bsecond\s+(?:process|stage|phase|part)\b|"
+                     r"\b(?:fail(?:s|ed|ure)|stops?|stopped|(?:shut|switched|turned)\s+off|afterwards)\b", re.IGNORECASE)
 
 
-def _given_in(query: str, value: float, unit_raw: str) -> bool:
-    """Whether the question itself states this value, with the same unit when both name one."""
+_DEGREE_NAMES = {"degC": "°C", "celsius": "°C", "degF": "°F", "deg": "°"}
+
+
+def _is_condition(before: str) -> bool:
+    """Whether a name follows a word that makes it the moment asked for ("until h = 0.30 m"), not a result."""
+    words = before[-40:].rstrip(" \t$\\(*_").lower()
+    return re.search(r"\b(?:when|until|once|if|where)$", words) is not None
+
+
+def _given_in(query: str, value: float, unit_raw: str, declared: str = "") -> bool:
+    """Whether the question itself states this value. `declared`: the unit of the variable in the run, for a value written
+    without one; a number of the question that has another unit, or none, is another quantity."""
     for m in _STATE_NUMBER_RE.finditer(query or ""):
         parts = number_parts(m.group(2))
         if parts is None or m.group(3):
             continue
         theirs = (m.group(4) or "").strip()
         given = -parts[0] if m.group(1) else parts[0]
-        if theirs and unit_raw:
-            (u, scale), (mine, my_scale) = cased_unit_key(theirs), cased_unit_key(unit_raw)
+        if unit_raw or declared:
+            (u, scale), (mine, my_scale) = cased_unit_key(theirs), cased_unit_key(unit_raw or _DEGREE_NAMES.get(declared, declared))
             if u != mine:
                 continue
             given = given * scale / my_scale
@@ -2544,8 +2557,13 @@ class TribosVerifier:
         passed = failed = 0
         reported: set[tuple[str, float]] = set()
         code_spans = [(m.start(), m.end()) for m in re.finditer(r"```.*?```", text, re.S)]
+        # The times of the states that the answer gives, "h(3600)": a run that a condition stopped before the last of
+        # them did not reach every state of the answer.
+        times = [at[0] for p in patterns.values() for m in p.finditer(text)
+                 if (arg := re.match(r"\s*\(\s*(?:t\s*=\s*)?([\d.]+)[^()]{0,12}\)", text[m.end():m.end() + 40])) and (at := number_parts(arg.group(1)))]
         for name in names:
             mine = [v for v in variables if v.name == name]
+            cut_short = all(v.stopped and v.t_end is not None and any(t > v.t_end * (1 + 1e-9) for t in times) for v in mine)
             others = [p for n, p in patterns.items() if n != name]
             for m in patterns[name].finditer(text):
                 if any(s <= m.start() < e for s, e in code_spans):
@@ -2585,6 +2603,8 @@ class TribosVerifier:
                     continue  # "x = 1.2/0.3 = 4", "0.3\\ln x": the first number of an expression, not a value
                 if not unit_raw and in_non_simulation_table(text, m.start(), names):
                     continue  # "| Silicon | 1954 |" in a discovery table is a year, not a state value
+                if not unit_raw and _CELSIUS.match(following):
+                    unit_raw = "°C"  # "$T=20$ °C", "20\\ ^\\circ{\\rm C}": no kelvin value of the run
                 parts = number_parts(num_str)
                 if parts is None:
                     continue
@@ -2600,7 +2620,7 @@ class TribosVerifier:
                 elif unit_raw:
                     u, scale = cased_unit_key(unit_raw)
                     if declared:
-                        du, dscale = cased_unit_key(declared)
+                        du, dscale = cased_unit_key(_DEGREE_NAMES.get(declared, declared))
                         if du != u:
                             continue
                         value, ulp = value * scale / dscale, ulp * scale / dscale
@@ -2615,12 +2635,14 @@ class TribosVerifier:
                     continue  # after the end of every run: neither wrong nor confirmed
                 verdict = self._state_verdict(ended or mine, value, ulp, role, equilibrium, exact=bool(ended))
                 if verdict is not None:
+                    if cut_short and at is None and role in ("range", "initial", "final", "equilibrium"):
+                        continue  # a state after the moment at which the run was stopped
                     if role == "range" and all(v.fixed_point for v in mine):
                         continue  # only the steady state was computed, and the answer does not call this value steady
-                    asked = _CONDITION_BEFORE.search(text[line_start:m.start()])
-                    if not ended and (role == "range" or asked) and _given_in(query, written, unit_raw):
+                    asked = _is_condition(text[line_start:m.start()])
+                    if not ended and (role == "range" or asked) and _given_in(query, written, unit_raw, declared):
                         continue
-                    if role == "initial" and self._state_verdict(mine, value, ulp, "final", False, exact=True) is None:
+                    if role == "initial" and (_STAGES.search(query) or _STAGES.search(text)) and self._state_verdict(mine, value, ulp, "final", False, exact=True) is None:
                         continue  # the state in which the next process starts
                 raw = f"{name}: {nm.group(0).strip()}"
                 source = f"tool:{mine[0].source}"

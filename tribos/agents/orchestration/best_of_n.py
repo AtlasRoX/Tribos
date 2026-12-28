@@ -15,6 +15,7 @@ ends, so parallel drafts cannot overspend it: fewer alternatives are written whe
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import TYPE_CHECKING, Any
 
 from .context import RunContext, logger, mark_layer
@@ -32,6 +33,61 @@ def _score(audit: Any) -> tuple[int, int]:
     failed = sum(1 for c in claims if getattr(c, "status", "") == "failed")
     passed = sum(1 for c in claims if getattr(c, "status", "") == "passed")
     return failed, -passed
+
+
+_VALUE_RE = re.compile(
+    r"(?<![\w.])(\d+(?:\.\d+)?)(?:\s*[×*]\s*10\s*\^\s*(-?\d+))?(?![\w.]*\d)\s*(°\s?C|[A-Za-zµμΩ][A-Za-z]*(?:[/·^]-?[A-Za-z0-9]+)*|%)?"
+)
+_MARKUP = (  # LaTeX around a number and its unit, in the order in which it is taken away
+    (re.compile(r"\\(?:mathrm|text|textbf|mathbf|operatorname|rm|bf|left|right)(?![A-Za-z])"), ""),
+    (re.compile(r"\^\s*\{?\s*\\circ\s*\}?"), "°"),
+    (re.compile(r"\\(?:times|cdot)(?![A-Za-z])"), " × "),
+    (re.compile(r"(?<=\d)(?:\\[,;]|\{,\}|\u202f|,)(?=\d{3}(?!\d))"), ""),
+    (re.compile(r"\\[,;:! ]|~|\\[A-Za-z]+"), " "),
+    (re.compile(r"[{}$\\*]"), ""),
+)
+
+
+def _values(text: str) -> list[tuple[float, str, int]]:
+    """The numbers of a text, each with the unit written after it ("" when none) and its count of significant digits."""
+    from ...verify.verifier import cased_unit_key
+
+    text = (text or "").translate(str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹−", "0123456789-"))
+    for pattern, new in _MARKUP:
+        text = pattern.sub(new, text)
+    found = []
+    for m in _VALUE_RE.finditer(text):
+        power = int(m.group(2) or 0)
+        if abs(power) > 30:
+            continue
+        unit, scale = cased_unit_key(re.sub(r"\s", "", m.group(3) or ""))
+        digits = len((m.group(1).replace(".", "") if "." in m.group(1) else m.group(1).rstrip("0")).lstrip("0"))
+        found.append((float(m.group(1)) * 10.0**power * scale, unit if m.group(3) else "", digits))
+    return found
+
+
+def _missing(values: list[tuple[float, str, int]], text: str) -> list[tuple[float, str, int]]:
+    """The values that `text` does not contain, to a thousandth, whatever unit or prefix it gives them."""
+    there = [w for w, _unit, _digits in _values(text)]
+    factors = (1.0, 1e3, 1e-3, 1e6, 1e-6, 60.0, 1 / 60.0)
+    return [v for v in values if not any(abs(v[0] * f - w) <= 1e-3 * abs(w) for w in there for f in factors)]
+
+
+def _changes_other_results(draft: str, alternative: str, failures: list[str], question: str) -> bool:
+    """Whether an alternative keeps the values of the statements judged false and changes another result instead: a value
+    of four digits or more is gone, and another one in the same unit is new. It has corrected nothing then. The statement
+    was a false alarm or is still wrong, and a different result for another part is no reason to prefer a draft. A
+    statement such as "h(0) = 0.40 m" has no value that shows whether it was corrected: it is taken as kept."""
+    judged = [v for v in _values(" ".join(failures)) if v[2] >= 3]
+    if _missing(judged, alternative):
+        return False
+
+    def results(text: str) -> list[tuple[float, str, int]]:
+        return [v for v in _values(text) if v[1] and v[2] >= 4]
+
+    lost = {unit for _v, unit, _d in _missing(results(draft), alternative)}
+    new = {unit for _v, unit, _d in _missing(results(alternative), f"{draft}\n{question}")}
+    return bool(lost & new)
 
 
 async def best_of_n(run: RunContext) -> None:
@@ -59,6 +115,7 @@ async def best_of_n(run: RunContext) -> None:
     if first_score[0] == 0:
         return  # no false statement: nothing to choose between
     # Kept with the run: which statements cost the extra drafts, so a false alarm of the checker can be found later.
+    failures = [c.text for c in (first.failed or [])]
     judged_false = [{"text": c.text[:300], "detail": c.detail[:200]} for c in (first.failed or [])[:8]]
     run.execution_artifacts["best_of_n_failed_statements"] = judged_false
     logger.info("best-of-n: statements judged false in the first draft: %s", judged_false)
@@ -86,6 +143,8 @@ async def best_of_n(run: RunContext) -> None:
                 revised = (_score(audit), text)
         except Exception as exc:  # noqa: BLE001
             logger.info("best-of-n: revision failed: %s", exc)
+        if revised is not None and _changes_other_results(draft, revised[1], failures, question):
+            revised = None
         if revised is not None and revised[0][0] == 0:
             await _keep(run, draft, first_score, [(first_score, draft), revised], revised, mode="revised")
             return
@@ -107,7 +166,8 @@ async def best_of_n(run: RunContext) -> None:
                 audit = await asyncio.to_thread(audit_answer, alternative, question, run.tool_results)
             except Exception:  # noqa: BLE001
                 continue
-            scored.append((_score(audit), alternative))
+            if not _changes_other_results(draft, alternative, failures, question):
+                scored.append((_score(audit), alternative))
     await _keep(run, draft, first_score, scored, min(scored, key=lambda s: s[0]), mode="best_of_n")
 
 

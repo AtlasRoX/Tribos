@@ -65,7 +65,7 @@ def test_the_model_reads_the_note_with_the_output_and_the_writer_too():
     assert "Note on block 1: solve_ivp stopped at t = 0.6931" in seen[1] and "terminal = True" in SYSTEM
     evidence = "\n".join(render_codeact(ToolResult(success=True, tool_name="codeact", data=data)))
     assert '<note from="sandbox">solve_ivp stopped at t = 0.6931' in evidence
-    assert "the note is right" in evidence and "never the printed one" in evidence
+    assert "the note is right" in evidence and "checked again" in evidence
     calcula = "\n".join(render_calcula(ToolResult(success=True, tool_name="calcula_run_python", data={"stdout": "0.5", "notes": ["it <stopped>"]})))
     assert '<note from="sandbox">it &lt;stopped&gt;</note>' in calcula
 
@@ -182,7 +182,7 @@ STOPPED = f"```python{DECAY.format(terminal=True)}```"
 
 def test_an_open_note_is_asked_about_once_before_the_final_answer():
     data, seen = _session([STOPPED, "FINAL ANSWER: 0.5", "FINAL ANSWER: 0.0067"])
-    assert "Block 1 is the last one that ran, and it has this note" in seen[2] and len(seen) == 3
+    assert "Block 1 is the last one that ran without an error, and it has this note" in seen[2] and len(seen) == 3
     assert data["final"] == "0.0067" and data["stopped"] == "final answer"
 
 
@@ -218,7 +218,7 @@ def test_a_wrong_equation_of_the_simulated_stage_is_still_reported():
 
 
 def test_another_moment_is_no_wrong_time():
-    question = "Find the level at t = 3600 s."
+    question = "At t = 0 the level is 0.40 m. Find the level at t = 3600 s."
     assert audit_units("At $t = 3600$ s the feed stops. The drain takes $t = 704.07$ s.", question)["inconsistent"] == []
     assert audit_units(r"The drain takes $t = 2\ \text{h} = 704\ \text{s}$.", question)["inconsistent"]
 
@@ -232,3 +232,68 @@ def test_a_steady_state_judges_only_values_called_steady():
 
     assert judged(r"$h(3600)=1.4993\ \text{m}$") == (0, 0) and judged("The steady-state level is h = 1.5586 m.") == (1, 0)
     assert judged("The steady-state level is h = 1.32 m.") == (0, 1)
+
+
+# -- What the audit of 2026-12-28 found in this code -------------------------------------------------------------------------
+def test_a_note_reaches_the_analyst_as_text_and_as_a_record():
+    from tribos.agentic import analyst
+
+    for notes in (["solve_ivp stopped at t = 1"], [{"line": 2, "text": "solve_ivp stopped at t = 1"}]):
+        assert "note: solve_ivp stopped at t = 1" in analyst._observation({"status": "ok", "notes": notes})
+
+
+def test_a_note_is_shown_when_the_script_printed_nothing():
+    shown = "\n".join(render_calcula(ToolResult(success=True, tool_name="calcula_run_python", data={"stdout": "", "notes": ["it stopped"]})))
+    assert '<note from="sandbox">it stopped</note>' in shown
+
+
+def test_a_run_backwards_in_time_names_the_event_that_stopped_it():
+    code = DECAY.format(terminal=True).replace("(0, 5), [1.0]", "(2, 0), [0.2]")
+    [note] = execute(code)["notes"]
+    assert "stopped at t = 1.0837" in note["text"] and "at t = 0." in note["text"]
+
+
+def test_the_run_for_the_note_leaves_the_state_of_the_script_alone():
+    code = ("from scipy.integrate import solve_ivp\nimport numpy as np\ncount = 0\nlog = []\nlast = np.zeros(1)\n"
+            "def tally(t):\n    global count\n    count += 1\n    log.append(t)\n    last[0] = t\n"
+            "def decay(t, y):\n    tally(t)\n    return -y\n"
+            "def half(t, y): return y[0] - 0.5\nhalf.terminal = True\n"
+            "sol = solve_ivp(decay, (0, 5), [1.0], events=half)\nprint(count == sol.nfev == len(log), last[0] < 3)")
+    report = execute(code)
+    assert report["stdout"].strip() == "True True" and "gives y = [" in report["notes"][0]["text"]
+
+
+def test_a_failed_block_is_not_called_the_last_one_that_ran():
+    _data, seen = _session([STOPPED, "```python\nraise ValueError('x')\n```", "FINAL ANSWER: 0.5"])
+    assert "Block 1 is the last one that ran without an error" in seen[3]
+
+
+@pytest.mark.parametrize("lead", ["To prevent failure the level obeys", "With $v_i = 0$ the level obeys", "The net force = 0 here. The level obeys"])
+def test_other_words_do_not_excuse_a_wrong_equation(lead):
+    wrong = FILLING.replace("- C_d", "+ C_d").replace("The level obeys", lead)
+    assert len(other_equations(wrong, FLOW)) == 1
+
+
+def test_a_start_that_is_the_end_is_wrong_when_there_is_one_stage():
+    run = {"d": ToolResult(success=True, tool_name="dynamis_simulate_ode", data={
+        "summary": {"x": {"initial": 0.4, "final": 0.9, "min": 0.4, "max": 0.9}}, "t_span": [0.0, 10.0], "units": {"x": "m"}})}
+    assert TribosVerifier()._check_simulation_values("Initially x = 0.9 m.", run, [], [], [], "How does x grow?") == (0, 1)
+
+
+def test_a_number_of_the_question_with_another_unit_excuses_nothing():
+    assert _judged("At t = 900 s the level is h = 0.25 m.", query="The opening has an area of 0.25 m².") == (0, 1)
+    assert _judged("At t = 900 s the level is h = 0.25 m.", query="Case 0.25 of 3.") == (0, 1)
+
+
+def test_a_long_line_of_spaces_is_judged_at_once():
+    import time
+
+    from tribos.verify.verifier import _is_condition
+
+    started = time.perf_counter()
+    assert not _is_condition("when " + " " * 200_000 + "!") and _is_condition(r"until the end, when $\ ")
+    assert time.perf_counter() - started < 0.05
+
+
+def test_one_time_in_the_question_is_the_value_of_t():
+    assert audit_units("The pump stops after t = 20 s.", "Find the level at t = 10 s.")["inconsistent"]

@@ -138,8 +138,12 @@ def tokenize(src: str) -> list[Tok]:
                         # Old-style "{\rm m/s}": the letters after \rm are an upright unit word, like \mathrm{m/s}.
                         m_unit = re.match(r"\s*([A-Za-zΩμ°]+(?:\s*[/·^]\s*[A-Za-zΩμ°0-9\-]+)*)", s[i:])
                         if m_unit:
-                            out.append(Tok("word", re.sub(r"\s+", "", m_unit.group(1))))
                             i += len(m_unit.group(0))
+                            closing = re.match(r"\s*\}", s[i:])
+                            if closing and len(out) >= 2 and out[-1].value == "{" and out[-2].kind == "num":
+                                out.pop()  # "54.2 {\rm min}" is "54.2 \mathrm{min}": the braces only end the font
+                                i += len(closing.group(0))
+                            out.append(Tok("word", re.sub(r"\s+", "", m_unit.group(1))))
                         continue
                     if name in ("mathrm", "textrm", "mathsf") and j < n and s[j].isalpha():
                         out.append(Tok("word", s[j]))  # TeX also allows a single unbraced unit: \mathrm m

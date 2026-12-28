@@ -39,9 +39,9 @@ _FUNCTIONS: dict[str, Any] = {
 _OTHER_CASE = re.compile(
     r"\b(?:without|if|were|would|neglect\w*|ignor\w*|small[- ]angle|linear\w*|approximat\w*|no (?:drag|damping|friction)|ideal\w*|undamped|"
     r"in general|instead|not)\b", re.I)
-# A part of the process with other conditions: "With Q_in = 0", "after the pump failure". An initial value, x(0) = 0 or
-# x_0 = 0, is none.
-_OTHER_STAGE = re.compile(r"(?<![)\d])(?<!0\})\s*=\s*0(?![\d.])|\b(?:stop(?:s|ped)?|fail(?:s|ed|ure)?|(?:shut|switched|turned) off)\b", re.I)
+# A part of the process with other conditions: "with the feed stopped", "after the pump failure"; not "to prevent failure".
+_OTHER_STAGE = re.compile(r"\b(?:after|once|when|with|since|now that)\b[^.$]{0,60}?\b(?:stop(?:s|ped)?|fail(?:s|ed|ure)|off)\b", re.I)
+_SET_TO_ZERO = re.compile(r"((?:\\[A-Za-z]+|[A-Za-z])(?:_(?:\{[^$=]{0,30}?\}|[A-Za-z0-9]))?)\s*=\s*0(?![\d.])")
 _CONSERVED = re.compile(r"\b(?:conserved|invariant|first integral|constant of (?:the )?motion|integral of (?:the )?motion)\b", re.I)
 _SCALES = (*(10.0**n for n in range(-9, 10) if n), 60.0, 3600.0, 1 / 60.0, 1 / 3600.0)  # the same equation in another unit
 
@@ -347,17 +347,20 @@ def _number(tokens: list[Any]) -> float | None:
         return None
 
 
-def _definitions(rows: Sequence[_Written], states: Iterable[str]) -> dict[str, sp.Expr | None]:
+def _definitions(rows: Sequence[_Written], states: Iterable[str], of_the_run: Iterable[str] = ()) -> dict[str, sp.Expr | None]:
     """What the answer says its symbols are: the number at the end of "k = ... = 0.0024 kg/m", else the expression. None for a
     symbol with two different values."""
-    known, out = set(states), {}  # type: set[str], dict[str, sp.Expr | None]
+    known, out, zero = set(states), {}, set()  # type: set[str], dict[str, sp.Expr | None], set[str]
     for row in rows:
         head = _parse(row.terms[0])
         if not isinstance(head, sp.Symbol) or _plain(head.name) in known:
             continue
         name, numbers = _plain(head.name), [v for t in row.terms[1:] if (v := _number(t)) is not None]
         value: sp.Expr | None = sp.Float(numbers[-1]) if numbers else _parse(row.terms[1])
-        if value is None or value.is_zero:  # "with Q_in = 0": another stage of the process, not the value of Q_in
+        if value is None:
+            continue
+        if value.is_zero:  # "with Q_in = 0": another stage when the run has a number for it, else a value it does not know
+            zero.add(name)
             continue
         old = out.get(name, value)
         if old is not None and old.is_number and value.is_number:
@@ -365,7 +368,7 @@ def _definitions(rows: Sequence[_Written], states: Iterable[str]) -> dict[str, s
         elif old is not None and old.is_number:
             value = old  # its number says more than its formula
         out[name] = value
-    return out
+    return {**dict.fromkeys(zero - set(of_the_run)), **out}
 
 
 def _along(expr: sp.Expr, flow: _Flow, defined: Mapping[str, sp.Expr | None], depth: int = 0) -> sp.Expr | None:
@@ -425,6 +428,13 @@ def other_equations(answer: str, tool_results: Mapping[str, Any] | None) -> list
     return [{k: str(v) for k, v in row.items() if k != "same"} for row in compared_equations(answer, tool_results) if not row["same"]][:4]
 
 
+def _other_stage(text: str, flows: Sequence[_Flow]) -> bool:
+    """The words beside an equation say that it is for another stage than the runs: something stopped, or a parameter that the
+    runs give a value is zero now ("With Q_in = 0"). "With v_i = 0" names no parameter of theirs."""
+    zero = {_plain(re.sub(r"\\(?:text|mathrm|rm)\b", "", m.group(1))) for m in _SET_TO_ZERO.finditer(text)}
+    return bool(_OTHER_STAGE.search(text)) or any(flow.numbers.get(name) for flow in flows for name in zero)
+
+
 def compared_equations(answer: str, tool_results: Mapping[str, Any] | None) -> list[dict[str, Any]]:
     """The same with "same": True or False for every equation that could be decided."""
     systems, ranges = systems_that_ran(tool_results), {}  # type: list[System], dict[str, tuple[float, float]]
@@ -454,7 +464,7 @@ def compared_equations(answer: str, tool_results: Mapping[str, Any] | None) -> l
                 continue
             verdicts: list[bool | None] = []
             for flow in flows:
-                defined = _definitions(rows, flow.states)
+                defined = _definitions(rows, flow.states, flow.numbers)
                 right = _along(b, flow, defined)
                 try:
                     if a is not None and (_has_rate(a) or _has_rate(b)):
@@ -467,7 +477,7 @@ def compared_equations(answer: str, tool_results: Mapping[str, Any] | None) -> l
                         verdicts.append(flow.keeps(right))
                 except (ValueError, TypeError, AttributeError, KeyError, NameError, SyntaxError):
                     continue
-            if True not in verdicts and (_OTHER_STAGE.search(lead) or _OTHER_STAGE.search(row.after)):
+            if True not in verdicts and any(_other_stage(text, flows) for text in (lead, row.after)):
                 continue
             if True in verdicts or False in verdicts:
                 rate = a is not None and (_has_rate(a) or _has_rate(b))

@@ -83,6 +83,9 @@ logger = logging.getLogger(__name__)
 
 PASSED, FAILED, INCONCLUSIVE, UNSUPPORTED, DEFINITION = "passed", "failed", "inconclusive", "unsupported", "definition"
 CONDITION = "condition"  # "x > 2" for a free x: it says where the next statements hold, and can be neither true nor false
+# "= 216$ MJ": the word behind a formula. `_Statement.after` can still begin with the formula's last characters.
+_UNIT_BEHIND_RE = re.compile(r"[^$\n]{0,3}\$+[ \t]*([A-Za-zµμΩ]+(?:[/·][A-Za-zµμΩ]+)*)(?![\w^])")
+_ANOTHER_MOMENT = "the value is the question's; the function was only stated at another moment"
 MAX_STATEMENTS = 400
 MAX_TOOL_NUMBERS = 50_000
 
@@ -656,6 +659,48 @@ def _strip_unit(term: list[Tok]) -> tuple[list[Tok], str]:
             if core and is_unit_word(text) and core[0].kind == "letter" and not lone_capital:
                 return toks[:k], (text + (" " + unit if unit else "")).strip()
     return toks, unit
+
+
+def _in_percent(terms: list[list[Tok]]) -> list[list[Tok]]:
+    """"(3.393/216) x 100 = 1.5708 %": the 100 stands for 100 %. The sign is put where it belongs, on the 100 of every
+    side that leads up to a percentage, so that both sides are the same number."""
+    out = [list(t) for t in terms]
+    is_percent = bool(out) and _is_percentage(out[-1])
+    for i in range(len(out) - 2, -1, -1):
+        at = _factor_hundred(out[i]) if is_percent else None
+        if at is None:
+            is_percent = _is_percentage(out[i])
+        else:
+            out[i].insert(at + 1, Tok("sym", "%"))
+    return out
+
+
+def _is_percentage(toks: list[Tok]) -> bool:
+    plain = [t for t in toks if not (t.kind == "sym" and t.value in ("{", "}", "-", "+"))]
+    return len(plain) == 2 and plain[0].kind == "num" and plain[1].value == "%"
+
+
+def _factor_hundred(toks: list[Tok]) -> int | None:
+    """Where a factor 100 stands in a product of the outermost level that has no percent sign yet."""
+    if any(t.value == "%" for t in toks):
+        return None
+    depth = 0
+    for i, t in enumerate(toks):
+        if t.kind == "sym" and t.value in "{([":
+            depth += 1
+        elif t.kind == "sym" and t.value in "})]":
+            depth -= 1
+        elif depth == 0 and t.kind == "sym" and t.value in ("+", "-") and i:
+            return None
+        elif depth == 0 and t.kind == "num" and t.value in ("100", "100.0"):
+            before, after = toks[i - 1] if i else None, toks[i + 1] if i + 1 < len(toks) else None
+            product = any(n is not None and n.value in ("times", "cdot", "*", "×", "·") for n in (before, after))
+            # "100(3.36/216)", "100\\frac{3.36}{216}" and "(3.36/216)100" are products without a sign.
+            product = product or (after is not None and after.value in ("(", "[", "frac", "dfrac", "tfrac")) or (
+                before is not None and before.value in (")", "]"))
+            if product and (after is None or after.value not in ("^", ".")):
+                return i
+    return None
 
 
 def _literal_ulp(term: list[Tok]) -> float | None:
@@ -1596,7 +1641,7 @@ class _Auditor:
         for c in names:
             u = self.env.ulps.get(c)
             base = self.env.values.get(c)
-            if not u or base is None:
+            if not u or base is None or base.free_symbols:  # the rounding in a formula is that of its symbols
                 continue
             try:
                 self.env.values[c] = base + sp.Float(u / 2)
@@ -2304,7 +2349,7 @@ class _Auditor:
                     sub_st = replace(st, tokens=sub_toks, text=_tex(sub_toks))
                     self.statement(sub_st)
                 return
-        terms = [self.term(t) for t in term_toks]
+        terms = [self.term(t) for t in _in_percent(term_toks)]
         cut = unit_expr(st.unit) if st.unit and terms[-1].size is None and not terms[-1].unit else None
         if cut is not None and terms[-1].expr is not None and terms[-1].expr.is_number:
             terms[-1].size = dimensions(terms[-1].expr * cut)  # "= 148.12 kWh": the unit ended the statement
@@ -2441,6 +2486,12 @@ class _Auditor:
             status, detail = quantified if quantified is not None else self.compare(a, b, rel)
             if status == FAILED and i == 1 and defined and defined[0] == "symbol" and rel in ("eq", "approx"):
                 status, detail = self._restated_in_another_unit(defined[1], b, st.unit) or (status, detail)
+                if status == FAILED and len(terms) == 2 and self._another_setting(defined[1], b, st):
+                    status, detail = INCONCLUSIVE, "one of the two values is the question's, the other another setting of it"
+            if status == FAILED and i == 1 and len(terms) == 2 and rel in ("eq", "approx") and self._gives_the_start(a, b):
+                status, detail = INCONCLUSIVE, _ANOTHER_MOMENT
+            if status == FAILED and i == len(rels) and rel in ("eq", "approx") and self._unit_in_the_text(a, b, st):
+                status, detail = PASSED, ""
             if quantified is None and rel in ("lt", "gt", "le", "ge") and self._rounding_decides(terms, rels, i, status):
                 status, detail = INCONCLUSIVE, "true or false only because a computed value was rounded"
             if quantified is None and status in ("equation", INCONCLUSIVE):
@@ -2712,6 +2763,39 @@ class _Auditor:
             return None
         return INCONCLUSIVE, f"the two sides differ by the conversion of a value stated in {old.unit}"
 
+    def _gives_the_start(self, a: _Term, b: _Term) -> bool:
+        """"h(0) = 0.40 m" after "h(t) = 0.95 h_ss = 1.4807 m": the second is an equation for one moment t, no constant
+        function. So a start that the question gives is not wrong because of it."""
+        if not isinstance(a.expr, AppliedUndef) or len(a.expr.args) != 1 or not a.expr.args[0].is_number or b.expr is None:
+            return False
+        value = _as_complex(b.expr)
+        return value is not None and any(s.dims != 1 and any(math.isclose(value.real, given, rel_tol=1e-9) for given in (s.value, s.bare))
+                                         for s in self.stated)
+
+    def _unit_in_the_text(self, a: _Term, b: _Term, st: _Statement) -> bool:
+        """"$60\\times10^3(3600) = 216$ MJ": the unit of the result stands after the formula. Whether the result in that
+        unit is the number that the left side gives in SI numbers."""
+        m = _UNIT_BEHIND_RE.match(st.after)
+        size = factor(m.group(1)) if m and not b.unit and b.size is None and a.size is None else None
+        left, right = (_as_complex(t.expr) if t.expr is not None else None for t in (a, b))
+        if size is None or left is None or right is None or not right:
+            return False
+        return abs(left - right * size) <= max((b.ulp or 0.0) * size, 5e-4 * abs(right * size))
+
+    def _another_setting(self, name: str, new: _Term, st: _Statement) -> bool:
+        """"Q_h = 60 kW" of the question's process and "Q_h = 28.45 kW" as the power it asks for: one letter for two
+        settings of the same thing. Both are plain values, one of them is a value with a unit of the question, and they
+        do not stand under the same heading."""
+        c = canonical_name(name)
+        old, now = _as_complex(self.env.values.get(c, sp.nan)), _as_complex(new.expr) if new.expr is not None else None
+        if old is None or now is None:
+            return False
+        # "Q_in = 0" for the 1.2 L/s of the question: the feed is off from here on, wherever the text says so.
+        if now != 0 and self.env.bound_heading.get(c) in (None, st.context or ""):
+            return False
+        return any(s.dims != 1 and any(math.isclose(v.real, given, rel_tol=1e-9) for given in (s.value, s.bare))
+                   for s in self.stated for v in (old, now))
+
     def _is_bound(self, head: tuple[str, str, tuple[sp.Symbol, ...]]) -> bool:
         kind, name, _ = head
         c = canonical_name(name)
@@ -2833,6 +2917,9 @@ class _Auditor:
             if status == FAILED and not self._all_bound(a, b):
                 still.append(item)
                 continue
+            if status == FAILED and len(claim.links) == 1 and rel in ("eq", "approx") and self._gives_the_start(a, b):
+                # "h(0) = 0.40 m ... gives h = h_95": the later equation holds at one moment, not at t = 0.
+                status, detail = INCONCLUSIVE, _ANOTHER_MOMENT
             claim.links[idx].status = status
             claim.links[idx].detail = detail
             changed.add(claim.claim_id)

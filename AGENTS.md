@@ -13,7 +13,7 @@ Work to pick up next is in [docs/FEATURE_ROADMAP.md](docs/FEATURE_ROADMAP.md). T
 
 ```bash
 uv sync --extra dev                      # Python deps (.venv); on Windows the interpreter is .venv/Scripts/python.exe
-uv run pytest -q -p no:cacheprovider     # full suite; baseline 5627 passed, 53 skipped, 0 failed
+uv run pytest -q -p no:cacheprovider     # full suite; baseline 5679 passed, 53 skipped, 0 failed
 uv run ruff check tribos app tests scripts --select F,E9   # blocking CI gate
 uv run bandit -c pyproject.toml -r tribos app --severity-level high   # blocking CI gate
 uv run python scripts/gen_env_reference.py   # regenerate docs/configuration.md + .env.example after adding settings
