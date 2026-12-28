@@ -66,7 +66,11 @@ def test_a_true_bound_on_a_named_constant_passes():
     assert _statuses("Euler's number satisfies $2.7 < e < 2.72$.") == ["passed"]
 
 
-@pytest.mark.parametrize("text", ["$e < 2.7$", "$1 < e < 2$", "Take $x > 0$.", "The orbit is an ellipse, so $0 < e < 1$.", "$x^2 + 1 < 0$"])
+def test_a_false_bound_that_may_be_a_condition_is_undecided_and_not_skipped():
+    assert _statuses("$e < 2.7$") == ["inconclusive"]
+
+
+@pytest.mark.parametrize("text", ["$1 < e < 2$", "Take $x > 0$.", "The orbit is an ellipse, so $0 < e < 1$.", "$x^2 + 1 < 0$"])
 def test_a_condition_on_a_free_symbol_is_no_checked_statement(text):
     audit = audit_answer(text)
     assert not audit.claims and [d.status for d in audit.definitions] == ["definition"]

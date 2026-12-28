@@ -17,7 +17,7 @@ When no sentence matches the question, the passages are excerpted as before, so 
 
 ## 2. The Lumo Admission Gate
 
-`tribos/agents/lumo` is a copy of [Lumo-GATE](https://github.com/AtlasRoX/Lumo-GATE) 1.3; the method, the proofs and all
+`tribos/agents/lumo` is a copy of [Lumo-GATE](https://github.com/AtlasRoX/Lumo-GATE) 1.4; the method, the proofs and all
 measurements are in the paper in that repository. Do not change the copy: change the package, then run
 `python scripts/update_lumo.py <path to Lumo-GATE>`. `tribos/agents/context_gate.py` adds the source classes and the
 tuning of Tribos.
@@ -35,8 +35,8 @@ this to escape a curated source, since a page chooses its own title.
 | Source class | Weight | Tribos sources |
 |---|---|---|
 | official | +3 | technical reports and standards; standards and regulatory hosts |
-| internal | +2 | peer-reviewed journals and conferences, textbooks and reference works; repository, publisher and university hosts |
-| external | +1 | preprints; other web pages |
+| internal | +2 | peer-reviewed journals and conferences, textbooks and reference works; publishers of reviewed work and curated databases |
+| external | +1 | preprints; archives where authors upload their own work (Zenodo, figshare); university pages and other web pages |
 | unverified | 0 | forums and social media |
 | false | −3 | retracted papers |
 
