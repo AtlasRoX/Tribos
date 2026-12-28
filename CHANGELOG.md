@@ -6,6 +6,8 @@
 
 ### Bug Fixes
 
+- What an audit found in the code for 1.6.7
+
 - **sandbox**: A solver run that stops early says so
 
 - **verify**: Correct values of a later stage are not marked as wrong
