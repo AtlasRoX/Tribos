@@ -11,6 +11,11 @@ permissions:
   issues: write
   pull-requests: write
 
+# One at a time, and none cut off halfway.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   release:
     name: Release & Publish
@@ -83,12 +88,8 @@ jobs:
         if: steps.release.outputs.released == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release upload "${{ steps.release.outputs.tag }}" \
-            dist/* \
-            "tribos-compose-${{ steps.release.outputs.tag }}.tar.gz" \
-            "tribos-compose-${{ steps.release.outputs.tag }}.zip" \
-            --clobber
+          TAG: ${{ steps.release.outputs.tag }}
+        run: gh release upload "$TAG" dist/* --clobber
 
   docker:
     name: Docker Release

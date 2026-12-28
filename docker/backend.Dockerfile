@@ -55,13 +55,11 @@ RUN apt-get update \
   && groupadd --system --gid 10001 tribos \
   && useradd --system --uid 10001 --gid tribos --home-dir /home/tribos --create-home tribos \
   && mkdir -p /data /app \
-  && chown tribos:tribos /data \
-  # The app tree is read-only at runtime (the compose service mounts a read-only root), so it is owned by root
-  # and only readable by the service user. Nothing the API writes may land here.
-  && chmod -R a-w /app
+  && chown tribos:tribos /data
 
 WORKDIR /app
 
+# The app tree belongs to root, so the service user can read it and not change it. Nothing the API writes may land here.
 COPY --from=builder --chown=root:root /app/.venv /app/.venv
 COPY --chown=root:root tribos/ ./tribos/
 COPY --chown=root:root app/ ./app/
