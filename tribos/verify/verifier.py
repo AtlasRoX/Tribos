@@ -1627,21 +1627,32 @@ _DEGREES = re.compile(r"\s*(?:°(?!\s*[CFK])|\^\s*\{?\s*\\circ\s*\}?(?!\s*(?:\\(
 _RATE_OF = re.compile(r"\\d{1,3}ot\s*(?:\{\s*)?$")
 _ARGUMENT_LIST = re.compile(r"[A-Za-z]\w*\s*\([^()]*,\s*$")
 # What links a name to a negative value: without it, the minus of "[T(t)-20]" subtracts.
-_LINKS_VALUE = re.compile(r"[=≈:|~]|[A-Za-z]")
-# Directly before a name: the moment that is asked for ("until h = 0.30 m"), not a result.
-_CONDITION_BEFORE = re.compile(r"\b(?:when|until|once|if|where)\s+[\s$\\(*_]*$", re.IGNORECASE)
+_LINKS_VALUE = re.compile(r"[=≈:|~]|\*\*|[A-Za-z]")
+# The question or the answer has more than one stage: the end of one is the start of the next.
+_STAGES = re.compile(r"\b(?:process|stage|phase|step)\s*(?:2|ii|two)\b|\bsecond\s+(?:process|stage|phase|part)\b|"
+                     r"\b(?:fail(?:s|ed|ure)|stops?|stopped|(?:shut|switched|turned)\s+off|afterwards)\b", re.IGNORECASE)
 
 
-def _given_in(query: str, value: float, unit_raw: str) -> bool:
-    """Whether the question itself states this value, with the same unit when both name one."""
+_DEGREE_NAMES = {"degC": "°C", "celsius": "°C", "degF": "°F", "deg": "°"}
+
+
+def _is_condition(before: str) -> bool:
+    """Whether a name follows a word that makes it the moment asked for ("until h = 0.30 m"), not a result."""
+    words = before[-40:].rstrip(" \t$\\(*_").lower()
+    return re.search(r"\b(?:when|until|once|if|where)$", words) is not None
+
+
+def _given_in(query: str, value: float, unit_raw: str, declared: str = "") -> bool:
+    """Whether the question itself states this value. `declared`: the unit of the variable in the run, for a value written
+    without one; a number of the question that has another unit, or none, is another quantity."""
     for m in _STATE_NUMBER_RE.finditer(query or ""):
         parts = number_parts(m.group(2))
         if parts is None or m.group(3):
             continue
         theirs = (m.group(4) or "").strip()
         given = -parts[0] if m.group(1) else parts[0]
-        if theirs and unit_raw:
-            (u, scale), (mine, my_scale) = cased_unit_key(theirs), cased_unit_key(unit_raw)
+        if unit_raw or declared:
+            (u, scale), (mine, my_scale) = cased_unit_key(theirs), cased_unit_key(unit_raw or _DEGREE_NAMES.get(declared, declared))
             if u != mine:
                 continue
             given = given * scale / my_scale
@@ -2617,10 +2628,10 @@ class TribosVerifier:
                 if verdict is not None:
                     if role == "range" and all(v.fixed_point for v in mine):
                         continue  # only the steady state was computed, and the answer does not call this value steady
-                    asked = _CONDITION_BEFORE.search(text[line_start:m.start()])
-                    if not ended and (role == "range" or asked) and _given_in(query, written, unit_raw):
+                    asked = _is_condition(text[line_start:m.start()])
+                    if not ended and (role == "range" or asked) and _given_in(query, written, unit_raw, declared):
                         continue
-                    if role == "initial" and self._state_verdict(mine, value, ulp, "final", False, exact=True) is None:
+                    if role == "initial" and (_STAGES.search(query) or _STAGES.search(text)) and self._state_verdict(mine, value, ulp, "final", False, exact=True) is None:
                         continue  # the state in which the next process starts
                 raw = f"{name}: {nm.group(0).strip()}"
                 source = f"tool:{mine[0].source}"

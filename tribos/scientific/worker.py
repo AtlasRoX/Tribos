@@ -867,7 +867,7 @@ class PythonExecutionWorker:
                 repair_reason=repair_reason,
                 reused=False,
                 error=report.get("error") or ("; ".join(validation_report["errors"]) if validation_report.get("errors") else None),
-                notes=list(dict.fromkeys(n["text"] for n in report.get("notes") or [])),
+                notes=list(dict.fromkeys(n["text"] for n in report.get("notes") or [] if isinstance(n, dict) and n.get("text"))),
             )
 
             # Cache successful, valid executions (unless stochastic)

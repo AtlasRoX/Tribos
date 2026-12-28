@@ -1596,7 +1596,7 @@ class _Auditor:
         for c in names:
             u = self.env.ulps.get(c)
             base = self.env.values.get(c)
-            if not u or base is None:
+            if not u or base is None or base.free_symbols:  # the rounding in a formula is that of its symbols
                 continue
             try:
                 self.env.values[c] = base + sp.Float(u / 2)
