@@ -10,6 +10,8 @@
 
 - **sandbox**: A solver run that stops early says so
 
+- **verify**: Two more right statements are not marked as wrong
+
 - **verify**: Rounded minutes are right in every notation
 
 - **verify**: A start stated before the later equation is not marked as wrong
