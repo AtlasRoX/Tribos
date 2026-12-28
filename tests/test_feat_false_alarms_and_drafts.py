@@ -153,3 +153,27 @@ def test_the_loop_keeps_the_first_draft_when_the_others_change_other_results(mon
     assert _best_of_n(monkeypatch, first, keeps_the_error) == first
     corrected = first.replace("4.556", "4.456")
     assert _best_of_n(monkeypatch, first, corrected) == corrected
+
+
+# --- the start and the end of a feed ----------------------------------------------------------------------------------
+
+TANK = "At t = 0 the water level is 0.40 m. A pump feeds 1.2 L/s until t = 3600 s, then the feed stops. Find the level."
+
+
+def test_the_start_that_the_question_gives_is_not_wrong():
+    after = r"$$h(t)=0.95h_{ss}=1.4807\ \mathrm{m}.$$ Integrating with $h(0)=%s\ \mathrm{m}$ gives $t=3249$ s."
+    assert not _failed(after % "0.40", TANK)
+    assert _failed(after % "0.70", TANK)
+
+
+def test_a_feed_that_is_switched_off_does_not_contradict_the_feed():
+    for between in ("\n\n### 5. Draining\n", " "):
+        text = r"The feed is $Q_{\mathrm{in}}=0.0012\ \mathrm{m^3/s}$." + between + r"After the failure, $Q_{\mathrm{in}}=0$."
+        assert not _failed(text, TANK)
+    assert _failed(r"The feed is $Q_{\mathrm{in}}=0.0012\ \mathrm{m^3/s}$. The feed is $Q_{\mathrm{in}}=0.0015\ \mathrm{m^3/s}$.", TANK)
+
+
+def test_a_false_alarm_without_a_telling_number_lets_no_other_result_change():
+    draft = r"With $h(0)=0.40\ \mathrm{m}$ the steady temperature is $T_{ss}=26.743\ ^\circ\mathrm{C}$."
+    assert bon._changes_other_results(draft, draft.replace("26.743", "27.094"), [r"h(0)=0.40\mathrm{m}"], TANK)
+    assert not bon._changes_other_results(draft, draft + " The level rises.", [r"h(0)=0.40\mathrm{m}"], TANK)

@@ -76,9 +76,10 @@ def _missing(values: list[tuple[float, str, int]], text: str) -> list[tuple[floa
 def _changes_other_results(draft: str, alternative: str, failures: list[str], question: str) -> bool:
     """Whether an alternative keeps the values of the statements judged false and changes another result instead: a value
     of four digits or more is gone, and another one in the same unit is new. It has corrected nothing then. The statement
-    was a false alarm or is still wrong, and a different result for another part is no reason to prefer a draft."""
+    was a false alarm or is still wrong, and a different result for another part is no reason to prefer a draft. A
+    statement such as "h(0) = 0.40 m" has no value that shows whether it was corrected: it is taken as kept."""
     judged = [v for v in _values(" ".join(failures)) if v[2] >= 3]
-    if not judged or _missing(judged, alternative):
+    if _missing(judged, alternative):
         return False
 
     def results(text: str) -> list[tuple[float, str, int]]:

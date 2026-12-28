@@ -2482,6 +2482,8 @@ class _Auditor:
                 status, detail = self._restated_in_another_unit(defined[1], b, st.unit) or (status, detail)
                 if status == FAILED and len(terms) == 2 and self._another_setting(defined[1], b, st):
                     status, detail = INCONCLUSIVE, "one of the two values is the question's, the other another setting of it"
+            if status == FAILED and i == 1 and len(terms) == 2 and rel in ("eq", "approx") and self._gives_the_start(a, b):
+                status, detail = INCONCLUSIVE, "the value is the question's; the function was only stated at another moment"
             if quantified is None and rel in ("lt", "gt", "le", "ge") and self._rounding_decides(terms, rels, i, status):
                 status, detail = INCONCLUSIVE, "true or false only because a computed value was rounded"
             if quantified is None and status in ("equation", INCONCLUSIVE):
@@ -2753,13 +2755,25 @@ class _Auditor:
             return None
         return INCONCLUSIVE, f"the two sides differ by the conversion of a value stated in {old.unit}"
 
+    def _gives_the_start(self, a: _Term, b: _Term) -> bool:
+        """"h(0) = 0.40 m" after "h(t) = 0.95 h_ss = 1.4807 m": the second is an equation for one moment t, no constant
+        function. So a start that the question gives is not wrong because of it."""
+        if not isinstance(a.expr, AppliedUndef) or len(a.expr.args) != 1 or not a.expr.args[0].is_number or b.expr is None:
+            return False
+        value = _as_complex(b.expr)
+        return value is not None and any(s.dims != 1 and any(math.isclose(value.real, given, rel_tol=1e-9) for given in (s.value, s.bare))
+                                         for s in self.stated)
+
     def _another_setting(self, name: str, new: _Term, st: _Statement) -> bool:
         """"Q_h = 60 kW" of the question's process and "Q_h = 28.45 kW" as the power it asks for: one letter for two
         settings of the same thing. Both are plain values, one of them is a value with a unit of the question, and they
         do not stand under the same heading."""
         c = canonical_name(name)
         old, now = _as_complex(self.env.values.get(c, sp.nan)), _as_complex(new.expr) if new.expr is not None else None
-        if old is None or now is None or self.env.bound_heading.get(c) in (None, st.context or ""):
+        if old is None or now is None:
+            return False
+        # "Q_in = 0" for the 1.2 L/s of the question: the feed is off from here on, wherever the text says so.
+        if now != 0 and self.env.bound_heading.get(c) in (None, st.context or ""):
             return False
         return any(s.dims != 1 and any(math.isclose(v.real, given, rel_tol=1e-9) for given in (s.value, s.bare))
                    for s in self.stated for v in (old, now))
