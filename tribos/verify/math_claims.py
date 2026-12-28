@@ -83,6 +83,7 @@ logger = logging.getLogger(__name__)
 
 PASSED, FAILED, INCONCLUSIVE, UNSUPPORTED, DEFINITION = "passed", "failed", "inconclusive", "unsupported", "definition"
 CONDITION = "condition"  # "x > 2" for a free x: it says where the next statements hold, and can be neither true nor false
+_ANOTHER_MOMENT = "the value is the question's; the function was only stated at another moment"
 MAX_STATEMENTS = 400
 MAX_TOOL_NUMBERS = 50_000
 
@@ -2483,7 +2484,7 @@ class _Auditor:
                 if status == FAILED and len(terms) == 2 and self._another_setting(defined[1], b, st):
                     status, detail = INCONCLUSIVE, "one of the two values is the question's, the other another setting of it"
             if status == FAILED and i == 1 and len(terms) == 2 and rel in ("eq", "approx") and self._gives_the_start(a, b):
-                status, detail = INCONCLUSIVE, "the value is the question's; the function was only stated at another moment"
+                status, detail = INCONCLUSIVE, _ANOTHER_MOMENT
             if quantified is None and rel in ("lt", "gt", "le", "ge") and self._rounding_decides(terms, rels, i, status):
                 status, detail = INCONCLUSIVE, "true or false only because a computed value was rounded"
             if quantified is None and status in ("equation", INCONCLUSIVE):
@@ -2899,6 +2900,9 @@ class _Auditor:
             if status == FAILED and not self._all_bound(a, b):
                 still.append(item)
                 continue
+            if status == FAILED and len(claim.links) == 1 and rel in ("eq", "approx") and self._gives_the_start(a, b):
+                # "h(0) = 0.40 m ... gives h = h_95": the later equation holds at one moment, not at t = 0.
+                status, detail = INCONCLUSIVE, _ANOTHER_MOMENT
             claim.links[idx].status = status
             claim.links[idx].detail = detail
             changed.add(claim.claim_id)

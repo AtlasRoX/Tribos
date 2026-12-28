@@ -166,6 +166,12 @@ def test_the_start_that_the_question_gives_is_not_wrong():
     assert _failed(after % "0.70", TANK)
 
 
+def test_a_start_that_stands_before_the_later_equation_is_not_wrong():
+    text = r"$h_{95}=1.4807\ \text{m}$. From $h(0)=%s\ \text{m}$ it gives $h=h_{95}$ at $t=3249.3$ s."
+    assert not _failed(text % "0.40", TANK)
+    assert _failed(text % "0.70", TANK)
+
+
 def test_a_feed_that_is_switched_off_does_not_contradict_the_feed():
     for between in ("\n\n### 5. Draining\n", " "):
         text = r"The feed is $Q_{\mathrm{in}}=0.0012\ \mathrm{m^3/s}$." + between + r"After the failure, $Q_{\mathrm{in}}=0$."
