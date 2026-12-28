@@ -658,6 +658,45 @@ def _strip_unit(term: list[Tok]) -> tuple[list[Tok], str]:
     return toks, unit
 
 
+def _in_percent(terms: list[list[Tok]]) -> list[list[Tok]]:
+    """"(3.393/216) x 100 = 1.5708 %": the 100 stands for 100 %. The sign is put where it belongs, on the 100 of every
+    side that leads up to a percentage, so that both sides are the same number."""
+    out = [list(t) for t in terms]
+    is_percent = bool(out) and _is_percentage(out[-1])
+    for i in range(len(out) - 2, -1, -1):
+        at = _factor_hundred(out[i]) if is_percent else None
+        if at is None:
+            is_percent = _is_percentage(out[i])
+        else:
+            out[i].insert(at + 1, Tok("sym", "%"))
+    return out
+
+
+def _is_percentage(toks: list[Tok]) -> bool:
+    plain = [t for t in toks if not (t.kind == "sym" and t.value in ("{", "}", "-", "+"))]
+    return len(plain) == 2 and plain[0].kind == "num" and plain[1].value == "%"
+
+
+def _factor_hundred(toks: list[Tok]) -> int | None:
+    """Where a factor 100 stands in a product of the outermost level that has no percent sign yet."""
+    if any(t.value == "%" for t in toks):
+        return None
+    depth = 0
+    for i, t in enumerate(toks):
+        if t.kind == "sym" and t.value in "{([":
+            depth += 1
+        elif t.kind == "sym" and t.value in "})]":
+            depth -= 1
+        elif depth == 0 and t.kind == "sym" and t.value in ("+", "-") and i:
+            return None
+        elif depth == 0 and t.kind == "num" and t.value in ("100", "100.0"):
+            before, after = toks[i - 1] if i else None, toks[i + 1] if i + 1 < len(toks) else None
+            if any(n is not None and n.value in ("times", "cdot", "*", "×", "·") for n in (before, after)) and (
+                    after is None or after.value not in ("^", ".")):
+                return i
+    return None
+
+
 def _literal_ulp(term: list[Tok]) -> float | None:
     """For a term that is only a number (optionally signed, optionally x 10^n): one unit in its last printed place. A
     percentage with decimals ("1.57%") is as precise as its decimals; a whole one is read as exact, like an integer."""
@@ -2304,7 +2343,7 @@ class _Auditor:
                     sub_st = replace(st, tokens=sub_toks, text=_tex(sub_toks))
                     self.statement(sub_st)
                 return
-        terms = [self.term(t) for t in term_toks]
+        terms = [self.term(t) for t in _in_percent(term_toks)]
         cut = unit_expr(st.unit) if st.unit and terms[-1].size is None and not terms[-1].unit else None
         if cut is not None and terms[-1].expr is not None and terms[-1].expr.is_number:
             terms[-1].size = dimensions(terms[-1].expr * cut)  # "= 148.12 kWh": the unit ended the statement
@@ -2441,6 +2480,8 @@ class _Auditor:
             status, detail = quantified if quantified is not None else self.compare(a, b, rel)
             if status == FAILED and i == 1 and defined and defined[0] == "symbol" and rel in ("eq", "approx"):
                 status, detail = self._restated_in_another_unit(defined[1], b, st.unit) or (status, detail)
+                if status == FAILED and len(terms) == 2 and self._another_setting(defined[1], b, st):
+                    status, detail = INCONCLUSIVE, "one of the two values is the question's, the other another setting of it"
             if quantified is None and rel in ("lt", "gt", "le", "ge") and self._rounding_decides(terms, rels, i, status):
                 status, detail = INCONCLUSIVE, "true or false only because a computed value was rounded"
             if quantified is None and status in ("equation", INCONCLUSIVE):
@@ -2711,6 +2752,17 @@ class _Auditor:
         if unit or before is None or after is None or not off_by_conversion(before.real, after.real, old.unit):
             return None
         return INCONCLUSIVE, f"the two sides differ by the conversion of a value stated in {old.unit}"
+
+    def _another_setting(self, name: str, new: _Term, st: _Statement) -> bool:
+        """"Q_h = 60 kW" of the question's process and "Q_h = 28.45 kW" as the power it asks for: one letter for two
+        settings of the same thing. Both are plain values, one of them is a value with a unit of the question, and they
+        do not stand under the same heading."""
+        c = canonical_name(name)
+        old, now = _as_complex(self.env.values.get(c, sp.nan)), _as_complex(new.expr) if new.expr is not None else None
+        if old is None or now is None or self.env.bound_heading.get(c) in (None, st.context or ""):
+            return False
+        return any(s.dims != 1 and any(math.isclose(v.real, given, rel_tol=1e-9) for given in (s.value, s.bare))
+                   for s in self.stated for v in (old, now))
 
     def _is_bound(self, head: tuple[str, str, tuple[sp.Symbol, ...]]) -> bool:
         kind, name, _ = head
