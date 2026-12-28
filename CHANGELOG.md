@@ -10,6 +10,14 @@
 
 - **sandbox**: A solver run that stops early says so
 
+- **verify**: Rounded minutes are right in every notation
+
+- **verify**: A start stated before the later equation is not marked as wrong
+
+- **verify**: A start the question gives is not marked as wrong
+
+- **verify**: A false alarm no longer replaces a right answer
+
 - **verify**: Correct values of a later stage are not marked as wrong
 
 ## v1.6.6 (2026-12-27)
