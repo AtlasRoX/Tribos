@@ -223,6 +223,7 @@ def audit_units(answer: str, question: str = "", changing: frozenset[str] | None
     bindings: dict[str, Any] = {}
     ambiguous: set[str] = set()
     rounding: dict[str, tuple[float, bool]] = {}
+    asked_at: set[str] = {"t"} if event_times(question) else set()  # "at t = 3600 s": one moment of several, not the value of t
     report: dict[str, Any] = {"checked": 0, "consistent": 0, "inconsistent": [], "not_evaluated": 0}
     statements = _statements(answer)
     for source, items in (("question", _statements(question)), ("answer", statements)):
@@ -236,7 +237,7 @@ def audit_units(answer: str, question: str = "", changing: frozenset[str] | None
                             not math.isclose(float(old.to_base_units().magnitude), float(value.to_base_units().magnitude))):
                         ambiguous.add(name)
                     if (source == "answer" and old.dimensionality == value.dimensionality
-                            and (plain_name(name) in changing or (name == "t" and float(value.magnitude) in events))
+                            and (plain_name(name) in changing or (name == "t" and (name in asked_at or float(value.magnitude) in events)))
                             and abs(float(old.to(value.units).magnitude) - float(value.magnitude))
                             > _printed_tolerance(parts[-1], value)):
                         ambiguous.add(name)  # t = 2.068 s at the top, t = 4.470 s at the ground: two instants

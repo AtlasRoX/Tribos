@@ -1549,6 +1549,7 @@ class _SimVariable(NamedTuple):
     mean: float | None
     unit: str  # the unit the tool stated for this variable ("" when none)
     fixed_point: bool  # an equilibrium value rather than a trajectory
+    t_end: float | None = None  # the time its run ended at
 
 
 def _num_or_none(v: Any) -> float | None:
@@ -1581,8 +1582,9 @@ def simulation_variables(tool_results: dict[str, Any]) -> tuple[list[_SimVariabl
         time_course = True
         solver = data.get("solver") if isinstance(data.get("solver"), dict) else {}
         span = data.get("t_span") or solver.get("t_span")
+        t_end = None
         if isinstance(span, (list, tuple)) and len(span) == 2 and _num_or_none(span[1]) is not None:
-            t_final = float(span[1])
+            t_final = t_end = float(span[1])
         extrema = data.get("extrema") if isinstance(data.get("extrema"), dict) else {}
         for name, s in list(summary.items())[:40]:
             ext = extrema.get(name) if isinstance(extrema.get(name), dict) else {}
@@ -1591,7 +1593,7 @@ def simulation_variables(tool_results: dict[str, Any]) -> tuple[list[_SimVariabl
             out.append(_SimVariable(
                 str(key), str(name), _num_or_none(s.get("initial")), _num_or_none(s.get("final")),
                 min(lows) if lows else None, max(highs) if highs else None, _num_or_none(s.get("mean")),
-                str(units.get(name) or ""), False,
+                str(units.get(name) or ""), False, t_end,
             ))
     return out, time_course, equilibrium, t_final
 
@@ -1624,6 +1626,28 @@ _GOES_ON = re.compile(r"(?:\s|\\[,;:! ])*(?:[/^+×·]|\*\s*[\d\\]|\*[A-Za-z(]|\*
 _DEGREES = re.compile(r"\s*(?:°(?!\s*[CFK])|\^\s*\{?\s*\\circ\s*\}?(?!\s*(?:\\(?:text|mathrm)\s*\{\s*)?[CF]\b)|(?:\\text\s*\{\s*)?deg(?:rees?)?\b)")
 _RATE_OF = re.compile(r"\\d{1,3}ot\s*(?:\{\s*)?$")
 _ARGUMENT_LIST = re.compile(r"[A-Za-z]\w*\s*\([^()]*,\s*$")
+# What links a name to a negative value: without it, the minus of "[T(t)-20]" subtracts.
+_LINKS_VALUE = re.compile(r"[=≈:|~]|[A-Za-z]")
+# Directly before a name: the moment that is asked for ("until h = 0.30 m"), not a result.
+_CONDITION_BEFORE = re.compile(r"\b(?:when|until|once|if|where)\s+[\s$\\(*_]*$", re.IGNORECASE)
+
+
+def _given_in(query: str, value: float, unit_raw: str) -> bool:
+    """Whether the question itself states this value, with the same unit when both name one."""
+    for m in _STATE_NUMBER_RE.finditer(query or ""):
+        parts = number_parts(m.group(2))
+        if parts is None or m.group(3):
+            continue
+        theirs = (m.group(4) or "").strip()
+        given = -parts[0] if m.group(1) else parts[0]
+        if theirs and unit_raw:
+            (u, scale), (mine, my_scale) = cased_unit_key(theirs), cased_unit_key(unit_raw)
+            if u != mine:
+                continue
+            given = given * scale / my_scale
+        if abs(given - value) <= 1e-9 * max(abs(given), abs(value)):
+            return True
+    return False
 
 
 def _state_name_pattern(name: str) -> re.Pattern:
@@ -1642,6 +1666,8 @@ class TribosVerifier:
     # Permitted numerical tolerance against simulator outputs: 5.0% relative error, or 1% of the trajectory's scale
     RELATIVE_NUMERICAL_TOLERANCE = 0.05
     SCALE_NUMERICAL_TOLERANCE = 0.01
+    # For a value at the very time a run ended at ("h(3600) = 1.4993 m"): 0.5% of the trajectory's scale
+    EXACT_NUMERICAL_TOLERANCE = 0.005
 
     # A sentence is considered grounded in a passage when it shares this many distinctive terms
     MIN_SHARED_CLAIM_TERMS = 2
@@ -2087,7 +2113,8 @@ class TribosVerifier:
         # -------------------------------------------------------------
         # 3. NUMERICAL CONSISTENCY: simulated state variables (Dynamis)
         # -------------------------------------------------------------
-        num_passed, num_failed = self._check_simulation_values(response_markdown, tool_results, claims, defects, failed_math)
+        num_passed, num_failed = self._check_simulation_values(response_markdown, tool_results, claims, defects, failed_math,
+                                                              query)
         self._check_equilibrium_wording(response_markdown, tool_results, defects)
 
         # -------------------------------------------------------------
@@ -2501,12 +2528,15 @@ class TribosVerifier:
     # ------------------------------------------------------------------
     def _check_simulation_values(
         self, text: str, tool_results: dict[str, Any], claims: list[ClaimRecord], defects: list[DefectItem],
-        failed_math: list[str],
+        failed_math: list[str], query: str = "",
     ) -> tuple[int, int]:
         """Values the answer gives for a simulated state variable against the computed trajectory: the stated role's
         value (final, initial, peak, minimum, mean, equilibrium) when the answer names one, else the trajectory's
-        range. A unit with an SI prefix is only compared when the tool stated the variable's unit."""
-        variables, _time_course, equilibrium, t_final = simulation_variables(tool_results)
+        range. A unit with an SI prefix is only compared when the tool stated the variable's unit.
+
+        Only what the run covers is judged. The end of one process is the start of the next one, a time after the end
+        of the run was not simulated, and a value that the question gives (a target level) is no result."""
+        variables, _time_course, equilibrium, _t = simulation_variables(tool_results)
         if not variables:
             return 0, 0
         names = list(dict.fromkeys(v.name for v in variables))
@@ -2529,10 +2559,11 @@ class TribosVerifier:
                     continue  # the mathematical audit already judged this line
                 rest = text[m.end(): line_end if line_end >= 0 else len(text)][:120]
                 arg = re.match(r"\s*\(([^()]{0,20})\)", rest)
-                at_final = False
+                at, ended = None, []  # the time in "h(3600)", and the runs that ended at that time
                 if arg:
                     at = number_parts(arg.group(1).strip().lstrip("t= "))
-                    at_final = bool(t_final is not None and at is not None and abs(at[0] - t_final) <= 1e-9 * max(1.0, t_final))
+                    ended = [v for v in mine if at is not None and v.t_end is not None
+                             and abs(at[0] - v.t_end) <= 1e-9 * max(1.0, abs(v.t_end))]
                     rest = rest[arg.end():]
                 cut = len(rest)
                 for pat in others:
@@ -2560,6 +2591,7 @@ class TribosVerifier:
                 value, ulp = parts
                 if sign:
                     value = -value
+                written = value  # as written, before the unit is converted
                 declared = next((v.unit for v in mine if v.unit), "")
                 if degrees:
                     if declared.lower() not in ("rad", "radian", "radians"):
@@ -2574,9 +2606,22 @@ class TribosVerifier:
                         value, ulp = value * scale / dscale, ulp * scale / dscale
                     elif scale != 1.0 or u in ("s", "%", "month", "year"):
                         continue  # a prefixed or time unit for a variable whose unit the tool did not state
+                if sign and not _LINKS_VALUE.search(segment[: nm.start(1)]):
+                    continue  # the 20 of "[T(t) - 20]" is subtracted
                 context = text[max(line_start, m.start() - 60): m.end() + (nm.end() if nm else 0) + 40]
-                role = "final" if at_final else "initial" if arg and arg.group(1).strip() in ("0", "t=0", "t = 0") else next((r for r, pat in _VALUE_ROLE_RES if pat.search(context)), "range")
-                verdict = self._state_verdict(mine, value, ulp, role, equilibrium)
+                role = "final" if ended else "initial" if arg and arg.group(1).strip() in ("0", "t=0", "t = 0") else next((r for r, pat in _VALUE_ROLE_RES if pat.search(context)), "range")
+                ends = [v.t_end for v in mine if v.t_end is not None]
+                if at is not None and ends and at[0] > max(ends) * (1 + 1e-9):
+                    continue  # after the end of every run: neither wrong nor confirmed
+                verdict = self._state_verdict(ended or mine, value, ulp, role, equilibrium, exact=bool(ended))
+                if verdict is not None:
+                    if role == "range" and all(v.fixed_point for v in mine):
+                        continue  # only the steady state was computed, and the answer does not call this value steady
+                    asked = _CONDITION_BEFORE.search(text[line_start:m.start()])
+                    if not ended and (role == "range" or asked) and _given_in(query, written, unit_raw):
+                        continue
+                    if role == "initial" and self._state_verdict(mine, value, ulp, "final", False, exact=True) is None:
+                        continue  # the state in which the next process starts
                 raw = f"{name}: {nm.group(0).strip()}"
                 source = f"tool:{mine[0].source}"
                 if verdict is None:
@@ -2597,20 +2642,22 @@ class TribosVerifier:
                 ))
         return passed, failed
 
-    def _state_verdict(self, runs: list[_SimVariable], value: float, ulp: float, role: str, equilibrium: bool) -> str | None:
-        """None when the value matches one of the runs of this variable for the stated role, else why it does not."""
+    def _state_verdict(self, runs: list[_SimVariable], value: float, ulp: float, role: str, equilibrium: bool,
+                       exact: bool = False) -> str | None:
+        """None when the value matches one of the runs of this variable for the stated role, else why it does not. `exact`: the
+        value is for the very moment the run ended at, so it has to agree to EXACT_NUMERICAL_TOLERANCE of the scale."""
         reasons: list[str] = []
         for v in runs:
             if v.fixed_point and role not in ("equilibrium", "range", "final"):
                 continue
             scale = max(abs(x) for x in (v.lo, v.hi, v.final, v.initial, 1e-12) if x is not None)
-            tol = max(self.SCALE_NUMERICAL_TOLERANCE * scale, 0.55 * ulp)
+            tol = max((self.EXACT_NUMERICAL_TOLERANCE if exact else self.SCALE_NUMERICAL_TOLERANCE) * scale, 0.55 * ulp)
             if role == "equilibrium" and equilibrium and not v.fixed_point:
                 continue  # an equilibrium value is compared with the computed fixed point
             target = {"final": v.final, "initial": v.initial, "max": v.hi, "min": v.lo, "mean": v.mean,
                       "equilibrium": v.final}.get(role)
             if target is not None and not (role == "equilibrium" and not v.fixed_point and equilibrium):
-                if abs(value - target) <= max(tol, self.RELATIVE_NUMERICAL_TOLERANCE * abs(target)):
+                if abs(value - target) <= (tol if exact else max(tol, self.RELATIVE_NUMERICAL_TOLERANCE * abs(target))):
                     return None
                 label = "fixed point" if v.fixed_point else role if role != "equilibrium" else "final"
                 reasons.append(f"the computed {label} value is {target:.4g}")
