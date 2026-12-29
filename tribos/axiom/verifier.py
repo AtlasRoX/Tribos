@@ -27,6 +27,7 @@ import sympy as sp
 
 from . import engine as E
 from .problem import ProblemSpec
+from .safe_expr import quantity_letters
 from .shapes import UnsupportedShapeError
 
 Status = Literal["verified", "partially_verified", "unverified", "refuted"]
@@ -95,7 +96,19 @@ def answers_problem(spec: ProblemSpec, tool: str, args: dict[str, Any]) -> bool:
 
 # Helpers ----------------------------------------------------------------------------------------------------------
 
+def _letters(spec: ProblemSpec | None, *used: str) -> dict[str, sp.Symbol]:
+    """E and I of a problem (and of the texts a tool was given) that uses them as quantities, read as the tools read them."""
+    if spec is None:
+        return {}
+    named = [n for n in (spec.variable, *spec.variables) if n]
+    out: dict[str, sp.Symbol] = {}
+    for text in (spec.expression, *spec.equations, *used):
+        out.update(quantity_letters(text or "", named))
+    return {n: symbol for n, symbol in out.items() if n not in (spec.assumptions or {})}  # those get theirs from the parser
+
+
 def _expr(text: Any, spec: ProblemSpec | None = None, local: dict[str, Any] | None = None) -> sp.Expr:
+    local = {**_letters(spec), **(local or {})}
     return E.safe_parse_expr(str(text), local_dict=local, assumptions=(spec.assumptions or None) if spec else None)
 
 
@@ -133,6 +146,11 @@ def _equivalent(a: sp.Expr, b: sp.Expr) -> bool | None:
         if any(r is False for r in results):
             return False
         return None
+    if isinstance(a, sp.CRootOf) or isinstance(b, sp.CRootOf):  # simplifying their difference takes minutes
+        if a == b or not (a.is_number and b.is_number):
+            return bool(a == b) or None
+        x, y = E._num(a, {}), E._num(b, {})
+        return None if x is None or y is None else bool(abs(x - y) <= 1e-12 * max(1.0, abs(x)))
     try:
         ok, method = E._zero_check(a - b, "equivalence")
         if ok:
@@ -156,7 +174,7 @@ def _proportional(a: sp.Expr, b: sp.Expr) -> bool:
 
 
 def _residual(eq_text: str, spec: ProblemSpec) -> sp.Expr:
-    lhs, rhs, _ = E.safe_parse_equation(eq_text, assumptions=spec.assumptions or None)
+    lhs, rhs, _ = E.safe_parse_equation(eq_text, local_dict=_letters(spec, eq_text), assumptions=spec.assumptions or None)
     if isinstance(lhs, (sp.Tuple, tuple, list)) or isinstance(rhs, (sp.Tuple, tuple, list)):
         if not (isinstance(lhs, (sp.Tuple, tuple, list)) and isinstance(rhs, (sp.Tuple, tuple, list))):
             raise UnsupportedShapeError("Shape mismatch in equation: cannot equate container to scalar")
@@ -223,6 +241,7 @@ def _verify_solve(spec: ProblemSpec, tool: str, args: dict[str, Any], data: dict
     tool_eqs = args.get("equations") or args.get("equation")
     tool_eqs = [tool_eqs] if isinstance(tool_eqs, str) else list(tool_eqs or [])
     originals = [_residual(e, spec) for e in problem_eqs] if problem_eqs else [_residual(e, spec) for e in tool_eqs]
+    letters = _letters(spec, *map(str, tool_eqs))
 
     if problem_eqs:
         tool_res = [_residual(e, spec) for e in tool_eqs]
@@ -242,14 +261,15 @@ def _verify_solve(spec: ProblemSpec, tool: str, args: dict[str, Any], data: dict
     all_satisfy = True
     for sol in sols:
         try:
-            values = {k: _expr(v) for k, v in sol.items()}
+            values = {k: _expr(v, None, letters) for k, v in sol.items()}
         except ValueError:
             all_satisfy = False
             continue
         ok_all = True
         for res in originals:
             scale = 1.0
-            zero = _num_zero(res.subs(_by_name(res, values)), scale)
+            by_symbol = _by_name(res, values)
+            zero = True if E._is_root_of(res, by_symbol) else _num_zero(res.subs(by_symbol), scale)
             if zero is not True:
                 ok_all = False
         if not ok_all:
@@ -332,13 +352,13 @@ def _verify_solve(spec: ProblemSpec, tool: str, args: dict[str, Any], data: dict
                 sym = next(s for s in originals[0].free_symbols if getattr(s, "name", None) == var)
                 full_set = sp.solveset(originals[0], sym, domain=_domain_set(spec, var) or sp.S.Complexes)
             else:
-                full_set = sp.FiniteSet(*[_expr(s[var]) for s in admissible if var in s])
+                full_set = sp.FiniteSet(*[_expr(s[var], None, letters) for s in admissible if var in s])
         except Exception:  # noqa: BLE001 - the text below still states the roots
             full_set = None
     if family:
         text = f"{var} ∈ {pretty_set(full_set)}" if full_set is not None else f"{var} ∈ {family}"
     else:
-        text = "; ".join(", ".join(f"{k} = {v}" for k, v in s.items()) for s in admissible) or "no solutions"
+        text = "; ".join(", ".join(f"{k} = {v}{_in_short(v, letters)}" for k, v in s.items()) for s in admissible) or "no solutions"
     answer = {"text": text, "solutions": admissible, "variables": var_names}
     if full_set is not None:
         answer["set_text"] = pretty_set(full_set)
@@ -347,8 +367,22 @@ def _verify_solve(spec: ProblemSpec, tool: str, args: dict[str, Any], data: dict
     return _finish(checks, unc, answer, complete=complete)
 
 
+def _in_short(value: str, letters: dict[str, sp.Symbol]) -> str:
+    """" ≈ 1.1673" behind a root that nobody can read as it stands: CRootOf(...), or radicals that fill a line."""
+    if "CRootOf" not in value and len(value) < 60:
+        return ""
+    try:
+        number = _expr(value, None, letters)
+        return f" ≈ {_pretty_value(sp.N(number, 6))}" if number.is_number else ""
+    except Exception:  # noqa: BLE001 - the exact form stands alone
+        return ""
+
+
 def _pretty_value(v: sp.Expr) -> str:
-    s = str(sp.sstr(v)).replace("I", "i").replace("sqrt", "√").replace("**", "^").replace("-", "−")
+    s = str(sp.sstr(v))
+    if v.has(sp.I):  # a quantity called I keeps its capital
+        s = re.sub(r"\bI\b", "i", s)
+    s = s.replace("sqrt", "√").replace("**", "^").replace("-", "−")
     s = re.sub(r"\*i\b", "i", s).replace("*", "·")
     return s
 
@@ -422,7 +456,7 @@ def _completeness(res: sp.Expr, spec: ProblemSpec, admissible: list[dict[str, st
     domain = _domain_set(spec, var)
     if domain is None:
         return None, "integer domain", None
-    found = _distinct([_expr(s[var]) for s in admissible if var in s])
+    found = _distinct([_expr(s[var], None, _letters(spec)) for s in admissible if var in s])
     num, den = sp.fraction(sp.together(res))
     try:
         if num.is_polynomial(sym) and domain in (sp.S.Complexes, sp.S.Reals):
@@ -444,8 +478,14 @@ def _completeness(res: sp.Expr, spec: ProblemSpec, admissible: list[dict[str, st
         pass
     try:
         sset = sp.solveset(res, sym, domain=domain)
-    except Exception:  # noqa: BLE001
-        return None, "solveset failed", None
+    except Exception:  # noqa: BLE001 - |x - 3| = 5 has a method for a real unknown only
+        try:
+            if domain is sp.S.Complexes:
+                raise
+            real = sp.Symbol(sym.name, real=True)
+            sset = sp.solveset(res.subs(sym, real), real, domain=domain)
+        except Exception:  # noqa: BLE001
+            return None, "solveset failed", None
     if isinstance(sset, sp.FiniteSet) or sset is sp.S.EmptySet:
         members = list(sset) if isinstance(sset, sp.FiniteSet) else []
         missing = [m for m in members if not any(_equivalent(m, f) for f in found)]
@@ -553,7 +593,7 @@ def _verify_calculus(spec: ProblemSpec, args: dict[str, Any], data: dict[str, An
         checks.append(Check("one-sided limits differ, each checked numerically", ok, 2, f"left {left}, right {right}"))
         return _finish(checks, unc, {"text": result_text, "latex": data.get("latex", ""), "exists": False, "one_sided": sides})
     try:
-        result = _expr(result_text, None, {var_name: var})
+        result = _expr(result_text, None, {**_letters(spec), var_name: var})
     except ValueError:
         checks.append(Check("result parses", False, 2, result_text[:200]))
         return _finish(checks, unc, {"text": result_text})
@@ -645,7 +685,7 @@ def _parse_ode(equation: str, func: str) -> tuple[sp.Basic, sp.Expr, sp.Symbol, 
     m = re.match(r"^\s*([A-Za-z_]\w*)\s*\(\s*([A-Za-z_]\w*)\s*\)\s*$", func or "y(x)")
     fname, vname = (m.group(1), m.group(2)) if m else ("y", "x")
     var, fcls = sp.Symbol(vname), sp.Function(fname)
-    local = {vname: var, fname: fcls}
+    local = {**quantity_letters(equation), vname: var, fname: fcls}
     _, _, eq = E.safe_parse_equation(E._normalize_ode_primes(equation, fname, vname), local_dict=local)
     return eq, fcls(var), var, local
 
@@ -710,14 +750,29 @@ def _matrix(rows: list[list[Any]]) -> sp.Matrix:
     return sp.Matrix([[_expr(c) for c in row] for row in rows])
 
 
+def _nothing_left(difference: sp.Matrix, *terms: sp.Matrix) -> bool:
+    """Whether a matrix of differences is zero: exactly, or against the size of the terms it comes from when a number was
+    rounded to a decimal. M*M^-1 - I of a matrix like [[1.5, 2], [3, 4.1]] leaves 1e-15, not 0."""
+    if not difference.has(sp.Float):
+        return bool(sp.simplify(difference) == sp.zeros(*difference.shape))
+    values = E._fix_parameters(set().union(*(t.free_symbols for t in terms), difference.free_symbols))
+
+    def numbers(m: sp.Matrix) -> list[complex]:
+        return [complex(sp.N(v.subs(values), 20)) for v in m]
+
+    sizes = [sum(abs(v) for v in entry) for entry in zip(*(numbers(t) for t in terms), strict=True)]
+    return all(abs(d) <= 1e-9 * size for d, size in zip(numbers(difference), sizes, strict=True))
+
+
 def _verify_linalg(spec: ProblemSpec, args: dict[str, Any], data: dict[str, Any]) -> Verdict:
     checks: list[Check] = []
     unc: list[str] = []
     op = str(args.get("operation") or spec.linalg_op or "").lower()
-    M = _matrix(spec.matrix or args.get("matrix") or [[0]])
+    M = E._as_fractions(_matrix(spec.matrix or args.get("matrix") or [[0]]))  # 1.5 is meant as 3/2: a rank or pivot is exact
+    size = M.applyfunc(sp.Abs)
     if spec.matrix is not None:
         try:
-            same = _matrix(args.get("matrix") or [[0]]).shape == M.shape and sp.simplify(_matrix(args["matrix"]) - M) == sp.zeros(*M.shape)
+            same = _matrix(args.get("matrix") or [[0]]).shape == M.shape and sp.simplify(E._as_fractions(_matrix(args["matrix"])) - M) == sp.zeros(*M.shape)
         except Exception:  # noqa: BLE001
             same = False
         same_op = spec.linalg_op is None or spec.linalg_op == op
@@ -736,36 +791,39 @@ def _verify_linalg(spec: ProblemSpec, args: dict[str, Any], data: dict[str, Any]
                 total += int(item["multiplicity"])
                 for vec in item["eigenvectors"]:
                     v = sp.Matrix([_expr(c) for c in vec])
-                    ok = ok and sp.simplify(M * v - lam * v) == sp.zeros(n, 1) and v != sp.zeros(n, 1)
+                    ok = ok and E.eigenpair_holds(M, lam, v)
                 parts.append(f"lambda = {item['eigenvalue']} (multiplicity {item['multiplicity']})")
             passed = ok and total == n
             text = "; ".join(parts)
             detail = "M v = lambda v for every eigenpair and multiplicities sum to n"
         elif op == "det":
-            passed = sp.simplify(M.det(method="berkowitz") - _expr(res)) == 0
+            det = sp.Matrix([[M.det(method="berkowitz")]])
+            passed = _nothing_left(det - sp.Matrix([[_expr(res)]]), det)
             detail = "Berkowitz determinant of the original matrix"
         elif op == "inv":
             X = _matrix(res)
-            passed = sp.simplify(M * X - sp.eye(n)) == sp.zeros(n, n)
+            passed = _nothing_left(M * X - sp.eye(n), size * X.applyfunc(sp.Abs))
             detail = "M * M^-1 = I"
         elif op == "solve":
             x = sp.Matrix([_expr(c) for c in res])
             b = sp.Matrix([_expr(c) for c in (spec.rhs_vector or args.get("rhs") or [])])
-            passed = sp.simplify(M * x - b) == sp.zeros(M.rows, 1)
+            passed = _nothing_left(M * x - b, size * x.applyfunc(sp.Abs), b)
             detail = "residual M x - b = 0"
             if data.get("free_parameters"):
                 unc.append(f"infinitely many solutions, parametrised by {', '.join(data['free_parameters'])}")
         elif op == "nullspace":
             vecs = [sp.Matrix([_expr(c) for c in v]) for v in res or []]
-            passed = all(sp.simplify(M * v) == sp.zeros(M.rows, 1) for v in vecs) and len(vecs) == M.cols - M.rank()
+            passed = all(_nothing_left(M * v, size * v.applyfunc(sp.Abs)) for v in vecs) and len(vecs) == M.cols - M.rank()
             detail = "M v = 0 and dim = n - rank"
         elif op == "charpoly":
             lam = sp.Symbol("lambda")  # "lambda" is a Python keyword: rename it before parsing the engine's output
-            passed = sp.expand(_expr(re.sub(r"\blambda\b", "lambda_", str(res)), None, {"lambda_": lam}) - M.charpoly(lam).as_expr()) == 0
+            mine = sp.Poly(_expr(re.sub(r"\blambda\b", "lambda_", str(res)), None, {"lambda_": lam}), lam).all_coeffs()
+            ref = sp.Poly(M.charpoly(lam).as_expr(), lam).all_coeffs()
+            passed = len(mine) == len(ref) and _nothing_left(sp.Matrix(mine) - sp.Matrix(ref), sp.Matrix(ref))
             detail = "det(lambda I - M) recomputed"
         elif op == "rref":
             ref, _ = M.rref()
-            passed = sp.simplify(_matrix(res["rref"]) - ref) == sp.zeros(*M.shape)
+            passed = _nothing_left(_matrix(res["rref"]) - ref, ref)
             detail = "recomputed reduced row echelon form"
         elif op == "svd":
             mine = sorted(complex(_expr(s).evalf(30)).real for s in res["singular_values"])

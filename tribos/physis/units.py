@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 from typing import Any
 
@@ -42,11 +43,54 @@ def _parse_side_expression(ureg: pint.UnitRegistry, s_expr: str) -> pint.Quantit
 _UREG: pint.UnitRegistry | None = None
 
 
+# "m3", "cm4", "ft2": a length or a time with its power written behind it. "H2O" is no such unit.
+_POWER = r"(?:\s?(?:\*\*|\^)?\s?[234]|[²³⁴])?"
+_POWERED = re.compile(r"(?<![\w.])((?:[kcdmunµμ]?m|in|inch|ft|yd|mi|s|kg)|(?<=/)h)([234])(?![0-9])(?=\b|K\b|s\b)")
+# "W/m2K", "W/m K", "J/kg.K", "kg/m-s": everything behind the slash divides, as in every textbook. A "*" is left alone.
+_PER_KELVIN = re.compile(rf"(?<=[A-Za-z)])/\s?((?:m|cm|mm|ft|in){_POWER}|kg|g|k?mol|lbm?)\s?[·⋅.\s-]?\s?(K|°C|degC|°F|degF)\b")
+_HEAT = re.compile(r"\b[kMGmµμu]?[JW]/|\bk?cal/|\bbtu/", re.I)
+_PER_HYPHENS = re.compile(rf"/\s?([A-Za-z]+{_POWER}(?:-[A-Za-z°]+{_POWER})+)")
+_NEGATIVE_POWER = re.compile(r"(?<![\w.])([A-Za-zµμΩ]+)-([1-4])\b")
+_HYPHEN = re.compile(r"(?<=[A-Za-z234)])-(?=[A-Za-z])")
+_POUND_FORCE = re.compile(r"(?<!\w)(?:(ft|in)[-·⋅]?lbf?|lbf?[-·⋅]?(ft|in))(?!\w)")
+_NEWTON_METRE = re.compile(r"(?<!\w)([kMGmµμu]?)N[.·⋅]?(mm|cm|m)(?!\w)")
+_DEGREES = re.compile(r"\bdeg(?:rees?)?\s+([CF])\b")
+
+# Names of trade units that Pint lacks or reads as something else ("cfm" as centifermi).
+_DEFINITIONS = (
+    "gallon_per_minute = gallon / minute = gpm = GPM",
+    "liter_per_minute = liter / minute = lpm = LPM",
+    "cubic_foot_per_minute = foot ** 3 / minute = cfm = CFM",
+    "cubic_foot_per_second = foot ** 3 / second = cfs",
+    "rev = revolution",
+    "lbm = pound",
+    "RPM = revolutions_per_minute",
+    "ton_refrigeration = 12000 * Btu / hour",
+)
+
+
+def read_unit_text(text: str) -> str:
+    """A unit as people write it ("m3/h", "W/m2K", "Nm", "ft-lb", "m s-2") in the notation Pint reads."""
+    text = _DEGREES.sub(r"deg\1", text)
+    text = _POUND_FORCE.sub(lambda m: f"({m[1] or m[2]}*lbf)", text)
+    if _HEAT.search(text):
+        text = _PER_KELVIN.sub(r"/(\1*\2)", text)
+    text = _PER_HYPHENS.sub(lambda m: "/(" + m[1].replace("-", "*") + ")", text)
+    text = _NEGATIVE_POWER.sub(r"\1**-\2", text)
+    text = _HYPHEN.sub("*", text)
+    text = _NEWTON_METRE.sub(r"(\1N*\2)", text)
+    text = _POWERED.sub(r"\1**\2 ", text)
+    return text.strip()
+
+
 def get_unit_registry() -> pint.UnitRegistry:
     """Return a shared Pint UnitRegistry instance."""
     global _UREG
     if _UREG is None:
-        _UREG = pint.UnitRegistry(autoconvert_offset_to_baseunit=True)
+        registry = pint.UnitRegistry(autoconvert_offset_to_baseunit=True, preprocessors=[read_unit_text])
+        for definition in _DEFINITIONS:
+            registry.define(definition)
+        _UREG = registry
     return _UREG
 
 
@@ -100,6 +144,9 @@ def check_dimensional_homogeneity(equation: str) -> dict[str, Any]:
 
 # One-letter SI unit symbols; any other lone letter in a part ("c x'", "k x") is a physical variable, not a unit.
 _SI_LETTERS = frozenset("m s g K A N J W V C F H T L".split())
+# Units of two and more letters that stand beside a bare m2, s2 or h2 when those are powers ("kg*m2/s2").
+_LONG_UNITS = re.compile(r"(?<![A-Za-z_])(?:kg|mg|lb|lbf|slug|k?mol|[kMG]?Pa|[kM]?N|[kMm]?J|[kMGm]?W|[kMG]?Hz|bar|atm|psi|rad|[kcmµμ]m|ft|in|yd|min|ms|"
+                         r"deg[CF]|[km]?[AV]|ohm|Ohm|newton|joule|watt|pascal|meter|metre|second)(?=[\s*/^()·⋅.\d]|$)")
 _FUNCTION_RE = re.compile(r"\b(?:sin|cos|tan|exp|log|ln|sqrt|sinh|cosh|tanh)\s*\(", re.I)
 
 
@@ -108,8 +155,14 @@ def _is_symbolic_term(part: str) -> bool:
     these as units (c = speed of light, k = Boltzmann constant), so they are recognised before parsing."""
     if "'" in part or _FUNCTION_RE.search(part):
         return True
-    for token in re.findall(r"[A-Za-z_]+\d*", part):
-        if re.search(r"[A-Za-z]\d+$", token):  # "F0", "x1": a symbol with an index, not a unit
+    long_unit = any(len(m[0]) > 1 for m in _LONG_UNITS.finditer(part))
+    for found in re.finditer(r"[A-Za-z_]+\d*", part):
+        token = found[0]
+        # "m2*g", "m2 = 5 kg": the second mass. A power of the metre follows a slash or a number, or has a unit beside it.
+        if (re.fullmatch(r"[msh][234]", token) and not long_unit and not re.search(r"(?:/\s*\(?|\d\s*[*·⋅]?\s*)$", part[: found.start()])
+                and not re.match(r"\s*/\s*(?:s|min|h)\b", part[found.end():])):
+            return True
+        if re.search(r"[A-Za-z]\d+$", token) and not _POWERED.fullmatch(token):  # "F0", "x1": a symbol with an index, not a unit
             return True
         if len(token) == 1 and token not in _SI_LETTERS:
             return True
@@ -168,6 +221,20 @@ def _check_equations(text: str) -> dict[str, Any]:
     return check_equation_set(text) if (";" in text or "\n" in text or text.count("=") > 1) else check_dimensional_homogeneity(text)
 
 
+def _turns(source: pint.Unit, target: pint.Unit, ureg: pint.UnitRegistry) -> float:
+    """The factor between an angular speed (rpm, rad/s) and a frequency in hertz. Pint counts the radian as 1 and would
+    make 3000 rpm into 314 Hz."""
+    def cycles(unit: pint.Unit) -> bool:
+        return [name.endswith("hertz") for name in unit._units] == [True]
+
+    def angle(unit: pint.Unit) -> bool:
+        return unit.dimensionality == ureg.hertz.dimensionality and "radian" in ureg.Quantity(1.0, unit).to_base_units().units._units
+
+    if angle(source) and cycles(target):
+        return 1.0 / (2.0 * math.pi)
+    return 2.0 * math.pi if cycles(source) and angle(target) else 1.0
+
+
 def convert_units(
     value: float = 1.0,
     from_unit: str = "",
@@ -199,6 +266,12 @@ def convert_units(
     src_unit_str = (from_unit or "").strip()
     if not src_unit_str:
         raise ValueError("Either 'from_unit' or 'check_equation' must be provided.")
+    note = ""
+    # "F" to "C": no farad becomes a coulomb, so these are the two temperatures.
+    ends = (src_unit_str, (to_unit or "").strip())
+    if ends[0] != ends[1] and set(ends) <= {"C", "F", "K"}:
+        src_unit_str, to_unit = (e if e == "K" else f"deg{e}" for e in ends)
+        note = "C and F were read as degrees Celsius and Fahrenheit (Pint's own C and F are coulomb and farad)."
 
     try:
         qty = ureg.Quantity(float(value), src_unit_str)
@@ -215,7 +288,10 @@ def convert_units(
     if to_unit and to_unit.strip():
         target_str = to_unit.strip()
         try:
-            target_qty = qty.to(target_str)
+            turns = _turns(qty.units, ureg.parse_units(target_str), ureg)
+            if turns != 1.0:
+                note = "One turn is one cycle: 1 Hz = 60 rpm = 2 pi rad/s."
+            target_qty = ureg.Quantity(qty.magnitude * turns, qty.units).to(target_str)
             conv_val = float(target_qty.magnitude)
             conv_unit = f"{target_qty.units:~}" or target_str
             latex_str = f"{target_qty:~L}"
@@ -244,6 +320,8 @@ def convert_units(
         "latex": latex_str,
         "canonical_id": _canonical_unit_id(f"{value}:{src_unit_str}->{to_unit or 'SI'}"),
     }
+    if note:
+        result["note"] = note
     if error_msg:
         result["error"] = error_msg
     if check_equation and check_equation.strip():
@@ -259,4 +337,5 @@ __all__ = [
     "check_equation_set",
     "convert_units",
     "get_unit_registry",
+    "read_unit_text",
 ]

@@ -42,6 +42,11 @@ class Param:
     material: str | None = None  # the material property that fills it ("E", "yield_strength", ...)
     positive: bool = True
     optional: bool = False  # may stay unset (the formulas handle None)
+    more_choices: tuple[str, ...] = ()  # rarer values that are accepted too and named in the description
+
+    @property
+    def accepted(self) -> tuple[str, ...]:
+        return (*self.choices, *self.more_choices)
 
     @property
     def is_choice(self) -> bool:
@@ -98,7 +103,7 @@ class Calculator:
                 {
                     "name": p.name, "unit": p.unit, "description": p.description,
                     "required": p.default is None and p.material is None and not p.optional,
-                    "default": p.default, "choices": list(p.choices) or None, "from_material": p.material,
+                    "default": p.default, "choices": list(p.accepted) or None, "from_material": p.material,
                 }
                 for p in self.params
             ],
@@ -246,6 +251,10 @@ CHOICE_ALIASES: dict[str, dict[str, str]] = {
              "tip_point_load": "point", "concentrated": "point", "concentrated_load": "point", "uniform": "udl",
              "uniform_load": "udl", "distributed": "udl", "uniformly_distributed": "udl",
              "uniformly_distributed_load": "udl"},
+    "end_condition": {"pinned": "pinned_pinned", "both_ends_pinned": "pinned_pinned", "pinned_at_both_ends": "pinned_pinned",
+                      "hinged_hinged": "pinned_pinned", "both_ends_fixed": "fixed_fixed", "fixed_at_both_ends": "fixed_fixed",
+                      "clamped_clamped": "fixed_fixed", "pinned_fixed": "fixed_pinned", "free_fixed": "fixed_free",
+                      "cantilever": "fixed_free"},
 }
 
 
@@ -257,10 +266,28 @@ _DEFAULT_POSITIONS: dict[str, frozenset[str]] = {
     "simply_supported": frozenset({"mid", "middle", "midspan", "mid_span", "center", "centre", "at_midspan",
                                    "at_center", "at_centre", "at_the_center", "at_the_centre"}),
 }
+_DEFAULT_POSITIONS |= dict.fromkeys(("fixed_fixed", "propped_cantilever"), _DEFAULT_POSITIONS["simply_supported"])
 
 
 def _choice_word(raw: Any) -> str:
     return str(raw).strip().lower().replace(" ", "_").replace("-", "_")
+
+
+def support_kind(word: str) -> str | None:
+    """The beam support a description names. A beam held at both ends is far stiffer than a cantilever, so "fixed" alone
+    means a cantilever only when nothing is said about the other end."""
+    held = [k for k in ("fixed", "clamped", "built_in", "encastr") if k in word]
+    if "prop" in word or (held and any(k in word for k in ("pin", "simpl", "roller", "hinge"))):
+        return "propped_cantilever"
+    if "cantilever" in word or (held and "free" in word):  # "cantilever, fixed (built-in) at the wall" holds one end
+        return "cantilever"
+    if held and (any(k in word for k in ("both", "two", "ends", "each_end", "either_end")) or any(word.count(k) > 1 for k in held)):
+        return "fixed_fixed"
+    if held:
+        return "cantilever"
+    if "simpl" in word or "pin" in word:
+        return "simply_supported"
+    return None
 
 
 def _choice_value(name: str, raw: Any, choices: tuple[str, ...]) -> str | None:
@@ -277,10 +304,7 @@ def _choice_value(name: str, raw: Any, choices: tuple[str, ...]) -> str | None:
         elif "udl" in word or "distribut" in word or "uniform" in word:
             guess = "udl"
     elif name == "support":
-        if "cantilever" in word or "fixed" in word:
-            guess = "cantilever"
-        elif "simply" in word or "pin" in word:
-            guess = "simply_supported"
+        guess = support_kind(word)
     return guess if guess in choices else None
 
 
@@ -288,7 +312,7 @@ def _place_descriptions(calc: Calculator, inputs: dict[str, Any]) -> dict[str, A
     """Inputs given as words where the calculator has a named choice or a default: a general key ("type") goes to the
     choices its value names, and a load position that names the default one ("tip") is left to the default. A word that
     fits neither stays as it was, for the normal validation error."""
-    choices = {p.name: p.choices for p in calc.params if p.is_choice}
+    choices = {p.name: p.accepted for p in calc.params if p.is_choice}
     known = {p.name for p in calc.params}
     out = dict(inputs)
     for key in _KIND_KEYS:
@@ -362,7 +386,7 @@ def _resolve_inputs(calc: Calculator, inputs: dict[str, Any], material: str | No
     if unknown:
         raise ValueError(
             f"Unknown input(s) {unknown} for the {calc.id} calculator; its inputs are "
-            + ", ".join(f"{p.name} [{p.unit or '/'.join(p.choices)}]" for p in calc.params) + ". "
+            + ", ".join(f"{p.name} [{p.unit or '/'.join(p.accepted)}]" for p in calc.params) + ". "
             + "Retry with these exact names; a value may carry its unit as a string, for example "
             + _example_inputs(calc) + "."
         )
@@ -388,9 +412,9 @@ def _resolve_inputs(calc: Calculator, inputs: dict[str, Any], material: str | No
             missing.append(p.name)
             continue
         if p.is_choice:
-            choice = _choice_value(p.name, raw, p.choices)
+            choice = _choice_value(p.name, raw, p.accepted)
             if choice is None:
-                raise ValueError(f"Input {p.name!r} must be one of {', '.join(p.choices)}, got {raw!r}.")
+                raise ValueError(f"Input {p.name!r} must be one of {', '.join(p.accepted)}, got {raw!r}.")
             values[p.name] = choice
             table.append({"name": p.name, "value": choice, "unit": "", "source": source, "description": p.description})
             continue
@@ -530,4 +554,41 @@ def run(calc: Calculator, inputs: dict[str, Any] | None, material: str | None = 
     }
 
 
-__all__ = ["Calculator", "Check", "Outcome", "Param", "Reference", "Result", "run", "to_si"]
+_LENGTH_RE = re.compile(r"(\d+(?:\.\d+)?|\.\d+)(?:\s*(?:x|×|by)\s*(\d+(?:\.\d+)?))?\s*(mm|cm|m|in|inches|inch)(?![\w²³⁴^/])")
+_LENGTH_M = {"mm": 1e-3, "cm": 1e-2, "m": 1.0, "in": 0.0254, "inch": 0.0254, "inches": 0.0254}
+_GIVES_I_RE = re.compile(r"\bI(?:_?[a-z]{1,2})?\s*=|second\s+moment|moment\s+of\s+inertia", re.I)
+
+
+def without_unstated_section_sizes(question: str, args: Any, planned: Any = None) -> Any:
+    """The calculator call without a section depth or area that nobody gave.
+
+    A question that gives the second moment of area itself leaves the bending stress open. In a live run the model put
+    an extreme fibre distance of 0.1 m beside I = 8e-6 m^4, and the answer then spoke of "the span-to-depth ratio 20".
+    A size that is in the question (or twice or half of one), or that came from an earlier step, stays."""
+    inputs = args.get("inputs") if isinstance(args, dict) else None
+    if not isinstance(inputs, dict) or not _GIVES_I_RE.search(question or ""):
+        return args
+    written = (planned.get("inputs") if isinstance(planned, dict) else None) or {}
+    names = {key: INPUT_ALIASES.get(key, key) for key in inputs}
+    if "second_moment_of_area" not in names.values():
+        return args
+    lengths = [float(n) * _LENGTH_M[m.group(3)] for m in _LENGTH_RE.finditer(question) for n in m.groups()[:2] if n]
+    drop = []
+    for key, name in names.items():
+        if name not in ("extreme_fibre_distance", "area") or (isinstance(written, dict) and key in written and written[key] != inputs[key]):
+            continue
+        if name == "area":
+            stated = bool(re.search(r"\barea\b(?!\s+moment)|\bA\s*=|(?:mm|cm|m)(?:\^2|²)", re.sub(r"moment\s+of\s+area", "", question)))
+        else:
+            size = re.match(r"\s*([-+.\deE]+)\s*([a-z]*)", str(inputs[key]))
+            try:
+                value = float(size.group(1)) * _LENGTH_M.get(size.group(2) or "m", 1.0) if size else 0.0
+            except ValueError:
+                continue
+            stated = any(math.isclose(value, f * x, rel_tol=1e-3) for x in lengths for f in (0.5, 1.0) if f * x < max(lengths))
+        if not stated:
+            drop.append(key)
+    return {**args, "inputs": {k: v for k, v in inputs.items() if k not in drop}} if drop else args
+
+
+__all__ = ["Calculator", "Check", "Outcome", "Param", "Reference", "Result", "run", "to_si", "without_unstated_section_sizes"]

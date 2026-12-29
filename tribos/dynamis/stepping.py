@@ -20,14 +20,20 @@ from scipy import integrate
 
 from tribos.config.settings import get_float
 
+from .pieces import bounds_of_pieces, inside, lsoda_turn
+
 SOLVERS: dict[str, Any] = {"RK23": integrate.RK23, "RK45": integrate.RK45, "DOP853": integrate.DOP853,
                            "Radau": integrate.Radau, "BDF": integrate.BDF, "LSODA": integrate.LSODA}
 BLOCK = 5_000  # accepted steps between two looks at the pace
 MAX_STEPS = 1_000_000  # every step keeps its interpolant, about 1 kB
 MAX_STEPS_AHEAD = 10_000_000  # at the pace of the last block; ten times the limit, since a run can get faster again
 _VANISHED = 1e-8  # of the largest value of a state
+_ARRIVED = 1e-6  # of the largest value of a condition: where the run cannot go on, this is its zero
+
+STEPS_AHEAD_ON_A_SWITCH = 100_000  # with switches in the equations: at this pace it is worth trying another way to solve them
 
 _deadline: ContextVar[float | None] = ContextVar("tribos_solver_deadline", default=None)
+_steps_ahead: ContextVar[int] = ContextVar("tribos_solver_steps_ahead", default=MAX_STEPS_AHEAD)
 
 
 def time_limit() -> float:
@@ -44,8 +50,22 @@ def one_time_limit() -> Iterator[None]:
         _deadline.reset(token)
 
 
+@contextmanager
+def patience(steps_ahead: int) -> Iterator[None]:
+    """How many steps, at the pace of the last block, may still lie ahead before a run counts as standing still."""
+    token = _steps_ahead.set(steps_ahead)
+    try:
+        yield
+    finally:
+        _steps_ahead.reset(token)
+
+
 class IntegrationStopped(RuntimeError):
     """The run cannot arrive at the end of its time span, or not within its time limit."""
+
+
+class StandsStill(IntegrationStopped):
+    """The steps are so small that the end is out of reach."""
 
 
 def refuse_undefined_start(slopes: np.ndarray, names: Sequence[str]) -> None:
@@ -64,6 +84,7 @@ class Watch:
         self.y: np.ndarray | None = None
         self.largest = np.zeros(len(self.names))
         limit = _deadline.get()
+        self.steps_ahead = _steps_ahead.get()
         self.deadline = time.monotonic() + time_limit() if limit is None else limit
 
     def __call__(self, t: float, y: np.ndarray) -> float:
@@ -74,8 +95,8 @@ class Watch:
             raise IntegrationStopped(f"The integration was stopped at its time limit, {self.where()}. The limit is TRIBOS_SOLVER_TIMEOUT_S.")
         if self.steps % BLOCK == 0:
             pace, self.block_start = (self.t - self.block_start) / BLOCK, self.t
-            if self.steps >= MAX_STEPS or (self.tf - self.t) > pace * MAX_STEPS_AHEAD:
-                raise IntegrationStopped(
+            if self.steps >= MAX_STEPS or (self.tf - self.t) > pace * self.steps_ahead:
+                raise StandsStill(
                     f"The integration stands still {self.where()}: its steps are down to {pace:.1e}, so more time does not help. "
                     + self.advice())
         return 1.0  # as an event of solve_ivp: never zero, so it never triggers
@@ -97,38 +118,114 @@ class Watch:
         return "Use method \"Radau\" if the equations are stiff, or a shorter t_span."
 
 
+TOLERANCE = 1e-10  # absolute, for a state of the size 1 or more
+_MORE_WORK = 20  # times the first run, for the run that knows how small the states are
+_MORE_TIME, _FREE_SECONDS = 3.0, 10.0  # the same in time: three times the first run, but never less than ten seconds
+_ROUNDING = 1e-15  # of the largest state: a smaller state is the rounding error of the others
+
+
+class _TooMuchWork(RuntimeError):
+    pass
+
+
+def sized_tolerances(run: Callable[[Any, Callable[[Any], Any]], tuple[Any, np.ndarray]]) -> tuple[Any, np.ndarray]:
+    """run(atol, counted) with an absolute tolerance that fits the size of each state, and that tolerance. run returns its
+    result and the largest value of each state; it has to wrap the right-hand side in counted.
+
+    With 1e-10 for every state the charge of a 1 pF capacitor, 5e-12 C, is all tolerance: it came out as 0. A state that is
+    only rounding noise cannot meet a tolerance of its own size; the first result then stands."""
+    used, limit, until = 0, None, None
+
+    def counted(function: Any) -> Any:
+        def call(t: float, y: np.ndarray) -> Any:
+            nonlocal used
+            used += 1
+            if limit is not None and (used > limit or (used % 64 == 0 and time.monotonic() > until)):
+                raise _TooMuchWork
+            return function(t, y)
+        return call
+
+    begun = time.monotonic()
+    result, sizes = run(TOLERANCE, counted)
+    until = time.monotonic() + max(_FREE_SECONDS, _MORE_TIME * (time.monotonic() - begun))
+    tolerance = np.full(len(sizes), TOLERANCE)
+    for _ in range(4):
+        fitting = TOLERANCE * np.where(sizes > _ROUNDING * np.max(sizes, initial=0.0), np.minimum(sizes, 1.0), 1.0)
+        if not np.any(tolerance > 100 * fitting):
+            break
+        limit, used = _MORE_WORK * used + 20_000, 0
+        try:
+            result, sizes = run(np.minimum(tolerance, fitting), counted)
+        except RuntimeError:
+            break
+        tolerance = np.minimum(tolerance, fitting)
+    return result, tolerance
+
+
 def run_until(
     function: Callable[[float, np.ndarray], np.ndarray], condition: Callable[..., Any],
     first_crossing: Callable[[Any, Any, float, float], float | None], initial: Sequence[float], t_span: tuple[float, float],
-    method: str, names: Sequence[str], *, rtol: float, atol: float,
-) -> float | None:
+    method: str, names: Sequence[str], *, rtol: float, switches: Sequence[float] = (),
+) -> tuple[float | None, bool]:
     """The first time after the start at which condition(*state) changes its sign, or None. Nothing is integrated beyond the
-    step in which that happens: the equations need not hold there."""
+    step in which that happens: the equations need not hold there. The second value is True when they end at that time."""
+    def run(atol: Any, counted: Callable[[Any], Any]) -> tuple[tuple[float | None, bool], np.ndarray]:
+        with lsoda_turn(method):
+            return _run_until(counted(function), condition, first_crossing, initial, t_span, method, names, rtol, atol, switches)
+
+    return sized_tolerances(run)[0]
+
+
+def _run_until(
+    function: Callable[[float, np.ndarray], np.ndarray], condition: Callable[..., Any],
+    first_crossing: Callable[[Any, Any, float, float], float | None], initial: Sequence[float], t_span: tuple[float, float],
+    method: str, names: Sequence[str], rtol: float, atol: Any, switches: Sequence[float],
+) -> tuple[tuple[float | None, bool], np.ndarray]:
     kind = next((v for k, v in SOLVERS.items() if k.upper() == method.upper()), None)
     if kind is None:
         raise ValueError(f"Unknown method {method!r}. Available: {', '.join(SOLVERS)}.")
     t0, tf = float(t_span[0]), float(t_span[1])
     refuse_undefined_start(function(t0, np.asarray(initial, dtype=float)), names)
-    solver = kind(function, t0, np.asarray(initial, dtype=float), tf, rtol=rtol, atol=atol)
     watch, times, side = Watch(names, t_span), [t0], 0.0
+    watch.largest = np.abs(np.asarray(initial, dtype=float))
+    largest = abs(float(condition(*np.asarray(initial, dtype=float))))
     pieces: list[Any] = []
 
     def crossing() -> float | None:
         path = integrate.OdeSolution(times, pieces, alt_segment=kind in (integrate.BDF, integrate.LSODA))
         return first_crossing(_Path(path), condition, t0, times[-1])
 
-    while solver.status == "running":
-        message = solver.step()
-        if solver.status == "failed":
-            raise RuntimeError(f"ODE integration failed ({message}) {watch.where()}, before the condition was met. {watch.advice()}")
-        watch(solver.t, solver.y)
-        times.append(solver.t)
-        pieces.append(solver.dense_output())
-        now = float(np.sign(float(condition(*solver.y))))
-        if side and now != side and (found := crossing()) is not None:
-            return found
-        side = now or side
-    return crossing()
+    def arrived() -> bool:
+        """Whether the condition is zero where the run cannot go on: a tank that drains by sqrt(h) has no equation below h = 0."""
+        return watch.y is not None and abs(float(condition(*watch.y))) <= _ARRIVED * largest
+
+    state, pieces_of_t = np.asarray(initial, dtype=float), bounds_of_pieces((t0, tf), switches)
+    for k, (start, end) in enumerate(pieces_of_t):
+        here = inside(function, start, end, first=k == 0, last=k == len(pieces_of_t) - 1) if switches else function
+        solver = kind(here, start, state, end, rtol=rtol, atol=atol)
+        while solver.status == "running":
+            message = solver.step()
+            if solver.status == "failed":
+                if arrived():
+                    return (times[-1], True), watch.largest
+                raise RuntimeError(f"ODE integration failed ({message}) {watch.where()}, before the condition was met. {watch.advice()}")
+            if solver.t != times[-1]:  # at a switch LSODA can return without having moved
+                times.append(solver.t)
+                pieces.append(solver.dense_output())
+            try:
+                watch(solver.t, solver.y)
+            except StandsStill:
+                if arrived():
+                    return (times[-1], True), watch.largest
+                raise
+            now = float(condition(*solver.y))
+            largest = max(largest, abs(now)) if np.isfinite(now) else largest
+            now = float(np.sign(now))
+            if side and now != side and (found := crossing()) is not None:
+                return (found, False), watch.largest
+            side = now or side
+        state = solver.y
+    return (crossing(), False), watch.largest
 
 
 class _Path:
@@ -136,4 +233,4 @@ class _Path:
         self.sol = sol
 
 
-__all__ = ["IntegrationStopped", "Watch", "one_time_limit", "refuse_undefined_start", "run_until", "time_limit"]
+__all__ = ["MAX_STEPS_AHEAD", "STEPS_AHEAD_ON_A_SWITCH", "IntegrationStopped", "StandsStill", "Watch", "one_time_limit", "patience", "refuse_undefined_start", "run_until", "sized_tolerances", "time_limit"]

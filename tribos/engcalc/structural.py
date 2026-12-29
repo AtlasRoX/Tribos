@@ -9,7 +9,9 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from .core import Calculator, Check, Outcome, Param, Reference, Result
+import numpy as np
+
+from .core import Calculator, Check, Outcome, Param, Reference, Result, support_kind
 
 # -- Cross-sections ----------------------------------------------------------------------------------------------
 
@@ -71,6 +73,51 @@ def _strength_check(name: str, stress: float, strength: float | None, n_req: flo
 # -- Beam --------------------------------------------------------------------------------------------------------
 
 
+def _elastic_line(support: str, L: float, flexural: float, P: float, a: float, w: float) -> tuple[float, float, float]:
+    """(largest moment, shear and deflection) of a beam under a point load P at x = a and a uniform load w together.
+
+    With the reaction R, the holding moment M0 and the slope at the left end known, the deflection is
+    E I v = E I v'(0) x + M0 x^2/2 - R x^3/6 + P <x - a>^3/6 + w x^4/24.
+    """
+    b, slope = L - a, 0.0
+    if support == "simply_supported":
+        R, M0 = P * b / L + w * L / 2.0, 0.0
+        slope = P * b * (L**2 - b**2) / (6.0 * L) + w * L**3 / 24.0
+    elif support == "cantilever":
+        R, M0 = P + w * L, P * a + w * L**2 / 2.0
+    elif support == "fixed_fixed":
+        R, M0 = P * b**2 * (3.0 * a + b) / L**3 + w * L / 2.0, P * a * b**2 / L**2 + w * L**2 / 12.0
+    else:  # a propped cantilever, held at x = 0
+        R, M0 = P * b * (3.0 * L**2 - b**2) / (2.0 * L**3) + 5.0 * w * L / 8.0, P * a * b * (L + b) / (2.0 * L**2) + w * L**2 / 8.0
+
+    def after(x: float, power: int) -> float:
+        return (x - a) ** power if x > a else 0.0
+
+    def zeros(cubic: list[float], low: float, high: float) -> list[float]:
+        return [float(r.real) * L for r in np.roots(np.trim_zeros(cubic, "f")) if abs(r.imag) < 1e-7 and low <= r.real * L <= high]
+
+    # v'(x) L^0..3 as a polynomial in x/L, on each side of the point load
+    left = [w * L**3 / 6.0, -R * L**2 / 2.0, M0 * L, slope]
+    right = [left[0], left[1] + P * L**2 / 2.0, left[2] - P * a * L, left[3] + P * a**2 / 2.0]
+    places = {0.0, a, L, *zeros(left, 0.0, a), *zeros(right, a, L)}
+    turns = [x for x, side in ((R / w, 0.0), ((R - P) / w, a)) if side <= x <= (a if side == 0.0 else L)] if w else []
+    moment = max(abs(-M0 + R * x - P * after(x, 1) - w * x**2 / 2.0) for x in (0.0, a, L, *turns))
+    shear = max(abs(R), abs(R - w * a), abs(R - P - w * a), abs(R - P - w * L))
+    deflection = max(abs(slope * x + M0 * x**2 / 2.0 - R * x**3 / 6.0 + P * after(x, 3) / 6.0 + w * x**4 / 24.0) for x in places)
+    return moment, shear, deflection / flexural
+
+
+_LINE_FORMULAS: dict[tuple[str, str], list[str]] = {
+    ("fixed_fixed", "point"): ["M_end = P a b^2 / L^2 (the end nearer the load governs)",
+                               "delta_max = 2 P a^3 b^2 / (3 E I (3a + b)^2), a >= b",
+                               "(midspan: delta = P L^3 / (192 E I), M = P L / 8)"],
+    ("fixed_fixed", "udl"): ["M_end = w L^2 / 12", "delta_max = w L^4 / (384 E I)"],
+    ("propped_cantilever", "point"): ["M_fixed = P a b (L + b) / (2 L^2), a from the fixed end",
+                                      "R_prop = P a^2 (3L - a) / (2 L^3)", "delta_max where the slope of the elastic line is zero"],
+    ("propped_cantilever", "udl"): ["M_fixed = w L^2 / 8", "delta_max = w L^4 / (184.6 E I) at 0.5785 L from the fixed end"],
+}
+
+
 def beam(v: dict[str, Any]) -> Outcome:
     L, E = v["length"], v["elastic_modulus"]
     sec = section_properties(v)
@@ -78,12 +125,7 @@ def beam(v: dict[str, Any]) -> Outcome:
     
     # Normalize unambiguous support and load descriptions (e.g. 'tip point load' -> 'point')
     support_raw = str(v.get("support") or "simply_supported").lower().strip()
-    if "cantilever" in support_raw or "fixed" in support_raw:
-        support = "cantilever"
-    elif "simply" in support_raw or "pin" in support_raw:
-        support = "simply_supported"
-    else:
-        support = support_raw
+    support = support_kind(support_raw.replace(" ", "_").replace("-", "_")) or support_raw
 
     load_raw = str(v.get("load") or "point").lower().strip()
     if "point" in load_raw or "tip" in load_raw:
@@ -94,11 +136,29 @@ def beam(v: dict[str, Any]) -> Outcome:
         load = load_raw
 
     out = Outcome(results=[])
-    if load == "point":
-        P_val = v.get("point_load")
-        if P_val is None:
-            # Fallback to P or load_value if given
-            P_val = v.get("P") if v.get("P") is not None else v.get("load_value")
+    P_val = v.get("point_load")
+    if P_val is None:
+        # Fallback to P or load_value if given
+        P_val = v.get("P") if v.get("P") is not None else v.get("load_value")
+    if load == "point" and P_val is None and v.get("distributed_load") is not None:
+        load = "udl"
+        out.notes.append("Only a distributed load was given, so the uniform load case was computed.")
+    both = P_val is not None and v.get("distributed_load") is not None
+    if both or (support in ("fixed_fixed", "propped_cantilever") and (P_val if load == "point" else v.get("distributed_load")) is not None):
+        P = float(P_val) if both or load == "point" else 0.0
+        w = float(v["distributed_load"]) if both or load == "udl" else 0.0
+        a = v.get("load_position") if P else None
+        a = (L if support == "cantilever" else L / 2.0) if a is None else a
+        if not 0.0 < a <= L or (a == L and support != "cantilever"):
+            raise ValueError("load_position must lie between the supports (0 < a < L)." if support != "cantilever" else
+                             "load_position (from the fixed end) must satisfy 0 < a <= L.")
+        M, V, delta = _elastic_line(support, L, E * inertia, P, a, w)
+        if both:
+            out.formulas.append("E I v = E I v'(0) x + M_0 x^2/2 - R x^3/6 + P <x - a>^3/6 + w x^4/24 (superposition)")
+            out.notes.append("The point load and the distributed load act together.")
+        else:
+            out.formulas += _LINE_FORMULAS[(support, load)]
+    elif load == "point":
         if P_val is None:
             raise ValueError("A point load needs point_load (N).")
         P = float(P_val)
@@ -170,16 +230,18 @@ def beam(v: dict[str, Any]) -> Outcome:
 BEAM = Calculator(
     id="beam",
     title="Beam deflection and bending stress",
-    summary="Simply supported or cantilever beam under a point load or a uniformly distributed load.",
+    summary="Simply supported, cantilever, fixed-fixed or propped beam under a point load, a uniformly distributed load or both.",
     reference=Reference("Roark's Formulas for Stress and Strain, 7th ed. (Young & Budynas)",
-                        "Table 8.1, cases 1a, 2a (cantilever) and 1e, 2e (simply supported)"),
+                        "Table 8.1, cases 1a, 2a (cantilever), 1c, 2c (propped), 1d, 2d (fixed) and 1e, 2e (simply supported)"),
     params=(
-        Param("support", "", "Support condition.", default="simply_supported", choices=("simply_supported", "cantilever")),
-        Param("load", "", "Load type.", default="point", choices=("point", "udl")),
+        Param("support", "", "Support condition; also fixed_fixed (both ends held) and propped_cantilever (one end held, the "
+              "other simply supported).", default="simply_supported", choices=("simply_supported", "cantilever"),
+              more_choices=("fixed_fixed", "propped_cantilever")),
+        Param("load", "", "Load type (with point_load and distributed_load both given, they act together).", default="point", choices=("point", "udl")),
         Param("length", "m", "Span L."),
         Param("point_load", "N", "Point load P (load='point').", optional=True),
-        Param("load_position", "m", "Point-load position a: from the left support (simply supported, default midspan) "
-              "or from the fixed end (cantilever, default the free end).", optional=True),
+        Param("load_position", "m", "Point-load position a: from the left support (default midspan) "
+              "or from the fixed end (cantilever, default the free end; propped cantilever, default midspan).", optional=True),
         Param("distributed_load", "N/m", "Uniformly distributed load w (load='udl').", optional=True),
         Param("elastic_modulus", "Pa", "Young's modulus E.", material="E"),
         *SECTION_PARAMS,
@@ -200,37 +262,43 @@ END_CONDITIONS = {"pinned_pinned": 1.0, "fixed_free": 2.0, "fixed_pinned": 0.699
 
 
 def buckling(v: dict[str, Any]) -> Outcome:
-    L, E, sy = v["length"], v["elastic_modulus"], v["yield_strength"]
+    L, E, sy = v["length"], v["elastic_modulus"], v.get("yield_strength")
     sec = section_properties(v)
-    if not sec["A"]:
-        raise ValueError("Column buckling needs the cross-section area (a shape, or area for a custom section).")
-    A, inertia = float(sec["A"]), float(sec["I"] or 0.0)
-    K = v.get("effective_length_factor") or END_CONDITIONS[v["end_condition"]]
-    r = math.sqrt(inertia / A)
-    slenderness = K * L / r
-    transition = math.sqrt(2.0 * math.pi**2 * E / sy)
+    A, inertia = sec["A"], float(sec["I"] or 0.0)
     out = Outcome(results=[])
-    if slenderness >= transition:
-        sigma_cr = math.pi**2 * E / slenderness**2
-        regime = "Euler (long column)"
-    else:
-        sigma_cr = sy - (sy * slenderness / (2.0 * math.pi)) ** 2 / E
+    b, h = v.get("width"), v.get("height")
+    if b is not None and h is not None and h > b and math.isclose(inertia, b * h**3 / 12.0):
+        inertia = h * b**3 / 12.0
+        out.notes.append("The column buckles about its weaker axis, so I = h b^3 / 12 with the smaller side cubed.")
+    K = v.get("effective_length_factor") or END_CONDITIONS[v["end_condition"]]
+    r = math.sqrt(inertia / A) if A else None
+    slenderness = K * L / r if r else None
+    transition = math.sqrt(2.0 * math.pi**2 * E / sy) if sy else None
+    regime = "Euler (long column)"
+    P_cr = math.pi**2 * E * inertia / (K * L) ** 2
+    if slenderness is not None and transition is not None and sy and A and slenderness < transition:
+        P_cr = (sy - (sy * slenderness / (2.0 * math.pi)) ** 2 / E) * A
         regime = "Johnson (intermediate column)"
-    P_cr = sigma_cr * A
     out.formulas += [
         "r = sqrt(I / A), slenderness = K L / r, transition (S_y / 2 point) C_c = sqrt(2 pi^2 E / S_y)",
         "Euler (KL/r >= C_c): P_cr = pi^2 E I / (K L)^2",
         "Johnson (KL/r < C_c): sigma_cr = S_y - (S_y KL/r / (2 pi))^2 / E",
     ]
-    out.results += [
-        Result("critical_load", f"Critical load ({regime})", P_cr, "N", "kN"),
-        Result("critical_stress", "Critical stress", sigma_cr, "Pa", "MPa"),
-        Result("slenderness_ratio", "Slenderness ratio KL/r", slenderness, "1"),
-        Result("transition_slenderness", "Transition slenderness C_c", transition, "1"),
-        Result("effective_length_factor", "Effective-length factor K", K, "1"),
-    ]
-    out.notes.append(f"KL/r = {slenderness:.4g} is {'above' if slenderness >= transition else 'below'} C_c = "
-                     f"{transition:.4g}, so the {regime.split(' ')[0]} formula applies.")
+    out.results.append(Result("critical_load", f"Critical load ({regime})", P_cr, "N", "kN"))
+    if A:
+        out.results.append(Result("critical_stress", "Critical stress", P_cr / A, "Pa", "MPa"))
+    if slenderness is not None:
+        out.results.append(Result("slenderness_ratio", "Slenderness ratio KL/r", slenderness, "1"))
+    if transition is not None:
+        out.results.append(Result("transition_slenderness", "Transition slenderness C_c", transition, "1"))
+    out.results.append(Result("effective_length_factor", "Effective-length factor K", K, "1"))
+    if slenderness is not None and transition is not None:
+        out.notes.append(f"KL/r = {slenderness:.4g} is {'above' if slenderness >= transition else 'below'} C_c = "
+                         f"{transition:.4g}, so the {regime.split(' ')[0]} formula applies.")
+    else:
+        lacking = " and ".join(n for n, given in (("the yield strength (or a material)", sy), ("the cross-section area", A)) if not given)
+        out.warnings.append(f"This is the Euler load. Without {lacking} it is not checked whether the column is slender enough "
+                            "for it; a stocky column fails at a smaller load (Johnson formula).")
     if v.get("effective_length_factor") is None and v["end_condition"] != "pinned_pinned":
         out.notes.append("K is the theoretical value; design codes recommend larger ones for imperfect fixity "
                          "(e.g. AISC: 2.1 fixed-free, 0.80 fixed-pinned, 0.65 fixed-fixed).")
@@ -241,9 +309,10 @@ def buckling(v: dict[str, Any]) -> Outcome:
         out.results.append(Result("safety_factor", "Safety factor against buckling", n, "1"))
         out.checks.append(Check("buckling", n >= n_req, f"P_cr / P = {n:.3g} against {n_req:.3g} required",
                                 utilisation=n_req / n))
-    out.validity.append(Check("slenderness", slenderness >= 10.0,
-                              f"KL/r = {slenderness:.3g}; below about 10 the member is a short block and crushing, "
-                              "not buckling, governs"))
+    if slenderness is not None:
+        out.validity.append(Check("slenderness", slenderness >= 10.0,
+                                  f"KL/r = {slenderness:.3g}; below about 10 the member is a short block and crushing, "
+                                  "not buckling, governs"))
     return out
 
 
@@ -258,14 +327,15 @@ BUCKLING = Calculator(
         Param("end_condition", "", "End condition (sets K).", default="pinned_pinned", choices=tuple(END_CONDITIONS)),
         Param("effective_length_factor", "1", "Effective-length factor K (overrides the end condition).", optional=True),
         Param("elastic_modulus", "Pa", "Young's modulus E.", material="E"),
-        Param("yield_strength", "Pa", "Yield strength S_y.", material="yield_strength"),
+        Param("yield_strength", "Pa", "Yield strength S_y (without it only the Euler load is given).", material="yield_strength",
+              optional=True),
         *SECTION_PARAMS,
         Param("axial_load", "N", "Applied axial load P, for the safety factor.", optional=True),
         Param("required_safety_factor", "1", "Required safety factor against buckling.", default=2.0),
     ),
     compute=buckling,
-    assumptions=("Straight, prismatic column", "Central (concentric) load", "Buckling about the weaker axis is the "
-                 "section's I (give the minimum I)"),
+    assumptions=("Straight, prismatic column", "Central (concentric) load", "Buckling about the weaker axis "
+                 "(for a custom section give the minimum I)"),
     keywords=("column", "buckling", "euler", "johnson", "critical load", "slenderness", "strut"),
 )
 

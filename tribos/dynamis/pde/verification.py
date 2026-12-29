@@ -47,13 +47,20 @@ def convergence_table(
     exact: list[np.ndarray] | None,
     reported_level: int,
     expected_order: int,
+    size: float = 0.0,
+    compared: list[np.ndarray] | None = None,
 ) -> dict[str, Any]:
-    """The convergence study of solutions on nested grids (coarsest first), for the reported level."""
-    scale = max(float(np.max(np.abs(f))) for f in fields) or 1.0
+    """The convergence study of solutions on nested grids (coarsest first), for the reported level.
+
+    `size` is the largest value the field takes over the run, for a wave that passes through zero at the end; `compared`
+    marks the nodes of each level that take part.
+    """
+    scale = max(size, *(float(np.max(np.abs(f))) for f in fields)) or 1.0
+    used = compared or [np.ones(f.shape, dtype=bool) for f in fields]
     differences = [
-        float(np.max(np.abs(fields[k] - restrict(fields[k + 1], fields[k].shape)))) for k in range(len(fields) - 1)
+        float(np.max(np.abs(fields[k] - restrict(fields[k + 1], fields[k].shape))[used[k]])) for k in range(len(fields) - 1)
     ]
-    errors = [float(np.max(np.abs(f - e))) for f, e in zip(fields, exact, strict=True)] if exact else None
+    errors = [float(np.max(np.abs(f - e)[m])) for f, e, m in zip(fields, exact, used, strict=True)] if exact else None
     measure = errors if errors is not None else differences
     rows: list[dict[str, Any]] = []
     for k, (n, h) in enumerate(zip(points, spacings, strict=True)):

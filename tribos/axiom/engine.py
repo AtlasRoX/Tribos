@@ -17,10 +17,11 @@ import re
 from typing import Any, Literal
 
 import mpmath
+import numpy as np
 import sympy as sp
 
 from .safe_expr import SAFE_NAMES as _SAFE_LOCALS
-from .safe_expr import TRANSFORMATIONS, check_math_text, parse_math
+from .safe_expr import TRANSFORMATIONS, check_math_text, parse_math, quantity_letters
 from .shapes import UnsupportedShapeError, extract_free_symbols, to_sympy_container
 from .solve_domain import solve_domain, unknown_domain
 
@@ -324,8 +325,12 @@ def axiom_solve(
     all_free: list[sp.Symbol] = []
     seen_names: set[str] = set()
 
+    asked = variables.split(",") if isinstance(variables, str) else list(variables or ())
+    letters = quantity_letters("", [str(v).strip() for v in asked])
     for eq_str in eq_list:
-        lhs, rhs, _ = safe_parse_equation(eq_str)
+        letters |= quantity_letters(str(eq_str))
+    for eq_str in eq_list:
+        lhs, rhs, _ = safe_parse_equation(eq_str, local_dict=letters)
         if isinstance(lhs, (sp.Tuple, tuple, list)) or isinstance(rhs, (sp.Tuple, tuple, list)):
             if not (isinstance(lhs, (sp.Tuple, tuple, list)) and isinstance(rhs, (sp.Tuple, tuple, list))):
                 raise UnsupportedShapeError("Shape mismatch in equation: cannot equate container to scalar")
@@ -388,11 +393,25 @@ def axiom_solve(
         if real_map:
             residual_exprs = [r.subs(real_map) for r in residual_exprs]
             target_syms = [real_map.get(s, s) for s in target_syms]
-    raw_solutions = sp.solve(residual_exprs, target_syms, dict=True)
+    try:
+        raw_solutions = None
+        if len(residual_exprs) == 1 and len(target_syms) == 1:
+            raw_solutions = _roots_of_a_long_polynomial(residual_exprs[0], target_syms[0])
+        if raw_solutions is None:
+            raw_solutions = sp.solve(residual_exprs, target_syms, dict=True)
+    except NotImplementedError as exc:
+        if not want_real and "not real or imaginary" in str(exc):  # Abs(x - 3) = 5 has a method for real unknowns only
+            return axiom_solve(equations, variables, "real")
+        raise NotImplementedError(
+            f"could not solve {', '.join(eq_list)[:200]} in closed form. " + (
+                "axiom_nsolve finds the real roots of one equation in an interval (equation, variable, lower, upper), when every "
+                "other quantity has its number." if len(residual_exprs) == 1 else
+                "dynamis_root_find solves a system numerically from an initial_guess, with the numbers in parameters.")) from exc
     if len(residual_exprs) == 1 and len(target_syms) == 1:
         raw_solutions = _complete_polynomial_roots(residual_exprs[0], target_syms[0], want_real, raw_solutions)
 
     solutions_out: list[dict[str, str]] = []
+    numeric_out: list[dict[str, str]] = []
     solutions_latex: list[dict[str, str]] = []
     residuals_out: list[list[str]] = []
     all_verified = True
@@ -416,6 +435,9 @@ def axiom_solve(
         sol_residuals: list[str] = []
         sol_ok = True
         for res_expr in residual_exprs:
+            if _is_root_of(res_expr, sol):
+                sol_residuals.append("0")
+                continue
             subbed = res_expr.subs(sol)
             simp = sp.simplify(subbed)
             is_zero = bool(simp == 0)
@@ -433,6 +455,7 @@ def axiom_solve(
         if not sol_ok:
             all_verified = False
         solutions_out.append(sol_str)
+        numeric_out.append(_in_numbers(sol))
         solutions_latex.append(sol_ltx)
         residuals_out.append(sol_residuals)
 
@@ -459,6 +482,7 @@ def axiom_solve(
         "variables": [str(s) for s in target_syms],
         "domain": norm_domain,
         "solutions": solutions_out,
+        **({"numeric_solutions": [n or s for n, s in zip(numeric_out, solutions_out, strict=True)]} if any(numeric_out) else {}),
         "latex": latex_summary,
         "verified": verified,
         "residuals": residuals_out,
@@ -469,6 +493,64 @@ def axiom_solve(
         **({"domain_undecided": undecided} if undecided else {}),
         "canonical_id": cid,
     }
+
+
+def _is_root_of(expr: sp.Expr, solution: dict[sp.Basic, sp.Basic]) -> bool:
+    """Whether a CRootOf solves the equation, by division: its polynomial divides the numerator. Substituting it and
+    simplifying took two and a half minutes for x^5 - x - 1 = 0."""
+    if len(solution) != 1:
+        return False
+    (sym, root), = solution.items()
+    if not isinstance(root, sp.CRootOf):
+        return False
+    try:
+        numerator, denominator = sp.fraction(sp.together(expr))
+        minimal = sp.Poly(root.poly.as_expr(), root.poly.gen).replace(sym)
+        return sp.rem(sp.Poly(numerator, sym), minimal).is_zero and not sp.rem(sp.Poly(denominator, sym), minimal).is_zero
+    except (sp.PolynomialError, sp.CoercionFailed, NotImplementedError):
+        return False
+
+
+def _in_numbers(solution: dict[sp.Basic, sp.Basic]) -> dict[str, str]:
+    """The decimal value of each solution that is a number written in roots, logarithms or CRootOf; {} for plain ones."""
+    out: dict[str, str] = {}
+    for name, value in solution.items():
+        if value.free_symbols or value.is_Rational or value.is_Float:
+            continue
+        try:
+            number = value.poly.nroots(n=15)[value.index] if isinstance(value, sp.CRootOf) else value.evalf(15)
+        except Exception:  # noqa: BLE001 - the exact form stands alone
+            continue
+        if str(number) != str(value):
+            out[str(name)] = str(number)
+    return out
+
+
+def _roots_of_a_long_polynomial(expr: sp.Expr, sym: sp.Symbol) -> list[dict[sp.Basic, sp.Basic]] | None:
+    """The roots of a polynomial in one unknown that has a quartic factor without a short form; None for any other equation.
+    The formula in radicals fills a page for x^4 + x + 1, and simplifying its residual took more than 90 seconds."""
+    try:
+        num, den = sp.fraction(sp.together(expr))
+        if not num.is_polynomial(sym) or num.free_symbols - {sym} or den.free_symbols - {sym}:
+            return None
+        decimals = num.has(sp.Float)
+        poly = sp.Poly(sp.nsimplify(num, rational=True) if decimals else num, sym)
+        if poly.degree() < 4 or not all(c.is_Rational for c in poly.all_coeffs()):
+            return None
+        factors = [p for p, _ in poly.factor_list()[1]]
+
+        def is_long(p: sp.Poly) -> bool:
+            if p.degree() != 4:
+                return p.degree() > 4
+            shifted = p.compose(sp.Poly(sym - p.all_coeffs()[1] / (4 * p.LC()), sym))
+            return shifted.coeff_monomial(sym) != 0  # otherwise a quadratic in (x - a)^2
+
+        if not any(p.degree() == 4 and is_long(p) for p in factors):
+            return None
+        roots = [r for p in factors for r in (p.all_roots(radicals=False) if is_long(p) else sp.solve(p.as_expr(), sym))]
+        return [{sym: r.evalf(15) if decimals else r} for r in roots if den.subs(sym, r) != 0]
+    except (sp.PolynomialError, sp.CoercionFailed, NotImplementedError):
+        return None
 
 
 def _complete_polynomial_roots(
@@ -551,13 +633,120 @@ def _num(expr: sp.Basic, subs: dict[sp.Symbol, Any]) -> complex | None:
     return val if math.isfinite(val.real) and math.isfinite(val.imag) else None
 
 
+def quadrature_points(integrand: sp.Expr, var_sym: sp.Symbol, low: sp.Expr, up: sp.Expr) -> list[sp.Expr]:
+    """The bounds, and between them the places a quadrature rule has to know: the kinks of |x - 1|, the poles, the edges
+    of a case, and a narrow bell-shaped peak with its surroundings."""
+    kinks: set[sp.Expr] = {sp.denom(sp.together(integrand))}
+    kinks |= {f.args[0] for f in integrand.atoms(sp.Abs, sp.sign, sp.Heaviside)}
+    kinks |= {r.lhs - r.rhs for r in integrand.atoms(sp.core.relational.Relational)}
+    kinks |= {a - b for f in integrand.atoms(sp.Max, sp.Min) for a in f.args for b in f.args if a != b}
+    found: list[sp.Expr] = []
+
+    def zeros(expr: sp.Expr) -> list[sp.Expr]:
+        # |x - 1|^(-1/2) has its kink inside a power, and so does the denominator sqrt(|x - 1|)
+        for part in sp.Mul.make_args(expr):
+            base = part.as_base_exp()[0]
+            base = base.args[0] if isinstance(base, sp.Abs) else base
+            if base.has(var_sym) and base.is_polynomial(var_sym):
+                try:
+                    found.extend(r for r in sp.Poly(base, var_sym).nroots(n=30) if r.is_real)
+                except (sp.PolynomialError, ValueError, mpmath.NoConvergence):
+                    pass
+        return found
+
+    for kink in kinks:
+        zeros(kink)
+    for exponent in [f.args[0] for f in integrand.atoms(sp.exp)]:
+        if exponent.is_polynomial(var_sym) and sp.degree(exponent, var_sym) == 2:
+            curve = sp.diff(exponent, var_sym, 2)
+            if curve.is_number and curve < 0:
+                peak, width = -sp.diff(exponent, var_sym).subs(var_sym, 0) / curve, 1 / sp.sqrt(-curve)
+                found += [peak - 12 * width, peak, peak + 12 * width]
+    between = sorted({sp.N(z, 30) for z in found if z.is_number and z.is_real and bool(z > low) and bool(z < up)})
+    return [low, *between[:40], up]
+
+
+def diverges_at(f_mp: Any, points: list[sp.Expr]) -> sp.Expr | None:
+    """The first of the points where the integrand grows like 1/|x - p| or faster, so that no integral across or up to it
+    exists. The two halves of 1/x cancel around 0, and both quadrature rules would then agree on a value."""
+    with mpmath.workdps(50):
+        for k, p in enumerate(points):
+            if not p.is_finite:
+                continue
+            at = mpmath.mpf(str(sp.N(p, 45)))
+            for side in ((1,) if k == 0 else (-1,) if k == len(points) - 1 else (-1, 1)):
+                try:
+                    near, nearer, nearest = (abs(f_mp(at + side * mpmath.mpf(10) ** -n)) * mpmath.mpf(10) ** -n for n in (8, 16, 24))
+                except Exception:  # noqa: BLE001 - no value there: the quadrature decides
+                    continue
+                if not (nearer > 0.4 * near and nearer > 0):
+                    continue
+                # x^-0.98 loses the same share from step to step and has an integral; 1/(x log x) loses less and less.
+                if nearer < 0.9999 * near and abs(nearest / nearer - nearer / near) < 1e-3:
+                    continue
+                return p
+    return None
+
+
+def quad_from_steep_ends(integrand: sp.Expr, var_sym: sp.Symbol, points: list[sp.Expr], method: str = "tanh-sinh") -> Any:
+    """The integral over the pieces between the points when the integrand grows like |x - p|^-a with a from 0.55 to 1 at one
+    of them; None when it does not. A rule in x itself never sees the last 1e-30 before p, where x^-0.98 has a quarter of
+    its area. With |x - p| = u^k the integrand is smooth in u."""
+    pieces: list[tuple[Any, Any, int]] = []
+    steep = False
+    for low, up in zip(points, points[1:], strict=False):
+        if not low.is_finite and not up.is_finite:
+            return None
+        middle = low + 1 if not up.is_finite else up - 1 if not low.is_finite else (low + up) / 2
+        for end, side in ((low, 1), (up, -1)):
+            if not end.is_finite:
+                f = sp.lambdify(var_sym, integrand, modules="mpmath")
+                at = mpmath.mpf(str(sp.N(middle, 30)))
+                pieces.append((f, [at, mpmath.inf] if end == sp.oo else [-mpmath.inf, at], 1))
+                continue
+            f = sp.lambdify(var_sym, integrand.subs(var_sym, end + side * var_sym), modules="mpmath")
+            near, nearer = (abs(f(mpmath.mpf(10) ** -n)) * mpmath.mpf(10) ** -n for n in (8, 16))
+            left = -mpmath.log10(nearer / near) / 8 if near > 0 and nearer > 0 else mpmath.mpf(1)  # 1 - a
+            k = int(mpmath.ceil(2 / left)) if 0 < left < 0.45 else 1
+            steep = steep or k > 1
+            pieces.append((f, [mpmath.mpf(0), mpmath.mpf(str(sp.N(abs(middle - end), 30))) ** (mpmath.mpf(1) / k)], k))
+    if not steep:
+        return None
+    return mpmath.fsum(mpmath.quad((lambda u, f=f, k=k: f(u ** k) * k * u ** (k - 1)) if k > 1 else f, span, method=method)
+                       for f, span, k in pieces)
+
+
+def _wave_number(integrand: sp.Expr, var_sym: sp.Symbol) -> sp.Expr | None:
+    """w of a factor sin(w x + c) or cos(w x + c); None when there is none or more than one."""
+    waves = [f for f in integrand.atoms(sp.sin, sp.cos) if f.has(var_sym)]
+    if len(waves) != 1 or not waves[0].args[0].is_polynomial(var_sym) or sp.degree(waves[0].args[0], var_sym) != 1:
+        return None
+    if not sp.simplify(integrand / waves[0]).has(sp.sin, sp.cos, sp.tan):
+        return sp.Abs(sp.diff(waves[0].args[0], var_sym))
+    return None
+
+
 def _quad(integrand: sp.Expr, var_sym: sp.Symbol, low: sp.Expr, up: sp.Expr) -> complex | None:
     if integrand.free_symbols - {var_sym} or low.free_symbols or up.free_symbols:
         return None
     try:
         f_mp = sp.lambdify(var_sym, integrand, modules="mpmath")
         with mpmath.workdps(30):
-            val = complex(mpmath.quad(f_mp, [_to_mpmath_bound(low), _to_mpmath_bound(up)]))
+            wave = _wave_number(integrand, var_sym) if up == sp.oo and low.is_finite else None
+            if wave is not None and not integrand.has(sp.exp):  # sin(x)/x fades too slowly for a rule on the whole half line
+                val = complex(mpmath.quadosc(f_mp, [_to_mpmath_bound(low), mpmath.inf], omega=mpmath.mpf(str(wave.evalf(30)))))
+            else:
+                try:
+                    points = quadrature_points(integrand, var_sym, low, up) if bool(low < up) else [low, up]
+                except Exception:  # noqa: BLE001 - then the rule runs over the whole interval
+                    points = [low, up]
+                if diverges_at(f_mp, points) is not None:
+                    return None
+                try:
+                    steep = quad_from_steep_ends(integrand, var_sym, points)
+                except Exception:  # noqa: BLE001 - no value next to an end: the plain rule decides
+                    steep = None
+                val = complex(mpmath.quad(f_mp, [_to_mpmath_bound(p) for p in points]) if steep is None else steep)
     except Exception:
         return None
     return val if math.isfinite(val.real) and math.isfinite(val.imag) else None
@@ -690,15 +879,26 @@ def _check_sum(expr: sp.Expr, var_sym: sp.Symbol, low: sp.Expr, up: sp.Expr, res
 def axiom_calculus(
     expression: str,
     operation: Literal["diff", "integrate", "limit", "series", "sum"],
-    variable: str = "x",
+    variable: str | None = None,
     order: int = 1,
     lower: str | None = None,
     upper: str | None = None,
     point: str | None = None,
 ) -> dict[str, Any]:
-    """Perform symbolic calculus (diff, integrate, limit, series, sum) with numerical cross-checking."""
+    """Perform symbolic calculus (diff, integrate, limit, series, sum) with numerical cross-checking.
+
+    Without a variable it is x, or the only name in the expression: "t^2*sin(t)" was differentiated by x, which gave 0."""
+    letters = quantity_letters(str(expression)) if re.search(r"E\s*\*?\s*I", str(expression)) else {}
+    if variable is None:
+        names = sorted(s.name for s in safe_parse_expr(expression, local_dict=letters).free_symbols)
+        if "x" in names or not names:
+            variable = "x"
+        elif len(names) == 1:
+            variable = names[0]
+        else:
+            raise ValueError(f"Give the variable: {str(expression)[:120]} has {', '.join(names)} and no x.")
     var_sym = sp.Symbol(_check_safe_string(variable))
-    expr = safe_parse_expr(expression, local_dict={variable: var_sym})
+    expr = safe_parse_expr(expression, local_dict={**letters, variable: var_sym})
     op = str(operation).strip().lower()
 
     if isinstance(expr, (sp.Tuple, tuple, list)):
@@ -741,6 +941,9 @@ def axiom_calculus(
             res_expr = sp.integrate(expr, (var_sym, low_expr, up_expr))
             result_str = str(res_expr)
             latex_str = sp.latex(res_expr)
+            diverges = res_expr.has(sp.nan, sp.zoo) or res_expr in (sp.oo, -sp.oo)
+            if diverges:
+                method = "not checked: the integral does not converge, so it has no finite value"
             # Free parameters (integrand or bounds) are pinned to fixed sample values so the closed form can still be
             # cross-checked against mpmath.quad; numeric_value is only reported for a parameter-free integral.
             params = _fix_parameters(expr.free_symbols | low_expr.free_symbols | up_expr.free_symbols, var_sym)
@@ -748,7 +951,7 @@ def axiom_calculus(
             sym_val = None if pinned.has(sp.Integral) else _num(pinned, {})
             if not params and sym_val is not None and abs(sym_val.imag) < 1e-12:
                 numeric_value = float(sym_val.real)
-            quad_val = _quad(expr.subs(params), var_sym, low_expr.subs(params), up_expr.subs(params))
+            quad_val = None if diverges else _quad(expr.subs(params), var_sym, low_expr.subs(params), up_expr.subs(params))
             if quad_val is not None:
                 if numeric_value is None and not params and abs(quad_val.imag) < 1e-9:
                     numeric_value = float(quad_val.real)
@@ -990,7 +1193,7 @@ def axiom_dsolve(
     var_sym = sp.Symbol(var_name)
     func_cls = sp.Function(func_name)
     y_of_x = func_cls(var_sym)
-    local_env = {var_name: var_sym, func_name: func_cls}
+    local_env = {**quantity_letters(equation), var_name: var_sym, func_name: func_cls}
 
     norm_eq = _normalize_ode_primes(equation, func_name, var_name)
     lhs, rhs, eq_obj = safe_parse_equation(norm_eq, local_dict=local_env)
@@ -1029,7 +1232,15 @@ def axiom_dsolve(
                 key_expr = safe_parse_expr(k_str, local_dict=local_env)
                 parsed_ics[key_expr] = v_expr
 
-    sol = sp.dsolve(eq_obj, y_of_x, ics=parsed_ics)
+    try:
+        if sp.ode_order(eq_obj, y_of_x) > 1 and any(a.has(y_of_x) for f in eq_obj.atoms(sp.Function) if f.func != func_cls for a in f.args):
+            raise NotImplementedError("the pendulum and its like")  # sympy searches for minutes and ends in an unsolved integral
+        sol = sp.dsolve(eq_obj, y_of_x, ics=parsed_ics)
+    except (NotImplementedError, TypeError, AttributeError, IndexError) as exc:
+        raise NotImplementedError(
+            f"could not solve {equation[:200]!r} in closed form"
+            + (" with these initial conditions" if parsed_ics else "") + ". dynamis_simulate_ode solves it numerically: write it as first-order "
+            "equations in rhs (y'' as v' with y' = v) and give every constant its number.") from exc
     verified = False
     try:
         chk = sp.checkodesol(eq_obj, sol, func=y_of_x)
@@ -1064,6 +1275,82 @@ def axiom_dsolve(
     }
 
 
+def _as_fractions(matrix: sp.Matrix) -> sp.Matrix:
+    return matrix.applyfunc(lambda v: sp.nsimplify(v, rational=True) if v.has(sp.Float) else v)
+
+
+def _needs_decimals(matrix: sp.Matrix) -> bool:
+    """Whether the eigenvalues of a matrix of numbers have no short exact form. The roots of a cubic or quartic in radicals
+    fill a page, and the eigenvectors of a 4x4 matrix of integers then took minutes."""
+    if matrix.rows <= 2:
+        return False
+    try:
+        factors = sp.factor_list(matrix.charpoly(sp.Dummy("s")).as_expr())[1]
+        return any(sp.degree(p) > 2 for p, _ in factors)
+    except (sp.PolynomialError, NotImplementedError):
+        return True
+
+
+def eigenpair_holds(matrix: sp.Matrix, value: sp.Expr, vector: sp.Matrix) -> bool:
+    """Whether M v = lambda v with v != 0: exactly, or to eight digits in every row when a number is a rounded decimal.
+    Row by row, because the size of the whole matrix would let any small eigenvalue of a stiff one pass."""
+    if vector == sp.zeros(matrix.rows, 1):
+        return False
+    if not (value.has(sp.Float) or vector.has(sp.Float) or matrix.has(sp.Float)) or matrix.free_symbols:
+        return bool(sp.simplify(matrix * vector - value * vector) == sp.zeros(matrix.rows, 1))
+    m, v = (np.array(a.evalf(20).tolist(), dtype=complex) for a in (matrix, vector))
+    lam = complex(value.evalf(20))
+    return bool(np.all(np.abs(m @ v - lam * v) <= 1e-8 * (np.abs(m) @ np.abs(v) + abs(lam) * np.abs(v))))
+
+
+def _eigenvalues_in_digits(matrix: sp.Matrix) -> list[tuple[Any, int]]:
+    """[(eigenvalue, multiplicity)] at the working precision of mpmath. The multiplicity comes from the factors of the
+    characteristic polynomial: the distance between two values says nothing about it in a stiff matrix."""
+    if all(v.is_Rational for v in matrix):
+        polynomial = matrix.charpoly()
+        s = polynomial.gen  # SymPy may put its own symbol in the place of the one it is given
+        factors = sp.factor_list(polynomial.as_expr(), s)[1]
+        return [(mpmath.mpmathify(r), int(count)) for p, count in factors
+                for r in sp.Poly(p, s).nroots(n=mpmath.mp.dps - 5, maxsteps=1000)]
+    m = mpmath.matrix([[mpmath.mpmathify(v.evalf(mpmath.mp.dps)) for v in matrix.row(i)] for i in range(matrix.rows)])
+    left, size, out = list(mpmath.eig(m, left=False, right=False)), mpmath.mnorm(m, 1) or mpmath.mpf(1), []
+    while left:
+        # entries with roots in them: a k-fold value comes out spread by the k-th root of the precision
+        same = [v for v in left if abs(v - left[0]) <= mpmath.mpf(10) ** -12 * size]
+        left = [v for v in left if not any(v is w for w in same)]
+        out.append((mpmath.fsum(same) / len(same), len(same)))
+    return out
+
+
+def _spectrum_in_decimals(matrix: sp.Matrix) -> tuple[list[tuple[str, int, list[list[str]]]], bool]:
+    """([(eigenvalue, multiplicity, eigenvectors)], whether M v = lambda v holds for all) of a matrix of numbers."""
+    n = matrix.rows
+
+    def text(z: Any, size: Any) -> str:
+        re_part, im_part = (0.0 if abs(p) < mpmath.mpf(10) ** -35 * size else float(p) for p in (mpmath.re(z), mpmath.im(z)))
+        if not im_part:
+            return f"{re_part:.12g}"
+        return f"{re_part:.12g} {'-' if im_part < 0 else '+'} {abs(im_part):.12g}*I" if re_part else f"{im_part:.12g}*I"
+
+    out: list[tuple[str, int, list[list[str]]]] = []
+    with mpmath.workdps(60):
+        m = mpmath.matrix([[mpmath.mpmathify(v.evalf(60)) for v in matrix.row(i)] for i in range(n)])
+        size = mpmath.mnorm(m, 1) or mpmath.mpf(1)
+        for value, count in sorted(_eigenvalues_in_digits(matrix), key=lambda r: (float(mpmath.re(r[0])), float(mpmath.im(r[0])))):
+            _, stretch, rows = mpmath.svd_c(m - value * mpmath.eye(n))
+            basis = []
+            for k in range(n - 1, -1, -1):
+                if k < n - 1 and stretch[k] > mpmath.mpf(10) ** -25 * size:
+                    break
+                v = [mpmath.conj(rows[k, j]) for j in range(n)]
+                largest = max(v, key=abs)
+                basis.append([text(c / largest, 1) for c in v])
+            out.append((text(value, size), count, basis))
+    held = sum(count for _, count, _ in out) == n and all(basis for _, _, basis in out) and all(
+        eigenpair_holds(matrix, safe_parse_expr(value), sp.Matrix([safe_parse_expr(c) for c in v])) for value, _, basis in out for v in basis)
+    return out, held
+
+
 def axiom_linalg(
     matrix: list[list[float | int | str]],
     operation: Literal["eigen", "det", "inv", "rref", "svd", "nullspace", "charpoly", "solve"],
@@ -1075,21 +1362,35 @@ def axiom_linalg(
 
     parsed_rows = [[safe_parse_expr(str(cell)) for cell in row] for row in matrix]
     M = sp.Matrix(parsed_rows)
+    # 0.1 is meant as 1/10: with floats a right result failed its own check, because M*x - b came out as 1e-17 and not as 0.
+    decimals = M.has(sp.Float) or any(isinstance(v, float) for v in rhs or [])
+    if decimals:
+        M = _as_fractions(M)
+
+    def shown(value: Any) -> Any:
+        return value.evalf(15) if decimals else value
+
     rows, cols = M.rows, M.cols
     is_square = rows == cols
 
     op = str(operation).strip().lower()
     numeric = not M.free_symbols
     det_val: sp.Expr | None = sp.simplify(M.det()) if is_square else None
-    det_str: str | None = str(det_val) if det_val is not None else None
-    trace_str: str | None = str(sp.simplify(M.trace())) if is_square else None
+    det_str: str | None = str(shown(det_val)) if det_val is not None else None
+    trace_str: str | None = str(shown(sp.simplify(M.trace()))) if is_square else None
     rank_val: int = int(M.rank())
     eigen_dict: dict[str, int] | None = None
+    hard = is_square and numeric and _needs_decimals(M)
     # Eigenvalues are a side summary: computed for numeric matrices up to 4x4 or when asked for. A symbolic 4x4
     # goes through the quartic formula and can stall a tool call that only wanted a determinant.
     if is_square and (op in ("eigen", "charpoly") or (numeric and rows <= 4)):
         try:
-            eigen_dict = {str(sp.simplify(k)): int(v) for k, v in M.eigenvals().items()}
+            if hard:
+                eigen_dict = {}
+                for v, n, _ in _spectrum_in_decimals(M)[0]:
+                    eigen_dict[v] = eigen_dict.get(v, 0) + n
+            else:
+                eigen_dict = {str(shown(sp.simplify(k))): int(v) for k, v in M.eigenvals().items()}
         except Exception:
             eigen_dict = None
 
@@ -1102,8 +1403,8 @@ def axiom_linalg(
         if not is_square:
             raise ValueError("Determinant requires a square matrix.")
         d = det_val
-        result_out = str(d)
-        latex_out = sp.latex(d)
+        result_out = str(shown(d))
+        latex_out = sp.latex(shown(d))
         # Independent second algorithm (Berkowitz vs the default Bareiss elimination)
         verified = bool(sp.simplify(M.det(method="berkowitz") - d) == 0)
 
@@ -1115,49 +1416,59 @@ def axiom_linalg(
         inv_M = sp.simplify(M.inv())
         prod = sp.simplify(M * inv_M - sp.eye(rows))
         verified = bool(prod == sp.zeros(rows, cols))
-        result_out = [[str(inv_M[i, j]) for j in range(cols)] for i in range(rows)]
-        latex_out = sp.latex(inv_M)
+        result_out = [[str(shown(inv_M[i, j])) for j in range(cols)] for i in range(rows)]
+        latex_out = sp.latex(shown(inv_M))
 
     elif op == "eigen":
         if not is_square:
             raise ValueError("Eigenvalue/eigenvector decomposition requires a square matrix.")
-        evects = M.eigenvects()
+        spectrum, all_ok = _spectrum_in_decimals(M) if hard else ([], True)
+        evects = [] if hard else M.eigenvects()
         eig_list: list[dict[str, Any]] = []
-        all_ok = True
+        for value, count, vectors in spectrum:
+            eig_list.append({"eigenvalue": value, "multiplicity": count, "eigenvectors": vectors})
         for val, mult, basis in evects:
             val_simp = sp.simplify(val)
             vecs_str = []
             for v in basis:
                 v_simp = sp.simplify(v)
-                vecs_str.append([str(v_simp[i, 0]) for i in range(rows)])
+                vecs_str.append([str(shown(v_simp[i, 0])) for i in range(rows)])
                 diff_v = sp.simplify(M * v_simp - val_simp * v_simp)
                 if diff_v != sp.zeros(rows, 1):
                     all_ok = False
             eig_list.append({
-                "eigenvalue": str(val_simp),
+                "eigenvalue": str(shown(val_simp)),
                 "multiplicity": int(mult),
                 "eigenvectors": vecs_str,
             })
         verified = all_ok
         result_out = eig_list
-        latex_out = ", ".join(f"\\lambda = {sp.latex(v)} \\text{{ (mult. {m})}}" for v, m, _ in evects)
+        latex_out = ", ".join(f"\\lambda = {v} \\text{{ (mult. {m})}}" for v, m in
+                              ([(v, m) for v, m, _ in spectrum] if hard else [(sp.latex(shown(v)), m) for v, m, _ in evects]))
 
     elif op == "rref":
         rref_M, pivots = M.rref()
         result_out = {
-            "rref": [[str(sp.simplify(rref_M[i, j])) for j in range(cols)] for i in range(rows)],
+            "rref": [[str(shown(sp.simplify(rref_M[i, j]))) for j in range(cols)] for i in range(rows)],
             "pivots": [int(p) for p in pivots],
         }
         latex_out = sp.latex(rref_M)
         verified = len(pivots) == rank_val
 
     elif op == "svd":
-        svals = [sp.simplify(s) for s in M.singular_values()]
-        result_out = {"singular_values": [str(s) for s in svals]}
-        latex_out = sp.latex(svals)
+        gram = M.H * M
         # sum(sigma_i^2) equals the squared Frobenius norm, trace(M^H M)
-        frob = (M.H * M).trace()
-        verified = bool(sp.simplify(sp.Add(*[s**2 for s in svals]) - frob) == 0)
+        frob = gram.trace()
+        if numeric and _needs_decimals(gram):
+            sizes = np.linalg.svd(np.array(M.evalf(20).tolist(), dtype=complex), compute_uv=False)
+            sizes = np.concatenate([sizes, np.zeros(cols - len(sizes))])
+            svals = [sp.Float(float(s), 15) for s in sizes]
+            verified = bool(abs(float(np.sum(sizes**2)) - float(sp.re(frob))) <= 1e-9 * abs(float(sp.re(frob))))
+        else:
+            svals = [sp.simplify(s) for s in M.singular_values()]
+            verified = bool(sp.simplify(sp.Add(*[s**2 for s in svals]) - frob) == 0)
+        result_out = {"singular_values": [str(shown(s)) for s in svals]}
+        latex_out = sp.latex([shown(s) for s in svals])
 
     elif op == "nullspace":
         ns = M.nullspace()
@@ -1165,7 +1476,7 @@ def axiom_linalg(
         all_ok = True
         for v in ns:
             v_simp = sp.simplify(v)
-            basis_out.append([str(v_simp[i, 0]) for i in range(cols)])
+            basis_out.append([str(shown(v_simp[i, 0])) for i in range(cols)])
             if sp.simplify(M * v_simp) != sp.zeros(rows, 1):
                 all_ok = False
         result_out = basis_out
@@ -1178,8 +1489,8 @@ def axiom_linalg(
         lam = sp.Symbol("lambda")
         cp = M.charpoly(lam)
         cp_expr = sp.expand(cp.as_expr())
-        result_out = str(cp_expr)
-        latex_out = sp.latex(cp_expr)
+        result_out = str(shown(cp_expr))
+        latex_out = sp.latex(shown(cp_expr))
         # Cayley-Hamilton: p(M) = 0, plus the trace and determinant coefficients
         coeffs = cp.all_coeffs()
         p_of_m = sp.zeros(rows, rows)
@@ -1196,7 +1507,7 @@ def axiom_linalg(
             raise ValueError("operation='solve' requires the 'rhs' vector parameter.")
         if len(rhs) != rows:
             raise ValueError(f"RHS vector length ({len(rhs)}) must match matrix row count ({rows}).")
-        b_vec = sp.Matrix([safe_parse_expr(str(x)) for x in rhs])
+        b_vec = _as_fractions(sp.Matrix([safe_parse_expr(str(x)) for x in rhs]))
         # Gauss-Jordan handles singular and non-square systems: a unique solution, a parametric family, or none.
         try:
             x_sol, params = M.gauss_jordan_solve(b_vec)
@@ -1205,8 +1516,8 @@ def axiom_linalg(
         x_sol = sp.simplify(x_sol)
         residual = sp.simplify(M * x_sol - b_vec)
         verified = bool(residual == sp.zeros(rows, 1))
-        result_out = [str(x_sol[i, 0]) for i in range(cols)]
-        latex_out = sp.latex(x_sol)
+        result_out = [str(shown(x_sol[i, 0])) for i in range(cols)]
+        latex_out = sp.latex(shown(x_sol))
         free_params = [str(t) for t in params]
 
     else:

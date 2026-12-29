@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -10,8 +11,10 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from scipy.optimize import least_squares
+from scipy.stats import t as student_t
 
 TIME_COLUMNS = ("t", "time", "elapsed", "elapsed_time", "seconds", "time_s")
+_UNIT_RE = re.compile(r"\s*[(\[]([^()\[\]]*)[)\]]\s*$")
 MAX_ROWS = 5000
 
 
@@ -24,6 +27,7 @@ def load_measurements(path: str) -> pd.DataFrame:
         frame = pd.read_excel(file, nrows=MAX_ROWS + 1)
     elif suffix in (".h5", ".hdf5"):
         import h5py
+
         from tribos.datasets.validators import check_hdf5_structure
 
         with h5py.File(file, "r") as handle:
@@ -67,6 +71,42 @@ def load_measurements(path: str) -> pd.DataFrame:
     return frame
 
 
+def local_statistics(x: np.ndarray, jac: np.ndarray, residuals: np.ndarray, labels: list[str], initial: np.ndarray | None = None) -> dict[str, Any]:
+    """Standard errors, 95% intervals, correlations and warnings of a least-squares fit, from its Jacobian at the solution."""
+    n, k, x0 = residuals.size, len(labels), initial
+    rss = float(np.sum(residuals**2))
+    information = jac.T @ jac
+    singular = np.linalg.matrix_rank(information) < k or np.linalg.cond(information) > 1e12
+    covariance = (rss/(n-k))*np.linalg.pinv(information)
+    errors = np.sqrt(np.maximum(0, np.diag(covariance)))
+    denominator = np.outer(errors, errors)
+    correlation = np.divide(covariance, denominator, out=np.eye(k), where=denominator > 0)
+    warnings = ["Near-singular JᵀJ: parameters are not separately identifiable; confidence intervals unavailable."] if singular else []
+    ci: dict[str, list[float | None]] = {}
+    half = float(student_t.ppf(0.975, n - k))  # the error variance is estimated from the same n points
+    estimates = []
+    for i, name in enumerate(labels):
+        low, high = (None, None) if singular else (float(x[i]-half*errors[i]), float(x[i]+half*errors[i]))
+        ci[name] = [low, high]
+        wide = 2*half*errors[i] > abs(x[i])
+        if wide and not singular:
+            warnings.append(f"{name}: the 95% CI is wider than the fitted value.")
+        estimates.append({"name": name, "initial": float(x0[i]) if x0 is not None else None, "estimate": float(x[i]),
+                          "std_error": None if singular else float(errors[i]), "ci_low": low, "ci_high": high,
+                          "identifiability": "structurally_non_identifiable" if singular else
+                          "practically_non_identifiable" if wide else "identifiable"})
+        for j in range(i):
+            if abs(correlation[i, j]) > 0.95:
+                warnings.append(f"{name} and {labels[j]} are strongly correlated (|corr| > 0.95).")
+    return {
+        "parameter_estimates": estimates, "std_errors": {name: None if singular else float(errors[i]) for i, name in enumerate(labels)},
+        "confidence_intervals": ci, "covariance": None if singular else covariance.tolist(),
+        "correlation_matrix": correlation.tolist(), "correlation_labels": labels,
+        "identifiable": not singular and not any("wider" in w or "correlated" in w for w in warnings),
+        "warnings": warnings, "ci_method": f"local Jacobian, 95% Student t with {n - k} degrees of freedom",
+    }
+
+
 def fit_ode(
     *, rhs: dict[str, str] | None, initial_state: dict[str, float] | None,
     parameters: dict[str, float] | None, model_name: str | None, param_names: list[str] | None,
@@ -93,13 +133,14 @@ def fit_ode(
     frame = load_measurements(data_path) if data_path else pd.DataFrame(data or {})
     if not 2 <= len(frame) <= MAX_ROWS:
         raise ValueError(f"Measurements need 2–{MAX_ROWS} time points.")
-    time_column = time_column or next((str(c) for c in frame if str(c).lower() in TIME_COLUMNS), None)
+    bare = {c: _UNIT_RE.sub("", str(c)).strip() for c in frame}  # "t (s)": the upload joins a row of units to the names
+    time_column = time_column or next((c for c in frame if bare[c].lower() in TIME_COLUMNS), None)
     if time_column not in frame:
         raise ValueError("No time column was found; specify time_column.")
     times = np.asarray(frame[time_column], dtype=float)
     if not np.isfinite(times).all() or np.any(np.diff(times) <= 0):
         raise ValueError("Measurement times must be finite and strictly increasing.")
-    mapping = dict(column_mapping or {s: s for s in rhs if s in frame})
+    mapping = dict(column_mapping or {s: c for s in rhs for c in ([s] if s in frame else [c for c in frame if bare[c] == s][:1])})
     if not mapping or set(mapping) - set(rhs) or any(c not in frame for c in mapping.values()):
         raise ValueError("Map at least one observed column to a known state variable.")
     observed = np.asarray([frame[c] for c in mapping.values()], dtype=float)
@@ -148,30 +189,12 @@ def fit_ode(
     residuals = observed - predicted
     rss = float(np.sum(residuals**2))
     n, k = observed.size, len(labels)
-    information = best.jac.T @ best.jac
-    singular = np.linalg.matrix_rank(information) < k or np.linalg.cond(information) > 1e12
-    covariance = (rss/(n-k))*np.linalg.pinv(information)
-    errors = np.sqrt(np.maximum(0, np.diag(covariance)))
-    denominator = np.outer(errors, errors)
-    correlation = np.divide(covariance, denominator, out=np.eye(k), where=denominator > 0)
-    warnings = ["Near-singular JᵀJ: parameters are not separately identifiable; confidence intervals unavailable."] if singular else []
+    report = local_statistics(best.x, best.jac, residuals, labels, initial=x0)
     if loss != "linear":
-        warnings.append("Robust-loss confidence intervals use a local Jacobian approximation.")
-    ci: dict[str, list[float | None]] = {}
-    estimates = []
-    for i, name in enumerate(labels):
-        low, high = (None, None) if singular else (float(best.x[i]-1.96*errors[i]), float(best.x[i]+1.96*errors[i]))
-        ci[name] = [low, high]
-        wide = 3.92*errors[i] > abs(best.x[i])
-        if wide and not singular:
-            warnings.append(f"{name}: the 95% CI is wider than the fitted value.")
-        estimates.append({"name": name, "initial": float(x0[i]), "estimate": float(best.x[i]),
-                          "std_error": None if singular else float(errors[i]), "ci_low": low, "ci_high": high,
-                          "identifiability": "structurally_non_identifiable" if singular else
-                          "practically_non_identifiable" if wide else "identifiable"})
-        for j in range(i):
-            if abs(correlation[i, j]) > 0.95:
-                warnings.append(f"{name} and {labels[j]} are strongly correlated (|corr| > 0.95).")
+        report["warnings"].append("Robust-loss confidence intervals use a local Jacobian approximation.")
+    time_unit = _UNIT_RE.search(str(time_column))
+    if time_unit and time_unit.group(1).strip().lower() not in ("s", "sec", "second", "seconds"):
+        report["warnings"].append(f"Time was read in {time_unit.group(1).strip()}, as in the table: rates are per {time_unit.group(1).strip()}.")
     metrics, fits = {}, {}
     selected = np.unique(np.linspace(0, len(times)-1, min(200, len(times))).astype(int))
     for i, state in enumerate(mapping):
@@ -185,12 +208,7 @@ def fit_ode(
     y0 = {**initial, **{name: float(best.x[len(names)+i]) for i, name in enumerate(initial_names)}}
     sigma = max(rss/n, np.finfo(float).tiny)
     return {"model_name": model_name or "stated ODE", "backend": "scipy.least_squares", "status": "converged" if best.success else "partial",
-            "parameters": fitted, "parameter_estimates": estimates,
-            "std_errors": {n: None if singular else float(errors[i]) for i, n in enumerate(labels)},
-            "confidence_intervals": ci, "covariance": None if singular else covariance.tolist(),
-            "correlation_matrix": correlation.tolist(), "correlation_labels": labels,
-            "identifiable": not singular and not any("wider" in w or "correlated" in w for w in warnings),
-            "warnings": warnings, "ci_method": "local Jacobian, 95% normal approximation",
+            "parameters": fitted, **report,
             "objective": {"rss": rss, "rmse": math.sqrt(rss/n), "n_points": n,
                           "aic": n*math.log(sigma)+2*k, "bic": n*math.log(sigma)+k*math.log(n)},
             "rmse": math.sqrt(rss/n), "metrics": metrics, "fit": fits,
