@@ -3,6 +3,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -76,11 +77,13 @@ pub struct Backend {
     data_dir: PathBuf,
     state: watch::Sender<State>,
     running: Mutex<Option<Running>>,
+    /// Counts the starts, so that the reader of an engine that was replaced no longer reports.
+    run: AtomicU64,
 }
 
 impl Backend {
     pub fn new(runtime: Runtime, data_dir: PathBuf) -> Arc<Self> {
-        Arc::new(Self { runtime, data_dir, state: watch::Sender::new(State::Starting), running: Mutex::new(None) })
+        Arc::new(Self { runtime, data_dir, state: watch::Sender::new(State::Starting), running: Mutex::new(None), run: AtomicU64::new(0) })
     }
 
     pub fn data_dir(&self) -> &Path {
@@ -93,8 +96,9 @@ impl Backend {
         if running.as_mut().is_some_and(|r| matches!(r.child.try_wait(), Ok(None))) {
             return;
         }
+        let run = self.run.fetch_add(1, Ordering::SeqCst) + 1;
         self.state.send_replace(State::Starting);
-        match self.spawn(keys) {
+        match self.spawn(keys, run) {
             Ok(r) => *running = Some(r),
             Err(e) => {
                 self.state.send_replace(State::Failed(e));
@@ -102,7 +106,7 @@ impl Backend {
         }
     }
 
-    fn spawn(self: &Arc<Self>, keys: Map<String, Value>) -> Result<Running, String> {
+    fn spawn(self: &Arc<Self>, keys: Map<String, Value>, run: u64) -> Result<Running, String> {
         let token = new_token()?;
         std::fs::create_dir_all(self.data_dir.join("logs"))
             .map_err(|e| format!("Cannot create the data folder: {e}"))?;
@@ -145,18 +149,29 @@ impl Backend {
 
         let stdout = child.stdout.take().expect("stdout is piped");
         let this = Arc::clone(self);
-        std::thread::spawn(move || this.follow(BufReader::new(stdout), token));
+        std::thread::spawn(move || this.follow(BufReader::new(stdout), token, run));
         Ok(Running { child, stdin: Some(stdin), _job: job })
     }
 
+    /// Reports a state of the given run, unless another one has started since.
+    fn report(&self, run: u64, state: State) {
+        self.state.send_if_modified(|now| {
+            let current = self.run.load(Ordering::SeqCst) == run;
+            if current {
+                *now = state;
+            }
+            current
+        });
+    }
+
     /// Reads the backend's events until it exits.
-    fn follow(&self, stdout: impl BufRead, token: String) {
+    fn follow(&self, stdout: impl BufRead, token: String, run: u64) {
         let mut failure = None;
         for line in stdout.lines().map_while(Result::ok) {
             match serde_json::from_str::<Event>(&line) {
                 Ok(Event::Listening { port }) => {
                     let url = format!("http://127.0.0.1:{port}");
-                    self.state.send_replace(State::Listening(Endpoint { url, token: token.clone() }));
+                    self.report(run, State::Listening(Endpoint { url, token: token.clone() }));
                 }
                 Ok(Event::Ready { ms }) => eprintln!("backend ready in {ms} ms"),
                 Ok(Event::Error { detail }) => failure = Some(detail),
@@ -164,7 +179,7 @@ impl Backend {
             }
         }
         let reason = failure.unwrap_or_else(|| "The Tribos engine stopped.".into());
-        self.state.send_replace(State::Failed(reason));
+        self.report(run, State::Failed(reason));
     }
 
     /// Waits until the backend accepts connections, or says why it cannot.
@@ -305,11 +320,19 @@ mod tests {
     fn follow_reports_the_port_then_the_failure() {
         let backend = Backend::new(Runtime { python: "x".into(), source: "x".into() }, "x".into());
         let mut seen = backend.state.subscribe();
-        backend.follow("noise\n{\"event\":\"listening\",\"port\":5123}\n".as_bytes(), "t".into());
+        backend.follow("noise\n{\"event\":\"listening\",\"port\":5123}\n".as_bytes(), "t".into(), 0);
         // The stream ended, so the last state is the failure; the endpoint was published before it.
         assert!(matches!(&*seen.borrow_and_update(), State::Failed(r) if r == "The Tribos engine stopped."));
-        backend.follow("{\"event\":\"error\",\"detail\":\"no module\"}\n".as_bytes(), "t".into());
+        backend.follow("{\"event\":\"error\",\"detail\":\"no module\"}\n".as_bytes(), "t".into(), 0);
         assert!(matches!(&*seen.borrow_and_update(), State::Failed(r) if r == "no module"));
+    }
+
+    #[test]
+    fn an_engine_that_was_replaced_no_longer_reports() {
+        let backend = Backend::new(Runtime { python: "x".into(), source: "x".into() }, "x".into());
+        backend.run.store(2, Ordering::SeqCst);
+        backend.follow("{\"event\":\"error\",\"detail\":\"no module\"}\n".as_bytes(), "t".into(), 1);
+        assert!(matches!(&*backend.state.borrow(), State::Starting));
     }
 
     #[cfg(windows)]

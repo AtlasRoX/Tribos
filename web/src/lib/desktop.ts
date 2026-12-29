@@ -50,4 +50,6 @@ export const showDownload = (id: number) => call<void>("show_download", { id });
 
 /** The window has no title bar of its own: components/WindowControls.tsx draws the buttons. */
 export const windowAction = (action: "minimize" | "toggle_maximize" | "close") => call<void>(`plugin:window|${action}`);
+/** While an answer is written, the shell has the page ask (event "tribos-close-asked") before Alt+F4 closes the window. */
+export const setDesktopAnswering = (answering: boolean) => call<void>("set_answering", { answering });
 export const windowIsMaximized = () => call<boolean>("plugin:window|is_maximized");
