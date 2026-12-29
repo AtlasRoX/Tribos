@@ -87,11 +87,16 @@ class Tok:
 _ROW_SPACING = re.compile(r"\*?\s*\[\s*-?(?:\d+\.?\d*|\.\d+)\s*(?:pt|em|ex|mm|cm|in|pc|mu|bp|sp)\s*\]|\*")
 
 
+# "di/dt" and "d\\omega/dt" on one line are the derivative that \\frac{di}{dt} is, not the product d i over d t.
+_WRITTEN_RATE_RE = re.compile(r"(?<![A-Za-z\\])d\s*((?:\\[a-zA-Z]+|[A-Za-z])(?:_(?:\{\w+\}|\w))?)\s*/\s*d\s*([a-z])(?![A-Za-z_])")
+
+
 def tokenize(src: str) -> list[Tok]:
     """LaTeX source to tokens. Spacing commands become ("cmd", "quad"-like) only where they separate statements."""
     s = src
     for a, b in _UNICODE_SYMS.items():
         s = s.replace(a, b)
+    s = _WRITTEN_RATE_RE.sub(r"\\frac{d\1}{d\2}", s)
     out: list[Tok] = []
     i, n = 0, len(s)
     while i < n:

@@ -428,6 +428,13 @@ def other_equations(answer: str, tool_results: Mapping[str, Any] | None) -> list
     return [{k: str(v) for k, v in row.items() if k != "same"} for row in compared_equations(answer, tool_results) if not row["same"]][:4]
 
 
+def _states_at_zero(text: str, flow: _Flow) -> dict[sp.Basic, sp.Expr]:
+    """The states that the words beside an equation set to zero: "coasting down with i = 0" writes the run's equation without
+    its current."""
+    named = {_plain(re.sub(r"\\(?:text|mathrm|rm)\b", "", m.group(1))) for m in _SET_TO_ZERO.finditer(text)}
+    return {flow.states[n]: sp.Integer(0) for n in named if n in flow.states}
+
+
 def _other_stage(text: str, flows: Sequence[_Flow]) -> bool:
     """The words beside an equation say that it is for another stage than the runs: something stopped, or a parameter that the
     runs give a value is zero now ("With Q_in = 0"). "With v_i = 0" names no parameter of theirs."""
@@ -473,6 +480,9 @@ def compared_equations(answer: str, tool_results: Mapping[str, Any] | None) -> l
                             continue  # "v_impact = sqrt(x'^2 + y'^2)" with v_impact = 25.93: a value at one moment
                         if left is not None and right is not None:
                             verdicts.append(flow.same(left, right))
+                            zero = _states_at_zero(f"{lead} {row.after}", flow) if verdicts[-1] is False else {}
+                            if zero:
+                                verdicts.append(flow.same(left.xreplace(zero), right.xreplace(zero)))
                     elif conserved and right is not None and (first is None or isinstance(first, sp.Symbol)):
                         verdicts.append(flow.keeps(right))
                 except (ValueError, TypeError, AttributeError, KeyError, NameError, SyntaxError):

@@ -38,6 +38,9 @@ _BARE_CELSIUS_RE = re.compile(rf"\s*(?:{_CELSIUS_RE.pattern})\s*")
 _ALIASES = {"gpm": "gallon/minute", "Btu": "BTU", "lbs": "lb", "ohms": "ohm"}
 
 
+_TURN_RE = re.compile(r"rev|revolutions?|turns?")
+
+
 @dataclass(frozen=True)
 class Quantity:
     """A value as the answer stated it: its size in base units, and the unit."""
@@ -58,7 +61,8 @@ def _parsed(text: str, ratio: bool = False) -> Any:
     try:
         unit = registry.Unit(re.sub(r"[A-Za-zµμΩ]+", lambda m: _ALIASES.get(m.group(0), m.group(0)), text))
         plain_number = unit.dimensionless and not (ratio and "/" in text)
-        if plain_number or registry.Quantity(0, unit).to_base_units().magnitude != 0:
+        # A turn is a plain number too, but one of another size than the radian: "180.8 rad = 28.78 revolutions".
+        if (plain_number and not _TURN_RE.fullmatch(text)) or registry.Quantity(0, unit).to_base_units().magnitude != 0:
             return None
     except Exception:  # noqa: BLE001 - Pint raises many types for text that is no unit
         return None

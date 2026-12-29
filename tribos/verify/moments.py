@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import re
 
-_NAME = r"[A-Za-z](?:_(?:\{[A-Za-z0-9]+\}|[A-Za-z0-9]))?"
+_GREEK = (r"\\(?:var)?(?:alpha|beta|gamma|delta|epsilon|zeta|eta|theta|kappa|lambda|mu|nu|xi|rho|sigma|tau|phi|chi|psi|omega|"
+          r"Gamma|Delta|Theta|Lambda|Xi|Sigma|Phi|Psi|Omega)(?![A-Za-z])")
+_NAME = r"(?:" + _GREEK + r"|[A-Za-z])(?:_(?:\{[A-Za-z0-9]+\}|[A-Za-z0-9]))?"
 # \dot y, \ddot{x}, \dot{v}_x, \dot{v_x}
-_DOT_RE = re.compile(r"\\d{1,2}ot\s*(?:\{\s*(" + _NAME + r")\s*\}|([A-Za-z]))(_(?:\{[A-Za-z0-9]+\}|[A-Za-z0-9]))?")
+_DOT_RE = re.compile(r"\\d{1,2}ot\s*(?:\{\s*(" + _NAME + r")\s*\}|(" + _GREEK + r"|[A-Za-z]))(_(?:\{[A-Za-z0-9]+\}|[A-Za-z0-9]))?")
 # dy/dt, \frac{dv_x}{dt}, \frac{d^2 y}{dt^2}
 _RATE_RE = re.compile(r"(?<![A-Za-z\\])(?:\\mathrm\{d\}|d)(?:\^\{?2\}?)?\s*(" + _NAME + r")\s*\}?\s*(?:/|\{)\s*(?:\\mathrm\{d\}|d)\s*t(?![A-Za-z])")
 # y(t), v_x(0)
@@ -25,8 +27,8 @@ _SENTENCE_END_RE = re.compile(r"[.!?;](?=\s)|\n\s*\n")
 
 
 def plain_name(name: str) -> str:
-    """"v_{x}" and "v_x" are one name."""
-    return re.sub(r"[{}\s]", "", name)
+    """"v_{x}" and "v_x" are one name, and so are "\\omega" and "omega"."""
+    return re.sub(r"[{}\s\\]", "", name)
 
 
 def places(question: str) -> set[str]:
@@ -40,7 +42,7 @@ def changing_names(*texts: str) -> set[str]:
     for text in texts:
         for m in _DOT_RE.finditer(text or ""):
             name = plain_name((m.group(1) or m.group(2)) + (m.group(3) or ""))
-            if name[0] not in _FLOWS:
+            if name.split("_")[0] not in _FLOWS:
                 found.add(name)
         found.update(plain_name(m.group(1)) for pattern in (_RATE_RE, _CALL_RE) for m in pattern.finditer(text or ""))
     return found - {"t", "d"}
