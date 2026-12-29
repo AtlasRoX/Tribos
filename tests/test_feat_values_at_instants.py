@@ -119,7 +119,7 @@ def test_a_quantity_keeps_its_whole_unit(text, units, kind):
 
 
 def test_a_longer_unit_is_not_read_as_its_first_part():
-    assert find_offline_quantities("Water has a specific heat of 4180 J/(kg K)") == []
+    assert [q["units"] for q in find_offline_quantities("Water has a specific heat of 4180 J/(kg K)")] == ["J/(kg K)"]
 
 
 def test_a_rate_is_not_read_as_the_quantity_itself():
