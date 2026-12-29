@@ -30,6 +30,14 @@
   margin: 0;
 }
 
+/* On a phone the menu would reach past the right edge of the window. */
+@media (max-width: 480px) {
+  .menu {
+    left: auto;
+    right: -40px;
+  }
+}
+
 .menuItem {
   display: flex;
   width: 100%;

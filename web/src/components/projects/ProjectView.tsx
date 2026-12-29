@@ -6,9 +6,10 @@
 
 import React, { useState } from "react";
 import { Pencil, Plus, Trash2, UserMinus, X } from "lucide-react";
-import { useProjectResource } from "@/hooks/useProjectResource";
+import { type ResourceState, useProjectResource } from "@/hooks/useProjectResource";
 import { askConfirm } from "@/lib/confirm";
-import { safeColor, threadsIn } from "@/lib/sidebarData";
+import { dateOf, timeWords } from "@/lib/jobList";
+import { activityDetail, activityWords, personName, safeColor, threadsIn } from "@/lib/sidebarData";
 import { onTabListKeyDown } from "@/lib/tabKeys";
 import {
   addProjectFile, addProjectMember, getProjectActivity, listProjectFiles, listProjectMembers, removeProjectFile,
@@ -43,6 +44,12 @@ function Unavailable({ what }: { what: string }) {
   return <p className={styles.notice}>This server does not support {what} yet.</p>;
 }
 
+/** What a list says before it is there, or instead of it when it could not be read. */
+function LoadNote({ of }: { of: ResourceState<unknown> }) {
+  if (of.error) return <p className={styles.error} role="alert">{of.error}</p>;
+  return of.loading && !of.data ? <p className={styles.notice}>Loading…</p> : null;
+}
+
 function InstructionsTab({ project, canWrite, onUpdate }: Pick<ProjectViewProps, "project" | "onUpdate"> & { canWrite: boolean }) {
   const [text, setText] = useState(project.instructions ?? "");
   const [status, setStatus] = useState<string | null>(null);
@@ -55,7 +62,7 @@ function InstructionsTab({ project, canWrite, onUpdate }: Pick<ProjectViewProps,
       onUpdate({ instructions: text }).then(() => setStatus("Saved."), (err) => setStatus(errorMessage(err, "Not saved.")));
     }}>
       <p className={styles.hint}>Added to every chat in this project, as guidance from its members.</p>
-      <textarea className={styles.textarea} rows={8} maxLength={8000} value={text} onChange={(e) => setText(e.target.value)}
+      <textarea className={styles.textarea} rows={8} maxLength={8000} value={text} onChange={(e) => { setText(e.target.value); setStatus(null); }}
         aria-label="Project instructions" />
       <div className={styles.dialogButtons}>
         {status && <span className={styles.hint} role="status">{status}</span>}
@@ -77,6 +84,7 @@ function FilesTab({ backendUrl, auth, projectId, canWrite }: { backendUrl: strin
     <div>
       <p className={styles.hint}>Files here are attached to every chat in the project (other members read them, never change them).</p>
       {error && <p className={styles.error} role="alert">{error}</p>}
+      <LoadNote of={files} />
       <ul className={styles.items}>
         {(files.data ?? []).map((f) => (
           <li key={f.dataset_id} className={styles.itemHead}>
@@ -114,14 +122,16 @@ function MembersTab({ backendUrl, auth, project, currentUser, onLeft }: {
   const [error, setError] = useState<string | null>(null);
   if (members.unavailable) return <Unavailable what="project members" />;
   const owner = project.role === "owner";
-  const act = (fn: () => Promise<unknown>) => fn().then(() => { setError(null); return members.reload(); }, (err) => setError(errorMessage(err, "Not saved.")));
+  /** False when the server refused; the name typed then stays. */
+  const act = (fn: () => Promise<unknown>) => fn().then(async () => { setError(null); await members.reload(); return true; }, (err) => { setError(errorMessage(err, "Not saved.")); return false; });
   return (
     <div>
       {error && <p className={styles.error} role="alert">{error}</p>}
+      <LoadNote of={members} />
       <ul className={styles.items}>
         {(members.data ?? []).map((m) => (
           <li key={m.user_id} className={styles.itemHead}>
-            <span>{m.user_id}{m.user_id === currentUser ? " (you)" : ""}</span>
+            <span>{personName(m.user_id) === "you" ? "You" : `${m.user_id}${m.user_id === currentUser ? " (you)" : ""}`}</span>
             {owner && m.role !== "owner" ? (
               <select value={m.role} aria-label={`Role of ${m.user_id}`}
                 onChange={(e) => void act(() => updateProjectMemberRole(backendUrl, auth, project.id, m.user_id, e.target.value as "editor" | "viewer"))}>
@@ -141,7 +151,7 @@ function MembersTab({ backendUrl, auth, project, currentUser, onLeft }: {
       {owner ? (
         <form className={styles.toolbar} onSubmit={(e) => {
           e.preventDefault();
-          if (user.trim()) void act(() => addProjectMember(backendUrl, auth, project.id, user.trim(), role)).then(() => setUser(""));
+          if (user.trim()) void act(() => addProjectMember(backendUrl, auth, project.id, user.trim(), role)).then((ok) => ok && setUser(""));
         }}>
           <input value={user} onChange={(e) => setUser(e.target.value)} placeholder="User id" aria-label="User id to add" />
           <select value={role} onChange={(e) => setRole(e.target.value as "editor" | "viewer")} aria-label="Role">
@@ -160,15 +170,16 @@ function MembersTab({ backendUrl, auth, project, currentUser, onLeft }: {
   );
 }
 
-function ActivityTab({ backendUrl, auth, projectId }: { backendUrl: string; auth: AuthHeaders; projectId: string }) {
+function ActivityTab({ backendUrl, auth, projectId, currentUser }: { backendUrl: string; auth: AuthHeaders; projectId: string; currentUser?: string }) {
   const events = useProjectResource(() => getProjectActivity(backendUrl, auth, projectId, 50), `activity|${projectId}`);
   if (events.unavailable) return <Unavailable what="the project activity log" />;
   return (
     <ul className={styles.items}>
+      {(events.error || events.loading) && <li><LoadNote of={events} /></li>}
       {(events.data ?? []).map((e) => (
         <li key={e.id} className={styles.item}>
-          <span><strong>{e.actor}</strong> {e.action.replace(".", " ")}{e.summary ? `: ${e.summary}` : ""}</span>
-          <div className={styles.itemMeta}>{String(e.at)}</div>
+          <span className={styles.fact}><strong>{personName(e.actor, currentUser).replace(/^you$/, "You")}</strong> {activityWords(e.action)}{e.summary ? (e.summary.includes("->") ? " " : ": ") + activityDetail(e.summary) : ""}</span>
+          <div className={styles.itemMeta}>{timeWords(dateOf(e.at))}</div>
         </li>
       ))}
       {events.data && !events.data.length && <li className={styles.notice}>No activity yet.</li>}
@@ -180,9 +191,21 @@ export function ProjectView(props: ProjectViewProps) {
   const { project, backendUrl, auth } = props;
   const [tab, setTab] = useState<Tab>("Chats");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const canWrite = project.role !== "viewer";
   const chats = threadsIn(props.threads, project.id);
   const color = safeColor(project.color);
+  const remove = async (keepChats: boolean) => {
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await props.onDelete(keepChats); // the project's page closes with it
+    } catch (err) {
+      setDeleteError(errorMessage(err, "The project was not deleted."));
+      setDeleting(false);
+    }
+  };
 
   return (
     <section className={styles.view} aria-label={`Project ${project.name}`}>
@@ -209,10 +232,11 @@ export function ProjectView(props: ProjectViewProps) {
       {confirmDelete && (
         <div className={styles.confirm} role="alertdialog" aria-label="Delete project">
           <p>Delete <strong>{project.name}</strong> with its memory, files list and members? Its {chats.length} chat{chats.length === 1 ? "" : "s"} on this device:</p>
+          {deleteError && <p className={styles.error} role="alert">{deleteError}</p>}
           <div className={styles.dialogButtons}>
-            <button type="button" className={styles.btn} onClick={() => setConfirmDelete(false)}>Cancel</button>
-            <button type="button" className={styles.btn} onClick={() => void props.onDelete(true)}>Delete project, keep chats</button>
-            <button type="button" className={`${styles.btnPrimary} ${styles.danger}`} onClick={() => void props.onDelete(false)}>Delete project and chats</button>
+            <button type="button" className={styles.btn} disabled={deleting} onClick={() => { setConfirmDelete(false); setDeleteError(null); }}>Cancel</button>
+            <button type="button" className={styles.btn} disabled={deleting} onClick={() => void remove(true)}>{deleting ? "Deleting…" : "Delete project, keep chats"}</button>
+            <button type="button" className={`${styles.btnPrimary} ${styles.danger}`} disabled={deleting} onClick={() => void remove(false)}>Delete project and chats</button>
           </div>
         </div>
       )}
@@ -243,9 +267,9 @@ export function ProjectView(props: ProjectViewProps) {
         )}
         {tab === "Instructions" && <InstructionsTab project={project} canWrite={canWrite} onUpdate={props.onUpdate} />}
         {tab === "Files" && <FilesTab backendUrl={backendUrl} auth={auth} projectId={project.id} canWrite={canWrite} />}
-        {tab === "Memory" && <ProjectMemoryTab backendUrl={backendUrl} auth={auth} projectId={project.id} canWrite={canWrite} />}
+        {tab === "Memory" && <ProjectMemoryTab currentUser={props.currentUser} backendUrl={backendUrl} auth={auth} projectId={project.id} canWrite={canWrite} />}
         {tab === "Members" && <MembersTab backendUrl={backendUrl} auth={auth} project={project} currentUser={props.currentUser} onLeft={props.onLeft} />}
-        {tab === "Activity" && <ActivityTab backendUrl={backendUrl} auth={auth} projectId={project.id} />}
+        {tab === "Activity" && <ActivityTab backendUrl={backendUrl} auth={auth} projectId={project.id} currentUser={props.currentUser} />}
       </div>
     </section>
   );

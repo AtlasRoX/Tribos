@@ -2,7 +2,7 @@
 
 import React from "react";
 import { Sigma } from "lucide-react";
-import { Card, styles } from "../agentic/ui";
+import { Card, fmt, styles } from "../agentic/ui";
 import type { FeatureArtifactProps } from "./registry";
 
 export function MonteCarloArtifact({ data }: FeatureArtifactProps) {
@@ -10,9 +10,11 @@ export function MonteCarloArtifact({ data }: FeatureArtifactProps) {
   const record = data as Record<string, unknown>;
   if (record.status !== "completed" || typeof record.estimate !== "number") return null;
   const rows = [
-    ["Estimate", record.estimate], ["Sample-based standard error", record.standard_error],
-    ["Samples", record.num_samples], ["Seed", record.seed], ["Generator", record.generator],
-    ["Reference", record.reference], ["Discrepancy / SE", record.standard_errors_from_reference],
+    ["Estimate", fmt(record.estimate, 6)], ["Sample-based standard error", record.standard_error == null ? null : fmt(record.standard_error, 3)],
+    ["Samples", typeof record.num_samples === "number" ? record.num_samples.toLocaleString("en-US") : record.num_samples],
+    ["Seed", record.seed], ["Generator", record.generator],
+    ["Reference", record.reference == null ? null : fmt(record.reference, 6)],
+    ["Discrepancy / SE", record.standard_errors_from_reference == null ? null : fmt(record.standard_errors_from_reference, 2)],
   ];
   return <Card title="Monte Carlo quadrature" label="Monte Carlo computation" icon={<Sigma size={17} />} collapsible>
     <div className={styles.tableScroll}><table className={styles.table}><tbody>

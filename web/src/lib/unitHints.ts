@@ -1,5 +1,6 @@
 /** Recognises engineering units typed in a question and names the quantity each one measures. */
 
+// A single letter is a unit only after a number or "in" ("10 N", "in kN"): the N of "N/K" is a variable.
 const UNITS: [RegExp, string, string][] = [
   [/\bN\s*[·*.]?\s*s\s*\/\s*m\b/, "N·s/m", "damping coefficient"],
   [/\bN\s*\/\s*m\b(?!\s*[²2^])/, "N/m", "spring stiffness"],
@@ -15,15 +16,15 @@ const UNITS: [RegExp, string, string][] = [
   [/\bm\s*\/\s*s(?:\^?2|²)\b/, "m/s²", "acceleration"],
   [/\bm\s*\/\s*s\b(?![²2^])/, "m/s", "velocity"],
   [/\b(?:k|M|G)?Pa\b/, "Pa", "pressure or stress"],
-  [/\b(?:k|M)?N\b(?![\s·*./]*[a-zA-Z])/, "N", "force"],
-  [/\b(?:k|M)?W\b(?!\s*\/)/, "W", "power"],
-  [/\b(?:k|M)?J\b(?!\s*\/)/, "J", "energy"],
+  [/(?<=[\d⁰¹²³⁴-⁹]\s*|\bin\s+)(?:k|M)?N\b(?!\s*[·*/]|\s+[ms]\b)/, "N", "force"],
+  [/(?<=[\d⁰¹²³⁴-⁹]\s*|\bin\s+)(?:k|M)?W\b(?!\s*\/)/, "W", "power"],
+  [/(?<=[\d⁰¹²³⁴-⁹]\s*|\bin\s+)(?:k|M)?J\b(?!\s*\/)/, "J", "energy"],
   [/\bHz\b/, "Hz", "frequency"],
   [/\bΩ|\bohms?\b/i, "Ω", "electrical resistance"],
-  [/\b(?:m|µ|u)?F\b(?=\s*(?:capacitor|capacitance|,|\.|$))/, "F", "capacitance"],
-  [/\b(?:m|µ|u)?H\b(?=\s*(?:inductor|inductance|,|\.|$))/, "H", "inductance"],
-  [/\bV\b(?=[\s,.)]|$)/, "V", "voltage"],
-  [/\b(?:m)?A\b(?=\s*(?:current|,|\.|$))/, "A", "current"],
+  [/(?<=[\d⁰¹²³⁴-⁹]\s*|\bin\s+)(?:m|µ|u)?F\b(?=\s*(?:capacitor|capacitance|,|\.|$))/, "F", "capacitance"],
+  [/(?<=[\d⁰¹²³⁴-⁹]\s*|\bin\s+)(?:m|µ|u)?H\b(?=\s*(?:inductor|inductance|,|\.|$))/, "H", "inductance"],
+  [/(?<=[\d⁰¹²³⁴-⁹]\s*|\bin\s+)V\b(?=[\s,.)]|$)/, "V", "voltage"],
+  [/(?<=[\d⁰¹²³⁴-⁹]\s*|\bin\s+)m?A\b(?=\s*(?:current|,|\.|$))/, "A", "current"],
 ]
 
 export interface UnitHint {

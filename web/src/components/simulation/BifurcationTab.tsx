@@ -6,24 +6,22 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { fmt, styles as ui } from "../agentic/ui";
-import { type SimSpec, bifurcationScatter, firstDoubling } from "@/lib/simulationExplore";
+import { type SimSpec, bifurcationScatter, firstDoubling, sweepRange, sweepWords } from "@/lib/simulationExplore";
 import { type SimulateApi, bifurcation, shownError } from "@/services/simulateService";
+import { NumberField } from "./NumberField";
+import { Axes, BOX, MAX_WIDTH, scales } from "./Axes";
 import styles from "./Simulation.module.css";
 
-const W = 340;
-const H = 220;
-const M = 34;
 
 export function BifurcationTab({ api, spec }: { api: SimulateApi; spec: SimSpec }) {
   const params = Object.entries(spec.parameters ?? {});
   const states = Object.keys(spec.rhs ?? spec.initial_state ?? {});
   const [parameter, setParameter] = useState(params[0]?.[0] ?? "");
-  const base = spec.parameters?.[parameter] ?? 1;
-  const [start, setStart] = useState(base ? base / 2 : 0);
-  const [stop, setStop] = useState(base ? base * 2 : 1);
+  const [[start, stop], setRange] = useState(() => sweepRange(params[0]?.[1]));
   const [steps, setSteps] = useState(60);
   const [observable, setObservable] = useState(states[0] ?? "");
-  const [result, setResult] = useState<unknown>(null);
+  // The inputs may change after a sweep: the drawing keeps the ones it was made with.
+  const [sweep, setSweep] = useState<{ result: unknown; parameter: string; observable: string; start: number; stop: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const controller = useRef<AbortController | null>(null);
@@ -39,7 +37,7 @@ export function BifurcationTab({ api, spec }: { api: SimulateApi; spec: SimSpec 
     bifurcation(api, { spec, parameter, start, stop, steps, observable, transient_fraction: 0.5 }, mine.signal).then(
       (r) => {
         if (mine.signal.aborted) return;
-        setResult(r);
+        setSweep({ result: r, parameter, observable, start, stop });
         setBusy(false);
       },
       (e) => {
@@ -49,33 +47,37 @@ export function BifurcationTab({ api, spec }: { api: SimulateApi; spec: SimSpec 
       },
     );
   };
+  const result = sweep?.result;
   const pts = bifurcationScatter(result);
   const doubling = firstDoubling(result);
   const ys = pts.map((p) => p.y);
   const lo = ys.length ? Math.min(...ys) : 0;
   const hi = ys.length ? Math.max(...ys) : 1;
-  const sx = (p: number) => M + ((p - start) / (stop - start || 1)) * (W - 2 * M);
-  const sy = (y: number) => H - M - ((y - lo) / (hi - lo || 1)) * (H - 2 * M);
+  const from = sweep?.start ?? 0;
+  const to = sweep?.stop ?? 1;
+  const room = 0.04 * (hi - lo || Math.abs(hi) || 1);
+  const range = { x: [from, to] as [number, number], y: [lo - room, hi + room] as [number, number] };
+  const { sx, sy } = scales(range);
   const truncated = !!(result && typeof result === "object" && (result as { truncated?: boolean }).truncated);
-  const num = (set: (v: number) => void) => (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (Number.isFinite(e.target.valueAsNumber)) set(e.target.valueAsNumber);
-  };
   return (
     <div>
       <div className={styles.icRow}>
         <label className={styles.ic}>
-          parameter
-          <select value={parameter} onChange={(e) => setParameter(e.target.value)}>
+          Parameter
+          <select value={parameter} onChange={(e) => {
+            setParameter(e.target.value);
+            setRange(sweepRange(spec.parameters?.[e.target.value]));
+          }}>
             {params.map(([k]) => <option key={k}>{k}</option>)}
           </select>
         </label>
-        <label className={styles.ic}>from <input type="number" className={styles.num} step="any" value={start} onChange={num(setStart)} /></label>
-        <label className={styles.ic}>to <input type="number" className={styles.num} step="any" value={stop} onChange={num(setStop)} /></label>
+        <label className={styles.ic}>From <NumberField value={start} onValue={(v) => setRange([v, stop])} /></label>
+        <label className={styles.ic}>To <NumberField value={stop} onValue={(v) => setRange([start, v])} /></label>
         <label className={styles.ic}>
-          steps <input type="number" className={styles.num} min={2} max={200} value={steps} onChange={num((v) => setSteps(Math.max(2, Math.min(200, Math.round(v)))))} />
+          Steps <NumberField min={2} max={200} value={steps} onValue={(v) => setSteps(Math.max(2, Math.min(200, Math.round(v))))} />
         </label>
         <label className={styles.ic}>
-          observable
+          Quantity
           <select value={observable} onChange={(e) => setObservable(e.target.value)}>
             {states.map((s) => <option key={s}>{s}</option>)}
           </select>
@@ -86,30 +88,25 @@ export function BifurcationTab({ api, spec }: { api: SimulateApi; spec: SimSpec 
       </div>
       {error && <p className={ui.warnNote} role="status">{error}</p>}
       {pts.length > 0 && (
-        <div className={ui.plainChart}>
-          <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Bifurcation diagram: maxima of ${observable} against ${parameter}`}>
-            <rect x={M} y={M} width={W - 2 * M} height={H - 2 * M} fill="none" className={ui.axis} />
+        <div className={ui.plainChart} style={{ maxWidth: MAX_WIDTH }}>
+          <svg viewBox={`0 0 ${BOX.w} ${BOX.h}`} role="img" aria-label={`Bifurcation diagram: maxima of ${sweep?.observable} against ${sweep?.parameter}`}>
+            <Axes range={range} xName={sweep?.parameter ?? ""} yName={`maxima of ${sweep?.observable ?? ""}`} />
             {pts.map((p, i) => (
-              <circle key={i} cx={sx(p.p)} cy={sy(p.y)} r={p.kind === "steady" ? 1.6 : 1.2} className={p.kind === "steady" ? styles.steady : styles.dot} />
+              <circle key={i} cx={sx(p.p)} cy={sy(p.y)} r={p.kind === "steady" ? 2.2 : 1.8} className={p.kind === "steady" ? styles.steady : styles.dot} />
             ))}
-            {doubling != null && <line x1={sx(doubling)} x2={sx(doubling)} y1={M} y2={H - M} className={ui.thresholdLine} />}
-            <text className={ui.axisText} x={W / 2} y={H - 8} textAnchor="middle">{parameter}</text>
-            <text className={ui.axisText} x={M} y={H - 18}>{fmt(start, 3)}</text>
-            <text className={ui.axisText} x={W - M} y={H - 18} textAnchor="end">{fmt(stop, 3)}</text>
-            <text className={ui.axisText} x={M - 3} y={M + 8} textAnchor="end">{fmt(hi, 3)}</text>
-            <text className={ui.axisText} x={M - 3} y={H - M} textAnchor="end">{fmt(lo, 3)}</text>
+            {doubling != null && <line x1={sx(doubling)} x2={sx(doubling)} y1={BOX.top} y2={BOX.h - BOX.bottom} className={ui.thresholdLine} />}
           </svg>
         </div>
       )}
-      {result != null && (
+      {sweep != null && (pts.length === 0 ? (
+        <p className={ui.warnNote}>No value of {sweep.parameter} in this range gave a run that could be drawn. Try a smaller range or a shorter end time.</p>
+      ) : (
         <p className={ui.note}>
-          Maxima of {observable} after the transient.{" "}
-          {doubling != null
-            ? `More than one maximum first at ${parameter} ≈ ${fmt(doubling, 4)} (dashed line).`
-            : "One maximum (or an equilibrium) throughout."}
+          Maxima of {sweep.observable} after the transient.{" "}
+          {sweepWords(sweep.result, sweep.parameter, (v) => fmt(v, 4))}
           {truncated ? " The sweep hit the time limit, so it stops early." : ""}
         </p>
-      )}
+      ))}
     </div>
   );
 }

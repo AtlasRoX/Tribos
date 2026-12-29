@@ -47,14 +47,21 @@ export function fromSlider(pos: number, r: SliderRange): number {
 /** A spec with the explored parameters, initial state and end time (the stored message is never touched). */
 export function exploredSpec(base: SimSpec, parameters: Record<string, number>, initial: Record<string, number>, tEnd: number): SimSpec {
   const t0 = Array.isArray(base.t_span) && finite(base.t_span[0]) ? base.t_span[0] : 0;
+  const end = tEnd > t0 ? tEnd : (base.t_span?.[1] ?? t0 + 1);
   return {
     ...base,
     parameters: { ...(base.parameters ?? {}), ...parameters },
     initial_state: { ...(base.initial_state ?? {}), ...initial },
-    t_span: [t0, tEnd > t0 ? tEnd : (base.t_span?.[1] ?? t0 + 1)],
+    t_span: [t0, end],
     ...(base.method === "RK4" && typeof base.step_size === "number" && base.step_size > 0
-      ? { num_steps: Math.round((tEnd - t0) / base.step_size) } : {}),
+      ? { num_steps: Math.round((end - t0) / base.step_size) } : {}),
   };
+}
+
+/** The range a sweep of a parameter starts with: half to twice its value, in rising order; 0 to 1 around zero. */
+export function sweepRange(value: number | undefined): [number, number] {
+  if (!finite(value) || value === 0) return [0, 1];
+  return value > 0 ? [value / 2, value * 2] : [value * 2, value / 2];
 }
 
 type Timers = {
@@ -121,7 +128,22 @@ export function phasePath(course: { series: Record<string, number[]> } | null, x
   return xs.map((v, i) => [v, ys[i]] as [number, number]).filter(([a, b]) => finite(a) && finite(b));
 }
 
-export type OrbitPoint = { value?: number; maxima?: number[]; minima?: number[]; final?: number | null; steady?: boolean; status?: string };
+/**
+ * An SVG path through every point, curved between them: samples equally far apart in time give the direction at each one
+ * (Catmull-Rom), so an orbit of 20 samples a turn is no polygon.
+ */
+export function curvePath(points: [number, number][]): string {
+  const f = (v: number) => v.toFixed(1);
+  const at = (i: number) => points[Math.max(0, Math.min(points.length - 1, i))];
+  return points.map(([x, y], i) => {
+    if (i === 0) return `M${f(x)},${f(y)}`;
+    const [x0, y0] = at(i - 1);
+    const [a, b] = [at(i - 2), at(i + 1)];
+    return `C${f(x0 + (x - a[0]) / 6)},${f(y0 + (y - a[1]) / 6)} ${f(x - (b[0] - x0) / 6)},${f(y - (b[1] - y0) / 6)} ${f(x)},${f(y)}`;
+  }).join("");
+}
+
+export type OrbitPoint = { value?: number; maxima?: number[]; minima?: number[]; final?: number | null; steady?: boolean; settling?: boolean; status?: string };
 
 /** Scatter points of an orbit diagram: every distinct maximum per parameter value (the settled level when steady). */
 export function bifurcationScatter(result: unknown): { p: number; y: number; kind: "max" | "steady" }[] {
@@ -135,25 +157,46 @@ export function bifurcationScatter(result: unknown): { p: number; y: number; kin
   return out;
 }
 
-/** The parameter value where the orbit first shows more than one distinct maximum (a period doubling), or null. */
+/**
+ * The parameter value where the orbit first shows more than one distinct maximum (a period doubling), or null. A swing
+ * that still dies out or grows has many maxima too, but they are no orbit yet; and a sweep that begins with several has
+ * no first one to show.
+ */
 export function firstDoubling(result: unknown): number | null {
   const points = result && typeof result === "object" ? (result as { points?: unknown }).points : null;
-  for (const pt of Array.isArray(points) ? (points as OrbitPoint[]) : []) {
-    if (finite(pt?.value) && (pt.maxima?.length ?? 0) > 1) return pt.value;
-  }
-  return null;
+  const settled = (Array.isArray(points) ? (points as OrbitPoint[]) : []).filter((pt) => finite(pt?.value) && !pt.settling && pt.status !== "failed");
+  const first = settled.findIndex((pt) => (pt.maxima?.length ?? 0) > 1);
+  return first > 0 ? settled[first].value ?? null : null;
 }
 
-/** Vector-field arrows scaled to the grid cell: [x, y, dx, dy] per grid point, the longest one cell long. */
+/** What a sweep shows, in words under its diagram. */
+export function sweepWords(result: unknown, parameter: string, show: (v: number) => string): string {
+  const points = result && typeof result === "object" ? (result as { points?: unknown }).points : null;
+  const all = (Array.isArray(points) ? (points as OrbitPoint[]) : []).filter((pt) => finite(pt?.value) && pt.status !== "failed");
+  const open = all.filter((pt) => pt.settling).length;
+  if (all.length > 0 && open === all.length) return "The motion is still settling in every run, so the points show how it dies out or grows and not a lasting orbit. Set a later end time.";
+  const rest = open ? ` In ${open} of ${all.length} runs the motion is still settling; set a later end time to see where it ends.` : "";
+  const several = all.filter((pt) => !pt.settling && (pt.maxima?.length ?? 0) > 1).length;
+  const doubling = firstDoubling(result);
+  if (doubling != null) return `More than one maximum first at ${parameter} ≈ ${show(doubling)} (dashed line).${rest}`;
+  if (several === all.length - open) return `More than one maximum throughout.${rest}`;
+  return (several ? "One maximum in some runs, more in others." : "One maximum (or an equilibrium) throughout.") + rest;
+}
+
+/**
+ * Vector-field arrows: [x, y, dx, dy] per grid point, the longest 0.9 of a cell long. Lengths are measured in cells, so
+ * a displacement of 0.01 against a velocity of 10 still shows a direction, the one the trajectory has in the plot.
+ */
 export function arrows(field: unknown): [number, number, number, number][] {
   const f = field && typeof field === "object" ? (field as { x?: number[]; y?: number[]; u?: number[][]; v?: number[][] }) : {};
   const xs = f.x ?? [];
   const ys = f.y ?? [];
   if (xs.length < 2 || ys.length < 2) return [];
-  const cell = Math.min((xs[xs.length - 1] - xs[0]) / (xs.length - 1), (ys[ys.length - 1] - ys[0]) / (ys.length - 1));
+  const cx = Math.abs(xs[xs.length - 1] - xs[0]) / (xs.length - 1) || 1;
+  const cy = Math.abs(ys[ys.length - 1] - ys[0]) / (ys.length - 1) || 1;
   let maxMag = 0;
   ys.forEach((_, j) => xs.forEach((_, i) => {
-    const m = Math.hypot(f.u?.[j]?.[i] ?? 0, f.v?.[j]?.[i] ?? 0);
+    const m = Math.hypot((f.u?.[j]?.[i] ?? 0) / cx, (f.v?.[j]?.[i] ?? 0) / cy);
     if (finite(m)) maxMag = Math.max(maxMag, m);
   }));
   if (!(maxMag > 0)) return [];
@@ -161,7 +204,7 @@ export function arrows(field: unknown): [number, number, number, number][] {
   ys.forEach((y, j) => xs.forEach((x, i) => {
     const u = f.u?.[j]?.[i];
     const v = f.v?.[j]?.[i];
-    if (finite(u) && finite(v)) out.push([x, y, (u / maxMag) * cell * 0.9, (v / maxMag) * cell * 0.9]);
+    if (finite(u) && finite(v)) out.push([x, y, (u / maxMag) * 0.9, (v / maxMag) * 0.9]);
   }));
   return out;
 }

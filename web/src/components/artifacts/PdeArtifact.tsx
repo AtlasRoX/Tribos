@@ -11,6 +11,8 @@
 import React, { useId, useMemo, useState } from "react";
 import { Waves } from "lucide-react";
 import { Card, Disclosure, Pill, Section, Stats, fmt, isNum, styles } from "../agentic/ui";
+import { Axes, BOX, MAX_WIDTH, scales } from "../simulation/Axes";
+import { innerTicks, tickText } from "@/lib/ticks";
 import {
   type Frame1D,
   type Frame2D,
@@ -28,55 +30,52 @@ import {
   valueRange,
 } from "./pdeData";
 
-const W = 340;
-const H = 170;
-const M = { l: 40, r: 10, t: 10, b: 24 };
 const STEPS = 24;
-
 function LinePlot({ xs, frame, initial, lo, hi }: { xs: number[]; frame: Frame1D; initial: Frame1D | null; lo: number; hi: number }) {
-  const x0 = xs[0];
-  const x1 = xs[xs.length - 1];
-  const px = (v: number) => M.l + ((v - x0) / (x1 - x0 || 1)) * (W - M.l - M.r);
-  const py = (v: number) => H - M.b - ((v - lo) / (hi - lo || 1)) * (H - M.b - M.t);
+  const range = { x: [xs[0], xs[xs.length - 1]] as [number, number], y: [lo, hi] as [number, number] };
+  const { sx: px, sy: py } = scales(range);
   const path = (values: number[]) =>
     values
       .map((v, i) => (Number.isFinite(v) ? `${i === 0 ? "M" : "L"}${px(xs[i]).toFixed(1)},${py(v).toFixed(1)}` : ""))
       .join(" ");
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`The field u(x) at t = ${fmt(frame.t, 4)}`}>
-      <line className={styles.axis} x1={M.l} y1={H - M.b} x2={W - M.r} y2={H - M.b} />
-      <line className={styles.axis} x1={M.l} y1={M.t} x2={M.l} y2={H - M.b} />
-      {lo < 0 && hi > 0 && <line className={styles.axis} x1={M.l} y1={py(0)} x2={W - M.r} y2={py(0)} strokeDasharray="3 3" />}
+    <svg viewBox={`0 0 ${BOX.w} ${BOX.h}`} role="img" aria-label={`The field u(x) at t = ${fmt(frame.t, 4)}`}>
+      <Axes range={range} xName="x" yName="u" />
       {initial && initial !== frame && <path className={styles.seriesSim} d={path(initial.values)} opacity={0.25} />}
       <path className={styles.seriesSim} d={path(frame.values)} />
-      <text className={styles.axisText} x={M.l} y={H - 8}>{fmt(x0, 3)}</text>
-      <text className={styles.axisText} x={(M.l + W - M.r) / 2} y={H - 8} textAnchor="middle">x</text>
-      <text className={styles.axisText} x={W - M.r} y={H - 8} textAnchor="end">{fmt(x1, 3)}</text>
-      <text className={styles.axisText} x={M.l - 4} y={M.t + 6} textAnchor="end">{fmt(hi, 3)}</text>
-      <text className={styles.axisText} x={M.l - 4} y={H - M.b} textAnchor="end">{fmt(lo, 3)}</text>
     </svg>
   );
+}
+
+/** A square plate is drawn square: the box is as wide as the domain asks, as far as it fits. */
+function domainBox({ x, y }: { x: [number, number]; y: [number, number] }) {
+  const height = BOX.h - BOX.bottom - BOX.top;
+  const width = Math.max(height * 0.5, Math.min(BOX.w - BOX.left - BOX.right, (height * (x[1] - x[0])) / (y[1] - y[0] || 1)));
+  return { ...BOX, w: width + BOX.left + BOX.right };
 }
 
 function Heatmap({ xs, ys, frame, lo, hi }: { xs: number[]; ys: number[]; frame: Frame2D; lo: number; hi: number }) {
   const colours = useMemo(() => rampColours(STEPS), []);
   const runs = useMemo(() => heatRuns(frame.rows, lo, hi, STEPS), [frame, lo, hi]);
   const [hover, setHover] = useState<{ i: number; j: number } | null>(null);
-  const plotW = W - M.l - M.r;
-  const plotH = H - M.b - M.t;
+  const range = { x: [xs[0], xs[xs.length - 1]] as [number, number], y: [ys[0], ys[ys.length - 1]] as [number, number] };
+  const box = domainBox(range);
+  const plotH = box.h - box.bottom - box.top;
+  const plotW = box.w - box.left - box.right;
   const cw = plotW / xs.length;
   const ch = plotH / ys.length;
   const onMove = (e: React.MouseEvent<SVGSVGElement>) => {
-    const box = e.currentTarget.getBoundingClientRect();
-    const sx = ((e.clientX - box.left) / box.width) * W;
-    const sy = ((e.clientY - box.top) / box.height) * H;
-    const i = Math.floor((sx - M.l) / cw);
-    const j = Math.floor((H - M.b - sy) / ch);
+    const rect = e.currentTarget.getBoundingClientRect();
+    const sx = ((e.clientX - rect.left) / rect.width) * box.w;
+    const sy = ((e.clientY - rect.top) / rect.height) * box.h;
+    const i = Math.floor((sx - BOX.left) / cw);
+    const j = Math.floor((BOX.h - BOX.bottom - sy) / ch);
     setHover(i >= 0 && i < xs.length && j >= 0 && j < ys.length ? { i, j } : null);
   };
   return (
     <svg
-      viewBox={`0 0 ${W} ${H}`}
+      viewBox={`0 0 ${box.w} ${box.h}`}
+      style={{ maxWidth: `${(box.w / BOX.w) * 100}%` }}
       role="img"
       aria-label={`Heatmap of u(x, y) at t = ${fmt(frame.t, 4)}, from ${fmt(lo, 3)} to ${fmt(hi, 3)}`}
       onMouseMove={onMove}
@@ -85,33 +84,27 @@ function Heatmap({ xs, ys, frame, lo, hi }: { xs: number[]; ys: number[]; frame:
       {runs.map((r) => (
         <rect
           key={`${r.yj}-${r.xi}`}
-          x={M.l + r.xi * cw}
-          y={H - M.b - (r.yj + 1) * ch}
+          x={BOX.left + r.xi * cw}
+          y={BOX.h - BOX.bottom - (r.yj + 1) * ch}
           width={r.span * cw + 0.4}
           height={ch + 0.4}
+          shapeRendering="crispEdges"
           style={{ fill: colours[r.level] }}
         />
       ))}
-      <rect x={M.l} y={M.t} width={plotW} height={plotH} fill="none" className={styles.axis} />
       {hover && (
-        <rect x={M.l + hover.i * cw} y={H - M.b - (hover.j + 1) * ch} width={cw} height={ch} fill="none" stroke="currentColor" />
+        <rect x={BOX.left + hover.i * cw} y={BOX.h - BOX.bottom - (hover.j + 1) * ch} width={cw} height={ch} fill="none" stroke="currentColor" />
       )}
-      <text className={styles.axisText} x={M.l} y={H - 8}>{fmt(xs[0], 3)}</text>
-      <text className={styles.axisText} x={(M.l + W - M.r) / 2} y={H - 8} textAnchor="middle">
-        {hover ? `x ${fmt(xs[hover.i], 3)}, y ${fmt(ys[hover.j], 3)}: u = ${fmt(frame.rows[hover.i]?.[hover.j], 4)}` : "x"}
-      </text>
-      <text className={styles.axisText} x={W - M.r} y={H - 8} textAnchor="end">{fmt(xs[xs.length - 1], 3)}</text>
-      <text className={styles.axisText} x={M.l - 4} y={M.t + 6} textAnchor="end">{fmt(ys[ys.length - 1], 3)}</text>
-      <text className={styles.axisText} x={M.l - 4} y={H - M.b} textAnchor="end">{fmt(ys[0], 3)}</text>
-      <text className={styles.axisText} x={M.l - 4} y={(M.t + H - M.b) / 2} textAnchor="end">y</text>
+      <Axes range={range} box={box} grid={false} yName="y"
+        xName={hover ? `x = ${fmt(xs[hover.i], 3)}, y = ${fmt(ys[hover.j], 3)}: u = ${fmt(frame.rows[hover.i]?.[hover.j], 4)}` : "x"} />
     </svg>
   );
 }
 
-function Legend({ lo, hi }: { lo: number; hi: number }) {
+function Legend({ lo, hi, width }: { lo: number; hi: number; width: number }) {
   const id = `pde-ramp-${useId().replace(/:/g, "")}`;
   return (
-    <svg viewBox={`0 0 ${W} 26`} role="img" aria-label={`Colour scale from ${fmt(lo, 3)} to ${fmt(hi, 3)}`}>
+    <svg viewBox={`0 0 ${width} 34`} style={{ maxWidth: `${(width / BOX.w) * 100}%` }} role="img" aria-label={`Colour scale from ${fmt(lo, 3)} to ${fmt(hi, 3)}`}>
       <defs>
         <linearGradient id={id}>
           {[0, 1, 2, 3, 4, 5].map((k) => (
@@ -119,9 +112,11 @@ function Legend({ lo, hi }: { lo: number; hi: number }) {
           ))}
         </linearGradient>
       </defs>
-      <rect x={M.l} y={2} width={W - M.l - M.r} height={8} rx={2} fill={`url(#${id})`} />
-      <text className={styles.axisText} x={M.l} y={22}>{fmt(lo, 3)}</text>
-      <text className={styles.axisText} x={W - M.r} y={22} textAnchor="end">{fmt(hi, 3)}</text>
+      <rect x={BOX.left} y={4} width={width - BOX.left - BOX.right} height={8} rx={2} fill={`url(#${id})`} />
+      <text className={styles.axisName} x={BOX.left - 14} y={12} textAnchor="end">u</text>
+      {innerTicks(lo, hi, width > 450 ? 5 : 3).map((v) => (
+        <text key={v} className={styles.axisText} x={BOX.left + ((v - lo) / (hi - lo || 1)) * (width - BOX.left - BOX.right)} y={28} textAnchor="middle">{tickText(v)}</text>
+      ))}
     </svg>
   );
 }
@@ -162,25 +157,27 @@ export function PdeArtifact({ data }: { data: unknown }) {
       label="Solved partial differential equation"
       collapsible
     >
-      <Section title="Checks">
-        <div className={styles.chips}>
-          {badges.map((b) => (
-            <Pill key={b.text} tone={b.tone} title={b.title}>
-              {b.text}
-            </Pill>
-          ))}
-        </div>
-      </Section>
+      {badges.length > 0 && (
+        <Section title="Checks">
+          <div className={styles.chips}>
+            {badges.map((b) => (
+              <Pill key={b.text} tone={b.tone} title={b.title}>
+                {b.text}
+              </Pill>
+            ))}
+          </div>
+        </Section>
+      )}
 
       <Section
         title={d.steady ? "Steady field" : "Field"}
         meta={!d.steady && frame.t != null ? `t = ${fmt(frame.t, 4)}` : undefined}
       >
-        <div className={styles.plainChart}>
+        <div className={styles.plainChart} style={{ maxWidth: MAX_WIDTH }}>
           {is2d ? (
             <>
               <Heatmap xs={xs} ys={ys} frame={frame as Frame2D} lo={range.lo} hi={range.hi} />
-              <Legend lo={range.lo} hi={range.hi} />
+              <Legend lo={range.lo} hi={range.hi} width={domainBox({ x: [xs[0], xs[xs.length - 1]], y: [ys[0], ys[ys.length - 1]] }).w} />
             </>
           ) : (
             <LinePlot xs={xs} frame={frame as Frame1D} initial={f1[0] ?? null} lo={range.lo} hi={range.hi} />
@@ -247,8 +244,8 @@ export function PdeArtifact({ data }: { data: unknown }) {
               <thead>
                 <tr>
                   <th scope="col">Point</th>
-                  <th scope="col" className={styles.num}>At t = {fmt(frame.t, 3)}</th>
-                  <th scope="col" className={styles.num}>Final</th>
+                  {!d.steady && <th scope="col" className={styles.num}>At t = {fmt(frame.t, 3)}</th>}
+                  <th scope="col" className={styles.num}>{d.steady ? "Value" : "Final"}</th>
                 </tr>
               </thead>
               <tbody>
@@ -258,7 +255,7 @@ export function PdeArtifact({ data }: { data: unknown }) {
                       {fmt(p.x, 3)}
                       {isNum(p.y) ? `, ${fmt(p.y, 3)}` : ""}
                     </td>
-                    <td className={styles.num}>{fmt(p.values?.[at], 4)}</td>
+                    {!d.steady && <td className={styles.num}>{fmt(p.values?.[at], 4)}</td>}
                     <td className={styles.num}>{fmt(p.values?.[(p.values?.length ?? 1) - 1], 4)}</td>
                   </tr>
                 ))}

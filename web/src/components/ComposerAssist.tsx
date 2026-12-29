@@ -26,7 +26,10 @@ export function SlashMenu({
   const items = matchingCommands(query);
   const listRef = useRef<HTMLUListElement>(null);
   // In a low window the start page scrolls so that the whole list shows.
-  useEffect(() => listRef.current?.scrollIntoView({ block: "nearest" }), []);
+  // Braces: newer browsers return a promise from scrollIntoView, which React would take for a cleanup function.
+  useEffect(() => {
+    listRef.current?.scrollIntoView({ block: "nearest" });
+  }, []);
   // The arrow keys can move the choice past the visible part of the list.
   useEffect(() => {
     listRef.current?.children[active]?.scrollIntoView({ block: "nearest" });

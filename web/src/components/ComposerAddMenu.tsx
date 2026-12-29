@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { Clock, FileUp, ImagePlus, Library, Plus } from "lucide-react";
 import type { DatasetLimits, MessageAttachment } from "@/types/datasets";
 import { DatasetLibrary } from "@/components/DatasetLibrary";
@@ -33,6 +33,11 @@ export interface ComposerAddMenuProps {
   /** The next question runs as a background job. */
   background: boolean;
   onBackground: (on: boolean) => void;
+  /** A data file dropped on the page: taken as if it had been picked here. */
+  dropped?: File | null;
+  onDroppedTaken?: () => void;
+  /** Lets the page open this file picker (the "no file attached" notice). */
+  pickerRef?: RefObject<(() => void) | null>;
 }
 
 const MAX_ATTACHED = 5;
@@ -50,6 +55,9 @@ export function ComposerAddMenu({
   imagesDisabled,
   background,
   onBackground,
+  dropped,
+  onDroppedTaken,
+  pickerRef,
 }: ComposerAddMenuProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
@@ -133,7 +141,14 @@ export function ComposerAddMenu({
   const pickFile = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
-    if (!file) return;
+    if (file) takeFile(file);
+  };
+
+  const takeFile = (file: File) => {
+    if (full) {
+      setNotice(`${file.name}: a question takes at most ${MAX_ATTACHED} files`);
+      return;
+    }
     const problem = precheckFile(file, limits);
     if (problem) {
       setNotice(`${file.name}: ${problem}`);
@@ -155,6 +170,18 @@ export function ComposerAddMenu({
     }
     setPendingFile(file);
   };
+
+  const takeFileRef = useRef(takeFile);
+  useEffect(() => {
+    takeFileRef.current = takeFile;
+    if (pickerRef) pickerRef.current = () => inputRef.current?.click();
+  });
+  // Of several dropped files the next one waits until the form or the upload of the one before it is done.
+  useEffect(() => {
+    if (!dropped || pendingFile || uploading) return;
+    takeFileRef.current(dropped);
+    onDroppedTaken?.();
+  }, [dropped, onDroppedTaken, pendingFile, uploading]);
 
   return (
     <div className={styles.attach} ref={rootRef}>

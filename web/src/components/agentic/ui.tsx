@@ -7,7 +7,7 @@ import { Check, ChevronRight, Copy, PanelRightOpen } from "lucide-react";
 import { type CodeFile, openCode } from "@/lib/codePanel";
 import styles from "./Agentic.module.css";
 import { type CellKind, columnKind, isEmptyCell, isScalarList, listText, tableLayout } from "./tableColumns";
-import { formatNumber } from "@/lib/numberFormat";
+import { formatNumber, typeset } from "@/lib/numberFormat";
 
 export { styles };
 
@@ -34,7 +34,7 @@ export function str(v: unknown): string {
 /** A number with sensible precision for tables; em dash when missing. */
 export function fmt(v: unknown, digits = 3): string {
   if (!isNum(v)) return typeof v === "string" && v ? v : "—";
-  return formatNumber(v, digits);
+  return typeset(formatNumber(v, digits));
 }
 
 export function pct(v: unknown): string {

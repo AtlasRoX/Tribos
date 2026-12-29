@@ -96,7 +96,7 @@ function statementState(report: VerificationLike | null | undefined): Verificati
     return {
       kind: "not_evaluated",
       text: n
-        ? `No source claims could be checked (${n} statement${n === 1 ? "" : "s"} found, none decidable)${scope ? `; ${scope}` : ""}`
+        ? `${n === 1 ? "The statement in the answer has" : `The ${n} statements in the answer have`} no source to be checked against${scope ? `; ${scope}` : ""}`
         : scope
           ? `No source claims to check; ${scope}`
           : "No source claims to check in this answer",

@@ -17,7 +17,7 @@ import { MarkdownRenderer } from "@/components/MarkdownRenderer";
 import { IdChip } from "@/components/IdChip";
 import { errorMessage, type AuthHeaders } from "@/services/apiClient";
 import {
-  STAGE_INFO, cancelCampaign, continueCampaign, createCampaign, deleteCampaign, estimateGoal, fetchReport, formatDuration,
+  STAGE_INFO, agoText, campaignNotice, cancelCampaign, continueCampaign, createCampaign, deleteCampaign, estimateGoal, fetchReport, formatDuration,
   getCampaign, isActive, listCampaigns, loopProgress, researchPath, resumeCampaign, stageActivity, stageBase,
   type ActivityStep, type Campaign, type CampaignStage, type ResearchEstimate, type StageStatus,
 } from "@/services/campaignService";
@@ -78,15 +78,6 @@ function stageSeconds(s: CampaignStage, nowMs: number): number | null {
   return s.status === "running" && nowMs ? nowMs / 1000 - s.started_at : null;
 }
 
-function relTime(ts: number, nowMs: number): string {
-  if (!nowMs) return "";
-  const d = Math.max(0, nowMs / 1000 - ts);
-  if (d < 60) return "just now";
-  if (d < 3600) return `${Math.floor(d / 60)}m ago`;
-  if (d < 86400) return `${Math.floor(d / 3600)}h ago`;
-  return `${Math.floor(d / 86400)}d ago`;
-}
-
 function done(c: Campaign): number {
   return c.stages.filter((s) => s.status === "succeeded").length;
 }
@@ -145,6 +136,7 @@ export function ResearchProjects(props: ResearchViewProps) {
   const [stages, setStages] = useState<string[]>(STAGE_INFO.map((s) => s.key));
   const [effort, setEffort] = useState<"medium" | "high">("high");
   const [web, setWeb] = useState(true);
+  const [cellMinutes, setCellMinutes] = useState<5 | 15 | 30>(5);
   const [mode, setMode] = useState<"loop" | "stages">("loop");
   const [goalEstimate, setGoalEstimate] = useState<ResearchEstimate | null>(null);
   // Continue
@@ -164,6 +156,7 @@ export function ResearchProjects(props: ResearchViewProps) {
   const refreshList = useCallback(async () => {
     try {
       setItems(await listCampaigns(backendUrl, authHeaders));
+      setNow(Date.now());
       setPollError("");  // the server answers again: a connection error shown earlier is over
     } catch (err) {
       setPollError(errorMessage(err, "Could not load research projects."));
@@ -231,7 +224,8 @@ export function ResearchProjects(props: ResearchViewProps) {
     if (detail) setSelected(defaultStage(detail));
   }, [detail?.campaign_id, runningKey, detail?.status]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const act = async (fn: () => Promise<unknown>, after?: () => void) => {
+  /** Runs one action; false when it failed, and the reason is on screen. */
+  const act = async (fn: () => Promise<unknown>, after?: () => void): Promise<boolean> => {
     setBusy(true);
     setError("");
     try {
@@ -239,8 +233,10 @@ export function ResearchProjects(props: ResearchViewProps) {
       after?.();
       await refreshList();
       setPollKey((k) => k + 1);
+      return true;
     } catch (err) {
       setError(errorMessage(err, "That did not work."));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -251,6 +247,7 @@ export function ResearchProjects(props: ResearchViewProps) {
     await act(async () => {
       const c = await createCampaign(backendUrl, authHeaders, {
         goal: goal.trim(), effort_level: effort, enable_web_search: web, mode,
+        ...(mode === "loop" && cellMinutes !== 5 ? { cell_seconds: cellMinutes * 60 } : {}),
         ...(mode === "stages" ? { stages: STAGE_INFO.map((s) => s.key).filter((k) => stages.includes(k)) } : {}),
         ...(model ? { model } : {}),
       });
@@ -341,7 +338,7 @@ export function ResearchProjects(props: ResearchViewProps) {
                 </span>
                 <span className={styles.itemMeta}>
                   <code>{c.campaign_id}</code>
-                  <span>{relTime(c.created_at, now || c.updated_at * 1000)}</span>
+                  <span>{agoText(c.created_at, now)}</span>
                 </span>
               </button>
             );
@@ -415,6 +412,19 @@ export function ResearchProjects(props: ResearchViewProps) {
                     ))}
                   </div>
                 </div>
+                {mode === "loop" && (
+                  <div className={styles.field}>
+                    <span className={styles.fieldLabel} id="rp-time">Longest computation</span>
+                    <div className={styles.segmented} role="radiogroup" aria-labelledby="rp-time">
+                      {([5, 15, 30] as const).map((minutes) => (
+                        <button key={minutes} type="button" role="radio" aria-checked={cellMinutes === minutes} className={styles.segment}
+                          title={`One computation is stopped after ${minutes} minutes`} onClick={() => setCellMinutes(minutes)}>
+                          {minutes} min
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 <div className={styles.field}>
                   <span className={styles.fieldLabel} id="rp-sources">Sources</span>
                   <button type="button" aria-pressed={web} aria-labelledby="rp-sources" className={styles.toggle}
@@ -517,9 +527,9 @@ export function ResearchProjects(props: ResearchViewProps) {
                 )}
               </div>
 
-              {((detail.note && !detail.note.startsWith("Round ")) || (detail.error && detail.status !== "succeeded")) && (
+              {campaignNotice(detail) && (
                 <p className={`${styles.banner} ${detail.error && detail.status === "failed" ? styles.bannerBad : ""}`} role="status">
-                  {detail.status === "failed" ? detail.error : detail.note}
+                  {campaignNotice(detail)}
                 </p>
               )}
 
@@ -576,7 +586,7 @@ export function ResearchProjects(props: ResearchViewProps) {
                     </p>
                   )}
                   {["failed", "cancelled", "interrupted"].includes(shown.status) && (
-                    <p className={styles.muted}>{shown.error || STATUS_LABEL[shown.status]}. {detail.status !== "succeeded" && !isActive(detail) && "Resume runs it again; finished stages are kept."}</p>
+                    <p className={styles.muted}>{(shown.error || STATUS_LABEL[shown.status]).replace(/\.$/, "")}. {detail.status !== "succeeded" && !isActive(detail) && "Resume runs it again; finished stages are kept."}</p>
                   )}
                 </section>
               )}
