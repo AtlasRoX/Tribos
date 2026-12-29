@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import secrets
 from typing import Any
 
@@ -205,6 +206,20 @@ def run_calcula_python(code: str, dataset_ids: list[str] | None = None, timeout_
 MAX_WHOLE_FILE_BYTES = 200 * 2**20
 
 
+def _significant(value: Any, digits: int = 7) -> Any:
+    """Rounded to significant digits: with a fixed number of decimals a nanofarad became 0.0."""
+    return float(f"{float(value):.{digits}g}")
+
+
+def _semicolon_options(path: str) -> dict[str, str]:
+    """How to read a .csv written where the comma is the decimal sign: columns split by semicolons."""
+    with open(path, encoding="utf-8-sig", errors="replace") as fh:
+        lines = [line for line in (fh.readline(20_000) for _ in range(20)) if line.strip()]
+    if not lines or ";" not in lines[0] or any(line.count(";") != lines[0].count(";") for line in lines):
+        return {}
+    return {"sep": ";", "decimal": ","} if any(re.search(r"\d,\d", line) for line in lines[1:]) else {"sep": ";"}
+
+
 def _describe_resolved_file(inp: Any) -> dict[str, Any]:
     ext = os.path.splitext(inp.path)[1].lower()
     if inp.kind == "table" or ext in (".csv", ".tsv", ".xlsx", ".parquet", ".json"):
@@ -213,27 +228,44 @@ def _describe_resolved_file(inp: Any) -> dict[str, Any]:
         from tribos.datasets.validators import MAX_TABLE_ROWS
 
         most = MAX_TABLE_ROWS + 1
+        notes: list[str] = []
         if ext in (".parquet", ".json") and os.path.getsize(inp.path) > MAX_WHOLE_FILE_BYTES:
             # These two are read whole, whatever the number of rows asked for.
             raise ValueError(f"The file is larger than {MAX_WHOLE_FILE_BYTES // 2**20} MB; read it in parts in the sandbox.")
         if ext == ".tsv" or inp.sep == "\t":
             df = pd.read_csv(inp.path, sep="\t", nrows=most)
         elif ext == ".xlsx":
-            df = pd.read_excel(inp.path, nrows=most)
+            with pd.ExcelFile(inp.path) as book:
+                sheets = [str(s) for s in book.sheet_names]
+                df = book.parse(nrows=most)
+            if len(sheets) > 1:
+                more = f" and {len(sheets) - 21} more" if len(sheets) > 21 else ""
+                notes.append(f"This describes only the first sheet, {sheets[0]!r}. The file also has: "
+                             f"{', '.join(repr(s) for s in sheets[1:21])}{more}; read them with sheet_name=....")
         elif ext == ".parquet":
             df = pd.read_parquet(inp.path)
         elif ext == ".json":
             df = pd.read_json(inp.path)
         else:
             df = pd.read_csv(inp.path, nrows=most)
+            if len(df.columns) == 1 and ";" in str(df.columns[0]) and (options := _semicolon_options(inp.path)):
+                df = pd.read_csv(inp.path, nrows=most, **options)
+                notes.append("The columns are separated by semicolons; read the file with pd.read_csv(name, "
+                             + ", ".join(f"{k}={v!r}" for k, v in options.items()) + ").")
         partial = len(df) > MAX_TABLE_ROWS
         df = df.head(MAX_TABLE_ROWS)
         cols = [{"name": str(c), "dtype": str(t), "missing": int(df[c].isna().sum())} for c, t in list(df.dtypes.items())[:100]]
         numeric = df.select_dtypes(include="number")
         summary_stats: dict[str, Any] = {}
         if not numeric.empty:
-            desc = numeric.describe().round(6)
-            summary_stats = {str(col): {str(stat): float(val) for stat, val in desc[col].items() if pd.notna(val)} for col in list(numeric.columns)[:50]}
+            desc = numeric.describe()
+            summary_stats = {str(col): {str(stat): _significant(val) for stat, val in desc[col].items() if pd.notna(val)} for col in list(numeric.columns)[:50]}
+        if partial:
+            notes.insert(0, f"Only the first {MAX_TABLE_ROWS:,} rows were read; the counts and statistics are theirs.")
+        if df.shape[1] > 100 or numeric.shape[1] > 50:
+            notes.append(f"Listed: {min(df.shape[1], 100)} of {df.shape[1]} columns, statistics for "
+                         f"{min(numeric.shape[1], 50)} of {numeric.shape[1]} numeric columns.")
+        head = df.head(5)
         return {
             "dataset_id": inp.dataset_id,
             "name": inp.name,
@@ -242,21 +274,27 @@ def _describe_resolved_file(inp: Any) -> dict[str, Any]:
             "n_columns": int(df.shape[1]),
             "columns": cols,
             "summary_statistics": summary_stats,
-            **({"note": f"Only the first {MAX_TABLE_ROWS:,} rows were read; the counts and statistics are theirs."} if partial else {}),
-            "head": df.head(5).to_dict(orient="records"),
+            **({"note": " ".join(notes)} if notes else {}),
+            # An empty cell is NaN, which is not JSON.
+            "head": head.astype(object).where(head.notna(), None).to_dict(orient="records"),
         }
 
     if inp.kind in ("hdf5", "h5ad") or ext in (".h5", ".hdf5", ".h5ad"):
         import h5py
 
         datasets_info: list[dict[str, Any]] = []
+        n_datasets = 0
         from tribos.datasets.validators import check_hdf5_structure
 
         with h5py.File(inp.path, "r") as f:
             check_hdf5_structure(f)  # no links out of the file, no virtual or external data
 
             def _visit(name: str, obj: Any) -> None:
-                if isinstance(obj, h5py.Dataset) and len(datasets_info) < 100:
+                nonlocal n_datasets
+                if not isinstance(obj, h5py.Dataset):
+                    return
+                n_datasets += 1
+                if len(datasets_info) < 100:
                     datasets_info.append({
                         "path": name,
                         "shape": [int(s) for s in obj.shape],
@@ -271,6 +309,7 @@ def _describe_resolved_file(inp: Any) -> dict[str, Any]:
             "kind": "hdf5",
             "datasets": datasets_info,
             "attributes": attrs,
+            **({"note": f"Listed: 100 of {n_datasets} datasets."} if n_datasets > 100 else {}),
         }
 
     if inp.kind == "mat" or ext == ".mat":
@@ -283,6 +322,7 @@ def _describe_resolved_file(inp: Any) -> dict[str, Any]:
             "name": inp.name,
             "kind": "mat",
             "variables": variables,
+            **({"note": f"Listed: 100 of {len(info)} variables."} if len(info) > 100 else {}),
         }
 
     raise ValueError(f"Unsupported dataset kind {inp.kind!r}")

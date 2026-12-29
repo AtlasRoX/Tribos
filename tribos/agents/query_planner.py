@@ -33,6 +33,7 @@ from typing import Any, cast
 from pydantic import BaseModel
 
 from tribos.config.settings import get_float
+
 from ..tools.web_search import find_urls
 from .entity_lexicon import (
     ENGLISH_WORD_SYMBOLS,
@@ -453,6 +454,10 @@ _DURATION_RANGE_RE = re.compile(
 _UNSUPPORTED_DURATION_RE = re.compile(_DURATION_PREFIX + rf"(?P<value>{_NUMBER})\s*(?P<unit>{_UNSUPPORTED_UNITS})(?![\w\-/])", re.I)
 # A bare number after a duration word with no unit ("for 100.", "duration: 50").
 _UNITLESS_DURATION_RE = re.compile(_DURATION_PREFIX + rf"(?P<value>{_NUMBER})\s*(?=$|[.,;:!?)])", re.I)
+# "up to t = 100", "until t = 20 s": the end of the run, without a unit in the equation's own time.
+_END_TIME_RE = re.compile(
+    rf"\b(?:up\s+to|until|till|to|through)\s+(?:time\s+)?t\s*=\s*(?P<value>{_NUMBER})(?!\d)"
+    rf"(?!\s*(?:{_UNSUPPORTED_UNITS})(?![\w]))\s*(?P<unit>{_DURATION_UNITS})?(?![\w\-/])", re.I)
 _UNIT_SECONDS = {
     "ms": 0.001, "msec": 0.001, "msecs": 0.001, "millisecond": 0.001, "milliseconds": 0.001,
     "s": 1.0, "sec": 1.0, "secs": 1.0, "second": 1.0, "seconds": 1.0,
@@ -469,8 +474,20 @@ class DurationParse(BaseModel):
     message: str = ""
 
 
+_COUNT_WORDS = {w: str(i) for i, w in enumerate("one two three four five six seven eight nine ten".split(), 1)}
+
+
+def _plain_durations(query: str) -> str:
+    """"1,000 s" as "1000 s", "[0, 10] s" as "0 to 10 s" and "one minute" as "1 minute"."""
+    text = re.sub(r"(?<![\d.,\[(])[1-9]\d{0,2}(?:,\d{3})+(?![\d,])", lambda m: m.group(0).replace(",", ""), query)
+    text = re.sub(rf"\[\s*({_NUMBER})\s*,\s*({_NUMBER})\s*\](?=\s*(?:{_DURATION_UNITS})(?![\w\-/]))", r"\1 to \2", text)
+    return re.sub(rf"\b({'|'.join(_COUNT_WORDS)})(?=\s+(?:seconds?|minutes?|hours?)\b)",
+                  lambda m: _COUNT_WORDS[m.group(1).lower()], text, flags=re.I)
+
+
 def parse_duration(query: str) -> DurationParse:
     """The requested simulation duration in seconds, or a typed error. Never clamps or substitutes a value."""
+    query = _plain_durations(query)
     unsupported = _UNSUPPORTED_DURATION_RE.search(query)
     if unsupported:
         return DurationParse(
@@ -498,6 +515,10 @@ def parse_duration(query: str) -> DurationParse:
             seconds = float("inf")
         found.append((seconds, m.group(0).strip()))
     if not found:
+        ends = {float(m["value"]) * (_UNIT_SECONDS[m["unit"].lower()] if m["unit"] else 1.0): m.group(0).strip()
+                for m in _END_TIME_RE.finditer(query)}
+        if len(ends) == 1 and next(iter(ends)) > 0:
+            return DurationParse(seconds=next(iter(ends)), explicit=True, text=next(iter(ends.values())))
         # A numerical endpoint such as "report x at t = 1 s" supplies the requested horizon even when the
         # preceding duration is written as "exactly 100 steps". Do not replace it with a 60-second default.
         if re.search(r"simulat|\bRK4\b|Runge[–-]Kutta", query, re.I):
@@ -505,6 +526,9 @@ def parse_duration(query: str) -> DurationParse:
             values = {float(m[1]) * _UNIT_SECONDS[m[2].lower()] for m in endpoints}
             if len(values) == 1 and next(iter(values)) > 0:
                 return DurationParse(seconds=next(iter(values)), explicit=True, text=endpoints[0].group(0))
+        model_time = re.search(_DURATION_PREFIX + rf"({_NUMBER})\s*(?:dimensionless\s+)?time[\s\-]+units?\b", query, re.I)
+        if model_time and float(model_time[1]) > 0:
+            return DurationParse(seconds=float(model_time[1]), explicit=True, text=model_time.group(0))
         unitless = _UNITLESS_DURATION_RE.search(query)
         if unitless:
             return DurationParse(
@@ -558,7 +582,8 @@ _SCAN_RANGE_RE = re.compile(
 )
 _SCAN_POINTS_RE = re.compile(r"\b(?P<n>\d{1,6})\s+(?:(?:evenly[\s\-]spaced|equally[\s\-]spaced|linear|log)\s+)?(?:points|values|steps|samples)\b", re.I)
 _INTERVALS_RE = re.compile(r"\b(?P<n>\d{1,6})\s+(?:output\s+)?intervals\b", re.I)
-_DICT_LITERAL_RE = re.compile(r"\{[^{}]{0,2000}\}")
+# A mapping has a colon in it; "\\frac{dx}{dt}", "e^{-t}" and "k in {1, 2}" are mathematics.
+_DICT_LITERAL_RE = re.compile(r"(?<![\\\w^}])\{[^{}:]{0,2000}:[^{}]{0,2000}\}")
 _ASSIGN_OVERRIDE_RES = [
     re.compile(rf"\bparameter\s+['\"`]?(?P<name>{_PARAM_NAME})['\"`]?\s*(?:=|to|of)\s*(?P<value>{_NUMBER})(?![\w.])", re.I),
     re.compile(rf"\bset\s+(?:parameter\s+)?['\"`]?(?P<name>{_PARAM_NAME})['\"`]?\s+to\s+(?P<value>{_NUMBER})(?![\w.])", re.I),

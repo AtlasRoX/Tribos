@@ -567,27 +567,70 @@ def find_offline_systems(text: str) -> list[dict[str, Any]]:
     return [m for m in found if not any(inside(m, other) for other in found if other is not m)]
 
 
+_PLAIN_NUMBER = r"(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?(?!\d)|\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?"
+_SUPERSCRIPTS = str.maketrans("⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹", "+-0123456789")
+_DOT = r"\s*[*·⋅]\s*"
+# Units of several parts and units with a power, tried before the simple ones: "0.001 Pa s" is no pressure of 0.001 Pa.
+_COMPOUND_UNIT = (
+    rf"m?Pa(?:{_DOT}|\s)s|(?:mm|cm|m)(?:\^2|²)/s|k?m(?:\^3|³)/s(?:\^2|²)|m(?:\^3|³)/h|"
+    rf"k?W/\(?m(?:\^2|²|2)?(?:{_DOT}|[\s.-])?K\)?|k?W/m(?:\^2|²|2)|W/m|k?J/\(?(?:kg|mol|kmol)(?:{_DOT}|[\s.-])?K\)?|[kM]?J/(?:kg|mol|kmol)|"
+    rf"kg{_DOT}m(?:\^2|²)|kg/\(m{_DOT}s\)|g/cm(?:\^3|³)|g/mL|mg/L|k?g/mol|kg/h|kg/min|mol/s|mol/m(?:\^3|³)|mL/min|L/h|"
+    rf"[kM]?V/m|k?N/mm(?:\^2|²)|k?N/m(?:\^2|²|\^3|³)|[kM]N{_DOT}m|N{_DOT}mm|N{_DOT}s(?:/m)?|Ω(?:{_DOT}|/)m|A/m(?:\^2|²)?|K/W|K/s|K/min|"
+    rf"m/min|mm/s|cm/s|rev/min|(?:s|min|h|m|K|mol)(?:\^\{{?-1\}}?|⁻¹)|"
+    rf"[kM]?Wh|m?Ah|k?VA|[kMm]Ω|[uµμ](?:F|H|A|V|W|s|m|C|N)|n(?:C|A|s)|(?:°\s*\$?|deg)\s*[CF](?![A-Za-z])|(?:°(?!\s*\$?\s*[CFK]\b)|deg(?:rees?)?(?!\s?[A-Z]))|"
+    rf"mph|psi|ksi|hp|lbf|ft/s|ft|torr|mmHg|mL|min(?!\s*\()|L|(?:hour|minute|second|day)s?|h")
 _QUANTITY_RE = re.compile(
-    r"(?<![A-Za-z0-9_])"
-    r"(?:([A-Za-z][A-Za-z0-9_\']*(?:\([0-9]+\))?)\s*=\s*)?"
-    r"([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)\s*"
-    r"(m/s\^2|m/s²|m/s2|m\^3/s|m³/s|m/s|km/s|km/h|m\^2|m²|m\^3|m³|mm|cm|km|nm|um|"
-    r"kg/m\^3|kg/m³|kg|g|mg|"
+    r"(?<![A-Za-z0-9_\u0370-\u03FF.])(?<!\d,)"
+    r"(?:(?P<name>[A-Za-z\u0370-\u03FF][A-Za-z0-9_\']*(?:\([0-9]+\))?)\s*=\s*)?"
+    rf"(?P<value>[+-]?{_PLAIN_NUMBER})"
+    # "8×10⁻⁶", "8 x 10^-6", "8\\times 10^{-6}"
+    r"(?:\s*(?:×|·|\*|x|\\times|\\cdot)\s*10\s*(?:\^\s*\{?\s*(?P<exp>[+-]?\d+)\s*\}?|(?P<sup>[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)))?"
+    # "1.000 ± 0.002 m": the uncertainty belongs to the value before it.
+    rf"(?:\s*(?:±|\+/-|\\pm)\s*(?P<spread>{_PLAIN_NUMBER}))?(?:\s*|-(?=[A-Za-z]+[\s-][A-Za-z]))"
+    rf"(?P<unit>{_COMPOUND_UNIT}|"
+    r"m/s\^2|m/s²|m/s2|m\^3/s|m³/s|m/s|km/s|km/h|L/s|L/min|(?:mm|cm|m)(?:\^[234]|[²³⁴])|mm|cm|km|nm|um|"
+    r"kg/m\^3|kg/m³|kg/s|kg|g|mg|"
     r"GPa|MPa|kPa|Pa|bar|atm|"
-    r"GN|MN|kN|N\*s/m|N·s/m|N s/m|N/m|kN/m|N/mm|N|N\*m|N·m|"
+    r"N\*s/m|N·s/m|N s/m|N/mm|kN/m|N/m|kN\*m|kN·m|N\*m|N·m|GN|MN|kN|N|"
     r"GeV|MeV|keV|eV|GJ|MJ|kJ|J|mJ|GW|MW|kW|W|mW|"
     r"GHz|MHz|kHz|Hz|rad/s|rpm|"
     r"K|degC|°C|"
     r"kV|V|mV|kA|A|mA|uA|MOhm|kOhm|Ohm|Ω|mF|uF|nF|pF|F|mH|uH|H|T|"
-    r"mol/L|mol|ms|s|m)\b"
+    r"mol/L|mol|ms|s|m)(?!\w)"
     # A unit that goes on ("4180 J/(kg K)", "3 N*m") is not read as its first part.
-    r"(?!\^|\s?[*·]\s?[A-Za-z]|/\s?[A-Za-z(])"
+    r"(?!\^|\s*[*·]\s*[A-Za-z]|/\s?[A-Za-z(])"
+)
+
+
+# Given numbers without a unit: "pump efficiency 0.72", "a drag coefficient of 0.47", "efficiency = 85%".
+_RATIO_RE = re.compile(
+    r"\b(?:(?:pump|motor|turbine|compressor|thermal|isentropic|mechanical|overall|drag|lift|friction|damping|discharge|"
+    r"Poisson(?:'s|’s)?|power|safety|compression)\s+)?(?:efficiency|emissivity|porosity|coefficient(?:\s+of\s+friction)?|ratio|factor(?:\s+of\s+safety)?)"
+    r"\s*(?:of|is|=|:)?\s*(?P<value>\d+(?:\.\d+)?|\.\d+)(?!\.?\d)(?P<percent>\s*%)?(?!\s*(?:[×^*/]|[A-Za-z]))", re.I)
+
+
+_COMPOUND_TYPES: tuple[tuple[str, str], ...] = (
+    (r"m?pas|kg/\(ms\)", "dynamic viscosity"), (r"[mc]?m\^2/s", "diffusivity or kinematic viscosity"),
+    (r"m\^3/[sh]|m?l/(?:s|min|h)", "flow rate"), (r"kg/(?:s|h|min)|mol/s", "flow rate"),
+    (r"k?w/\(?mk\)?", "thermal conductivity"), (r"k?w/\(?m\^?2k\)?", "heat transfer coefficient"),
+    (r"k?w/m\^?2", "heat flux"), (r"k?j/\(?kgk\)?", "specific heat"), (r"[km]?j/(?:kg|k?mol)", "specific energy"),
+    (r"kgm\^2", "moment of inertia"), (r"g/cm\^3|g/ml", "density"), (r"[km]?nmm?", "torque"), (r"k?n/m?m\^2|psi|ksi|torr|mmhg", "pressure"),
+    (r"(?:hour|minute|second|day)s?", "time"), (r"[km]?w/m|k?n/m\^3|[km]?v/m|a/m(?:\^2)?|ωm|ω/m|k/w|k/s|k/min", "quantity"),
+    (r"(?:m/min|[mc]m/s|mph|ft/s)", "velocity"), (r"rev/min|(?:s|min|h)(?:\^\{?-1\}?|⁻¹)", "frequency"),
+    (r"[km]?ω|m?ohm|kohm", "resistance"), (r"[uµμnp]?f|mf", "capacitance"), (r"°|deg(?:rees?)?", "angle"),
+    (r"°[cf]|degc", "temperature"), (r"[uµμ]m|ft", "length"), (r"[uµμn]s|min|h", "time"), (r"m?l", "volume"),
+    (r"[km]?wh", "energy"), (r"hp|k?va", "power"), (r"lbf|[uµμ]n", "force"),
 )
 
 
 def _infer_physical_type(unit: str, param_name: str | None = None) -> str:
     u = (unit or "").lower().replace("²", "^2").replace("³", "^3")
     p = (param_name or "").lower()
+    if (unit or "") not in _AMBIGUOUS_UNITS:
+        joined = re.sub(r"[\s*·⋅]", "", u)
+        named = next((kind for pattern, kind in _COMPOUND_TYPES if re.fullmatch(pattern, joined)), None)
+        if named:
+            return named
     if p.startswith("m") and u in ("kg", "g", "mg"):
         return "mass"
     if p.startswith("c") and ("s/m" in u or "kg/s" in u):
@@ -618,14 +661,24 @@ def _infer_physical_type(unit: str, param_name: str | None = None) -> str:
         return "velocity"
     if u in ("m/s^2", "m/s2"):
         return "acceleration"
+    if u in ("m^3/s", "l/s", "l/min"):
+        return "flow rate"
+    if u in ("m⁴", "m^4", "cm⁴", "cm^4", "mm⁴", "mm^4"):
+        return "second moment of area"
+    if u in ("mm^2", "cm^2"):
+        return "area"
+    if u in ("mm^3", "cm^3"):
+        return "volume"
     if u in ("pa", "kpa", "mpa", "gpa", "bar", "atm"):
         return "pressure"
     if u in ("j", "kj", "mj", "ev"):
         return "energy"
     if u in ("w", "kw", "mw"):
         return "power"
-    if u in ("s", "ms"):
+    if u in ("s", "ms", "h"):
         return "time"
+    if u == "l":
+        return "volume"
     if u in ("m", "mm", "cm", "km", "nm", "um"):
         return "length"
     return "quantity"
@@ -642,6 +695,7 @@ _PHYSICAL_CONTEXT_KEYWORDS: dict[str, tuple[str, ...]] = {
         "meter", "metre", "meters", "metres", "wire", "rope", "rod", "beam", "cable", "track",
         "travel", "travels", "traveled", "moves", "moved", "speed", "velocity", "acceleration",
         "drop", "drops", "fall", "falls", "perimeter", "circumference", "elevation",
+        "head", "lift", "stroke", "clearance", "level", "pendulum", "shaft", "pipe", "column",
     ),
     "s": (
         "time", "duration", "period", "interval", "second", "seconds", "sec", "elapsed",
@@ -779,11 +833,29 @@ def _has_physical_context(text: str, start: int, end: int, unit: str) -> bool:
     keywords = _PHYSICAL_CONTEXT_KEYWORDS.get(unit, ())
     if any(re.search(rf"\b{re.escape(kw)}\b", window) for kw in keywords):
         return True
-    if unit == "s" and re.search(r"\b(?:in|for|at|after|within)\s+\d+(?:\.\d+)?\s*s\b", window):
+    if unit in ("s", "h") and re.search(rf"\b(?:in|for|at|after|within)\s+\d+(?:\.\d+)?\s*{unit}\b", window):
         return True
     if re.search(rf"\b\d+(?:\.\d+)?\s*{re.escape(unit.lower())}\s+of\s+[a-z]", window):
         return True
     return False
+
+
+_UNIT_COMMAND_RE = re.compile(r"\\(?:mathrm|textrm|text|rm)\s*\{([^{}]*)\}|\\Omega(?![A-Za-z])|\^\s*(?:\\circ(?![A-Za-z])|\{\\circ\})")
+
+
+def _plain_units(text: str) -> str:
+    """The text with "−" as "-" and LaTeX spacing and unit commands as plain units, at the same length, so that every
+    position stays that of the text."""
+    def plain(m: re.Match[str]) -> str:
+        unit = m.group(1)
+        if unit is None:
+            unit = "Ω" if "Omega" in m.group(0) else "°"
+        for command, sign in (("\\cdot", "·"), ("\\Omega", "Ω"), ("\\mu", "μ"), ("\\,", ""), ("\\ ", " "), ("~", " ")):
+            unit = unit.replace(command, sign)
+        return unit.strip().rjust(len(m.group(0)))
+
+    text = re.sub(r"\\[,;:! ]", "  ", text.replace("−", "-"))
+    return re.sub(r"\\cdot(?![A-Za-z])", "    ·", _UNIT_COMMAND_RE.sub(plain, text))
 
 
 def find_offline_quantities(text: str, declared_variables: set[str] | None = None) -> list[dict[str, Any]]:
@@ -791,29 +863,34 @@ def find_offline_quantities(text: str, declared_variables: set[str] | None = Non
     distinguishing declared algebraic variables from physical measurements."""
     hits: list[dict[str, Any]] = []
     seen: set[str] = set()
+    # A minus sign as printed, and LaTeX around a value ("$k = 200\\,\\mathrm{N/m}$"), each at its own length: spans stay valid.
+    written, text = text or "", _plain_units(text or "")
     declared = (
         set(declared_variables) if declared_variables is not None else extract_declared_variables(text or "")
     )
-    for m in _QUANTITY_RE.finditer(text or ""):
-        raw = m.group(0).strip()
+    for m in _QUANTITY_RE.finditer(text):
+        raw = re.sub(r"\s+", " ", m.group(0)).strip()
         if raw in seen:
             continue
         seen.add(raw)
-        param_name = m.group(1)
+        param_name = m.group("name")
+        power = m.group("exp") or (m.group("sup") or "").translate(_SUPERSCRIPTS)
         try:
-            val = float(m.group(2))
-        except (ValueError, TypeError):
+            val = float(m.group("value").replace(",", "")) * (10.0 ** int(power) if power else 1.0)
+        except (ValueError, TypeError, OverflowError):
             val = None
-        units = m.group(3)
+        units = re.sub(r"\s*([°·])[\s$]+", r"\1", re.sub(r"\s+", " ", m.group("unit")))
         start, end = m.start(), m.end()
         phys_type = _infer_physical_type(units, param_name)
 
-        if units in _AMBIGUOUS_UNITS and _in_latex_math(text or "", start):
+        if units in _AMBIGUOUS_UNITS and _in_latex_math(text or "", start) and not _UNIT_COMMAND_RE.search(written[start:end]):
             continue  # "$4m$" is four times the variable m; LaTeX writes a unit as "4\,\mathrm{m}"
         if units in _AMBIGUOUS_UNITS:
             is_declared =units in declared or units.lower() in {d.lower() for d in declared}
             is_alg = _is_algebraic_occurrence(text or "", start, end, units)
-            has_phys = _has_physical_context(text or "", start, end, units)
+            # A stated uncertainty makes it a measurement, whatever the words around it.
+            # So does the hyphen of "a 1.5-m-high platform".
+            has_phys = m.group("spread") is not None or text[m.end("value")] == "-" or _has_physical_context(text or "", start, end, units)
 
             if is_declared:
                 if is_alg or not has_phys:
@@ -839,7 +916,8 @@ def find_offline_quantities(text: str, declared_variables: set[str] | None = Non
                     })
                     continue
 
-        label = f"{param_name} = {val:g} {units}" if param_name and val is not None else raw
+        spread = f" ± {m.group('spread')}" if m.group("spread") else ""
+        label = (raw if spread or power else f"{param_name} = {val:g} {units}") if param_name and val is not None else raw
         hits.append({
             "canonical": label,
             "mention": raw,
@@ -850,6 +928,13 @@ def find_offline_quantities(text: str, declared_variables: set[str] | None = Non
             "param_name": param_name,
             "physical_type": phys_type,
         })
+    for m in _RATIO_RE.finditer(text or ""):
+        label = re.sub(r"\s+", " ", m.group(0)).strip()
+        if label not in seen:
+            seen.add(label)
+            hits.append({"canonical": label, "mention": label, "label": label, "span": (m.start(), m.end()),
+                         "value": float(m.group("value")) / (100.0 if m.group("percent") else 1.0), "units": "",
+                         "param_name": None, "physical_type": "ratio"})
     return hits
 
 

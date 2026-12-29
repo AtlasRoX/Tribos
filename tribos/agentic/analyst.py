@@ -23,13 +23,16 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 from html import escape
 from typing import Any
 
 from pydantic import BaseModel, Field
 
+from ..dynamis.stated_fit import stated_formula, stated_rates
 from .budget import BudgetExhausted
+from .clarify import _mentions_attachment
 from .guardrails import SPOTLIGHT_RULE, neutralise, spotlight
 from .llm import AgentLLMUnavailable
 from .procedural_memory import recalled_procedures
@@ -51,10 +54,12 @@ PHASE_KEY = "analyst"
 TOOL_NAME = "analysis_run_python"
 RESULT_KEY = "agent.analyst.sandbox"
 MAX_ITERATIONS = 4
+MAX_FILES = 4  # attached data files one analysis reads
 
 ANALYSIS_INTENT_RE = re.compile(
     r"\b(?:analy[sz](?:e|es|ed|ing|is)|compute|statistic|correlat|regress|differential|survival|plot|distribution|"
-    r"compare groups|test whether)",
+    r"compare|test whether|fit(?:s|ted|ting)?\b|estimat|calculat|determin|average|mean\b|median|max(?:imum)?\b|min(?:imum)?\b|trend|"
+    r"slope|predict|forecast|extrapolat|interpolat|cluster|how many|outlier|summari[sz]|confidence interval|p-value|anova|t-test)",
     re.I,
 )
 _PLOT_RE = re.compile(r"\b(?:plot|distribution|histogram|visuali[sz]e|figure|chart)", re.I)
@@ -76,23 +81,58 @@ def has_analysis_intent(text: str) -> bool:
     return bool(ANALYSIS_INTENT_RE.search(text or ""))
 
 
+def analysable_attachments(ctx: Any) -> list[Any]:
+    return [a for a in (getattr(ctx, "attachments", None) or []) if getattr(a, "kind", "") in ANALYSABLE_KINDS]
+
+
 def analysable_attachment(ctx: Any) -> Any | None:
-    return next((a for a in (getattr(ctx, "attachments", None) or []) if getattr(a, "kind", "") in ANALYSABLE_KINDS), None)
+    return next(iter(analysable_attachments(ctx)), None)
 
 
 # Dataset preview (in-process, bounded) -------------------------------------------------------------------------
 
+def _reader(inp: Any) -> str:
+    """The pandas call that reads one table file; every format that can be uploaded has its own."""
+    ext = os.path.splitext(inp.name)[1].lower()
+    call = {".xlsx": "read_excel", ".json": "read_json", ".parquet": "read_parquet"}.get(ext)
+    return f"pd.{call}({inp.name!r})" if call else f"pd.read_csv({inp.name!r}, sep={(inp.sep or ',')!r})"
+
+
+def _has_row_names(df: Any) -> bool:
+    """The first column names the rows (a sample id, a saved index) and holds no data."""
+    from pandas.api.types import is_numeric_dtype
+
+    if df.shape[1] < 2:
+        return False
+    return str(df.columns[0]).startswith("Unnamed") or (not is_numeric_dtype(df.iloc[:, 0]) and bool(df.iloc[:, 0].is_unique))
+
+
 def _preview(inp: Any) -> dict[str, Any]:
-    """Columns, dtypes and the first rows: pandas reads at most 20 rows; h5ad is opened backed (no X load)."""
+    """Columns, dtypes and the first rows of a table; names, shapes and dtypes of the arrays of an HDF5 or MAT file."""
     import pandas as pd
 
     if inp.kind == "table":
-        df = pd.read_csv(inp.path, sep=inp.sep or ",", index_col=0, nrows=20)
+        ext, sheets = os.path.splitext(inp.path)[1].lower(), []
+        if ext == ".xlsx":
+            with pd.ExcelFile(inp.path) as book:
+                sheets = [str(name) for name in book.sheet_names]
+                df = book.parse(nrows=20)
+        elif ext == ".json":
+            df = pd.read_json(inp.path)
+        elif ext == ".parquet":
+            df = pd.read_parquet(inp.path)
+        else:
+            df = pd.read_csv(inp.path, sep=inp.sep or ",", nrows=20)
+        read, named = _reader(inp), _has_row_names(df)
+        if named:
+            df = df.set_index(df.columns[0])
+            read = f"{read[:-1]}, index_col=0)" if ext in (".csv", ".tsv", ".xlsx") else f"{read}.set_index({str(df.index.name)!r})"
         cols = [{"name": str(c), "dtype": str(t)} for c, t in list(df.dtypes.items())[:60]]
         with pd.option_context("display.max_columns", 12, "display.width", 160):
             head = df.head(5).to_string(max_cols=12, max_colwidth=24)
         return {"kind": "table", "n_columns": int(df.shape[1]), "columns": cols, "index_name": str(df.index.name or ""),
-                "head": head, "note": "first column is the row index (index_col=0)"}
+                "head": head, "read": read, "sheets": sheets,
+                "note": "the first column names the rows and is the index" if named else "every column is data; no index column"}
     arrays: list[dict[str, Any]] = []
     if inp.kind == "mat":
         import scipy.io
@@ -115,12 +155,15 @@ def _preview(inp: Any) -> dict[str, Any]:
 def _preview_text(inp: Any, preview: dict[str, Any]) -> str:
     lines = [f"file name in the working directory: {inp.name}", f"kind: {preview.get('kind')}"]
     if preview.get("kind") == "table":
-        lines.append(f"separator: {'tab' if inp.sep == chr(9) else 'comma'}; {preview.get('note', '')}")
+        lines.append(f"read it with: {preview['read']}; {preview.get('note', '')}")
+        if len(preview.get("sheets") or []) > 1:
+            lines.append(f"sheets: {', '.join(preview['sheets'][:20])}; this preview shows the first (sheet_name=... reads another)")
         lines.append(f"columns ({preview.get('n_columns')}): " + ", ".join(f"{c['name']} [{c['dtype']}]" for c in preview["columns"]))
     else:
-        lines.append(f"n_obs={preview.get('n_obs')} n_vars={preview.get('n_vars')}")
-        lines.append("obs columns: " + (", ".join(f"{c['name']} [{c['dtype']}]" for c in preview.get("obs_columns") or []) or "none"))
-        lines.append("first var names: " + ", ".join(preview.get("var_names_head") or []))
+        opener = "scipy.io.loadmat" if preview.get("kind") == "mat" else "h5py.File"
+        lines.append(f"open it with {opener}({inp.name!r}" + (")" if preview.get("kind") == "mat" else ", 'r')"))
+        lines.append(f"arrays ({preview.get('n_arrays')}): " + (", ".join(
+            f"{a['name']} [{'x'.join(map(str, a['shape'])) or 'scalar'} {a['dtype']}]" for a in preview.get("arrays") or []) or "none"))
     if preview.get("head"):
         lines.append("first rows:\n" + str(preview["head"]))
     return "\n".join(lines)
@@ -135,9 +178,12 @@ def deterministic_script(inp: Any, query: str) -> str:
     if inp.kind == "table":
         lines = [
             "import pandas as pd",
-            f"df = pd.read_csv({inp.name!r}, sep={(inp.sep or ',')!r}, index_col=0)",
+            f"df = {_reader(inp)}",
+            "first = df.iloc[:, 0] if df.shape[1] > 1 else None",
+            "if first is not None and (str(first.name).startswith('Unnamed') or (not pd.api.types.is_numeric_dtype(first) and first.is_unique)):",
+            "    df = df.set_index(df.columns[0])  # the first column names the rows",
             'numeric = df.select_dtypes(include="number")',
-            "desc = numeric.describe().T",
+            "desc = numeric.describe().T if numeric.shape[1] else pd.DataFrame()",
             "result = {",
             '    "n_rows": int(df.shape[0]),',
             '    "n_columns": int(df.shape[1]),',
@@ -231,8 +277,8 @@ def _system_prompt(inputs: list[Any]) -> str:
         "Rules:\n"
         "1. Start with a short numbered plan, then write the code for the next step only.\n"
         f"2. Allowed imports only: {', '.join(sorted(ALLOWED_MODULES))}.\n"
-        f"3. The input files are in the working directory: {names}. Read them by these exact names. Uploaded tables "
-        "store the row names in the first column (use index_col=0).\n"
+        f"3. The input files are in the working directory: {names}. Read them by these exact names, as each <dataset> "
+        "says. When the question compares or combines several files, use all of them.\n"
         "4. Never write files, open network connections, use os/sys/subprocess/eval/exec, or touch dunder attributes; "
         "such code is rejected before it runs.\n"
         "5. Put the numbers that answer the question in a variable named `result` (a dict of JSON values). Put tables "
@@ -263,15 +309,18 @@ def _observation(report: dict[str, Any]) -> str:
     return "\n".join(parts)
 
 
-def _user_prompt(query: str, inp: Any, preview_text: str, attempts: list[dict[str, Any]], procedures: str = "") -> str:
+def _user_prompt(query: str, files: list[tuple[Any, str]], attempts: list[dict[str, Any]], procedures: str = "") -> str:
     out = [
         "<question>",
         spotlight(query, "researcher_question", 2000),
         "</question>",
-        f'<dataset id="{escape(inp.dataset_id)}" file="{escape(inp.name)}" kind="{escape(inp.kind)}">',
-        spotlight(preview_text, f"dataset:{inp.name}", 3500),
-        "</dataset>",
     ]
+    for inp, preview_text in files:
+        out += [
+            f'<dataset id="{escape(inp.dataset_id)}" file="{escape(inp.name)}" kind="{escape(inp.kind)}">',
+            spotlight(preview_text, f"dataset:{inp.name}", 3500),
+            "</dataset>",
+        ]
     if procedures:
         out.append(procedures)
     for a in attempts[-3:]:
@@ -356,9 +405,12 @@ class AnalystPhase(AgentPhase):
             return False
         if analysable_attachment(state.ctx) is None:
             return False
-        return has_analysis_intent(state.clean_query or state.query)
+        question = state.clean_query or state.query
+        if state.ctx is not None and (stated_rates(question) or stated_formula(question)):
+            return False  # the fit phase fits the stated model to the data; no code has to be written for it
+        return has_analysis_intent(question)
 
-    async def _execute(self, state: AgentState, code: str, inp: Any, purpose: str) -> dict[str, Any]:
+    async def _execute(self, state: AgentState, code: str, inputs: list[Any], purpose: str) -> dict[str, Any]:
         with bound_scope(state.user_id, [a.id for a in state.ctx.attachments]):
             res = await state.call_tool(
                 TOOL_NAME,
@@ -366,7 +418,7 @@ class AnalystPhase(AgentPhase):
                 purpose=purpose,
                 store=False,
                 code=code,
-                dataset_ids=[inp.dataset_id],
+                dataset_ids=[i.dataset_id for i in inputs],
                 timeout_s=sandbox_timeout_s(),
             )
         report = getattr(res, "data", None)
@@ -375,24 +427,30 @@ class AnalystPhase(AgentPhase):
         return report
 
     async def run(self, state: AgentState) -> PhaseOutcome | None:
-        att = analysable_attachment(state.ctx)
+        # A file that the question names comes first: the fixed script reads one, and the number read is limited.
+        attached = sorted(analysable_attachments(state.ctx), key=lambda a: not _mentions_attachment(state.clean_query or state.query, a))
         with bound_scope(state.user_id, [a.id for a in state.ctx.attachments]):
-            inputs, errors = resolve_inputs(current_scope(), [att.id])
+            inputs, errors = resolve_inputs(current_scope(), [a.id for a in attached[:MAX_FILES]])
         if not inputs:
             await state.step("agent_analyst", "Code analysis skipped", "; ".join(errors)[:300] or "dataset not available", status="error", agent="Analyst")
             return None
+        order = [a.id for a in attached]
+        inputs.sort(key=lambda i: order.index(i.dataset_id))
         inp = inputs[0]
+        shown = ", ".join(i.display_name for i in inputs)
         query = state.clean_query or state.query
-        await state.step("agent_analyst", f"Analysing {inp.display_name} in the code sandbox", status="running", agent="Analyst")
+        await state.step("agent_analyst", f"Analysing {shown} in the code sandbox", status="running", agent="Analyst")
 
         import asyncio
 
-        try:
-            preview = await asyncio.to_thread(_preview, inp)
-            preview_text = _preview_text(inp, preview)
-        except Exception as exc:  # noqa: BLE001
-            logger.info("Dataset preview failed: %s", exc)
-            preview_text = f"file name in the working directory: {inp.name}\nkind: {inp.kind}\n(preview unavailable)"
+        files: list[tuple[Any, str]] = []
+        for item in inputs:
+            try:
+                preview = await asyncio.to_thread(_preview, item)
+                files.append((item, _preview_text(item, preview)))
+            except Exception as exc:  # noqa: BLE001
+                logger.info("Dataset preview failed: %s", exc)
+                files.append((item, f"file name in the working directory: {item.name}\nkind: {item.kind}\n(preview unavailable)"))
 
         attempts: list[dict[str, Any]] = []
         plan: list[str] = []
@@ -405,7 +463,7 @@ class AnalystPhase(AgentPhase):
             procedures = recalled_procedures(state, tools=[TOOL_NAME])
             for i in range(1, MAX_ITERATIONS + 1):
                 try:
-                    step = await state.llm.json(system, _user_prompt(query, inp, preview_text, attempts, procedures),
+                    step = await state.llm.json(system, _user_prompt(query, files, attempts, procedures),
                                                 schema=AnalystStep, phase=PHASE_KEY)
                 except (ValueError, AgentLLMUnavailable) as exc:
                     logger.info("Analyst model step failed: %s", exc)
@@ -425,7 +483,7 @@ class AnalystPhase(AgentPhase):
                 if violations:
                     report: dict[str, Any] = {"status": "policy_violation", "error": "rejected by the sandbox policy", "violations": violations}
                 else:
-                    report = await self._execute(state, code, inp, f"analysis cell {i}: " + (plan[0] if plan else query)[:150])
+                    report = await self._execute(state, code, inputs, f"analysis cell {i}: " + (plan[0] if plan else query)[:150])
                 attempts.append({"iteration": i, "code": code, "report": report})
                 await state.step(
                     f"agent_analyst_{i}",
@@ -442,10 +500,13 @@ class AnalystPhase(AgentPhase):
             code = deterministic_script(inp, query)
             plan = ["Load the attached dataset", "Descriptive statistics per numeric column",
                     "Group summaries when a grouping column is obvious"]
-            report = await self._execute(state, code, inp, "descriptive statistics of the attached dataset")
+            inputs, shown = [inp], inp.display_name  # this script reads one file
+            report = await self._execute(state, code, inputs, "descriptive statistics of the attached dataset")
             attempts.append({"iteration": 1, "code": code, "report": report})
             steps_taken = 1
 
+        read = {i.dataset_id for i in inputs}
+        unread = [str(getattr(a, "display_name", "") or a.id) for a in attached if a.id not in read]
         final = next((a for a in reversed(attempts) if a["report"].get("status") == "ok"), attempts[-1] if attempts else None)
         rep = final["report"] if final else {}
         insufficient = bool(_INSUFFICIENT_RE.search(summary)) and not any(a["report"].get("status") == "ok" for a in attempts)
@@ -459,7 +520,7 @@ class AnalystPhase(AgentPhase):
             "stdout": str(rep.get("stdout") or "")[:20000],
             "result": rep.get("result"),
             "error": rep.get("error") if status != "ok" else None,
-            "dataset": {"id": inp.dataset_id, "name": inp.display_name, "kind": inp.kind, "file": inp.name},
+            "dataset": {"id": inp.dataset_id, "name": shown, "kind": inp.kind, "file": inp.name},
             "figures": list(rep.get("figures") or [])[:3],
             "tables": list(rep.get("tables") or [])[:5],
             "answer_summary": summary,
@@ -489,26 +550,28 @@ class AnalystPhase(AgentPhase):
                 metadata={"sandbox": str((art.get("limits") or {}).get("backend") or "subprocess"), "author": author},
             ),
             phase=PHASE_KEY,
-            purpose=f"sandboxed analysis of {inp.display_name}",
+            purpose=f"sandboxed analysis of {shown}",
             render=False,
         )
         if status == "ok" or insufficient:
             state.evidence_sections.append(_evidence_xml(art))
         if status == "ok":
             state.brief_notes.append(
-                f"A sandboxed code analysis of the attached dataset {inp.display_name} ran (see <sandbox_analysis>). "
+                f"A sandboxed code analysis of the attached dataset {shown} ran (see <sandbox_analysis>). "
                 "Report its computed values exactly as given, say they were computed from the uploaded data, and say "
                 "what the analysis could not determine."
             )
         elif insufficient:
             state.brief_notes.append(
-                f"The sandboxed analysis judged the attached dataset {inp.display_name} insufficient for this question "
+                f"The sandboxed analysis judged the attached dataset {shown} insufficient for this question "
                 "(see <sandbox_analysis>); say so instead of estimating values."
             )
         else:
-            state.scope_notes.append(f"The sandboxed analysis of {inp.display_name} did not complete; do not report values from it.")
+            state.scope_notes.append(f"The sandboxed analysis of {shown} did not complete; do not report values from it.")
+        if unread:
+            state.scope_notes.append(f"The analysis did not read these attached files: {', '.join(unread)}. Say so in the answer.")
         title = (
-            f"Analysed {inp.display_name}: {len(art['tables'])} table(s), {len(art['figures'])} figure(s)"
+            f"Analysed {shown}: {len(art['tables'])} table(s), {len(art['figures'])} figure(s)"
             if status == "ok"
             else ("The data were judged insufficient for this question" if insufficient else "Code analysis failed")
         )

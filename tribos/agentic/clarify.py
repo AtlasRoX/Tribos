@@ -105,6 +105,12 @@ def _mentions_attachment(query: str, att: Any) -> bool:
     return any(tok and tok in q for tok in (name, stem, ident) if len(tok) >= 3)
 
 
+# The question speaks of several files at once, so asking which one is meant makes no sense.
+_SEVERAL_FILES_RE = re.compile(
+    r"\b(?:both|compar\w+|each|all (?:of )?(?:the|my|these|them|files|datasets|tables)|between|combin\w+|merg\w+|join\w*|"
+    r"(?:two|three|four|these|the|my) (?:\w+ )?(?:datasets|files|tables|runs|series|measurements|experiments))\b", re.I)
+
+
 # An ODE or dynamical system written out in the question: a derivative (dx/dt, d^2y/dt^2, y', y'', \dot{x}) or an
 # initial condition (x(0) = 1, y'(0)=0).
 _ODE_TEXT_RE = re.compile(
@@ -231,7 +237,7 @@ def detect_signals(ctx: Any, query: str) -> list[dict[str, Any]]:
         )
 
     tables = [a for a in (getattr(ctx, "attachments", None) or []) if getattr(a, "kind", "") in ANALYSABLE_KINDS]
-    if len(tables) >= 2 and not any(_mentions_attachment(query, a) for a in tables):
+    if len(tables) >= 2 and not any(_mentions_attachment(query, a) for a in tables) and not _SEVERAL_FILES_RE.search(query):
         names = [str(a.display_name) for a in tables][:MAX_OPTIONS]
         out.append(
             {

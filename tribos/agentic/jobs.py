@@ -51,6 +51,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from typing import Any
 
+from ..utils.json_safe import dumps
 from .config import AGENTIC, env_float, env_int, is_agentic
 from .control import RunControl, create_control, release_control
 
@@ -275,7 +276,7 @@ class JobStore:
         for key, value in fields.items():
             if key == "result":
                 sets.append("result_json = ?")
-                args.append(json.dumps(value, default=str) if value is not None else None)
+                args.append(dumps(value) if value is not None else None)
             elif key == "attempts_inc":
                 sets.append("attempts = attempts + ?")
                 args.append(int(value))
@@ -348,7 +349,7 @@ class JobStore:
         with self._connect() as conn:
             conn.execute(
                 "INSERT INTO job_events (job_id, seq, type, event_json, created_at) VALUES (?, ?, ?, ?, ?)",
-                (job_id, seq, str(event.get("type", ""))[:40], json.dumps(event, default=str), time.time()),
+                (job_id, seq, str(event.get("type", ""))[:40], dumps(event), time.time()),
             )
 
     def events(self, job_id: str, after: int = 0, limit: int = 1000) -> builtins.list[dict[str, Any]]:

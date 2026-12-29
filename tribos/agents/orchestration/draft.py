@@ -14,6 +14,7 @@ from typing import Any
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from tribos.config.settings import get_int
+
 from ...agentic.budget import BudgetExhausted, RunDeadlineExceeded
 from ...agentic.control import RunCancelled
 from ...utils.run_notices import RUN_FAILED, RUN_INCOMPLETE
@@ -361,6 +362,14 @@ def prepare_context(run: RunContext) -> None:
     run.oderun_summary, run.celldata_summary = oderun_summary, celldata_summary
     run.papersearch_summary, run.targetgraph_summary = papersearch_summary, targetgraph_summary
     run.scope_notes = scope_notes
+
+
+def open_task_notes(run: RunContext) -> list[str]:
+    """The scope notes without the one that the requested simulation failed, when a later step has computed it."""
+    plan = run.requested_plan
+    if plan is None or run.orch._task_outcome(run.ctx, plan, run.tool_results, None, True).task_status != "completed":
+        return run.scope_notes
+    return [n for n in run.scope_notes if not n.startswith("TASK STATUS (")]
 
 
 _PYTHON_TOOLS = ("calcula_run_python", "analysis_run_python", "calcula", "codeact")

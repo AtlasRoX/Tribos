@@ -908,6 +908,8 @@ class AuthoritativeOrchestrator:
             return {k: r for k, r in distinct_results(results).items()
                     if r is not None and not (not r.success and (r.metadata or {}).get("recovered_by"))}
 
+        from .orchestration.presentation import fitted
+
         def unresolved_failures(results: dict[str, ToolResult]) -> list[dict[str, str]]:
             return [
                 {"step": evidence_key_label(k), "error": str(r.error or "failed")[:200],
@@ -915,6 +917,7 @@ class AuthoritativeOrchestrator:
                 for k, r in distinct_results(results).items()
                 if r is not None and not r.success and not (r.metadata or {}).get("recovered_by")
                 and not (r.metadata or {}).get("skipped_by_user")
+                and not (r.tool_name == "dynamis_fit_parameters" and fitted(results))  # tried again after it had succeeded
             ]
 
         # A closed computation is answered by the verified mathematics agent, not by a planned tool DAG: a framework
@@ -941,7 +944,14 @@ class AuthoritativeOrchestrator:
         def _simulation_outcome(plan: SimulationPlan) -> TaskOutcome:
             """The simulation part of the request: the requested action against what ran."""
             requested = plan.action
+
+            def ran(tool: str) -> ToolResult | None:
+                """The same calculation made by a later step of the run, which stores it under its own key."""
+                return next((r for r in tool_results.values() if r is not None and r.success and r.tool_name == tool), None)
+
             dyn = tool_results.get(DYNAMIS) or tool_results.get("dynamis_simulate_ode") or tool_results.get("oderun")
+            if dyn is None or not dyn.success:
+                dyn = ran("dynamis_simulate_ode") or dyn
             from .result_keys import COMPUTED_RESULTS
 
             computed = tool_results.get(COMPUTED_RESULTS)
@@ -950,7 +960,11 @@ class AuthoritativeOrchestrator:
                 # The N-body system the question states was integrated by code (tribos.writer.nbody_facts).
                 return out("completed", requested, "time_course", "Trajectories integrated by two methods.")
             ss = tool_results.get(DYNAMIS_EQUILIBRIUM)
+            if ss is None or not ss.success:
+                ss = ran("dynamis_equilibrium") or ss
             scan = tool_results.get(DYNAMIS_SCAN) or tool_results.get("dynamis_parameter_scan") or tool_results.get("oderun_scan")
+            if scan is None or not scan.success:
+                scan = ran("dynamis_parameter_scan") or scan
             first_fail = next((r for r in (scan, ss, dyn) if r is not None and not r.success), None)
             meta = (first_fail.metadata or {}) if first_fail is not None else {}
             if first_fail is not None and meta.get("reason_code") == "MODEL_REQUIRED":
@@ -985,6 +999,10 @@ class AuthoritativeOrchestrator:
                            ((first_fail.error if first_fail else "") or "The steady state was not computed.")[:300], match=False)
             if dyn is not None and dyn.success:
                 return out("completed", requested, "time_course", "Time course computed.")
+            from .orchestration.codeact_stage import computed_in_python
+
+            if computed_in_python(tool_results):
+                return out("completed", requested, "time_course", "The system was integrated in Python.")
             return out("failed", requested, None, ((first_fail.error if first_fail else "") or "The simulation did not run.")[:300], match=False)
 
         _sim_keys = (DYNAMIS, "dynamis_simulate_ode", "dynamis_parameter_scan", DYNAMIS_SCAN, DYNAMIS_EQUILIBRIUM, "oderun", "oderun_scan")
@@ -1311,10 +1329,10 @@ class AuthoritativeOrchestrator:
         if getattr(run.ctx, "scope", "research") != "research":
             return
         from ..utils.latex_check import malformed_latex
-        from .question_text import is_multiple_choice
+        from .question_text import has_answer_options
         from .task_plan import build_task_plan, needs
 
-        if is_multiple_choice(run.clean_query or run.query or ""):
+        if has_answer_options(run.clean_query or run.query or ""):
             run.gather_notes.append(
                 "MULTIPLE CHOICE: open with the correct option, letter and value (\"(b) 55 m\"), then show the working "
                 "as one solution. Do not write a section for each option, and do not discuss the wrong options beyond "
@@ -1453,7 +1471,15 @@ class AuthoritativeOrchestrator:
             await run.timed("critical_points", run_certified_critical(run))
         draft_stage.prepare_context(run)
         # A computational question no code module covered: the model works it in a persistent Python session.
-        from .orchestration.codeact_stage import run_codeact, run_last_program, simulation_note, simulation_open
+        from .orchestration.codeact_stage import (
+            failed_calculations_note,
+            open_parts_note,
+            run_codeact,
+            run_last_program,
+            settle_failed_steps,
+            simulation_note,
+            simulation_open,
+        )
 
         # A plot request: matplotlib draws it in the sandbox, and the figure is shown with the answer. The Python session
         # and the plot are independent tools, so they run at the same time.
@@ -1462,9 +1488,15 @@ class AuthoritativeOrchestrator:
         # A layer that is switched off is not a stage of the run: its record shows no such stage either.
         tools = [run.timed("codeact", run_codeact(run))] if get_bool("TRIBOS_CODEACT") else []
         await asyncio.gather(*tools, run.timed("plot", run_plot(run)))
+        # A simulation is shown as figures too, drawn from its own trajectory.
+        from .orchestration.simulation_figures import run_simulation_figures
+
+        await run.timed("simulation_figures", run_simulation_figures(run))
         if simulation_open(run):
             await run.timed("last_program", run_last_program(run))
-        run.scope_notes = [*run.scope_notes, *simulation_note(run)]
+        settle_failed_steps(run)
+        run.scope_notes = [*draft_stage.open_task_notes(run), *(simulation_note(run) or failed_calculations_note(run)),
+                           *open_parts_note(run)]
         # A Lean proof started in the background joins here, before the answer is written (bounded by its budget).
         from ..agentic.formal_proof import await_formal_proof
 

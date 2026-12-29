@@ -136,6 +136,8 @@ def _dynamis_time_course(tool: str, d: dict[str, Any]) -> list[str]:
     if final:
         at = f' at_time="{_attr(num(float(t_span[1])))}"' if len(t_span) == 2 else ""
         out.append(f"<final_state{at}>{_json(final, RESULT_DIGITS)}</final_state>")
+    if isinstance(d.get("at"), list) and d["at"]:
+        out.append(f"<values_at_times>{_json(d['at'], RESULT_DIGITS)}</values_at_times>")
     if isinstance(d.get("stopped"), dict):
         out.append(f"<stopped>{_json(d['stopped'], RESULT_DIGITS)}</stopped>")
     ranges: dict[str, dict[str, Any]] = {}
@@ -443,6 +445,9 @@ def render_calculator_list(res: Any) -> list[str]:
     return out
 
 
+PAPER_TEXT_CHARS = 16_000  # of the running text of an attached paper, all pages together
+
+
 def render_paper(res: Any) -> list[str]:
     """An uploaded paper as read (metadata, equations, parameters) or as reproduced (one row per stated result)."""
     d, tool = _data(res), str(getattr(res, "tool_name", "") or "archivon_read_paper")
@@ -481,9 +486,16 @@ def render_paper(res: Any) -> list[str]:
     for s in (d.get("sections") or [])[:20]:
         if isinstance(s, dict):
             out.append(f'<section page="{_attr(s.get("page"))}">{_text(s.get("title"), 100)}</section>')
-    for p in (d.get("text") or [])[:6]:
-        if isinstance(p, dict) and p.get("text"):
-            out.append(f'<page_text page="{_attr(p.get("page"))}">{_text(p.get("text"), 1200)}</page_text>')
+    pages = [p for p in d.get("text") or [] if isinstance(p, dict) and p.get("text")]
+    # A short paper is shown whole; of a long one every page keeps its beginning, so that no page is missing unnoticed.
+    share = max(400, min(4000, PAPER_TEXT_CHARS // max(1, len(pages))))
+    shown = pages[:PAPER_TEXT_CHARS // share]
+    for p in shown:
+        out.append(f'<page_text page="{_attr(p.get("page"))}">{_text(p.get("text"), share)}</page_text>')
+    if len(shown) < len(pages) or any(len(str(p["text"])) > share for p in shown):
+        out.append(f"<note>The page text here is cut: {share} characters of each page"
+                   + (f", and nothing after page {_attr(shown[-1].get('page'))}" if len(shown) < len(pages) else "")
+                   + ". Do not say that the paper lacks something because it is not shown.</note>")
     for n in (d.get("notes") or [])[:4]:
         out.append(f"<note>{_text(n, 300)}</note>")
     out.append("</uploaded_paper>")

@@ -165,6 +165,8 @@ class ResearchLoop:
         self.c = campaign
         self.model = model
         self.cfg = _settings()
+        if self.c.get("cell_seconds"):  # chosen for this project
+            self.cfg["timeout"] = int(self.c["cell_seconds"])
         self.effort = EFFORTS.get(str(campaign.get("effort_level") or "high"), EFFORTS["high"])
         self.files_dir = os.path.join(manager.store.storage_dir, f"{campaign['campaign_id']}_files")
         self.artifacts = artifacts_root(self.files_dir)
@@ -363,12 +365,19 @@ class ResearchLoop:
             user += "\n\nInputs the user gave when asked (use them; do not ask again):\n" + "\n".join(self.c["loop"]["answers"][-3:])
         solvers = await asyncio.to_thread(plan_note)
         raw: Any = {}
+        failure = ""
         for attempt in range(2):
             try:
                 raw = await self.model.json(CHARTER_SYSTEM + RUN_NOTE + PHYSICAL_NOTE + solvers, user, effort=self.effort["plan"])
                 break
             except Exception as exc:  # noqa: BLE001
+                failure = f"{type(exc).__name__}: {exc}"
                 logger.warning("research.charter attempt %s failed: %s", attempt + 1, exc)
+        if not raw and is_provider_outage(failure):
+            # A plan made from the goal's words alone would be kept for the whole project, also after a resume.
+            self.end_stage(rec, "failed", "the model service was unreachable")
+            raise ProjectStopped("The research plan could not be written: the model service was unreachable. "
+                                 "Resume continues from here.")
         self.c["charter"] = validate_charter(raw, self.c["goal"])
         ch = self.c["charter"]
         rec["response"] = ch.get("summary") or ""

@@ -53,6 +53,8 @@ STATUSES = ("queued", "running", "succeeded", "failed", "cancelled", "interrupte
 RUNNING = ("queued", "running")
 MAX_GOAL_CHARS = 4000
 MAX_AUTO_RESUMES = 3
+RESUME_WITHIN_S = 7 * 86400  # a project left longer than this waits for the Resume button: it costs model calls
+STOPPED_BY_SERVER = "The server stopped while the project was running."
 _RETRY_BUSY_S = 20.0  # the user has too many jobs queued: try the stage again after this many seconds
 _POLL_S = 15.0  # how often a driver checks its stage job, refreshes its heartbeat and looks for a cancel
 _CLAIM_STALE_S = 30.0  # a claim lock file older than this was left by a crash
@@ -334,7 +336,7 @@ class CampaignStore:
         for cid in self.all_ids():
             c = self.get(cid)
             if c and c.get("status") in RUNNING and not owner_alive(c.get("owner")):
-                c["status"], c["error"] = "interrupted", "The server stopped while the project was running."
+                c["status"], c["error"] = "interrupted", STOPPED_BY_SERVER
                 c["owner"] = None
                 for s in c["stages"]:
                     if s.get("status") == "running":
@@ -425,7 +427,8 @@ def _title(goal: str) -> str:
     head = first[:70]
     for sep in (", where ", " where ", ", which ", "; ", ": ", ", ", " in its ", " of the "):
         cut = head.rfind(sep)
-        if cut >= 30:
+        # "find the r where the fixed point ...": the clause says which r, so the name does not end before it.
+        if cut >= 30 and not (sep in (" where ", ", where ") and re.search(r"\b(?:the|a|an|all)\s+\S+$", head[:cut])):
             return head[:cut].rstrip(" ,;:")
     return head[: head.rfind(" ")].rstrip(" ,;:") + "…"
 
@@ -461,7 +464,7 @@ class CampaignManager:
 
     def create(self, user_id: str, goal: str, *, model: str | None = None, project_id: str | None = None,
                effort_level: str = "high", stages: builtins.list[str] | None = None,
-               web_search: bool = True, mode: str = "stages") -> dict[str, Any]:
+               web_search: bool = True, mode: str = "stages", cell_seconds: int | None = None) -> dict[str, Any]:
         goal = (goal or "").strip()
         if not goal:
             raise JobError("A research project needs a goal", 422)
@@ -478,7 +481,7 @@ class CampaignManager:
                 "mode": "loop", "model": model, "project_id": project_id, "effort_level": effort_level,
                 "web_search": web_search, "thread_id": f"thread_{cid}", "created_at": now, "updated_at": now,
                 "finished_at": None, "error": None, "current_stage": None, "owner": PROCESS_TOKEN, "heartbeat_at": now,
-                "auto_resumes": 0, "note": None, "stages": [],
+                "auto_resumes": 0, "note": None, "stages": [], "cell_seconds": cell_seconds,
             }
             init_loop_state(campaign)
             campaign["estimate"] = rough_estimate(goal)
@@ -514,7 +517,11 @@ class CampaignManager:
         if not _auto_resume():
             return []
         resumed = []
-        for cid in self.interrupted:
+        # A server that is closed normally marks its projects itself (_drive), so nothing is left "running" to find.
+        recent = time.time() - RESUME_WITHIN_S
+        closed = [str(c["campaign_id"]) for c in map(self.store.get, self.store.all_ids())
+                  if c and c.get("status") == "interrupted" and c.get("error") == STOPPED_BY_SERVER and float(c.get("finished_at") or 0) > recent]
+        for cid in dict.fromkeys([*self.interrupted, *closed]):
             c = self.store.get(cid)
             if c is None or c.get("status") != "interrupted":
                 continue
@@ -589,7 +596,18 @@ class CampaignManager:
         fresh = self.store.get(campaign["campaign_id"])
         return fresh is None or fresh.get("status") == "cancelled"
 
+    def _deleted(self, campaign: dict[str, Any]) -> bool:
+        """Whether the project was deleted meanwhile, also by another process: saving it would bring it back."""
+        return not os.path.exists(self.store._path(campaign["campaign_id"]))
+
     def _beat(self, campaign: dict[str, Any]) -> None:
+        stored = self.store.get(campaign["campaign_id"])
+        if self._deleted(campaign):
+            return
+        if stored is not None and stored.get("status") == "cancelled":
+            # The user pressed Stop. The driver's own copy still says "running" and must not replace that: the project
+            # would read as interrupted by the server and start again at the next launch.
+            campaign.update(status="cancelled", error=stored.get("error"), note=None)
         campaign["heartbeat_at"] = time.time()
         campaign["owner"] = PROCESS_TOKEN
         self.store.save(campaign)
@@ -717,7 +735,7 @@ class CampaignManager:
         except asyncio.CancelledError:
             fresh = self.store.get(campaign_id) or campaign
             if fresh.get("status") != "cancelled":
-                fresh.update(status="interrupted", error="The server stopped while the project was running.")
+                fresh.update(status="interrupted", error=STOPPED_BY_SERVER)
             for s in fresh["stages"]:
                 if s.get("status") == "running":
                     s["status"] = fresh["status"]
@@ -733,7 +751,8 @@ class CampaignManager:
         finally:
             self._slot().release()
         campaign.update(finished_at=time.time(), owner=None)
-        self.store.save(campaign)
+        if not self._deleted(campaign):
+            self.store.save(campaign)
 
     async def _drive_stages(self, campaign_id: str, campaign: dict[str, Any]) -> dict[str, Any]:
         """The fixed five-stage pipeline (mode "stages")."""

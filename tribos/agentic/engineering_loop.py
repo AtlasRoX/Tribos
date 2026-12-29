@@ -17,6 +17,7 @@ Writes execution_artifacts["engineering_loop"], and execution_artifacts["agent_p
 
 The loop is done only when the value asked for was computed ("answered"). A question about a system that changes in time
 that it leaves open goes to a Python session next (agents/orchestration/codeact_stage.py), not to the general tool plan.
+So do the parts of a question with lettered parts that have no confirmed value ("open_parts").
 
 A simulation is run twice. The simulator does that itself (dynamis/cross_check.py); a script of the model is run again by
 code with another integrator and tight tolerances (harness/second_run.py). A difference goes back to the model, and what
@@ -36,6 +37,7 @@ import re
 from typing import Any
 
 from ..agents.evidence_need import is_closed_computation
+from ..dynamis.unit_check import DISAGREE, NOT_STATED
 from ..harness.engineering_gates import (
     LOOKUP_TOOLS,
     OWN_CODE_TOOLS,
@@ -68,7 +70,9 @@ logger = logging.getLogger(__name__)
 PHASE_KEY = "engineering_loop"
 SUMMARY_TOOL = "engineering_loop"
 CALLS_PER_TURN = 4
+MAX_FORMAL = 3  # turns in which a simulation was sent back only for its units; they do not count as turns without a result
 MAX_REVIEWS = 2  # how often a finish is sent back with what is wrong with it
+TIME_KEPT = 0.4  # share of the time left at the start that this loop leaves to the next steps and the answer
 OBSERVATION_CHARS = 3000
 TRANSCRIPT_CHARS = 20_000
 
@@ -126,7 +130,7 @@ Each turn, reply with only one JSON object, in one of two forms.
 
 How to work:
 - Use a built-in calculator when one fits: it implements a cited method and checks its own range. Write a script only for what no calculator covers, and confirm a script with an independent step (another method, a limiting case, a balance).
-- A system that changes in time (an equation of motion, a reaction, a population) is integrated, never estimated: dynamis_simulate_ode takes first-order equations in "rhs" (x'' becomes x: "v", v: "..."), and Abs(v) for |v|. "summary.final" is the value at the end of "t_span", so end it at the time asked for; "extrema" holds the largest and smallest values with their times. A helper quantity such as a speed goes in "definitions": {"speed": "sqrt(vx**2 + vy**2)"}, never in "rhs". For the moment a condition is met (landing, crossing a level) set "stop_when" to the expression that becomes zero there ("y", or "T - 40") with a "t_span" that is long enough: "summary.final" then holds the values at that moment and "stopped.t" the time. No script is needed for this. "units" holds the unit of t, of every state and of every parameter; an equation whose units do not agree is not solved.
+- A system that changes in time (an equation of motion, a reaction, a population) is integrated, never estimated: dynamis_simulate_ode takes first-order equations in "rhs" (x'' becomes x: "v", v: "..."), and Abs(v) for |v|. "summary.final" is the value at the end of "t_span", so end it at the time asked for; "extrema" holds the largest and smallest values with their times. A helper quantity such as a speed goes in "definitions": {"speed": "sqrt(vx**2 + vy**2)"}, never in "rhs". For the moment a condition is met (landing, crossing a level) set "stop_when" to the expression that becomes zero there ("y", or "T - 40") with a "t_span" that is long enough: "summary.final" then holds the values at that moment and "stopped.t" the time. No script is needed for this. A run ended by "stop_when" says nothing about later times. A process with phases (a switch, a thermostat, friction that holds a body at rest) is one run with the case written into "rhs" or "definitions", such as "(K*i - T_load)/J if omega > 0 or K*i > T_load else 0", or a second run whose "initial_state" is the final state of the first. Values asked for at several times take one run: list the times in "report_at" ([1.0, 600.0]); "at" in the result holds every state at each of them. "units" holds the unit of t, of every state and of every parameter; an equation whose units do not agree is not solved.
 - Arguments are JSON, so a number stands there worked out. Better: give the given values as "parameters" and write the arithmetic into "rhs", where it is evaluated.
 - Conduction that changes in time is solved by dynamis_solve_pde: "parameters": {"alpha": ...}, the position asked for in "probe_at". A surface cooled by a fluid is "boundary": {"x1": "robin"} with "boundary_values": {"x1": {"h": ..., "k": ..., "u_inf": ...}}; a symmetry plane is "x0": "neumann". It holds for flat walls; a cylinder or sphere needs a script.
 - Compute only the system the question states, with its numbers. Assume a missing value only when it has a usual one (E of steel), and list it under "assumptions".
@@ -172,7 +176,8 @@ def calculator_guide() -> str:
             f"{p.name} [{'|'.join(p.choices) if p.is_choice else p.unit or '1'}]"
             + ("" if p.default is None and not p.optional and not p.material else "?")
             for p in c.params)
-        lines.append(f"{c.id}: {inputs}")
+        rarer = "".join(f"; {p.name} also {'|'.join(p.more_choices)}" for p in c.params if p.more_choices)
+        lines.append(f"{c.id}: {inputs}{rarer}")
     return "\n".join(lines)
 
 
@@ -223,10 +228,36 @@ class _Transcript:
         return "\n".join(out)
 
 
+def turns_for(parts: int) -> int:
+    """Turns for a question with that many lettered parts: 8, and one more for each part from the fifth on, at most 14."""
+    return min(14, 8 + max(0, parts - 4))
+
+
 def _parts(query: str) -> list[str]:
     from ..writer.outline import task_outline
 
     return [re.sub(r"[^\w]", "", label) for label, _text in task_outline(query)]
+
+
+_IN_WORDS = re.compile(r"\b(?:explain|why|discuss|comment|interpret|derive|prove|show that|sketch|plot|draw|describe)\b", re.I)
+
+
+def open_parts(query: str, finish: dict[str, Any] | None) -> list[dict[str, str]]:
+    """The parts of the question that ask for a value and have no confirmed one: not in the results, or named as not done.
+    A part that asks for words or a drawing is the writer's."""
+    from ..writer.outline import task_outline
+
+    def label(value: Any) -> str:
+        return re.sub(r"[^\w]", "", re.sub(r"^\s*part\b", "", str(value or ""), flags=re.I)).lower()
+
+    rows = [r for r in (finish or {}).get("results") or [] if isinstance(r, dict)]
+    outline = task_outline(query)
+    if not any(label(r.get("part")) for r in rows) and len(rows) >= len(outline):
+        return []  # the results name no parts, and there are enough of them
+    missed = {label(r.get("part")): str(r.get("reason") or "")[:300] for r in (finish or {}).get("not_done") or [] if isinstance(r, dict)}
+    given = {label(r.get("part")) for r in rows} - set(missed)
+    return [{"part": label(name), "asks": text.strip()[:600], "reason": missed.get(label(name), "")}
+            for name, text in outline if label(name) not in given and not _IN_WORDS.search(text)]
 
 
 class EngineeringLoopPhase(AgentPhase):
@@ -260,10 +291,10 @@ class EngineeringLoopPhase(AgentPhase):
         return not computations_cover_question(getattr(state, "tool_results", None) or {}) and not wants_proof(query)
 
     async def run(self, state: Any) -> PhaseOutcome | None:
-        limit = env_int("TRIBOS_ENGINEERING_LOOP_STEPS", 8, 1, 20)
+        query = state.clean_query or state.query
+        limit = env_int("TRIBOS_ENGINEERING_LOOP_STEPS", turns_for(len(_parts(query))), 1, 20)
         if state.effort_level == "low":
             limit = min(limit, 4)
-        query = state.clean_query or state.query
         simulation = is_simulation_question(query)
         tools, parts = loop_tools(state), _parts(query)
         system = SYSTEM.replace("@CALLS@", str(CALLS_PER_TURN)).replace("@SPOTLIGHT_RULE@", SPOTLIGHT_RULE)
@@ -276,12 +307,14 @@ class EngineeringLoopPhase(AgentPhase):
                                     "simulation": simulation, "answered": False, "refused": [], "second_run": []}
         plan: dict[str, Any] = {"planner": "llm", "mode": "react", "rationale": "", "replans": 0, "nodes": [], "rejected": []}
         finish: dict[str, Any] | None = None
-        idle, settled, asked_about_inputs = 0, False, False
+        idle, formal, settled, asked_about_inputs = 0, 0, False, False
         disputed: list[str] = []
         extended = False
         best: tuple[Any, ...] | None = None  # a finish that was sent back although a step confirms its results
         repeated: dict[str, Any] = {}  # step -> the output of its second run
         as_given: dict[str, str] = {}  # a step that misread a length -> the same calculation with the length as given
+        kept = TIME_KEPT * state.budget.remaining_seconds() if state.budget.time_limited else 0.0
+        closing = False  # the time for this loop is over: one turn is left to finish with what the steps gave
         await state.step("agent_engineering", "Working the problem step by step", "", status="running", agent="Engineer")
         try:
             for turn in range(1, limit + 2):
@@ -292,7 +325,12 @@ class EngineeringLoopPhase(AgentPhase):
                 if state.budget.exhausted():
                     artifact["stopped"] = state.budget.exhausted_reason or "the agent budget is used up"
                     break
-                left = max(0, limit - turn)
+                if state.budget.time_limited and state.budget.remaining_seconds() < kept:
+                    if closing or not self._done(nodes, results):
+                        artifact["stopped"] = "the rest of the time is kept for the next steps and the answer"
+                        break
+                    closing = True
+                left = 0 if closing else max(0, limit - turn)
                 steer = steering_messages(state)
                 user = "\n\n".join(p for p in (
                     head, log.render(),
@@ -342,7 +380,7 @@ class EngineeringLoopPhase(AgentPhase):
                                                      "misread number.")
                     artifact["reviews"].append(review.problems)
                     finish = {**reply["finish"], "results": review.results, "unconfirmed": review.unconfirmed}
-                    if review.problems and len(artifact["reviews"]) <= MAX_REVIEWS and (left or (extended and turn == limit)):
+                    if review.problems and not closing and len(artifact["reviews"]) <= MAX_REVIEWS and (left or (extended and turn == limit)):
                         await state.step(f"agent_engineering_review_{turn}", "Checked the results: something to fix",
                                          " ".join(review.problems)[:600], agent="Engineer")
                         if review.results and (best is None or len(review.results) >= len(best[0]["results"])):
@@ -372,7 +410,11 @@ class EngineeringLoopPhase(AgentPhase):
                     for n in fresh:
                         for line in await self._run_as_given(state, query, n, turn, nodes, results, failed, tools, as_given):
                             log.add(line)
-                idle = 0 if any(n.status == "done" for n in ran) else idle + 1
+                said_no = [str(getattr(results.get(n.id), "error", "") or n.error or "") for n in ran] + [str(r.get("reason") or "") for r in rejected]
+                if formal < MAX_FORMAL and said_no and not any(n.status == "done" for n in ran) and all(NOT_STATED in e or DISAGREE in e for e in said_no):
+                    formal += 1  # the call was sent back for its units: work goes on, nothing was tried in vain
+                else:
+                    idle = 0 if any(n.status == "done" for n in ran) else idle + 1
                 if idle >= 3:
                     artifact["stopped"] = "three turns in a row gave no result"
                     break
@@ -381,6 +423,9 @@ class EngineeringLoopPhase(AgentPhase):
                     break
             else:
                 artifact["stopped"] = f"the limit of {limit} turns was reached"  # the additional turn gave no finish
+        except asyncio.CancelledError:
+            artifact["stopped"] = artifact["stopped"] or "the time of the run was used up"
+            raise
         finally:
             if best is not None and not (finish or {}).get("results"):
                 finish, disputed, artifact["second_run"], artifact["doubts"] = best
@@ -404,15 +449,21 @@ class EngineeringLoopPhase(AgentPhase):
                 state.bag["agent_plan_results"] = {n.id: n.result_key for n in nodes if n.result_key}
             artifact["flags"] = list(dict.fromkeys([*disputed, *(f for data in self._behind(finish, done) for f in flags(data))]))
             artifact["answered"] = settled or self._answered(finish, done, simulation)
+            artifact["open_parts"] = open_parts(query, finish) if artifact["answered"] and not settled else []
             artifact["refused"] = [f"{n.tool}: {str(n.error)[:300]}" for n in nodes if n.status != "done" and n.error][-4:]
             state.artifacts[PHASE_KEY] = artifact
             if simulation and not artifact["answered"] and session_available():
                 state.bag["left_to_python"] = "a Python session works on the value that the engineering loop did not compute"
-        if not done:
-            state.mark_phase(self.key, "error", artifact["stopped"] or "no step gave a result")
-            await state.step("agent_engineering", "No step gave a result", artifact["stopped"], status="error", agent="Engineer")
+            # A question with a material looked up and every calculation refused is not worked out: the tool plan is next.
+            nothing_computed = not simulation and not artifact["answered"] and not (finish or {}).get("not_done") and all(
+                tool in LOOKUP_TOOLS for tool, _data in done.values())
+            if done and not nothing_computed:  # here, so that a stop at the time limit does not lose what was confirmed
+                self._hand_over(state, finish, artifact)
+        if not done or nothing_computed:
+            said = "No calculation succeeded" if done else "No step gave a result"
+            state.mark_phase(self.key, "error", artifact["stopped"] or said.lower())
+            await state.step("agent_engineering", said, artifact["stopped"], status="error", agent="Engineer")
             return None
-        self._hand_over(state, finish, artifact)
         if not artifact["answered"] and simulation:
             state.mark_phase(self.key, "error", artifact["stopped"] or "no step computed the value asked for")
             await state.step("agent_engineering", "The value asked for was not computed yet", artifact["stopped"],
@@ -453,7 +504,10 @@ class EngineeringLoopPhase(AgentPhase):
                       external_ids=set(results))
         for node in [n for n in graph.nodes if n.tool not in offered]:
             graph.reject(node, f"'{node.tool}' is not one of the tools listed in <tools>")
-        rejected = list(graph.rejected)
+        # Said to the model, or a part of the question would be missing without a word.
+        rejected = list(graph.rejected) + [
+            {"node": str(c.get("id") or "-") if isinstance(c, dict) else "-",
+             "reason": f"only {CALLS_PER_TURN} calls run in one turn; send this one again in the next"} for c in calls[CALLS_PER_TURN:]]
         graph.rejected = []
         if graph.nodes:
             await request_dag_approval(state, graph, turn)
@@ -685,4 +739,4 @@ class EngineeringLoopPhase(AgentPhase):
 
 register_phase(EngineeringLoopPhase())
 
-__all__ = ["EngineeringLoopPhase", "calculator_guide", "is_engineering_question", "is_simulation_question", "loop_tools", "observe"]
+__all__ = ["EngineeringLoopPhase", "calculator_guide", "is_engineering_question", "is_simulation_question", "loop_tools", "observe", "open_parts"]

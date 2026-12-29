@@ -192,9 +192,9 @@ _OPTION_VALUE_RE = re.compile(r"(?:^|\s)\(?[a-eA-E][).]\s+\$?\s*-?\d+(?:\.\d+)?"
 
 def _numeric_multiple_choice(text: str) -> bool:
     """Lettered options (three or more) whose values are numbers ("(a) 60 m", "(b) $55\\ m$")."""
-    from .question_text import is_multiple_choice
+    from .question_text import has_answer_options
 
-    return is_multiple_choice(text) and len(_OPTION_VALUE_RE.findall(text or "")) >= 3
+    return has_answer_options(text) and len(_OPTION_VALUE_RE.findall(text or "")) >= 3
 
 
 # A reference to the exercise's own book: "Equation 9.39", "Eq. (4.12)", "Example 3.2", "Problem 7-14", "Figure 2.5".

@@ -219,6 +219,8 @@ def plot_files(question: str, plot: Any) -> list[tuple[str, str, bytes]]:
     if not isinstance(plot, dict) or not plot.get("figures"):
         return []
     base = _slug((question or "plot").split("\n", 1)[0])
+    # A simulation's question is mostly symbols, which make no readable name: its files are named after what they show.
+    simulated = plot.get("source") in ("simulation", "fit")
     out: list[tuple[str, str, bytes]] = []
     figures = plot["figures"]
     for i, fig in enumerate(figures, 1):
@@ -226,7 +228,8 @@ def plot_files(question: str, plot: Any) -> list[tuple[str, str, bytes]]:
             data = base64.b64decode(str(fig.get("png_base64") or ""))
         except (ValueError, TypeError):
             continue
-        out.append(("png", f"{base}_plot{'' if len(figures) == 1 else f'_{i}'}.png", data))
+        named = str(fig.get("name") or "") if simulated else ""
+        out.append(("png", named or f"{base}_plot{'' if len(figures) == 1 else f'_{i}'}.png", data))
     code = str(plot.get("code") or "").strip()
     if code:
         import textwrap
@@ -237,7 +240,7 @@ def plot_files(question: str, plot: Any) -> list[tuple[str, str, bytes]]:
         asked = textwrap.wrap(plain_math(question or "")[:400], 100) or ["(no question text)"]
         header = ("# Draws the plot for:\n" + "".join(f"#   {line}\n" for line in asked)
                   + "# Run: python this_file.py  (needs numpy, scipy and matplotlib)\n\n")
-        out.append(("py", f"{base}_plot.py", (header + code + "\n\nplt.show()\n").encode("utf-8")))
+        out.append(("py", f"{plot['source']}.py" if simulated else f"{base}_plot.py", (header + code + "\n\nplt.show()\n").encode("utf-8")))
     return out
 
 

@@ -811,7 +811,7 @@ async def compute_claim_confidence(
     from ..agents.orchestration.presentation import computations_cover_question
     from ..agents.result_keys import COMPUTED_RESULTS
 
-    if math_art is None and computations_cover_question(state.tool_results):
+    if math_art is None and COMPUTED_RESULTS in state.tool_results and computations_cover_question(state.tool_results):
         # Solved exactly by code and checked by substitution and the initial conditions (tribos.writer.facts):
         # the same computational basis as a verified mathematics-agent answer, not literature support.
         artifact = code_computation_confidence(state.tool_results[COMPUTED_RESULTS].data, getattr(state, "verification", None))
