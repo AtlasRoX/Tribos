@@ -181,7 +181,7 @@ def relevance(query: str, sentences: list[str], titles: list[str], title_weight:
     out = []
     for score, d, title in zip(own, docs, titles, strict=True):
         have = set(d)
-        extra = sum(math.log(1 + (n - df[t] + 0.5) / (df[t] + 0.5)) for t in set(heads[title]) & set(q) if t not in have)
+        extra = math.fsum(math.log(1 + (n - df[t] + 0.5) / (df[t] + 0.5)) for t in set(heads[title]) & set(q) if t not in have)  # the same in any order
         out.append(score + title_weight * extra)
     if link_weight:
         bare = {t: frozenset(terms(re.sub(r"\(.*?\)", " ", t))) for t in distinct}

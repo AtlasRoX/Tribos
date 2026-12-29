@@ -17,7 +17,7 @@ When no sentence matches the question, the passages are excerpted as before, so 
 
 ## 2. The Lumo Admission Gate
 
-`tribos/agents/lumo` is a copy of [Lumo-GATE](https://github.com/AtlasRoX/Lumo-GATE) 1.4; the method, the proofs and all
+`tribos/agents/lumo` is a copy of [Lumo-GATE](https://github.com/AtlasRoX/Lumo-GATE) 1.5; the method, the proofs and all
 measurements are in the paper in that repository. Do not change the copy: change the package, then run
 `python scripts/update_lumo.py <path to Lumo-GATE>`. `tribos/agents/context_gate.py` adds the source classes and the
 tuning of Tribos.
@@ -25,6 +25,9 @@ tuning of Tribos.
 **The relation of two sentences** is *same*, *conflict* or *new*. It compares quantities in their units (355 MPa and
 0.355 GPa are the same, 5 mm and 5 cm are not), names (S355 is not S690), who acts on whom, negations, opposite words and
 conditions ("100 °C at 1 atm" and "120 °C at 2 atm" do not disagree). What cannot be settled is *new* and changes nothing.
+*Same* also needs the same words in the same order with no names or values exchanged ("the anode at 5 V and the cathode at
+3 V" is not "the anode at 3 V and the cathode at 5 V"). A paraphrase in other words is therefore *new*: it stays in the
+evidence but adds no support.
 
 A sentence that points outside itself ("it", "the alloy", "the population") is compared only with sentences from passages
 about the same thing, which the titles tell: two papers on two alloys do not contradict each other. A web page cannot use

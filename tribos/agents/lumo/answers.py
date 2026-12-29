@@ -31,6 +31,7 @@ from .sources import SOURCE_WEIGHTS, group_sources, host_of, passage_class, site
 from .text import STOP, normalize, stem
 
 _TOKEN = re.compile(r"\d+(?:[.,]\d+)*|[^\W\d_]+")
+_MAY = re.compile(r"\bMay\b(?=\W*\d)|(?<=\d)(\W+)May\b", re.I)  # the month, which is no filler word
 _NO_ANSWER = re.compile(r"^\W*(?:$|(?:i (?:do not|don't|dont) know|unknown|not (?:known|stated|given|mentioned|specified)|no answer|n/?a|none)\b)", re.I)
 
 
@@ -59,7 +60,7 @@ class Verdict:
 
 
 def _key(answer: str) -> tuple[str, ...]:
-    words = [w.replace(",", "") if w[0].isdigit() else str(NUMBER_WORDS.get(w, w)) for w in _TOKEN.findall(normalize(answer).lower())]
+    words = [w.replace(",", "") if w[0].isdigit() else str(NUMBER_WORDS.get(w, w)) for w in _TOKEN.findall(_MAY.sub(" monthmay ", normalize(answer)).lower())]
     return tuple(stem(w) for w in words if w not in STOP) or tuple(words)
 
 

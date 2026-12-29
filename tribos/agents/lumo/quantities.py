@@ -327,7 +327,7 @@ def read(sentence: str) -> tuple[list[Quantity], frozenset[str], str]:
             gap = text[m.end():nxt.start()]
             joins = re.fullmatch(r"\s?(?:-|–|—|to)\s?", gap) or (nxt.group(1) == "-" and not gap.strip()) \
                 or (re.fullmatch(r"\s?and\s?", gap) and re.search(r"\bbetween\s*$", before, re.I)) \
-                or (re.fullmatch(r"\s?%?\s?(?:-|–|to|and)\s?", gap) and "%" in gap)
+                or (re.fullmatch(r"\s?%\s?(?:-|–|to)\s?", gap)) or (re.fullmatch(r"\s?%\s?and\s?", gap) and re.search(r"\bbetween\s*$", before, re.I))
             other, other_step = _value(nxt.group(2))
             if joins and other > abs(value) and not re.search(r"\bfrom\s*$", before, re.I):
                 hi, step, after, stop, skip = other, max(step, other_step), text[nxt.end():], nxt.end(), n + 1
