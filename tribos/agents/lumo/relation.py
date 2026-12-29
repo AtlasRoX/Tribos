@@ -11,12 +11,13 @@ settled this way is "new", which neither raises nor lowers any score.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass
 from functools import lru_cache
 
 from .kinds import exclude, excluded_predicates, predicate, role
 from .near import near
-from .quantities import Quantity, compare, read
+from .quantities import _ORDINALS, Quantity, compare, read
 from .text import STOP, stem
 
 SAME_OVERLAP = 0.7
@@ -170,6 +171,8 @@ class Statement:
     role: tuple[frozenset[str], str, bool] | None = None  # "the main component of X is Y"
     subject: frozenset[str] = frozenset()
     plain: str = ""  # the sentence without its quantities and names
+    named: tuple[str, ...] = ()  # the names in the order in which they stand
+    way: str = ""  # "from to" or "to from", when the sentence has both words
 
 
 def _positive(comparative: str) -> str:
@@ -196,7 +199,42 @@ def analyse(sentence: str) -> Statement:
         a, b = (frozenset(stem(w) for w in _TOKEN.findall(p) if w.lower() not in STOP) for p in parts)
         than = (a, b) if a and b else None
     return Statement(tuple(kept), frozenset(kept), ids, tuple(quantities), negated, bool(_UNSETTLED.search(sentence)), than, _attributes(rest),
-                     role(plain), _subject(plain), plain)
+                     role(plain), _subject(plain), plain, _standing(sentence, ids),
+                     " ".join(way) if len(way := dict.fromkeys(w.lower() for w in _WAY.findall(plain))) == 2 else "")
+
+
+def _standing(sentence: str, names: frozenset[str]) -> tuple[str, ...]:
+    """The names of a sentence in the order in which they first stand in it; those written in another way are left out."""
+    text = re.sub(r"[^a-z0-9]", "", sentence.lower())
+    where = {}
+    for n in names:
+        if re.fullmatch(r"#\d+", n):  # "the second floor"
+            m = next((m for m in _NTH.finditer(sentence) if (_ORDINALS[m.group(1).lower()] if m.group(1) else int(m.group(2))) == int(n[1:])), None)
+            where[n] = len(re.sub(r"[^a-z0-9]", "", sentence[: m.start()].lower())) if m else -1
+        else:
+            where[n] = text.find(re.sub(r"[^a-z0-9]", "", n.lower()))
+    return tuple(sorted((n for n in names if where[n] >= 0), key=lambda n: (where[n], n)))
+
+
+def _exchanged(a: Statement, b: Statement, pairs: list[tuple[Quantity, Quantity, str]]) -> bool:
+    """Two values, two names or the two ends of a way have traded places: "X costs 5 and Y 7" / "X costs 7 and Y 5" hold
+    the same words, names and numbers and say different things."""
+    both = set(a.named) & set(b.named)
+    if len(both) > 1 and [n for n in a.named if n in both] != [n for n in b.named if n in both]:
+        return True
+    if a.way and b.way and a.way != b.way:
+        return True
+    for dim in {q.dim for q in a.quantities}:
+        x, y = ([(q.lo, q.hi) for q in s.quantities if q.dim == dim] for s in (a, b))
+        if x != y and sorted(x) == sorted(y):
+            return True
+    at = [(next(i for i, q in enumerate(a.quantities) if q is x), next(i for i, q in enumerate(b.quantities) if q is y), x) for x, y, _ in pairs
+          if x.dim not in ("year", "day")]  # a date may stand anywhere
+    return any((i - k) * (j - m) < 0 and compare(x, z) != "agree" for i, j, x in at for k, m, z in at)
+
+
+_NTH = re.compile(rf"\b(?:({'|'.join(_ORDINALS)})|(\d+)(?:st|nd|rd|th))\b", re.I)
+_WAY = re.compile(r"\b(from|to)\b", re.I)
 
 
 def _pairs(a: tuple[Quantity, ...], b: tuple[Quantity, ...]) -> tuple[list[tuple[Quantity, Quantity, str]], list[Quantity], list[Quantity]]:
@@ -244,6 +282,13 @@ def _ordered(a: tuple[str, ...], b: tuple[str, ...], shared: frozenset[str], tur
     return not (x[k + 1:k + 2] == y[k:k + 1] and y[k + 1:k + 2] == x[k:k + 1])
 
 
+# Words of change and degree. When cause and effect both turn around, "raising X lowers Y" stays one fact.
+_CHANGE = frozenset(stem(w) for w in (
+    "increase decrease reduce raise lower rise fall grow shrink gain loss high low higher lower greater less more accelerate decelerate slow expand contract "
+    "heat cool heating cooling enhance inhibit suppress promote activate deactivate stimulate induce upregulate downregulate strengthen weaken improve worsen "
+    "compress decompress oxidize dilate constrict swell melt solidify freeze evaporate condense faster slower fast lengthen shorten widen narrow decline drop").split())
+
+
 def _aligned(a: Statement, b: Statement) -> str | None:
     """Two sentences that are word for word alike except for opposites in the same places, where counting words cannot
     tell: "raising X lowers Y" / "lowering X raises Y" is one fact, "from hot to cold" / "from cold to hot" is not."""
@@ -257,7 +302,23 @@ def _aligned(a: Statement, b: Statement) -> str | None:
     cause = [v in a.subject and w in b.subject for v, w in places]
     if len(places) == 1:
         return None if cause[0] or places[0][0] in a.attributes else "conflict"
+    if cause[0] != cause[1] and not all(w in _CHANGE for pair in places for w in pair):
+        return None  # "July is the hottest month, January the coldest"
     return "same" if cause[0] != cause[1] else "conflict" if not cause[0] and places[0] == places[1][::-1] else None
+
+
+def _one_fact(a: Statement, b: Statement, shared: frozenset[str], turned: dict[str, str], pairs: list[tuple[Quantity, Quantity, str]]) -> bool:
+    """The last test before "same". A claim of "same" lends one source the weight of another, so it needs more than equal
+    words: every word as often, in the same order, and no two values, names or opposites that have traded places."""
+    if _exchanged(a, b, pairs):
+        return False
+    more_a, more_b = (Counter(w for w in s.words if w not in _LIGHT and w not in gone) for s, gone in ((a, turned.keys()), (b, turned.values())))
+    if more_a - more_b and more_b - more_a:
+        return False  # "the teacher entropy", "the teacher temperature", when entropy is also named elsewhere
+    if len(turned) > 1 and not (a.than and b.than) and (len(turned) > 2 or sum(w in a.subject and v in b.subject for w, v in turned.items()) != 1):
+        return False  # two opposites cancel only as cause and effect
+    back = {v: k for k, v in turned.items()}
+    return [w for w in a.words if w in shared or w in turned] == [back.get(w, w) for w in b.words if w in shared or w in back]
 
 
 def relate_statements(a: Statement, b: Statement, same_overlap: float = SAME_OVERLAP, conflict_overlap: float = CONFLICT_OVERLAP,
@@ -267,7 +328,7 @@ def relate_statements(a: Statement, b: Statement, same_overlap: float = SAME_OVE
     if a.ids != b.ids and not (a.ids and b.ids and (a.ids <= b.ids or b.ids <= a.ids)):
         return "new"  # another material, model or grade
     if a.role and b.role and a.role[0] == b.role[0] and a.negated == b.negated and a.ids == b.ids and not (a.quantities or b.quantities) \
-            and a.role[1].lower() == b.role[1].lower():
+            and a.role[1].lower() == b.role[1].lower() and [w for w in a.words if w in a.role[0]] == [w for w in b.words if w in b.role[0]]:
         return "same"  # "X is the most common Y", "the most common Y is X"
     if a.role and b.role and a.role[0] == b.role[0] and not (a.negated or b.negated) and a.ids == b.ids and exclude(a.role[1], b.role[1], a.role[2]):
         pairs, left_a, left_b = _pairs(a.quantities, b.quantities)
@@ -337,7 +398,9 @@ def relate_statements(a: Statement, b: Statement, same_overlap: float = SAME_OVE
         extras = only_a | only_b
         if extras & {stem(w) for w in _JOINED.findall(a.plain if only_a else b.plain)}:
             return "new"  # "made of oak", "made of oak and steel"
-        return "same" if overlap >= same_overlap and not extras & (_DIRECTIONAL | _QUALIFIERS) else "new"
+        if overlap < same_overlap or extra > max_extra or extras & (_DIRECTIONAL | _QUALIFIERS):
+            return "new"
+        return "same" if _one_fact(a, b, shared, turned, pairs) else "new"
     # Other values. When every one of several differs, the two may describe different cases: then nothing else may.
     stated = [p for p in pairs if not p[0].condition]
     if opposite or left_a or left_b or overlap < conflict_overlap or extra > max_extra or (len(stated) > 1 and len(differ) == len(stated) and extra):
