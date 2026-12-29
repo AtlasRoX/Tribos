@@ -5,7 +5,9 @@ from __future__ import annotations
 import io
 from typing import Any
 
+from .answer_blocks import figure_title, split_figures
 from .markdown_blocks import Block, Run, parse_blocks
+from .math_text import math_as_plain_text, normalize_math
 from .pdf_renderer import BRAND_MARK, BRAND_WORDMARK
 from .report_model import (
     ReportModel,
@@ -26,6 +28,22 @@ _CODE_FONT = "Consolas"
 _INK = (0x20, 0x21, 0x24)
 _NAVY = (0x18, 0x1E, 0x48)
 _MUTED = (0x5F, 0x63, 0x68)
+
+
+def _own_numbering(doc: Any, style: str, start: int) -> int:
+    """A numbering that begins at `start`. The style alone has one count for the whole document, so a second list would
+    go on from the first ("4., 5., 6.")."""
+    numbering = doc.part.numbering_part.element
+    style_num = doc.styles[style].element.pPr.numPr.numId.val
+    num = numbering.add_num(numbering.num_having_numId(style_num).abstractNumId.val)
+    num.add_lvlOverride(ilvl=0).add_startOverride(start)
+    return int(num.numId)
+
+
+def _printed_size(w_px: int, h_px: int) -> tuple[float, float]:
+    """A formula's size in points; one wider than the text is made smaller as a whole, never squeezed."""
+    scale = min(72.0 / 180.0, 430.0 / max(w_px, 1))
+    return w_px * scale, h_px * scale
 
 
 def _add_runs(par: Any, runs: list[Run], *, force_bold: bool = False) -> None:
@@ -64,8 +82,7 @@ def _add_runs(par: Any, runs: list[Run], *, force_bold: bool = False) -> None:
                     try:
                         with Image.open(io.BytesIO(png)) as img:
                             w_px, h_px = img.size
-                        h_pt = max(6.0, h_px * 72.0 / 180.0)
-                        w_pt = max(6.0, min(w_px * 72.0 / 180.0, 480.0))
+                        w_pt, h_pt = _printed_size(w_px, h_px)
                         sub_run = par.add_run()
                         picture = sub_run.add_picture(io.BytesIO(png), width=Pt(w_pt), height=Pt(h_pt))
                         picture._inline.docPr.set("descr", piece)
@@ -142,10 +159,38 @@ def _style_table(table: Any, *, has_header: bool) -> None:
                     run.font.size = Pt(9)
 
 
-def add_markdown(doc: Any, text: str, *, base_level: int = 2) -> None:
+def _printed_picture(par: Any, png: bytes, max_inches: float) -> Any:
+    """The picture at its own shape: at most `max_inches` wide and 7 inches high, so a tall one stays on its page."""
+    from docx.shared import Inches
+    from PIL import Image
+
+    with Image.open(io.BytesIO(png)) as img:
+        px, py = img.size
+    return par.add_run().add_picture(io.BytesIO(png), width=Inches(min(max_inches, 7.0 * px / py)))
+
+
+def _add_figure(doc: Any, png: bytes, caption: str) -> None:
+    from docx.enum.text import WD_PARAGRAPH_ALIGNMENT
+
+    par = doc.add_paragraph()
+    par.paragraph_format.alignment = WD_PARAGRAPH_ALIGNMENT.CENTER
+    par.paragraph_format.keep_with_next = True
+    try:
+        _printed_picture(par, png, 6.0)._inline.docPr.set("descr", caption)
+    except Exception:  # noqa: BLE001
+        caption = f"{caption} (this figure could not be embedded)"
+    note = doc.add_paragraph(style="Caption")
+    note.paragraph_format.alignment = WD_PARAGRAPH_ALIGNMENT.CENTER
+    note.add_run(caption)
+
+
+def add_markdown(doc: Any, text: str, *, base_level: int = 2, figures: dict[str, bytes] | None = None) -> None:
     from docx.shared import Pt
 
-    blocks = parse_blocks(text)
+    blocks: list[Block] = []
+    for kind, piece in split_figures(text, figures or {}):
+        blocks += [Block(type="figure", text=piece)] if kind == "figure" else parse_blocks(piece)
+    numberings: dict[int, int] = {}
     levels = [b.level for b in blocks if b.type == "heading"]
     top = min(levels) if levels else 1
     for b in blocks:
@@ -165,8 +210,7 @@ def add_markdown(doc: Any, text: str, *, base_level: int = 2) -> None:
                         from PIL import Image
                         with Image.open(io.BytesIO(png)) as img:
                             w_px, h_px = img.size
-                        h_pt = max(10.0, h_px * 72.0 / 180.0)
-                        w_pt = max(10.0, min(w_px * 72.0 / 180.0, 480.0))
+                        w_pt, h_pt = _printed_size(w_px, h_px)
                         eq_par = doc.add_paragraph()
                         eq_par.paragraph_format.space_before = Pt(4)
                         eq_par.paragraph_format.space_after = Pt(4)
@@ -180,6 +224,14 @@ def add_markdown(doc: Any, text: str, *, base_level: int = 2) -> None:
             if b.list_kind:
                 style = _list_style(b) if b.first_in_item else None
                 par = doc.add_paragraph(style=style)
+                if style is None:  # a further paragraph of the same item, under its text
+                    par.paragraph_format.left_indent = Pt(18 * b.depth)
+                elif b.list_kind == "ordered":
+                    if b.list_id not in numberings:
+                        numberings[b.list_id] = _own_numbering(doc, style, b.list_start)
+                    properties = par._p.get_or_add_pPr().get_or_add_numPr()
+                    properties.get_or_add_ilvl().val = 0
+                    properties.get_or_add_numId().val = numberings[b.list_id]
             elif b.quote:
                 par = doc.add_paragraph(style="Quote")
             else:
@@ -195,6 +247,8 @@ def add_markdown(doc: Any, text: str, *, base_level: int = 2) -> None:
             run.font.size = Pt(9)
         elif b.type == "hr":
             doc.add_paragraph("―" * 20)
+        elif b.type == "figure":
+            _add_figure(doc, (figures or {})[b.text], figure_title(text, b.text))
 
 
 def _set_font(style: Any, name: str) -> None:
@@ -327,7 +381,7 @@ def _title_block(doc: Any, report: ReportModel) -> None:
     run.font.size = Pt(8)
     run.font.color.rgb = RGBColor(*_MUTED)
     question = (report.question or "").strip()
-    title = question if question_is_title(report) else report.title
+    title = math_as_plain_text(question) if question_is_title(report) else report.title
     doc.add_paragraph(title[:1].upper() + title[1:], style="Title")
 
     facts = report_headline(report)
@@ -375,7 +429,7 @@ def render_docx(report: ReportModel) -> bytes:
 
     if not question_is_title(report):
         doc.add_heading("Question", 1)
-        doc.add_paragraph(report.question or "No question was supplied.")
+        _add_runs(doc.add_paragraph(), [Run(text=normalize_math(report.question) or "No question was supplied.")])
 
     if report.task:
         doc.add_heading("Task status", 1)
@@ -383,7 +437,7 @@ def render_docx(report: ReportModel) -> bytes:
             doc.add_paragraph(line, style="List Bullet")
 
     doc.add_heading("Answer", 1)
-    add_markdown(doc, report.answer_markdown or "_No answer text._")
+    add_markdown(doc, report.answer_markdown or "_No answer text._", figures=report.figures)
 
     sim = report.simulation
     if sim and (sim.rows or report.plot_png):

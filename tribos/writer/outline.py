@@ -2,18 +2,23 @@
 
 "Tasks: 1. Derive x(t). 2. Separate transient and steady-state parts. ..." yields
 [("1", "Derive x(t)."), ("2", "Separate transient and steady-state parts."), ...]. Lettered lists ("a)", "(b)") and
-roman numerals ("i.", "(ii)") are read the same way. A question without an explicit list yields [].
+roman numerals ("i.", "(ii)") are read the same way, and so are "Part (a):" and "A) Find ...". The options of a
+multiple-choice question are no tasks. A question without an explicit list yields [].
 """
 
 from __future__ import annotations
 
 import re
 
+from ..agents.question_text import ASK_VERB, has_answer_options
+
 _ITEM = re.compile(
-    r"(?:^|(?<=\s))(?:\(\s*(?P<p>\d{1,2}|[a-h]|i{1,3}|iv|v|vi{0,3})\s*\)|(?P<n>\d{1,2})[.)]|(?P<l>[a-h])\)|"
-    r"(?P<r>i{1,3}|iv|vi{0,3})[.)])\s+(?=\S)",
+    r"(?:^|(?<=\s))(?:(?i:part|task|question|problem)\s+\(?(?P<w>\d{1,2}|[a-hA-H])\)?\s*[:.]|"
+    r"\(\s*(?P<p>\d{1,2}|[a-h]|i{1,3}|iv|v|vi{0,3})\s*\):?|(?P<n>\d{1,2})[.)]|(?P<l>[a-h])\)|"
+    r"(?P<r>i{1,3}|iv|vi{0,3})[.)]|\(?(?P<u>[A-H])\))\s+(?=\S)|^[ \t]*(?P<d>[a-hA-H])\.\s+(?=\S)",
     re.M,
 )
+_ASKS = re.compile(rf"(?:{ASK_VERB}|what|how|why|when|where|which)\b", re.I)
 _ROMAN = {"i": 1, "ii": 2, "iii": 3, "iv": 4, "v": 5, "vi": 6, "vii": 7, "viii": 8}
 
 
@@ -29,14 +34,19 @@ def _ordinal(label: str) -> tuple[str, int]:
 def task_outline(question: str, limit: int = 20) -> list[tuple[str, str]]:
     """The first explicit list of at least two consecutive items (1, 2, 3 ... / a, b, c ... / i, ii, iii ...)."""
     text = question or ""
+    if has_answer_options(text):
+        return []
     matches = list(_ITEM.finditer(text))
     best: list[tuple[str, str]] = []
     run: list[tuple[re.Match[str], str]] = []
     scheme = None
     for m in matches:
-        label = next(g for g in (m.group("p"), m.group("n"), m.group("l"), m.group("r")) if g)
-        sch, pos = _ordinal(label)
-        prev = _ordinal(run[-1][1])[1] if run else 0
+        upper = m.group("u") or ""
+        label = next(g for g in (m.group("w"), m.group("p"), m.group("n"), m.group("l"), m.group("r"), upper, m.group("d")) if g)
+        if upper and not _ASKS.match(text, m.end()):
+            continue  # "(A)" also names a block, a point or a unit
+        sch, pos = _ordinal(label.lower())
+        prev = _ordinal(run[-1][1].lower())[1] if run else 0
         # Consecutive items continue a list; a numbered item on its own line may also skip numbers ("1. 2. 6. 7."
         # when the researcher kept only some of a longer list).
         at_line_start = m.start() == 0 or text[:m.start()].rstrip(" \t").endswith("\n")
@@ -59,6 +69,8 @@ def _items(text: str, run: list[tuple[re.Match[str], str]]) -> list[tuple[str, s
         if i + 1 == len(run):
             # The last item ends at a blank line or at a following non-item paragraph ("Requirements: ...").
             body = re.split(r"\n\s*\n|\n(?=[A-Z][A-Za-z ]{2,30}:)", body, maxsplit=1)[0]
+            # So do the data on a line of their own ("D = 0.1 m, V = 2 m/s").
+            body = re.split(r"\n(?=\s*[A-Za-z\u0370-\u03FF]\w{0,5}\s*=)", body, maxsplit=1)[0]
         body = " ".join(body.split()).strip()
         body = re.sub(r"(?:[\s,;]+(?:and|then|also|or))+[\s,;.]*$|[\s,;]+$", "", body, flags=re.I).strip()
         if body:

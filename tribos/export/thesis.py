@@ -28,9 +28,13 @@ import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
-from xml.etree import ElementTree  # noqa: S405 - documents with a DOCTYPE or an entity are refused first
+from xml.etree import (
+    ElementTree,  # noqa: S405 - documents with a DOCTYPE or an entity are refused first
+)
 
 from markdown_it import MarkdownIt
+
+from .math_text import normalize_math
 
 logger = logging.getLogger(__name__)
 
@@ -166,7 +170,7 @@ def _render_chapter(markdown: str, files_dir: str) -> str:
                     else f'<p class="missing">[{html.escape(m.group("alt"))}]</p>')
         return f"\n\nTRIBOSFIGURE{len(figs) - 1}\n\n"
 
-    body = _parser().render(_IMG_RE.sub(keep, markdown or ""))
+    body = _parser().render(_IMG_RE.sub(keep, normalize_math(markdown)))
     for i, f in enumerate(figs):
         body = body.replace(f"<p>TRIBOSFIGURE{i}</p>", f)
     # Theorem statements and proofs written by the thesis assembler get theorem styling.
@@ -494,9 +498,10 @@ def _join_pdfs(*parts: bytes) -> bytes:
 
 
 def _fpdf_pdf(campaign: dict[str, Any], files_dir: str) -> bytes:
-    """A plainer PDF without a browser: headings, paragraphs, tables and PNG figures; LaTeX shown as written."""
+    """A plainer PDF without a browser: headings, paragraphs, formulas, tables and PNG figures."""
     from fpdf import FPDF
 
+    from .equation_renderer import replace_equations_in_html
     from .markdown_blocks import dejavu_font_dir
 
     thesis = campaign.get("thesis") or {}
@@ -509,6 +514,7 @@ def _fpdf_pdf(campaign: dict[str, Any], files_dir: str) -> bytes:
         pdf.add_font("DejaVu", "", os.path.join(font_dir, "DejaVuSans.ttf"))
         pdf.add_font("DejaVu", "B", os.path.join(font_dir, "DejaVuSans-Bold.ttf"))
         pdf.add_font("DejaVu", "I", os.path.join(font_dir, "DejaVuSans-Oblique.ttf"))
+        pdf.add_font("DejaVu", "BI", os.path.join(font_dir, "DejaVuSans-BoldOblique.ttf"))
         family = "DejaVu"
 
     def shown(text: str) -> str:
@@ -522,7 +528,7 @@ def _fpdf_pdf(campaign: dict[str, Any], files_dir: str) -> bytes:
     pdf.multi_cell(0, 5, shown(campaign.get("goal") or ""), new_x="LMARGIN", new_y="NEXT")
     pdf.ln(4)
     pdf.set_font(family, "I", 8)
-    pdf.multi_cell(0, 4, "Plain rendering (the typeset PDF needs Chromium); mathematics appears as LaTeX source.", new_x="LMARGIN", new_y="NEXT")
+    pdf.multi_cell(0, 4, "Plain rendering (the typeset PDF needs Chromium); formulas inside a line are set as text.", new_x="LMARGIN", new_y="NEXT")
     for c in thesis.get("chapters") or []:
         pdf.add_page()
         pdf.set_font(family, "B", 15)
@@ -531,7 +537,7 @@ def _fpdf_pdf(campaign: dict[str, Any], files_dir: str) -> bytes:
         md = c["markdown"]
         figures = [m.group("src").split("/", 1)[-1] for m in _IMG_RE.finditer(md)]
         text = _IMG_RE.sub("", md)
-        body = shown(_parser().render(text))
+        body = shown(replace_equations_in_html(_parser().render(normalize_math(text))))
         body = re.sub(r"<(/?)(h[1-6])>", r"<\1b>", body)
         pdf.set_font(family, "", 9.5)
         try:
@@ -568,9 +574,9 @@ def thesis_pdf(campaign: dict[str, Any], files_dir: str) -> tuple[bytes, str]:
 
 def thesis_docx(campaign: dict[str, Any], files_dir: str) -> bytes:
     from docx import Document
-    from docx.shared import Inches, Pt
+    from docx.shared import Pt
 
-    from .docx_renderer import add_markdown
+    from .docx_renderer import _printed_picture, add_markdown
 
     thesis = campaign.get("thesis") or {}
     doc = Document()
@@ -583,14 +589,14 @@ def thesis_docx(campaign: dict[str, Any], files_dir: str) -> bytes:
     for c in thesis.get("chapters") or []:
         doc.add_page_break()
         doc.add_heading(c["title"], level=1)
-        md = c["markdown"]
+        md = normalize_math(c["markdown"])
         pos = 0
         for m in _IMG_RE.finditer(md):
             add_markdown(doc, md[pos:m.start()], base_level=2)
             name = m.group("src").split("/", 1)[-1]
             path = os.path.join(files_dir, name)
             if name.endswith(".png") and _SAFE_FILE.match(name) and os.path.exists(path):
-                doc.add_picture(path, width=Inches(5.8))
+                _printed_picture(doc.add_paragraph(), Path(path).read_bytes(), 5.8)
             elif _SAFE_FILE.match(name) and os.path.exists(path):  # Word files take no SVG drawing through this library
                 doc.add_paragraph(f"[Figure: files/{name} of the bundle, and the PDF, show this drawing.]")
             doc.add_paragraph().add_run(m.group("alt")).italic = True

@@ -323,8 +323,10 @@ async def _vision(png: bytes, draft: str, reading: ImageReading, label: str) -> 
         out, name = await vlm.transcribe_remote(png, draft)
     except Exception as exc:  # noqa: BLE001 - the other reading, a local model or the OCR text can still answer
         logger.warning("Vision reading (%s) of %s failed: %s", label, reading.id, exc)
-        if "The vision check could not be completed." not in reading.warnings:
-            reading.warnings.append("The vision check could not be completed.")
+        said = ("The model's provider did not answer (it is overloaded or down), so the vision check could not be completed. Try again "
+                "in a minute." if vlm.is_outage(exc) else "The vision check could not be completed.")
+        if said not in reading.warnings:
+            reading.warnings.append(said)
         return ""
     text = _strip_fences(out)
     if text:

@@ -76,6 +76,8 @@ class Block:
     list_kind: str | None = None  # bullet | ordered (paragraph inside a list item)
     depth: int = 0  # list nesting depth, 1-based when list_kind is set
     first_in_item: bool = True
+    list_id: int = 0  # which list of the document the item belongs to
+    list_start: int = 1  # the number its first item carries
     quote: bool = False
     header: list[list[Run]] = field(default_factory=list)
     rows: list[list[list[Run]]] = field(default_factory=list)
@@ -126,7 +128,8 @@ def inline_runs(token: Any) -> list[Run]:
 def parse_blocks(text: str) -> list[Block]:
     tokens = markdown_parser().parse(text or "")
     blocks: list[Block] = []
-    lists: list[str] = []
+    lists: list[tuple[str, int, int]] = []  # (kind, id, first number) of the open lists
+    n_lists = 0
     quote_depth = 0
     item_fresh: list[bool] = []
     table: Block | None = None
@@ -141,7 +144,9 @@ def parse_blocks(text: str) -> list[Block]:
             i += 3
             continue
         if tt in ("bullet_list_open", "ordered_list_open"):
-            lists.append("ordered" if tt == "ordered_list_open" else "bullet")
+            n_lists += 1
+            start = (t.attrs or {}).get("start", 1)
+            lists.append(("ordered" if tt == "ordered_list_open" else "bullet", n_lists, int(start)))
         elif tt in ("bullet_list_close", "ordered_list_close"):
             if lists:
                 lists.pop()
@@ -157,7 +162,7 @@ def parse_blocks(text: str) -> list[Block]:
         elif tt == "paragraph_open" and table is None:
             block = Block(type="paragraph", runs=inline_runs(tokens[i + 1]), quote=quote_depth > 0)
             if lists:
-                block.list_kind = lists[-1]
+                block.list_kind, block.list_id, block.list_start = lists[-1]
                 block.depth = len(lists)
                 block.first_in_item = item_fresh[-1] if item_fresh else True
                 if item_fresh:

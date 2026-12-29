@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 from typing import Any
@@ -120,17 +121,21 @@ def _axiom(call: dict[str, Any], index: int) -> tuple[str, list[str]]:
 def render_notebook(report: ReportModel) -> bytes:
     cells: list[dict[str, Any]] = []
 
-    def cell(kind: str, source: str) -> None:
+    def cell(kind: str, source: str, attachments: dict[str, bytes] | None = None) -> None:
         item: dict[str, Any] = {"id": f"tribos-{len(cells) + 1}", "cell_type": kind, "metadata": {},
                                 "source": source.splitlines(keepends=True)}
         if kind == "code":
             item.update(execution_count=None, outputs=[])
+        if attachments:
+            item["attachments"] = {name: {"image/png": base64.b64encode(png).decode("ascii")} for name, png in attachments.items()}
         cells.append(item)
 
     cell("markdown", f"# {report.title}\n\nRun: {report.run_id or 'not recorded'}\n\n"
          f"Provenance: {report.provenance}. Review recorded code before running it.\n")
     cell("markdown", "## Question\n\n" + report.question)
-    cell("markdown", "## Answer\n\n" + report.answer_markdown)
+    answer = re.sub(r"\]\((figure-\d+\.png)\)", lambda m: f"](attachment:{m.group(1)})" if m.group(1) in report.figures
+                    else m.group(0), report.answer_markdown)
+    cell("markdown", "## Answer\n\n" + answer, report.figures)
     cell("code", "from sympy import *\nimport numpy as np\n")
     checks: list[str] = []
     plots: list[str] = []

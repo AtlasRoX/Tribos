@@ -191,8 +191,9 @@ def _pde_ui(facts: dict[str, Any]) -> dict[str, Any] | None:
     prof = facts.get("profile") or {}
     if not params or not checks or not rows:
         return None
+    asked = str(params[0]["name"]).startswith("u(")
     return {"version": SPEC_VERSION, "title": "Results at a glance", "source": "computed", "blocks": [
-        {"type": "stats", "title": "Measured convergence",
+        {"type": "stats", "title": "Result and measured convergence" if asked else "Measured convergence",
          "items": [{"label": str(p["name"])[:80], "value": str(p["value"]), "unit": "", "exact_latex": "", "verified": True}
                    for p in params][:MAX_ITEMS]},
         {"type": "equation", "title": "Problem and exact (manufactured) solution",

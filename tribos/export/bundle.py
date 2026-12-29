@@ -93,7 +93,7 @@ def render_bundle(report: ReportModel) -> bytes:
         except Exception as exc:  # noqa: BLE001
             logger.warning("Bundle renderer %s failed: %s", name, exc)
             notes.append(f"{name} could not be rendered ({type(exc).__name__}).")
-    files["report.md"] = report_markdown(report, plot_path="simulation.png" if report.plot_png else None).encode("utf-8")
+    files["report.md"] = report_markdown(report, plot_path="simulation.png").encode("utf-8")
     files["answer.md"] = _answer_markdown(report).encode("utf-8")
     files["report.ipynb"] = render_notebook(report)
     files["report.json"] = report.model_dump_json(indent=2).encode("utf-8")
@@ -108,6 +108,7 @@ def render_bundle(report: ReportModel) -> bytes:
         files["result_record.json"] = json.dumps(report.result_record, indent=2, ensure_ascii=False).encode("utf-8")
     if report.plot_png:
         files["simulation.png"] = report.plot_png
+    files.update(report.figures)
     files["REPRODUCE.md"] = _reproduce_md(report, manifest, notes).encode("utf-8")
 
     buf = io.BytesIO()

@@ -40,7 +40,12 @@ def parse_heat(question: str) -> dict[str, Any] | None:
     length = float(lm.group(1)) if lm else 1.0
     tm = re.search(rf"(?:until|to|up\s+to|at)\s+t\s*=\s*({_NUM})|t\s*(?:∈|in)\s*\[\s*0\s*,\s*({_NUM})\s*\]"
                    rf"|0\s*{_LE}\s*t\s*{_LE}\s*({_NUM})", q)
-    t_end = float(next(g for g in tm.groups() if g)) if tm else 0.1
+    # "What is u(0.5, 5)?": the point and the instant the question asks about.
+    pm = re.search(rf"\bu\s*\(\s*(?:x\s*=\s*)?({_NUM})\s*,\s*(?:t\s*=\s*)?({_NUM})\s*\)(?!\s*=)", q)
+    point = (float(pm.group(1)), float(pm.group(2))) if pm else None
+    if point is not None and not (0 <= point[0] <= length and point[1] > 0):
+        point = None
+    t_end = float(next(g for g in tm.groups() if g)) if tm else point[1] if point else 0.1
     km = re.search(r"sin\s*\(\s*(\d*)\s*\*?\s*pi\s*\*?\s*x\s*(?:/\s*L)?\s*\)", q, re.I)
     k = int(km.group(1) or 1) if km else None
     if k is None and not re.search(r"u\s*\(\s*x\s*,\s*0\s*\)|initial", q, re.I):
@@ -49,7 +54,10 @@ def parse_heat(question: str) -> dict[str, Any] | None:
         return None  # only the manufactured (sine) case is solved here; other profiles go to the model's plan
     if not (0 < alpha < 1e3 and 0 < length < 1e3 and 0 < t_end < 1e3):
         return None
-    return {"alpha": alpha, "L": length, "t_end": t_end, "k": k}
+    spec: dict[str, Any] = {"alpha": alpha, "L": length, "t_end": t_end, "k": k}
+    if point is not None and point[1] == t_end:
+        spec["x_at"] = point[0]
+    return spec
 
 
 def _crank_nicolson(n: int, alpha: float, length: float, t_end: float, u0: np.ndarray,
@@ -230,6 +238,13 @@ def compute_pde_facts(question: str) -> dict[str, Any] | None:
         {"name": f"exact decay factor exp(-alpha (k pi/L)^2 t) at t = {t_end:g}", "value": f"{math.exp(-lam * t_end):.10g}",
          "unit": "", "aliases": ["decay"]},
     ]
+    if (x_at := spec.get("x_at")) is not None:
+        # The value asked for comes first; the convergence study is what stands behind it.
+        value = math.exp(-lam * t_end) * math.sin(k * math.pi * x_at / length)
+        numeric = float(np.interp(x_at, x_fine, cn_fine))
+        params.insert(0, {"name": f"u({x_at:g}, {t_end:g})", "value": f"{value:.6g}", "unit": "", "aliases": ["u at the point"]})
+        checks.insert(0, {"name": f"Crank-Nicolson gives u({x_at:g}, {t_end:g}) = {numeric:.6g}",
+                          "passed": abs(numeric - value) <= 1e-3 * max(1e-9, abs(math.exp(-lam * t_end)))})
     return {
         "kind": "pde_heat", "alpha": alpha, "L": length, "t_end": t_end, "k": k,
         "equation_latex": rf"u_t = {alpha:g}\,u_{{xx}},\quad u(0,t)=u({length:g},t)=0,\quad u(x,0)=\sin({'' if k == 1 else k}\pi x"
