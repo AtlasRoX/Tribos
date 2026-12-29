@@ -151,6 +151,8 @@ def get_llm(
         if provider.id == "nvidia" and fallback_enabled() and usable_key(os.getenv("OPENAI_API_KEY")):
             return _openai_fallback(selected, temperature, kwargs)
         raise LLMUnavailableError(_no_key_message(provider, selected))
+    if problem := providers.key_problem(key):
+        raise LLMUnavailableError(problem)
 
     effort = str(kwargs.pop("reasoning_effort", None) or "").lower()
     explicit_timeout = kwargs.pop("timeout", None)

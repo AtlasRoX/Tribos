@@ -126,9 +126,10 @@ BUILTIN: tuple[Provider, ...] = (
         key_url="https://aistudio.google.com/apikey"),
     Provider(
         "meta", "Meta", "https://api.meta.ai/v1", ("META_API_KEY",),
-        (Model("muse-spark-1.3", "Meta Muse Spark 1.3", "Reads images; 1M-token context."),),
+        (Model("muse-spark-1.3", "Meta Muse Spark 1.3", "Reads images; 1M-token context."),
+         Model("muse-wonder-1.0", "Meta Muse Wonder 1.0", "Meta's most capable model, in preview. It costs more than Muse Spark.")),
         pattern=r"muse", efforts={**_efforts("minimal", "low", "medium", "high", "xhigh", "max"), "ultra": "xhigh"},
-        vision=True),
+        vision=True, key_url="https://dev.meta.ai/"),
     Provider(
         "xai", "xAI (Grok)", "https://api.grok.com/v1", ("XAI_API_KEY",),
         (Model("grok-4.7", "Grok 4.7", "xAI's most capable model."),),
@@ -408,6 +409,15 @@ def usable_key(key: str | None) -> str | None:
     if any(marker in lowered for marker in _PLACEHOLDER_MARKERS) or lowered in ("sk-", "nvapi-", "none", "null"):
         return None
     return key.strip()
+
+
+def key_problem(key: str | None) -> str | None:
+    """Why this key cannot be sent. It travels in an HTTP header, so a dash or a quotation mark that a word processor
+    replaced, or a line break inside it, stops every request before it leaves; that is not a connection problem."""
+    if not key or re.fullmatch(r"[\x20-\x7e]+", key.strip()):
+        return None
+    return ("The API key contains a character that does not belong in a key, such as a long dash, a curly quotation mark "
+            "or a line break. Copy it again from the provider's page.")
 
 
 # Each name written out once where it is read, so the configuration reference finds it.

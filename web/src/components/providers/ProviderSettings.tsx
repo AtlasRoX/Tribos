@@ -4,6 +4,7 @@
 
 import React, { useId, useState } from "react";
 import { ChevronDown } from "lucide-react";
+import { askConfirm } from "@/lib/confirm";
 import type { SessionKeys } from "@/lib/models";
 import { ApiError, errorMessage, type AuthHeaders } from "@/services/apiClient";
 import {
@@ -27,9 +28,9 @@ export interface ProviderActions {
 }
 
 /** Runs one action at a time and keeps what went wrong. */
-function useAction() {
+function useAction(first = "") {
   const [busy, setBusy] = useState("");
-  const [problem, setProblem] = useState("");
+  const [problem, setProblem] = useState(first);
   const run = async (what: string, fallback: string, action: () => Promise<void>) => {
     setBusy(what);
     setProblem("");
@@ -47,6 +48,8 @@ function useAction() {
 export function ProviderSettings({ list, ...actions }: { list: ProviderList | null } & ProviderActions) {
   const [open, setOpen] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  // A provider was added but its key was refused: its own panel says so, and takes another key.
+  const [refused, setRefused] = useState<{ id: string; reason: string } | null>(null);
   if (!list) return null;
   const ready = (p: AiProvider) => p.available || Boolean(actions.sessionKeys[p.id]);
   const ordered = [...list.providers].sort((a, b) => Number(ready(b)) - Number(ready(a)));
@@ -67,13 +70,18 @@ export function ProviderSettings({ list, ...actions }: { list: ProviderList | nu
               <span className={ready(p) ? styles.ready : styles.status}>{ready(p) ? "Ready" : "Not set up"}</span>
               <ChevronDown className={styles.chevron} aria-hidden="true" />
             </button>
-            {open === p.id && <ProviderPanel provider={p} editable={list.editable} {...actions} />}
+            {open === p.id && <ProviderPanel provider={p} editable={list.editable} refused={refused?.id === p.id ? refused.reason : ""} {...actions}
+              onKey={async (provider, key) => {
+                await actions.onKey(provider, key);
+                setRefused(null);
+              }} />}
           </li>
         ))}
       </ul>
       {list.editable && (adding ? (
-        <NewProviderForm {...actions} onClose={(id) => {
+        <NewProviderForm {...actions} onClose={(id, reason) => {
           setAdding(false);
+          setRefused(id && reason ? { id, reason } : null);
           if (id) setOpen(id);
         }} />
       ) : (
@@ -83,11 +91,11 @@ export function ProviderSettings({ list, ...actions }: { list: ProviderList | nu
   );
 }
 
-function ProviderPanel({ provider: p, editable, backendUrl, authHeaders, desktop, sessionKeys, onKey, onChanged }:
-  { provider: AiProvider; editable: boolean } & ProviderActions) {
+function ProviderPanel({ provider: p, editable, refused, backendUrl, authHeaders, desktop, sessionKeys, onKey, onChanged }:
+  { provider: AiProvider; editable: boolean; refused: string } & ProviderActions) {
   const id = useId();
   const [key, setKey] = useState("");
-  const { busy, problem, run } = useAction();
+  const { busy, problem, run } = useAction(refused);
   const sessionKey = sessionKeys[p.id];
   const saved = desktop ? p.available && !p.key_from_environment : Boolean(sessionKey);
   const usable = p.available || Boolean(sessionKey) || !p.needs_key;
@@ -113,7 +121,10 @@ function ProviderPanel({ provider: p, editable, backendUrl, authHeaders, desktop
               onChange={(e) => setKey(e.target.value)} />
             {saved && !key.trim() ? (
               <button type="button" className="btn" disabled={busy !== ""} aria-label={`Remove the ${p.name} key`}
-                onClick={() => void run("key", "The key could not be removed", () => onKey(p, ""))}>Remove</button>
+                onClick={async () => {
+                  if (desktop && !(await askConfirm({ title: `Remove the ${p.name} key?`, detail: "Tribos cannot show it again. You need it, or a new one, to use this provider later.", confirmLabel: "Remove key" }))) return;
+                  void run("key", "The key could not be removed", () => onKey(p, ""));
+                }}>Remove</button>
             ) : (
               <button type="submit" className="btn btn-primary" disabled={busy !== "" || !key.trim()} aria-label={`Save the ${p.name} key`}>
                 {busy === "key" ? "Checking…" : "Save key"}
@@ -142,11 +153,14 @@ function ProviderPanel({ provider: p, editable, backendUrl, authHeaders, desktop
       {!editable && p.models.length > 0 && <p className={styles.hint}>Models: {p.models.map((m) => m.name).join(", ")}</p>}
       {p.custom && editable && (
         <button type="button" className="btn btn-danger" disabled={busy !== ""}
-          onClick={() => void run("remove", "The provider could not be removed", async () => {
-            if (saved) await onKey(p, "");
-            await removeProvider(backendUrl, authHeaders, p.id);
-            await onChanged(p.id);
-          })}>
+          onClick={async () => {
+            if (!(await askConfirm({ title: `Remove ${p.name}?`, detail: "Its address, its models and its key are deleted.", confirmLabel: "Remove provider" }))) return;
+            void run("remove", "The provider could not be removed", async () => {
+              if (saved) await onKey(p, "");
+              await removeProvider(backendUrl, authHeaders, p.id);
+              await onChanged(p.id);
+            });
+          }}>
           Remove {p.name}
         </button>
       )}
@@ -222,7 +236,7 @@ function ModelPicker({ provider, load, save }: {
   );
 }
 
-function NewProviderForm({ backendUrl, authHeaders, onKey, onChanged, onClose }: ProviderActions & { onClose: (id?: string) => void }) {
+function NewProviderForm({ backendUrl, authHeaders, onKey, onChanged, onClose }: ProviderActions & { onClose: (id?: string, reason?: string) => void }) {
   const id = useId();
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
@@ -234,12 +248,11 @@ function NewProviderForm({ backendUrl, authHeaders, onKey, onChanged, onClose }:
         e.preventDefault();
         void run("add", "The provider could not be added", async () => {
           const made = await addProvider(backendUrl, authHeaders, { name: name.trim(), base_url: url.trim(), models: [], needs_key: key.trim() !== "" });
-          try {
-            if (key.trim()) await onKey(made, key.trim());
-          } finally {
-            await onChanged(made.id); // it exists now, even when its key could not be saved
-          }
-          onClose(made.id);
+          // It exists now, even when its key could not be saved: adding it again would make a second one.
+          let refused = "";
+          if (key.trim()) await onKey(made, key.trim()).catch((err) => { refused = reason(err, "The key could not be saved"); });
+          await onChanged(made.id);
+          onClose(made.id, refused);
         });
       }}
     >
