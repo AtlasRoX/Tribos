@@ -2,6 +2,12 @@
 
 <!-- version list -->
 
+## v1.6.10 (2026-12-29)
+
+### Bug Fixes
+
+- **lumo**: Sentences whose values have traded places no longer support each other
+
 ## v1.6.9 (2026-12-29)
 
 ### Bug Fixes
