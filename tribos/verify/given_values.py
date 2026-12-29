@@ -75,7 +75,7 @@ _SUBSCRIPT_WORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 _SUPERSCRIPTS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻", "0123456789-")
 _NUMBER_RE = re.compile(
-    r"(?<![\w.])(?P<number>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
+    r"(?<![\w.])(?P<number>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(?:[eE](?P<e>[-+−]?\d+)(?![\w.]))?"
     r"(?:\s*[×x*·]\s*10(?:\s*\^\s*\{?\s*(?P<power>[-−]?\d+)\s*\}?|(?P<raised>⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)))?"
 )
 _WORD = r"[A-Za-zµμΩ][A-Za-zµμΩ0-9²³^·⋅*/()]*"
@@ -108,6 +108,8 @@ def _plain_text(text: str) -> str:
     text = text.replace(r"\times", "×").replace(r"\cdot", "·").replace(r"^\circ", "°").replace(r"\%", "%")
     text = re.sub(r"\\(?:text|mathrm|textrm|mathit|operatorname|mbox)\s*\{([^{}]*)\}", r"\1", text)
     text = re.sub(r"\\[,;:! ]|[~$]", " ", text)
+    # "10 W/m²K" and "0.8 W/m·K" are per kelvin too: W/(m²·K), W/(m·K).
+    text = re.sub(r"(?<=[WJ])/(m(?:²|\^2|\^\{2\})?|kg|mol)[ \t]*[·*⋅]?[ \t]*K\b", r"/(\1*K)", text)
     return re.sub(r"(?<=[A-Za-z])\^\{(-?\d)\}", r"^\1", text)
 
 
@@ -142,8 +144,10 @@ def stated_values(question: str) -> tuple[Stated, ...]:
     found: list[Stated] = []
     last = 0
     for m in _NUMBER_RE.finditer(text):
+        if m.start() < last:
+            continue  # the 4 of "m^4"
         raised = m.group("power") or m.group("raised") or "0"
-        power = int(raised.replace("−", "-").translate(_SUPERSCRIPTS))
+        power = int(raised.replace("−", "-").translate(_SUPERSCRIPTS)) + int((m.group("e") or "0").replace("−", "-"))
         digits = m.group("number").replace(",", "")
         if abs(power) + len(digits) > MAX_POWER:
             continue
@@ -155,8 +159,10 @@ def stated_values(question: str) -> tuple[Stated, ...]:
         phrase = _UNIT_PHRASE_RE.match(after)
         unit = _unit_of(phrase.group(1)) if phrase else None
         if degrees:
+            # "-10 °C", but not "5-10 °C" or "20 °C-30 °C".
+            below = -1.0 if re.search(r"(?:^|[\s(=,:])[-−]$", text[:m.start()]) else 1.0
             fahrenheit = (degrees.group(1) or degrees.group(2) or "C").startswith("F")
-            value = (bare + 459.67) * 5 / 9 if fahrenheit else bare + 273.15
+            value = (below * bare + 459.67) * 5 / 9 if fahrenheit else below * bare + 273.15
             dims, end = _dims("K"), end + degrees.end()
         elif percent:
             value, end = bare / 100, end + percent.end()

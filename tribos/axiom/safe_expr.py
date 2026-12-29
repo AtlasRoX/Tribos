@@ -144,6 +144,7 @@ SAFE_NAMES: dict[str, Any] = {
     "Piecewise": sp.Piecewise,
     "Max": sp.Max,
     "Min": sp.Min,
+    "Mod": sp.Mod,
 }
 
 # The constructors stringify_expr emits ("x" -> Symbol('x'), "2" -> Integer(2), "f(x)" -> Function('f')(x)); present
@@ -364,6 +365,91 @@ def validate_code(code: str, env: dict[str, Any]) -> None:
                 _reject(node, "constant not allowed")
 
 
+_CONDITION_RE = re.compile(r"\bif\b.+\belse\b|\b(?:and|or|not)\b|[&|]|(?<![\w.])(?:max|min)\s*\(")
+_CONDITION_NAMES: dict[str, Any] = {"And": sp.And, "Or": sp.Or, "Not": sp.Not, "Max": sp.Max, "Min": sp.Min, "Piecewise": sp.Piecewise}
+
+
+class _Conditions(ast.NodeTransformer):
+    """Python's spelling of a case or a limit as SymPy's: "a if c else b" is Piecewise((a, c), (b, True))."""
+
+    def __init__(self, taken: set[str]) -> None:
+        self.taken = taken
+
+    @staticmethod
+    def _call(name: str, args: list[ast.expr]) -> ast.Call:
+        return ast.Call(func=ast.Name(name, ast.Load()), args=args, keywords=[])
+
+    def visit_IfExp(self, node: ast.IfExp) -> ast.AST:
+        self.generic_visit(node)
+        compares = (ast.Compare,) if not isinstance(node.test, ast.Call) else (ast.Call,)
+        if not isinstance(node.test, compares) or (isinstance(node.test, ast.Call) and getattr(node.test.func, "id", "") not in ("And", "Or", "Not")):
+            return node  # no condition: refused by validate_code
+        return self._call("Piecewise", [ast.Tuple([node.body, node.test], ast.Load()),
+                                        ast.Tuple([node.orelse, ast.Constant(True)], ast.Load())])
+
+    def visit_BoolOp(self, node: ast.BoolOp) -> ast.AST:
+        self.generic_visit(node)
+        return self._call("And" if isinstance(node.op, ast.And) else "Or", node.values)
+
+    def visit_BinOp(self, node: ast.BinOp) -> ast.AST:
+        self.generic_visit(node)
+        if isinstance(node.op, (ast.BitAnd, ast.BitOr)):
+            return self._call("And" if isinstance(node.op, ast.BitAnd) else "Or", [node.left, node.right])
+        return node
+
+    def visit_UnaryOp(self, node: ast.UnaryOp) -> ast.AST:
+        self.generic_visit(node)
+        return self._call("Not", [node.operand]) if isinstance(node.op, ast.Not) else node
+
+    def visit_Compare(self, node: ast.Compare) -> ast.AST:
+        self.generic_visit(node)
+        if len(node.ops) == 1:
+            return node
+        sides = [node.left, *node.comparators]  # 0 < x < 1
+        return self._call("And", [ast.Compare(sides[i], [op], [sides[i + 1]]) for i, op in enumerate(node.ops)])
+
+    def visit_Call(self, node: ast.Call) -> ast.AST:
+        self.generic_visit(node)
+        if isinstance(node.func, ast.Name) and node.func.id in ("max", "min") and node.func.id not in self.taken and len(node.args) > 1:
+            node.func = ast.Name(node.func.id.capitalize(), ast.Load())
+        return node
+
+
+_IF_CALL_RE = re.compile(r"\bif\s*\(", re.I)
+
+
+def spreadsheet_ifs(text: str) -> str:
+    """"if(x > 0, a, b)", as a spreadsheet writes it, as "((a) if (x > 0) else (b))"; other text unchanged."""
+    for m in reversed(list(_IF_CALL_RE.finditer(text))):  # the inner ones first
+        depth, commas, end = 1, [], None
+        for i in range(m.end(), len(text)):
+            depth += {"(": 1, "[": 1, ")": -1, "]": -1}.get(text[i], 0)
+            if depth == 0:
+                end = i
+                break
+            if text[i] == "," and depth == 1:
+                commas.append(i)
+        if end is None or len(commas) != 2:
+            continue
+        condition, yes, no = text[m.end():commas[0]], text[commas[0] + 1:commas[1]], text[commas[1] + 1:end]
+        text = f"{text[:m.start()]}(({yes.strip()}) if ({condition.strip()}) else ({no.strip()})){text[end + 1:]}"
+    return text
+
+
+def written_conditions(text: str, taken: set[str] | None = None) -> str:
+    """The text with Python's conditional expressions, "and"/"or"/"not", "&"/"|" and max()/min() written as the SymPy
+    functions this parser knows. A text without them, or one that is not Python, is returned unchanged. This only
+    rewrites text: what may be evaluated is decided by validate_code afterwards."""
+    text = spreadsheet_ifs(text)
+    if not _CONDITION_RE.search(text):
+        return text
+    try:
+        tree = ast.parse(text.replace("^", "**"), mode="eval")
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return text
+    return ast.unparse(_Conditions(taken or set()).visit(tree))
+
+
 def parse_math(
     text: str,
     env: dict[str, Any] | None = None,
@@ -374,9 +460,17 @@ def parse_math(
     cleaned = check_math_text(text)
     local_dict: dict[str, Any] = {**_CONSTRUCTORS, **(SAFE_NAMES if env is None else env)}
     global_dict: dict[str, Any] = {"__builtins__": {}}
+    rewritten = written_conditions(cleaned, set(local_dict))
+    if rewritten != cleaned:
+        cleaned, local_dict = rewritten, {**local_dict, **_CONDITION_NAMES}
     # Separate adjacent digits and j/J so Python's tokenizer does not lex it as a complex imaginary literal (16j -> 16*I),
     # allowing j/J to be bound to a declared Symbol or local variable.
     cleaned = re.sub(r"(?<=\d)\s*([jJ])\b", r" * \1", cleaned)
+    # A decay constant is often written "lambda", which Python keeps for itself. A name bound to it keeps its own spelling.
+    if re.search(r"\blambda\b", cleaned):
+        cleaned = re.sub(r"\blambda\b", "lamda", cleaned)
+        if "lambda" in local_dict:
+            local_dict["lamda"] = local_dict["lambda"]
     code = stringify_expr(cleaned, local_dict, global_dict, transformations)
     validate_code(code, local_dict)
     try:
@@ -387,16 +481,69 @@ def parse_math(
             local_dict[name] = null
 
 
+_NAME_OR_BRACKET = r"(?:[A-Za-z_]\w*|\()"
+_E_IS_BASE = re.compile(r"(?<![\w.])E\s*(?:\*\*|\^)\s*(?!2(?![\w.]))")
+_E_IS_FACTOR = re.compile(rf"(?<![\w.])E\s*(?:\*(?!\*)|/)\s*{_NAME_OR_BRACKET}|[\w)]\s*(?:(?<!\*)\*|/)\s*E(?!\w)")
+_E_TIMES_I = re.compile(r"(?<![\w.])E\s*\*?\s*I(?!\w)")
+_CURRENT = re.compile(r"(?<![\w.])I\s*(?:\*\s*R\w*\b|(?:\*\*|\^)\s*2(?![\w.]))|(?<!\w)R\w*\s*\*\s*I(?!\w)")
+
+
+def quantity_letters(text: str, named: Any = ()) -> dict[str, sp.Symbol]:
+    """E and I where an equation uses them as quantities: Young's modulus or an energy, a current or a second moment of area.
+
+    Read as Euler's number and the imaginary unit, "V = I*R" gave R = -I*V, and "E*I*v'' = P*(L - x)" a deflection with
+    i/e in it, both of which satisfy the equation as it was read. A letter counts as a quantity when the caller names it, in
+    the product E*I, as I*R or I^2, E as a factor, and I in a side that is one product."""
+    out = {str(n): sp.Symbol(str(n)) for n in named if str(n) in ("E", "I")}
+    sides = [s.strip() for s in re.split(r"==?", text or "")]
+    if _E_TIMES_I.search(text or ""):
+        out.update(E=sp.Symbol("E"), I=sp.Symbol("I"))
+    if _E_IS_FACTOR.search(text or "") and not _E_IS_BASE.search(text or ""):
+        out["E"] = sp.Symbol("E")
+    if _CURRENT.search(text or "") or (len(sides) == 2 and any(_one_term_with_i(s) for s in sides) and not _complex_numbers(sides)):
+        out["I"] = sp.Symbol("I")
+    return out
+
+
+_NUMBER = r"\d+(?:\.\d+)?"
+_COMPLEX_NUMBER = re.compile(rf"[+-]?\s*(?:{_NUMBER}\s*[+-]\s*(?:{_NUMBER}\s*\*?\s*)?I|{_NUMBER}\s*\*?\s*I\s*[+-]\s*{_NUMBER}|{_NUMBER}\s*\*?\s*I)(?!\w)")
+
+
+def _complex_numbers(sides: list[str]) -> bool:
+    """Whether the I of an equation is the imaginary unit: it holds a number like 3 + 4*I, or only one small letter besides
+    I ("z*I = 5"). With a second name, or a capital one ("V*I = 100"), a product with I is one of quantities."""
+    if any(_COMPLEX_NUMBER.search(s) for s in sides):
+        return True
+    names = {n for s in sides for n in re.findall(r"[A-Za-z_]\w*", s)} - {"I"}
+    return len(names) == 1 and all(len(n) == 1 and n.islower() for n in names)
+
+
+def _one_term_with_i(side: str) -> bool:
+    """Whether a side is one product that holds I and another name: "I*(R + r)", "V*I", but not "1 + I*w" or "2*I"."""
+    if re.search(r"\b(?:exp|e\s*(?:\*\*|\^))", side):
+        return False
+    depth, flat = 0, ""
+    for ch in side.lstrip("+- "):
+        depth -= ch == ")"
+        flat += ch if depth == 0 else ""
+        depth += ch == "("
+    letters = set(re.findall(r"[A-Za-z_]\w*", flat))
+    return "I" in letters and not re.search(r"[+-]", flat) and (len(letters) > 1 or "(" in flat)
+
+
 __all__ = [
     "EXPLICIT_PRODUCTS",
     "FORBIDDEN_RE",
     "MAX_EXPRESSION_LENGTH",
     "SAFE_NAMES",
+    "spreadsheet_ifs",
     "SPLIT_SYMBOLS",
     "TRANSFORMATIONS",
     "check_math_text",
     "is_safe_identifier",
     "normalize_math_text",
     "parse_math",
+    "quantity_letters",
     "validate_code",
+    "written_conditions",
 ]

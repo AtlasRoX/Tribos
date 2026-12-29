@@ -98,6 +98,8 @@ export function MessageArtifacts({
   const referenceKey = artifacts.reference_data ? "reference_data" : "physis";
   const simData = artifacts.dynamis ?? artifacts.oderun;
   const simScan = artifacts.dynamis_scan ?? artifacts.oderun_scan;
+  // The run's own figures are shown above; the card then only has the means to change it and its numbers.
+  const simFigures = Boolean(simData) && ((artifacts as Record<string, unknown>).plot as { source?: string } | undefined)?.source === "simulation";
   const simKey = artifacts.dynamis ? "dynamis" : artifacts.oderun ? "oderun" : artifacts.dynamis_scan ? "dynamis_scan" : "oderun_scan";
 
   const hasGradedLiterature = Boolean(
@@ -222,8 +224,8 @@ export function MessageArtifacts({
         </ArtifactBoundary>
       )}
       {(simData || simScan) && (
-        <ArtifactBoundary name={simKey} open={open[simKey]} data={simData ?? simScan}>
-          <SimulationArtifact data={simData} scan={simScan} />
+        <ArtifactBoundary name={simKey} open={simFigures ? false : open[simKey]} data={simData ?? simScan}>
+          <SimulationArtifact data={simData} scan={simScan} figuresShown={simFigures} />
         </ArtifactBoundary>
       )}
       {!visualOnly && artifacts.sandbox_analysis && (

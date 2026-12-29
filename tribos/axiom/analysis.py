@@ -13,12 +13,24 @@ from __future__ import annotations
 import cmath
 import math
 import re
+import warnings
 from typing import Any, Literal
 
 import mpmath
+import numpy as np
 import sympy as sp
 
-from .engine import _canonical_id, _check_safe_string, _num, _quad, safe_parse_expr
+from .engine import (
+    _canonical_id,
+    _check_safe_string,
+    _num,
+    _quad,
+    _wave_number,
+    diverges_at,
+    quad_from_steep_ends,
+    quadrature_points,
+    safe_parse_expr,
+)
 
 _REL_RE = re.compile(r"(<=|>=|!=|≤|≥|≠|<|>)")
 _REL = {"<": sp.StrictLessThan, ">": sp.StrictGreaterThan, "<=": sp.LessThan, ">=": sp.GreaterThan, "≤": sp.LessThan,
@@ -107,13 +119,15 @@ def axiom_optimize(
     for s in singular:
         candidates.append((s, sp.simplify(f.subs(x, s)), True, "non-differentiable point"))
     for end, is_open, side in ((lo, domain.left_open, "+"), (hi, domain.right_open, "-")):
-        if end.is_finite and not is_open:
+        if end.is_finite and not is_open and end not in poles and _f(f, x, end) is not None:
             candidates.append((end, sp.simplify(f.subs(x, end)), True, "endpoint"))
         else:
             lim = sp.limit(f, x, end, dir=side) if end.is_finite else sp.limit(f, x, end)
             candidates.append((end, lim, False, "limit at the boundary"))
     for p in poles:
         for side in ("+", "-"):
+            if p == (lo if side == "-" else hi):  # the far side of an end is not in the interval: x + 1/x has no -oo on [0, oo)
+                continue
             candidates.append((p, sp.limit(f, x, p, dir=side), False, "limit at a pole"))
 
     def extreme(sign: int) -> dict[str, Any]:
@@ -123,7 +137,7 @@ def axiom_optimize(
             return {"value": None, "at": [], "attained": False}
         blowups = [c for c, v, _, _ in vals if v == sign * sp.oo]
         if blowups:
-            return {"value": str(sign * sp.oo), "at": [], "attained": False, "unbounded": True, "approached_at": [str(c) for c in blowups]}
+            return {"value": str(sign * sp.oo), "at": [], "attained": False, "unbounded": True, "approached_at": list(dict.fromkeys(str(c) for c in blowups))}
         best = max(vals, key=lambda t: sign * float(t[1].evalf()))
         bv = float(best[1].evalf())
         ats = [c for c, v, att, _ in vals if att and abs(float(v.evalf()) - bv) <= 1e-12 * max(1.0, abs(bv))]
@@ -316,13 +330,18 @@ def axiom_vector_calculus(
         if not components:
             raise ValueError(f"{op} needs the vector field 'components'.")
         F = [safe_parse_expr(c, local_dict=local) for c in components]
+        if op == "curl" and len(F) == 2 and len(syms) in (2, 3):  # a plane field: its curl points out of the plane
+            F.append(sp.S.Zero)
+            if len(syms) == 2:
+                names.append("z" if "z" not in names else "z_")
+                syms.append(sp.Symbol(names[-1]))
         if op == "divergence":
             if len(F) != len(syms):
                 raise ValueError("divergence needs as many components as variables.")
             res = sp.simplify(sum(sp.diff(Fi, s) for Fi, s in zip(F, syms, strict=True)))
         elif op == "curl":
             if len(F) != 3 or len(syms) != 3:
-                raise ValueError("curl needs a 3-component field in 3 variables.")
+                raise ValueError(f"curl needs a field of 3 components (or 2 in a plane) in as many variables, not {len(F)} component(s) in {len(syms)}.")
             (P, Q, R), (u, v, w) = F, syms
             res = sp.Matrix([sp.diff(R, v) - sp.diff(Q, w), sp.diff(P, w) - sp.diff(R, u), sp.diff(Q, u) - sp.diff(P, v)])
         elif op == "jacobian":
@@ -484,9 +503,49 @@ def check_fourier(f: sp.Expr, x: sp.Symbol, F: sp.Expr, k: sp.Symbol) -> bool:
 
 # Numerical quadrature ---------------------------------------------------------------------------------------------
 
+def _adaptive(f: sp.Expr, x: sp.Symbol, points: list[sp.Expr]) -> float | None:
+    """QUADPACK over each piece: adaptive Gauss-Kronrod with extrapolation, which copes with a singular end."""
+    from scipy import integrate
+
+    try:
+        g = sp.lambdify(x, f, modules=["scipy", "numpy"])
+        ends = [float(p) for p in points]
+        with np.errstate(all="ignore"), warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            parts = [integrate.quad(g, lo, hi, epsabs=0.0, epsrel=1e-11, limit=400) for lo, hi in zip(ends, ends[1:], strict=False)]
+    except Exception:  # noqa: BLE001 - complex values, a function without a NumPy form
+        return None
+    total, error = sum(p[0] for p in parts), sum(p[1] for p in parts)
+    return total if math.isfinite(total) and error <= 1e-6 * max(abs(total), 1e-300) else None
+
+
+def _oscillating(f: sp.Expr, x: sp.Symbol, low: sp.Expr, wave: sp.Expr) -> tuple[Any, float | None]:
+    """An integral of a sine or cosine that fades slowly, to infinity: by extrapolation over its half periods (mpmath), and by
+    QUADPACK's rule for Fourier integrals."""
+    from scipy import integrate
+
+    v1 = mpmath.quadosc(sp.lambdify(x, f, modules="mpmath"), [mpmath.mpf(str(sp.N(low, 30))), mpmath.inf], omega=mpmath.mpf(str(sp.N(wave, 30))))
+    try:
+        factor = next(w for w in f.atoms(sp.sin, sp.cos) if w.has(x))
+        shift = factor.args[0].subs(x, 0)
+        slope = sp.diff(factor.args[0], x)
+        rest = sp.lambdify(x, sp.simplify(f / factor), modules=["scipy", "numpy"])
+        middle = float(low) + float(sp.pi / wave)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            start = _adaptive(f, x, [low, sp.Float(middle)])
+            s, c = (integrate.quad(rest, middle, math.inf, weight=kind, wvar=float(slope))[0] for kind in ("sin", "cos"))
+        turn = float(shift)
+        tail = (s * math.cos(turn) + c * math.sin(turn)) if isinstance(factor, sp.sin) else (c * math.cos(turn) - s * math.sin(turn))
+        return v1, None if start is None else start + tail
+    except Exception:  # noqa: BLE001 - then the first value stands unchecked
+        return v1, None
+
+
 def axiom_nintegrate(expression: str, lower: str, upper: str, variable: str = "x") -> dict[str, Any]:
     """Definite integral without a closed form (exp(-x^4), sin(x)/log(x), ...) by two independent quadrature rules
-    (tanh-sinh and Gauss-Legendre); the value counts as verified when they agree to 1e-10."""
+    (tanh-sinh and Gauss-Legendre, or QUADPACK where an end is singular or the integrand oscillates to infinity); the value
+    counts as verified when they agree."""
     x = sp.Symbol(_check_safe_string(variable))
     f = _parse_in(expression, x)
     a, b = safe_parse_expr(str(lower)), safe_parse_expr(str(upper))
@@ -495,15 +554,39 @@ def axiom_nintegrate(expression: str, lower: str, upper: str, variable: str = "x
     def bound(v: sp.Expr) -> Any:
         return mpmath.inf if v == sp.oo else (-mpmath.inf if v == -sp.oo else mpmath.mpf(str(sp.N(v, 30))))
 
+    try:
+        points = quadrature_points(f, x, a, b) if bool(a < b) else [a, b]
+        wave = _wave_number(f, x) if b == sp.oo and a.is_finite and not f.has(sp.exp) else None
+    except Exception:  # noqa: BLE001 - then the rules run over the whole interval
+        points, wave = [a, b], None
+    if (pole := diverges_at(f_mp, points)) is not None:
+        raise ValueError(f"The integral of {f} from {a} to {b} does not converge: near {x} = {sp.N(pole, 6)} the integrand grows like "
+                         f"1/|{x} - {sp.N(pole, 6)}| or faster, so it has no value. Integrate up to a point next to it, if that is meant.")
+    names, tolerance = "tanh-sinh and Gauss-Legendre", 1e-10
     with mpmath.workdps(30):
-        v1, err1 = mpmath.quad(f_mp, [bound(a), bound(b)], method="tanh-sinh", error=True)
-        try:
-            v2 = mpmath.quad(f_mp, [bound(a), bound(b)], method="gauss-legendre")
-        except Exception:
-            v2 = None
+        if wave is not None:
+            v1, v2 = _oscillating(f, x, a, wave)
+            err1, names, tolerance = abs(v1 - v2) if v2 is not None else mpmath.inf, "extrapolation over half periods and QUADPACK's Fourier rule", 1e-8
+        else:
+            try:
+                v1, v2 = (quad_from_steep_ends(f, x, points, method) for method in ("tanh-sinh", "gauss-legendre"))
+            except Exception:  # noqa: BLE001 - no value next to an end: the plain rules decide
+                v1 = v2 = None
+            if v1 is not None and v2 is not None:
+                err1 = abs(v1 - v2)
+            else:
+                v1, err1 = mpmath.quad(f_mp, [bound(p) for p in points], method="tanh-sinh", error=True)
+                try:
+                    v2 = mpmath.quad(f_mp, [bound(p) for p in points], method="gauss-legendre")
+                except Exception:
+                    v2 = None
+            if v2 is None or abs(complex(v1) - complex(v2)) > tolerance * max(1.0, abs(complex(v1))):
+                other = _adaptive(f, x, points)
+                if other is not None:
+                    v2, names, tolerance = other, "tanh-sinh and QUADPACK (adaptive Gauss-Kronrod)", 1e-8
     c1 = complex(v1)
     c2 = complex(v2) if v2 is not None else None
-    agree = c2 is not None and abs(c1 - c2) <= 1e-10 * max(1.0, abs(c1))
+    agree = c2 is not None and abs(c1 - c2) <= tolerance * max(1.0 if tolerance < 1e-9 else abs(c1), abs(c1))
     value = c1.real if abs(c1.imag) < 1e-14 else c1
     return {
         "expression": str(f),
@@ -514,7 +597,8 @@ def axiom_nintegrate(expression: str, lower: str, upper: str, variable: str = "x
         "error_estimate": float(err1),
         "second_method": (c2.real if c2 is not None and abs(c2.imag) < 1e-14 else (str(c2) if c2 is not None else None)),
         "verified": bool(agree and cmath.isfinite(c1)),
-        "verification": "tanh-sinh and Gauss-Legendre agree" if agree else "the two quadrature rules disagree",
+        "verification": f"{names} agree" if agree else "the two quadrature rules disagree, so this value is not reliable: the integral may "
+                        "not converge (a pole such as 1/x), or the integrand needs the interval split at its peaks",
         "canonical_id": _canonical_id("axiom_nintegrate", {"f": expression, "a": str(a), "b": str(b)}),
     }
 

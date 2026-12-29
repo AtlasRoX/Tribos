@@ -20,7 +20,7 @@ import time
 from collections.abc import Iterable
 from typing import Any
 
-from ..dynamis.unit_check import DISAGREE, quantities_of_one, states_units, unstated_units
+from ..dynamis.unit_check import DISAGREE, asked_times, quantities_of_one, states_units, unstated_units
 from ..tools.arg_repair import adjustment_text
 from .config import env_int
 from .control import RunCancelled
@@ -181,6 +181,13 @@ class PlanExecutor:
             node.resolved_args = {k: v for k, v in node.resolved_args.items() if k != "left_out"}
             if ones := quantities_of_one(self.state.clean_query or self.state.query or ""):
                 node.resolved_args["left_out"] = ones
+            if moments := asked_times(self.state.clean_query or self.state.query or "", node.resolved_args):
+                node.resolved_args["report_at"] = moments
+        if node.tool == "physis_engineering_calc":
+            from ..engcalc.core import without_unstated_section_sizes
+
+            node.resolved_args = without_unstated_section_sizes(
+                state.clean_query or state.query or "", node.resolved_args, node.args)
         call_args = node.resolved_args
         entry = state.registry.get_entry(node.tool) if state.registry is not None else None
         inputs = validated_inputs(entry, call_args) if entry is not None else None

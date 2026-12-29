@@ -125,6 +125,8 @@ export interface NewCampaign {
   stages?: string[];
   enable_web_search?: boolean;
   mode?: "loop" | "stages";
+  /** Seconds one computation of the research loop may run. */
+  cell_seconds?: number;
 }
 
 export const STAGE_INFO: { key: string; title: string; hint: string }[] = [
@@ -226,6 +228,48 @@ export async function fetchProjectFile(
 /** A rough duration for a goal before the project starts. */
 export function estimateGoal(backendUrl: string, authHeaders: AuthHeaders, goal: string, signal?: AbortSignal): Promise<ResearchEstimate> {
   return requestJson<ResearchEstimate>(`${backendUrl}/api/campaigns/estimate`, jsonInit("POST", { goal }, authHeaders, { signal }));
+}
+
+/** What the banner over a classic project says: why it failed, else its note; "" when there is nothing to say. */
+export function campaignNotice(c: Pick<Campaign, "status" | "note" | "error">): string {
+  const note = c.note && !c.note.startsWith("Round ") ? c.note : "";
+  return c.status === "failed" || c.status === "interrupted" ? c.error || note : note;
+}
+
+/** How long ago a time (seconds since 1970) was, for a list; "" before the clock is known. */
+export function agoText(ts: number, nowMs: number): string {
+  if (!nowMs) return "";
+  const d = Math.max(0, nowMs / 1000 - ts);
+  if (d < 60) return "just now";
+  if (d < 3600) return `${Math.floor(d / 60)}m ago`;
+  if (d < 86400) return `${Math.floor(d / 3600)}h ago`;
+  return `${Math.floor(d / 86400)}d ago`;
+}
+
+const PHASE: Record<string, string> = {
+  review: "Reading the literature", charter: "Writing the research plan", inputs: "Waiting for your answer", testing: "Running experiments",
+  judging: "Judging the evidence", thesis: "Writing the thesis", done: "Finished",
+};
+
+/** What a research loop does now. A project that was stopped does nothing, whatever phase it was in. */
+export function phaseText(c: Pick<Campaign, "status" | "loop">): string {
+  const phase = c.loop?.phase ?? "review";
+  if (isActive(c) || phase === "inputs" || phase === "done") return PHASE[phase] ?? phase;
+  return c.status === "failed" ? "Stopped on an error" : c.status === "succeeded" ? PHASE.done : "Stopped";
+}
+
+/** What the views of a research loop say while there is no plan or no literature review to show. */
+export function emptyViewText(c: Pick<Campaign, "status" | "loop" | "review">, view: "plan" | "literature"): string {
+  if (view === "literature" && c.review?.status === "failed") {
+    return `The literature review failed (${c.review.error || "no answer"}); the plan was made from the goal alone.`;
+  }
+  if (!isActive(c)) {
+    return `The project stopped before ${view === "plan" ? "its research plan was written" : "the literature review was finished"}. Press Resume to go on.`;
+  }
+  if (view === "literature") return "The literature review is running.";
+  return (c.loop?.phase ?? "review") === "review"
+    ? "Reading the literature first. The research plan (deliverables, hypotheses and tests) appears here next."
+    : "Writing the research plan…";
 }
 
 /** Seconds as "45 s", "12 min", "1 h 05 min". */

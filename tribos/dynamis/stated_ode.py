@@ -16,16 +16,45 @@ import sympy as sp
 from ..axiom.engine import _normalize_ode_primes, safe_parse_equation, safe_parse_expr
 
 
-def stated_ode_system(equation: str, func: str, ics: dict[str, Any]) -> dict[str, Any] | None:
+def named_ode_system(spec: Any) -> dict[str, Any] | None:
+    """The system of a parsed question with its parameters by name (mu = 1 stays "mu"), so they can be changed in the app,
+    or with their values written in when the named form cannot be read or is not the same system."""
+    plain = stated_ode_system(spec.expression, spec.func or "", spec.ics)
+    given = (getattr(spec, "params", None) or {}).get("given_values") or {}
+    text = (getattr(spec, "params", None) or {}).get("with_names")
+    if plain is None or not given or not text:
+        return plain
+    try:
+        values = {str(k): float(v) for k, v in given.items()}
+        named = stated_ode_system(text, spec.func or "", spec.ics, names=tuple(values))
+        if named is None or named["state_names"] != plain["state_names"]:
+            return plain
+        used: set[str] = set()
+        for state, expression in named["rhs"].items():
+            symbols = {n: sp.Symbol(n) for n in (*values, *named["state_names"], "t")}
+            full = safe_parse_expr(expression, local_dict=symbols)
+            used |= {str(s) for s in full.free_symbols} & set(values)
+            same = full.subs({symbols[n]: v for n, v in values.items()}) - safe_parse_expr(plain["rhs"][state], local_dict=symbols)
+            if any(abs(complex(same.subs(dict.fromkeys(same.free_symbols, at)).evalf())) > 1e-9 for at in (0.37, 1.61, 2.23)):
+                return plain
+    except Exception:  # noqa: BLE001 - the form with the values written in is always correct
+        return plain
+    return {**named, "parameters": {n: values[n] for n in values if n in used}} if used else plain
+
+
+def stated_ode_system(equation: str, func: str, ics: dict[str, Any], names: tuple[str, ...] = ()) -> dict[str, Any] | None:
     """{"rhs": {state: expr}, "initial_state": {state: value}, "state_names": [...]} for a first- or second-order
-    explicit ODE in one unknown with numeric initial conditions at t = 0; None otherwise (never a guess)."""
+    explicit ODE in one unknown with numeric initial conditions at t = 0; None otherwise (never a guess).
+    names: parameters that stay symbols."""
     m = re.match(r"^\s*([A-Za-z_]\w*)\s*\(\s*([A-Za-z_]\w*)\s*\)\s*$", func or "")
     if not m or not equation:
         return None
     fname, var = m.group(1), m.group(2)
     t, unknown = sp.Symbol(var), sp.Function(fname)
+    if set(names) & {fname, var, "v"}:
+        return None
     try:
-        lhs, rhs, _ = safe_parse_equation(_normalize_ode_primes(equation, fname, var), local_dict={var: t, fname: unknown})
+        lhs, rhs, _ = safe_parse_equation(_normalize_ode_primes(equation, fname, var), local_dict={**dict(zip(names, map(sp.Symbol, names), strict=True)), var: t, fname: unknown})
     except Exception:  # noqa: BLE001 - an equation the parser cannot read is simply not simulated as stated
         return None
     expr = sp.expand(lhs - rhs)
@@ -91,4 +120,4 @@ def stated_units(question: str, func: str, states: list[str]) -> dict[str, str]:
     return {k: v for k, v in units.items() if v}
 
 
-__all__ = ["stated_ode_system", "stated_units"]
+__all__ = ["named_ode_system", "stated_ode_system", "stated_units"]

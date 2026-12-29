@@ -175,12 +175,12 @@ def _word_set(query: str) -> set:
 
 def complexity_signals(query: str, ctx: Any = None) -> list[str]:
     """Adaptive-RAG-style complexity cues; an empty list means a simple question."""
-    from ..agents.question_text import is_multiple_choice
+    from ..agents.question_text import has_answer_options
 
     q = (query or "").strip()
     signals: list[str] = []
     # "(A) ... (B) ... (C) ... (D) ..." are candidate answers to one problem, not parts to plan separately.
-    if not is_multiple_choice(q):
+    if not has_answer_options(q):
         questions = [p for p in re.split(r"\?", q) if len(p.split()) >= 2]
         if len(questions) >= 2:
             signals.append("several questions")
@@ -255,9 +255,9 @@ def is_single_proof_problem(query: str) -> bool:
     sentences it has. Split, a word problem lost its conditions: one sub-question held the setup, another the ask,
     and the answer was reported "1 of 3 sub-questions answered" although it was complete."""
     q = query or ""
-    from ..agents.question_text import is_multiple_choice
+    from ..agents.question_text import has_answer_options
 
-    if is_multiple_choice(q):
+    if has_answer_options(q):
         return True  # "(a) 60 m (b) 55 m (c) 25 m": the options are candidate answers, not sub-questions
     if q.count("?") > 1:
         return False
@@ -448,9 +448,9 @@ class DecomposePhase(AgentPhase):
         from ..writer.outline import task_outline
 
         user_tasks = task_outline(query)
-        from ..agents.question_text import is_multiple_choice
+        from ..agents.question_text import has_answer_options
 
-        if is_multiple_choice(query):
+        if has_answer_options(query):
             # "(a) 60 m (b) 55 m (c) 25 m (d) 30 m": candidate answers of one problem, never four sub-questions.
             info["method"] = "multiple_choice"
             state.bag["decomposition"] = info

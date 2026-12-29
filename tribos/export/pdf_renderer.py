@@ -16,6 +16,7 @@ import os
 import re
 from typing import Any
 
+from .answer_blocks import figure_title, split_figures
 from .equation_renderer import replace_equations_in_html
 from .markdown_blocks import (
     dejavu_font_dir,
@@ -24,6 +25,7 @@ from .markdown_blocks import (
     report_font_path,
     strip_unsupported_glyphs,
 )
+from .math_text import math_as_plain_text, normalize_math
 from .report_model import (
     ReportCitation,
     ReportModel,
@@ -139,7 +141,7 @@ def _items(lines: list[str]) -> str:
     return "".join(out)
 
 
-# A part is ("heading", title), ("html", markup), ("table", markup) or ("plot", None).
+# A part is ("heading", title), ("html", markup), ("table", markup), ("plot", None) or ("figure", (png, caption)).
 Part = tuple[str, Any]
 
 
@@ -149,12 +151,16 @@ def _parts(report: ReportModel, *, question_in_title: bool) -> list[Part]:
         parts.append(("html", f"<blockquote><b>Notice.</b> {_esc(notice)}</blockquote>"))
     if not question_in_title:
         parts.append(("heading", "Question"))
-        parts.append(("html", _spaced(f"<p>{_esc(report.question or 'No question was supplied.')}</p>")))
+        parts.append(("html", _spaced(f"<p>{_esc(normalize_math(report.question) or 'No question was supplied.')}</p>")))
     if report.task:
         parts.append(("heading", "Task status"))
         parts.append(("html", _items(task_lines(report.task))))
     parts.append(("heading", "Answer"))
-    parts.append(("html", _spaced(render_html(_demote_headings(report.answer_markdown or "_No answer text._")))))
+    for kind, value in split_figures(_demote_headings(report.answer_markdown or "_No answer text._"), report.figures):
+        if kind == "figure":
+            parts.append(("figure", (report.figures[value], figure_title(report.answer_markdown, value))))
+        else:
+            parts.append(("html", _spaced(render_html(value))))
 
     sim = report.simulation
     if sim and (sim.rows or report.plot_png):
@@ -238,6 +244,25 @@ def _demote_headings(markdown: str) -> str:
                 line = "#" * min(hashes + 2, 6) + line[hashes:]
         out.append(line)
     return "\n".join(out)
+
+
+def _figure(pdf: Any, png: bytes, caption: str, *, write: Any) -> None:
+    """A picture at its own shape, at most 11 cm high, on one page with its caption."""
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(png)) as img:
+            px, py = img.size
+        width = min(pdf.epw, 110.0 * px / py)
+        height = width * py / px
+        if pdf.get_y() + height + 8 > pdf.page_break_trigger:
+            pdf.add_page()
+        pdf.image(io.BytesIO(png), x=pdf.l_margin + (pdf.epw - width) / 2, w=width)
+    except Exception:  # noqa: BLE001
+        caption = f"{caption} (this figure could not be embedded)"
+    pdf.ln(1.5)
+    write(f'<p align="center"><i>{_esc(caption)}</i></p>', size=8.5)
+    pdf.ln(1)
 
 
 def render_pdf(report: ReportModel) -> bytes:
@@ -335,7 +360,7 @@ def render_pdf(report: ReportModel) -> bytes:
     pdf.ln(7)
     pdf.set_font(_SANS_MEDIUM, "", 17)
     pdf.set_text_color(*_NAVY)
-    title = question if question_in_title else report.title
+    title = math_as_plain_text(question) if question_in_title else report.title
     pdf.multi_cell(0, 17 * 0.3528 * 1.3, clean(title[:1].upper() + title[1:]), align="L", new_x="LMARGIN", new_y="NEXT")
     pdf.ln(4)
 
@@ -423,6 +448,8 @@ def render_pdf(report: ReportModel) -> bytes:
             except Exception:  # noqa: BLE001
                 write("<p><i>The simulation plot could not be embedded.</i></p>")
             pdf.ln(3)
+        elif kind == "figure":
+            _figure(pdf, *value, write=write)
         elif kind == "table":
             pdf.ln(1.5)
             write(value, size=8.5)

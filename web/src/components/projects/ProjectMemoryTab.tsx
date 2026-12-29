@@ -13,14 +13,17 @@ import styles from "./Projects.module.css";
 import { SidePanel, panelStyles } from "@/components/panel/SidePanel";
 import { askConfirm } from "@/lib/confirm";
 import { timeWords } from "@/lib/jobList";
+import { personName } from "@/lib/sidebarData";
 
 const FILTERS: (FactReviewStatus | "all")[] = ["all", "pending", "approved", "rejected"];
+const STATUS_WORDS: Record<string, string> = { pending: "To review", approved: "Approved", rejected: "Rejected" };
 
 function factLine(f: MemoryFact): string {
   return `${f.subject ?? ""} ${String(f.relation ?? "").replace(/_/g, " ")} ${f.object ?? ""}${f.value ? ` (${f.value})` : ""}`.trim();
 }
 
-export function ProjectMemoryTab({ backendUrl, auth, projectId, canWrite }: {
+export function ProjectMemoryTab({ backendUrl, auth, projectId, canWrite, currentUser }: {
+  currentUser?: string;
   backendUrl: string;
   auth: AuthHeaders;
   projectId: string;
@@ -40,13 +43,16 @@ export function ProjectMemoryTab({ backendUrl, auth, projectId, canWrite }: {
     }),
     `${projectId}|${applied}|${filter}`,
   );
-  const act = async (fn: () => Promise<unknown>) => {
+  /** False when the server refused; what was typed then stays. */
+  const act = async (fn: () => Promise<unknown>): Promise<boolean> => {
     try {
       await fn();
       setError(null);
       await facts.reload();
+      return true;
     } catch (err) {
       setError(errorMessage(err, "The change was not saved."));
+      return false;
     }
   };
 
@@ -58,20 +64,30 @@ export function ProjectMemoryTab({ backendUrl, auth, projectId, canWrite }: {
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search memory" aria-label="Search memory" />
         </span>
         <select value={filter} onChange={(e) => setFilter(e.target.value as FactReviewStatus | "all")} aria-label="Review filter">
-          {FILTERS.map((f) => <option key={f} value={f}>{f === "all" ? "All facts" : f}</option>)}
+          {FILTERS.map((f) => <option key={f} value={f}>{f === "all" ? "All facts" : STATUS_WORDS[f]}</option>)}
         </select>
       </form>
       {error && <p className={styles.error} role="alert">{error}</p>}
       {facts.unavailable && <p className={styles.notice}>This server does not support project memory review yet.</p>}
-      {facts.error && <p className={styles.error}>{facts.error}</p>}
+      {facts.error && <p className={styles.error} role="alert">{facts.error}</p>}
+      {facts.loading && !facts.data && <p className={styles.notice}>Loading…</p>}
       {canWrite && (
         <form className={styles.addFact} onSubmit={(e) => {
           e.preventDefault();
-          void act(() => addFact(backendUrl, auth, projectId, draft)).then(() => setDraft({ subject: "", relation: "", object: "" }));
+          void act(() => addFact(backendUrl, auth, projectId, draft)).then((ok) => ok && setDraft({ subject: "", relation: "", object: "" }));
         }}>
-          <input placeholder="Subject" value={draft.subject} onChange={(e) => setDraft({ ...draft, subject: e.target.value })} aria-label="Subject" required />
-          <input placeholder="Relation" value={draft.relation} onChange={(e) => setDraft({ ...draft, relation: e.target.value })} aria-label="Relation" required />
-          <input placeholder="Object" value={draft.object} onChange={(e) => setDraft({ ...draft, object: e.target.value })} aria-label="Object" required />
+          <label className={styles.factField}>
+            What
+            <input placeholder="M12 bolt" value={draft.subject} onChange={(e) => setDraft({ ...draft, subject: e.target.value })} required />
+          </label>
+          <label className={styles.factField}>
+            Property
+            <input placeholder="has a pretension of" value={draft.relation} onChange={(e) => setDraft({ ...draft, relation: e.target.value })} required />
+          </label>
+          <label className={styles.factField}>
+            Value
+            <input placeholder="45 kN" value={draft.object} onChange={(e) => setDraft({ ...draft, object: e.target.value })} required />
+          </label>
           <button type="submit" className={styles.btn}><Plus style={{ width: 12, height: 12 }} /> Add fact</button>
         </form>
       )}
@@ -79,17 +95,17 @@ export function ProjectMemoryTab({ backendUrl, auth, projectId, canWrite }: {
         {(facts.data ?? []).map((f) => (
           <li key={f.id} className={styles.item}>
             <div className={styles.itemHead}>
-              <span className={`${styles.status} ${styles[`status_${f.review_status ?? "pending"}`] ?? ""}`}>{f.review_status ?? "pending"}</span>
               {editing?.id === f.id ? (
-                <input className={styles.inline} value={editing.object} autoFocus aria-label="New object"
+                <input className={styles.inline} value={editing.object} autoFocus aria-label="New value"
                   onChange={(e) => setEditing({ id: f.id, object: e.target.value })}
                   onKeyDown={(e) => {
                     if (e.key === "Escape") setEditing(null);
-                    if (e.key === "Enter") void act(() => patchFact(backendUrl, auth, projectId, f.id, { object: editing.object })).then(() => setEditing(null));
+                    if (e.key === "Enter") void act(() => patchFact(backendUrl, auth, projectId, f.id, { object: editing.object })).then((ok) => ok && setEditing(null));
                   }} />
               ) : (
-                <span className={f.invalid_at ? styles.struck : undefined}>{factLine(f)}</span>
+                <span className={`${styles.fact} ${f.invalid_at ? styles.struck : ""}`}>{factLine(f)}</span>
               )}
+              <span className={`${styles.status} ${styles[`status_${f.review_status ?? "pending"}`] ?? ""}`}>{STATUS_WORDS[f.review_status ?? "pending"] ?? f.review_status}</span>
               <button type="button" className={styles.iconBtn} title="History" aria-label={`History of ${factLine(f)}`}
                 onClick={() => void getFactHistory(backendUrl, auth, projectId, f.id).then(
                   (versions) => setHistory({ id: f.id, versions }), (err) => setError(errorMessage(err, "No history.")))}>
@@ -97,32 +113,40 @@ export function ProjectMemoryTab({ backendUrl, auth, projectId, canWrite }: {
               </button>
             </div>
             <div className={styles.itemMeta}>
-              {f.written_by ? `by ${f.written_by}` : ""}{f.reviewed_by ? ` · reviewed by ${f.reviewed_by}` : ""}
-              {f.review_note ? ` · “${f.review_note}”` : ""}{f.invalid_at ? " · invalidated" : ""}
+              {[f.written_by && `Added by ${personName(f.written_by, currentUser)}`, f.reviewed_by && `reviewed by ${personName(f.reviewed_by, currentUser)}`,
+                f.review_note && `“${f.review_note}”`, f.invalid_at && "no longer used"].filter(Boolean).join(", ")}
             </div>
             {canWrite && !f.invalid_at && (
               <div className={styles.itemActions}>
-                <input className={styles.inline} placeholder="Review note" value={notes[f.id] ?? ""} aria-label="Review note"
-                  onChange={(e) => setNotes({ ...notes, [f.id]: e.target.value })} />
-                <button type="button" className={styles.btn} onClick={() => void act(() => reviewFact(backendUrl, auth, projectId, f.id, "approve", notes[f.id]))}>
-                  <Check style={{ width: 12, height: 12 }} /> Approve
-                </button>
-                <button type="button" className={styles.btn} onClick={() => void act(() => reviewFact(backendUrl, auth, projectId, f.id, "reject", notes[f.id]))}>
-                  <X style={{ width: 12, height: 12 }} /> Reject
-                </button>
+                {(f.review_status ?? "pending") === "pending" && (
+                  <input className={styles.inline} placeholder="Note for the review (optional)" value={notes[f.id] ?? ""} aria-label="Review note"
+                    onChange={(e) => setNotes({ ...notes, [f.id]: e.target.value })} />
+                )}
+                {f.review_status !== "approved" && (
+                  <button type="button" className={styles.btn} onClick={() => void act(() => reviewFact(backendUrl, auth, projectId, f.id, "approve", notes[f.id]))}>
+                    <Check style={{ width: 12, height: 12 }} /> Approve
+                  </button>
+                )}
+                {f.review_status !== "rejected" && (
+                  <button type="button" className={styles.btn} onClick={() => void act(() => reviewFact(backendUrl, auth, projectId, f.id, "reject", notes[f.id]))}>
+                    <X style={{ width: 12, height: 12 }} /> Reject
+                  </button>
+                )}
                 <button type="button" className={styles.btn} onClick={() => setEditing({ id: f.id, object: String(f.object ?? "") })}>Edit</button>
                 <button type="button" className={styles.btn} onClick={() => void act(() => patchFact(backendUrl, auth, projectId, f.id, { invalidate: true, reason: notes[f.id] || undefined }))}>
-                  Invalidate
+                  Stop using
                 </button>
                 <button type="button" className={`${styles.btn} ${styles.danger}`} aria-label="Delete fact"
-                  onClick={async () => (await askConfirm({ title: "Delete this fact and its review?", detail: "Invalidating keeps it in the history.", confirmLabel: "Delete fact" })) && void act(() => deleteFact(backendUrl, auth, projectId, f.id))}>
+                  onClick={async () => (await askConfirm({ title: "Delete this fact and its review?", detail: "“Stop using” keeps it in the history.", confirmLabel: "Delete fact" })) && void act(() => deleteFact(backendUrl, auth, projectId, f.id))}>
                   <Trash2 style={{ width: 12, height: 12 }} />
                 </button>
               </div>
             )}
           </li>
         ))}
-        {facts.data && !facts.data.length && <li className={styles.notice}>No facts{filter !== "all" ? ` ${filter}` : ""} yet.</li>}
+        {facts.data && !facts.data.length && <li className={styles.notice}>
+          {filter !== "all" ? `No fact here is marked “${STATUS_WORDS[filter]}”.` : applied ? `Nothing in this project's memory matches “${applied}”.` : "Nothing remembered yet. Facts from this project's chats appear here for your review, and you can add your own."}
+        </li>}
       </ul>
       {history && (
         <SidePanel id="fact-history" title="Fact history" initial={400} onClose={() => setHistory(null)}>

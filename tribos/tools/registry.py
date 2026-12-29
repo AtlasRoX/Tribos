@@ -413,11 +413,19 @@ class ToolRegistry:
             return ToolResult(
                 success=False,
                 tool_name=tool_name,
-                error=str(exec_err),
+                error=_error_text(exec_err),
                 error_type=ErrorType.INTERNAL_ERROR,
                 execution_time_seconds=elapsed,
                 metadata={"adapter": entry.adapter_type.value},
             )
+
+
+def _error_text(exc: Exception) -> str:
+    """The message of an exception. A network failure often has none, and the retry rule knows it by its class name."""
+    text = str(exc).strip()
+    if text and not type(exc).__module__.startswith(("httpx", "httpcore")):
+        return text
+    return f"{type(exc).__name__}: {text}" if text else type(exc).__name__
 
 
 # -----------------------------------------------------------------------------

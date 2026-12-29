@@ -15,6 +15,7 @@ import { type SimSpec, type SliderRange, createLatestRunner, exploredSpec, fromS
 import { onTabListKeyDown } from "@/lib/tabKeys";
 import { shownError, simulate } from "@/services/simulateService";
 import { BifurcationTab } from "./BifurcationTab";
+import { NumberField } from "./NumberField";
 import { PhasePortrait } from "./PhasePortrait";
 import styles from "./Simulation.module.css";
 
@@ -39,26 +40,25 @@ function ParameterRow({ name, value, range, onValue, onRange }: {
         onChange={(e) => onValue(fromSlider(Number(e.target.value), range))}
         aria-valuetext={`${name} = ${fmt(value, 4)}`}
       />
-      <input type="number" className={styles.num} value={value} step="any" aria-label={`${name} value`}
-        onChange={(e) => Number.isFinite(e.target.valueAsNumber) && onValue(e.target.valueAsNumber)} />
+      <NumberField value={value} aria-label={`${name} value`} onValue={onValue} />
       <span className={styles.rangeInputs}>
-        <input type="number" className={styles.num} value={range.min} step="any" aria-label={`${name} slider minimum`}
-          onChange={(e) => Number.isFinite(e.target.valueAsNumber) && onRange({ ...range, min: e.target.valueAsNumber })} />
-        <input type="number" className={styles.num} value={range.max} step="any" aria-label={`${name} slider maximum`}
-          onChange={(e) => Number.isFinite(e.target.valueAsNumber) && onRange({ ...range, max: e.target.valueAsNumber })} />
+        <NumberField value={range.min} aria-label={`${name} slider minimum`}
+          onValue={(min) => onRange({ ...range, min, log: range.log && min > 0 })} />
+        <NumberField value={range.max} aria-label={`${name} slider maximum`} onValue={(max) => onRange({ ...range, max })} />
         <label className={styles.logToggle}>
           <input type="checkbox" checked={range.log} disabled={range.min <= 0}
-            onChange={(e) => onRange({ ...range, log: e.target.checked })} /> log
+            onChange={(e) => onRange({ ...range, log: e.target.checked })} /> log scale
         </label>
       </span>
     </div>
   );
 }
 
-export function ExplorePanel({ spec, original }: { spec: SimSpec; original: unknown }) {
+export function ExplorePanel({ spec, original, timeUnit = "s" }: { spec: SimSpec; original: unknown; timeUnit?: string }) {
   const api = useApi();
   const baseParams = useMemo(() => spec.parameters ?? {}, [spec]);
   const baseInitial = useMemo(() => spec.initial_state ?? {}, [spec]);
+  const tStart = Array.isArray(spec.t_span) ? spec.t_span[0] : 0;
   const baseEnd = Array.isArray(spec.t_span) ? spec.t_span[1] : 10;
   const [params, setParams] = useState<Record<string, number>>(baseParams);
   const [ranges, setRanges] = useState<Record<string, SliderRange>>(() =>
@@ -120,6 +120,9 @@ export function ExplorePanel({ spec, original }: { spec: SimSpec; original: unkn
 
       {tab !== "bifurcation" && (
         <div className={styles.controls}>
+          {Object.keys(params).length > 0 && (
+            <div className={styles.paramHead} aria-hidden="true"><span>Value</span><span>Slider from</span><span>to</span></div>
+          )}
           {Object.entries(params).map(([k, v]) => (
             <ParameterRow key={k} name={k} value={v} range={ranges[k] ?? inferRange(v)}
               onValue={edit((x: number) => setParams((p) => ({ ...p, [k]: x })))}
@@ -129,23 +132,24 @@ export function ExplorePanel({ spec, original }: { spec: SimSpec; original: unkn
             {states.map((s) => (
               <label key={s} className={styles.ic}>
                 <span className={ui.mono}>{s}(0)</span>
-                <input type="number" className={styles.num} step="any" value={initial[s] ?? 0}
-                  onChange={(e) => Number.isFinite(e.target.valueAsNumber) && edit((x: number) => setInitial((p) => ({ ...p, [s]: x })))(e.target.valueAsNumber)} />
+                <NumberField value={initial[s] ?? 0} onValue={edit((x: number) => setInitial((p) => ({ ...p, [s]: x })))} />
               </label>
             ))}
             <label className={styles.ic}>
-              <span className={ui.mono}>t end</span>
-              <input type="number" className={styles.num} step="any" value={tEnd}
-                onChange={(e) => Number.isFinite(e.target.valueAsNumber) && edit(setTEnd)(e.target.valueAsNumber)} />
+              <span>End time{timeUnit ? ` (${timeUnit})` : ""}</span>
+              <NumberField value={tEnd} onValue={edit(setTEnd)} />
             </label>
           </div>
         </div>
       )}
 
+      {tEnd <= tStart && (
+        <p className={ui.warnNote} role="status">The end time must be later than the start, {fmt(tStart, 4)}. The runs still end at {fmt(baseEnd, 4)}.</p>
+      )}
       {error && <p className={ui.warnNote} role="status">{error}</p>}
 
       {tab === "time" && course && (
-        <TrajectoryCharts t={course.t} series={course.series} overlay={result ? originalCourse : null} />
+        <TrajectoryCharts t={course.t} series={course.series} timeUnit={timeUnit} overlay={result ? originalCourse : null} />
       )}
       {tab === "phase" && course && (
         <PhasePortrait api={api} spec={current} course={course} original={result ? originalCourse : null} states={states} />

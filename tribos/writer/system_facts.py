@@ -21,6 +21,7 @@ import sympy as sp
 
 from ..axiom.engine import safe_parse_expr
 from ..axiom.safe_expr import SPLIT_SYMBOLS
+from ..dynamis.pieces import lsoda_turn
 
 _NUM = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
 _SUB = str.maketrans("₀₁₂₃₄₅₆₇₈₉⁰¹²³⁴⁵⁶⁷⁸⁹", "01234567890123456789")
@@ -218,8 +219,9 @@ def compute_system_facts(question: str) -> dict[str, Any] | None:
 
     def run(method: str, rtol: float, atol: float) -> np.ndarray:
         kw = {"jac": lambda tt, yy: np.asarray(jac(tt, yy), float)} if method in ("Radau", "BDF", "LSODA") else {}
-        sol = solve_ivp(lambda tt, yy: np.asarray(f(tt, yy), float), (0.0, span), y0, method=method, t_eval=t_eval,
-                        rtol=rtol, atol=atol, **kw)
+        with lsoda_turn(method):
+            sol = solve_ivp(lambda tt, yy: np.asarray(f(tt, yy), float), (0.0, span), y0, method=method, t_eval=t_eval,
+                            rtol=rtol, atol=atol, **kw)
         if not sol.success:
             raise RuntimeError(f"{method}: {sol.message}")
         return sol.y.T

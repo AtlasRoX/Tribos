@@ -75,12 +75,39 @@ KNOWN_DISEASE_PATTERN = re.compile(
 )
 
 # Instruction scope: only explicitly scoped instructions outlive the turn that gave them.
+_STANDING_VERBS = (
+    r"(?:use|include|cite|report|give|show|answer|respond|exclude|avoid|list|provide|search|run|state|write|add|explain|round)"
+)
+# "always" is an instruction only where it addresses the assistant. "Why must a transformer always show a phase
+# shift?" and "engineers always use a factor of 2" are the problem, and would be repeated in every later conversation.
+_ANSWERS = r"(?:answers?|responses?|repl(?:y|ies)|reports?|solutions?)"
+_ALWAYS_RE = re.compile(
+    rf"(?:^\W*|[,:(]\s*|\s[-\u2013\u2014]\s*|\b(?:and|then|please|kindly|also|but|so|you|you (?:should|must|need to|will)"
+    rf"|(?:want|like|need|ask|expect|prefer) you to|remember to|be sure to|make sure (?:to|you)"
+    rf"|from now on|going forward|next time|as a rule|in general|by default|(?:if|when|where|whenever) possible"
+    rf"|in (?:your|my|the|all|every) (?:\w+ )?{_ANSWERS}|(?:if|when|whenever) you \w+"
+    rf"|(?:your|my|the|all|want|every) {_ANSWERS} (?:should|must|need to|have to|to)"
+    rf"|(?:your|my) results (?:should|must|need to|have to|to))\s+)always {_STANDING_VERBS}\b",
+    re.IGNORECASE,
+)
+# The same word in a statement about something else; what an earlier version stored of these is not recalled.
+_ABOUT_OTHERS_RE = re.compile(
+    r"(?<!\bin )(?<!\bat )(?<!\bon )(?<!\bfor )\b(?:an?|the|one|engineers?|people|we|it|they|this|that|which|why|how)\b[^,;:]{0,60}\balways\b", re.IGNORECASE)
 _PROFILE_SCOPE_RE = re.compile(
-    r"\b(?:always (?:use|include|cite|report|give|show|answer|respond|exclude|avoid|list|provide|search|run)"
-    r"|in (?:all|every) (?:of my )?(?:future |later )?(?:answers?|responses?|investigations?|questions?|threads?|sessions?)"
+    r"\b(?:in (?:all|every) (?:of )?(?:my )?(?:future |later )?(?:answers?|responses?|investigations?|questions?|threads?|sessions?)"
     r"|for all (?:of )?(?:my )?(?:future )?(?:answers?|questions?|investigations?|threads?|sessions?))\b",
     re.IGNORECASE,
 )
+_FUTURE_SCOPE_RE = re.compile(r"\b(?:my|future|later)\b", re.IGNORECASE)
+_IMPERATIVE_RE = re.compile(
+    rf"^\W*(?:(?:please|and|also|always|never|from now on|going forward)\W+)*"
+    rf"(?:{_STANDING_VERBS}|write|state|add|keep|prefer|round|express|do not|don't|no|only|you (?:should|must)"
+    r"|i (?:want|prefer|need|would like|expect)|in (?:all|every)|for all)\b",
+    re.IGNORECASE,
+)
+_ASKS_OR_TELLS_RE = re.compile(
+    r"^\W*(?:(?:explain|describe|show|state) )?(?:why|how|what|which|who)\b|\bI (?:got|found|had|see|saw)\b", re.IGNORECASE)
+_REQUEST_RE = re.compile(r"^\W*(?:please|(?:can|could|will|would) you)\b", re.IGNORECASE)
 _INVESTIGATION_SCOPE_RE = re.compile(
     r"\b(?:from now on|going forward|for the rest of (?:the|this) (?:investigation|thread|session|conversation)"
     r"|for this (?:whole |entire )?(?:investigation|thread|session|conversation)"
@@ -205,6 +232,27 @@ class MemoryContextPackage(BaseModel):
 MemoryRecallResult = MemoryContextPackage
 
 
+def _is_standing(sentence: str) -> bool:
+    """Whether a sentence tells the assistant how to answer from now on, in every conversation."""
+    s = sentence.strip()
+    if s.endswith("?") and not _REQUEST_RE.search(s):
+        return False
+    if _ALWAYS_RE.search(s):
+        return True
+    named = _PROFILE_SCOPE_RE.search(s)
+    if not named or _ASKS_OR_TELLS_RE.search(s):
+        return False
+    return bool(_FUTURE_SCOPE_RE.search(named.group(0)) or _IMPERATIVE_RE.search(s)
+                or re.search(r"\bplease\b", s, re.IGNORECASE))
+
+
+def _still_a_rule(stored: str) -> bool:
+    """Whether a stored instruction is recalled. Only what is clearly no rule is left out: the user gave the others."""
+    s = stored.strip()
+    asks = s.endswith("?") and not _REQUEST_RE.search(s)
+    return _is_standing(s) or not (asks or _ABOUT_OTHERS_RE.search(s) or _ASKS_OR_TELLS_RE.search(s))
+
+
 def classify_instructions(query: str) -> list[tuple[str, str]]:
     """Split a question into (instruction sentence, scope) pairs. Sentences without a directive are not instructions."""
     out: list[tuple[str, str]] = []
@@ -212,7 +260,7 @@ def classify_instructions(query: str) -> list[tuple[str, str]]:
         s = sentence.strip()
         if not s:
             continue
-        if _PROFILE_SCOPE_RE.search(s):
+        if _is_standing(s):
             out.append((s[:300], "profile"))
         elif _INVESTIGATION_SCOPE_RE.search(s):
             out.append((s[:300], "investigation"))
@@ -1118,7 +1166,8 @@ class ResearchMemoryEngine:
             ):
                 evidence_rows.append(r)
         for r in profile_rows:
-            if _sources_of(r).get("scope") == "profile":
+            # Checked again: earlier versions stored questions and statements that merely hold the word "always".
+            if _sources_of(r).get("scope") == "profile" and _still_a_rule(r["content"]):
                 instructions.append(r["content"])
 
         pkg.user_instructions = list(dict.fromkeys(instructions))[:MAX_INSTRUCTIONS]

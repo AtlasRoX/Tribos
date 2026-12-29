@@ -461,7 +461,9 @@ class FreeWebSearchClient:
             return {"url": url, "error": f"Refused: {err}"}
         except Exception as err:
             logger.warning("Web surfing error for %s: %s", url, err)
-            return {"url": url, "error": str(err)}
+            # Never an empty text: a page counts as opened when it has no error.
+            late = isinstance(err, httpx.TimeoutException)
+            return {"url": url, "error": "The page did not answer in time" if late else str(err) or type(err).__name__}
 
     async def _render(self, url: str, timeout: float) -> dict[str, str] | None:
         if getattr(self, "_transport", None) is not None or timeout < 3.0:

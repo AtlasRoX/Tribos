@@ -134,6 +134,16 @@ def unit_refusals(nodes: list[PlanNode]) -> list[str]:
             if n.status == "error" and (n.error or "").startswith((DISAGREE, NOT_STATED))]
 
 
+# Rejections that the planner can correct. A policy, a repeated call or the researcher's choice is not among them.
+_CORRECTABLE = ("schema:", "tool '", "depends on unknown", "args must be an object", "duplicate node id")
+
+
+def refused_calls(rejected: list[dict[str, Any]]) -> list[str]:
+    """What was wrong with the calls of a plan that never ran, for the next plan."""
+    return [f"{r.get('node')} did not run: {r['reason']}. Send it again, corrected, if it is still needed." for r in rejected
+            if str(r.get("reason") or "").startswith(_CORRECTABLE) and "is not allowed this turn" not in str(r["reason"])]
+
+
 def _dropped_ids(payload: dict[str, Any], graph: PlanGraph) -> set[str]:
     """Node ids an edited approval payload removes: {"drop": [...]}, {"keep": [...]}, or an edited "nodes"
     list (entries with run/approved false or drop true are removed; ids missing from the list are removed)."""
@@ -437,6 +447,7 @@ class PlanExecutePhase(AgentPhase):
                     external_ids=set(results),
                 )
                 artifact["rejected"].extend(graph.rejected)
+                refused = refused_calls(graph.rejected)
                 graph.rejected = []
                 if graph.nodes:
                     approval = await request_dag_approval(state, graph, round_no)
@@ -445,6 +456,12 @@ class PlanExecutePhase(AgentPhase):
                         artifact["rejected"].extend(graph.rejected)
                         graph.rejected = []
                 if not graph.nodes:
+                    if refused and artifact["replans"] < budget.max_replans:
+                        # One wrong argument name must not cost the whole plan: the planner is told and may correct it.
+                        missing = refused
+                        artifact["replans"] += 1
+                        round_no += 1
+                        continue
                     break
                 all_nodes.extend(graph.nodes)
                 await state.step(
@@ -479,13 +496,15 @@ class PlanExecutePhase(AgentPhase):
                     break
                 try:
                     jsys, juser = build_join_prompt(state, graph, results, all_nodes)
+                    if refused:
+                        juser = "<calls_that_did_not_run>\n" + "\n".join(f"- {line}" for line in refused[:6]) + "\n</calls_that_did_not_run>\n\n" + juser
                     join = parse_join(await state.llm.json(jsys, juser, phase=JOIN_PHASE))
                 except (ValueError, BudgetExhausted, AgentLLMUnavailable) as exc:
                     join = {"decision": "finish", "reason": f"joiner unavailable: {str(exc)[:160]}", "missing": []}
                 joins.append(join)
                 if join["decision"] != "replan":
                     break
-                missing = join["missing"] or [join["reason"]]
+                missing = [*refused, *(join["missing"] or [join["reason"]])]
                 artifact["replans"] += 1
                 round_no += 1
         except BaseException as exc:

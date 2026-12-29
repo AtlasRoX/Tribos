@@ -166,7 +166,7 @@ async def read_question(run: RunContext) -> Any | None:
     # STAGE 0: RECALL FROM PERSISTENT MEMORY (Mem0 Principles)
     # -------------------------------------------------------------
     if recall_memory:
-        memory_pkg = orch.memory.get_context_package(thread_id, user_id=user_id)
+        memory_pkg = orch.memory.get_context_package(thread_id, user_id=user_id, query=run.query)
         historical_identifiers = orch.memory.get_verified_identifiers(thread_id, user_id=user_id)
     else:
         memory_pkg = MemoryContextPackage(thread_id=thread_id)

@@ -31,6 +31,7 @@ from tribos.dynamis.limits import (
     DeadlineExceeded,
     SpecError,
 )
+from tribos.dynamis.pieces import lsoda_turn
 
 MAX_STATES = 12
 MAX_PARAMETERS = 64
@@ -322,7 +323,17 @@ def distinct_levels(values: np.ndarray, tol: float, cap: int = MAX_EXTREMA_PER_V
     return levels
 
 
-def _orbit_point(value: float, series: np.ndarray, status: str = "ok") -> dict[str, Any]:
+def _still_settling(maxima: np.ndarray, tol: float) -> bool:
+    """Whether the maxima, in the order of time, only fall or only rise: a swing that dies out or grows. Its many levels
+    are one orbit on the way to its limit, not the several maxima of a period-2 or chaotic one."""
+    if maxima.size < 2 or abs(maxima[-1] - maxima[0]) <= tol:
+        return False
+    step = np.diff(maxima)
+    return bool(np.all(step <= tol) or np.all(step >= -tol))
+
+
+def _orbit_point(value: float, series: np.ndarray, status: str = "ok", size: float = 1.0) -> dict[str, Any]:
+    """One value of the sweep. `size` is how large the observable started: what is small is small against that."""
     finite = series[np.isfinite(series)]
     if status != "ok" or finite.size < 3:
         return {"value": float(value), "maxima": [], "minima": [], "final": None, "n_maxima": 0,
@@ -330,7 +341,7 @@ def _orbit_point(value: float, series: np.ndarray, status: str = "ok") -> dict[s
     lo, hi = float(np.min(finite)), float(np.max(finite))
     final = float(finite[-1])
     scale = max(abs(lo), abs(hi), 1e-12)
-    if hi - lo <= 1e-7 * max(1.0, scale):
+    if hi - lo <= 1e-7 * max(min(1.0, size), scale):
         # Settled on an equilibrium: no oscillation to report, the level itself is the branch.
         return {"value": float(value), "maxima": [], "minima": [], "final": final, "n_maxima": 0, "status": "ok",
                 "steady": True}
@@ -342,6 +353,7 @@ def _orbit_point(value: float, series: np.ndarray, status: str = "ok") -> dict[s
         "minima": distinct_levels(minima, tol),
         "final": final,
         "n_maxima": int(maxima.size),
+        "settling": _still_settling(maxima, tol),
         "status": "ok",
         "steady": False,
     }
@@ -396,6 +408,9 @@ def bifurcation(
     batch = max(1, min(n_steps, _SWEEP_FLOAT_BUDGET // (samples * n_states)))
     t_eval = np.linspace(t_cut, t1, samples)
     y0 = np.array([resolved["initial_state"][s] for s in states], dtype=float)
+    # Quantities far below 1 (micrometres, picofarads) need a tolerance of their own size, or their motion is rounded away.
+    small = min(1.0, float(np.max(np.abs(y0)))) or 1.0
+    size = abs(float(y0[obs_idx])) or small
     values = np.linspace(p0, p1, n_steps)
     method = resolved["method"]
 
@@ -413,8 +428,9 @@ def bifurcation(
             return f(t, yflat.reshape(n_states, m), pvals).ravel()
 
         try:
-            sol = integrate.solve_ivp(rhs_fn, (t0, t1), np.repeat(y0, m), method=method, t_eval=t_eval,
-                                      rtol=1e-6, atol=1e-9)
+            with lsoda_turn(method):
+                sol = integrate.solve_ivp(rhs_fn, (t0, t1), np.repeat(y0, m), method=method, t_eval=t_eval,
+                                          rtol=1e-6, atol=1e-9 * small)
         except DeadlineExceeded:
             raise
         except Exception:  # noqa: BLE001 - a failing integration is reported per value, not raised
@@ -432,12 +448,12 @@ def bifurcation(
             chunk = values[i:i + batch]
             ys = integrate_values(chunk)
             if ys is not None:
-                points.extend(_orbit_point(v, ys[j]) for j, v in enumerate(chunk))
+                points.extend(_orbit_point(v, ys[j], size=size) for j, v in enumerate(chunk))
                 continue
             for v in chunk:
                 _check_deadline(deadline)
                 one = integrate_values(np.array([v]))
-                points.append(_orbit_point(v, one[0]) if one is not None else _orbit_point(v, np.empty(0), "failed"))
+                points.append(_orbit_point(v, one[0], size=size) if one is not None else _orbit_point(v, np.empty(0), "failed"))
     except DeadlineExceeded:
         truncated = True
 
@@ -457,7 +473,8 @@ def bifurcation(
         "elapsed_s": round(time.monotonic() - started, 3),
         "spec": resolved,
         "note": "Each value starts from the spec's initial state; extrema are taken after the transient and merged "
-                "when closer than 1e-4 of the observable's range.",
+                "when closer than 1e-4 of the observable's range. \"settling\" marks a value whose maxima still only fall "
+                "or only rise: the run is too short to tell its orbit.",
     })
 
 

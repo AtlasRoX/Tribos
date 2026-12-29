@@ -31,10 +31,13 @@ from fractions import Fraction
 from functools import lru_cache
 from typing import Any
 
+from tribos.axiom.safe_expr import spreadsheet_ifs
+
 DISAGREE = "The units do not agree, so nothing was run."
 NOT_STATED = "The units are not all stated, so nothing was run."
 
-_CELSIUS = re.compile(r"^(?:°\s*C|℃|deg_?C|degree_?Celsius|celsius)$", re.I)
+_CELSIUS = re.compile(r"^(?:°\s*C|℃|deg(?:rees?)?[\s_]*C(?:elsius)?|celsius)$", re.I)
+_CELSIUS_IN = re.compile(r"°\s*C\b|℃|\bdeg(?:rees?)?[\s_]*C(?:elsius)?\b|\bcelsius\b", re.I)  # "1/deg C": a difference, so kelvin
 _FAHRENHEIT = re.compile(r"^(?:°\s*F|℉|deg_?F|degree_?Fahrenheit|fahrenheit)$", re.I)
 _NO_UNIT = frozenset({"", "-", "–", "—", "1", "none", "unitless", "dimensionless", "no unit", "[-]", "(-)"})
 _UNIT_TEXT = re.compile(r"[A-Za-zµμΩ°%_0-9^*/().\s\-]{1,60}")
@@ -113,7 +116,21 @@ class _Reader:
             return self._product(node)
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and not node.keywords:
             return self._call(node.func.id, node)
+        if isinstance(node, ast.IfExp):
+            self._condition(node.test)
+            return self._sum([node.body, node.orelse])  # both cases are of one kind, as the terms of a sum are
         return self._cannot(node)
+
+    def _condition(self, node: ast.AST) -> None:
+        """The two sides of each comparison in "a if K*i > T_load or omega > 0 else b"."""
+        if isinstance(node, ast.BoolOp):
+            for part in node.values:
+                self._condition(part)
+        elif isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            self._condition(node.operand)
+        elif isinstance(node, ast.Compare):
+            for left, right in zip([node.left, *node.comparators], node.comparators, strict=False):
+                self._sum([left, right])
 
     def _cannot(self, node: ast.AST) -> _Value:
         self.note(f"{_text(node)} was not read")
@@ -296,6 +313,7 @@ def _parsed_unit(text: str) -> Any:
         return _registry().Unit("kelvin")  # a difference; dividing by such a temperature is refused where it happens
     if _FAHRENHEIT.match(text):
         return _registry().Unit("degree_Rankine")
+    text = _CELSIUS_IN.sub("K", text)
     text = re.sub(r"([²³⁴⁵⁶⁷⁸⁹⁰¹⁻]+)", lambda m: "^" + m[1].translate(_SUPERSCRIPTS), text)
     text = re.sub(r"\s*[·⋅×]\s*", "*", text).replace("**", "^").replace("−", "-").replace("Ω", "ohm").replace("℃", "K")
     text = re.sub(r"°\s*C|deg_?C\b", "K", text)
@@ -336,7 +354,7 @@ def _shown(unit: Any) -> str:
 
 # Text ---------------------------------------------------------------------------------------------------------------
 def _parse(text: str) -> ast.AST:
-    return ast.parse(str(text).strip().replace("^", "**").replace("−", "-"), mode="eval").body
+    return ast.parse(spreadsheet_ifs(str(text)).strip().replace("^", "**").replace("−", "-"), mode="eval").body
 
 
 def _text(node: ast.AST) -> str:
@@ -404,7 +422,7 @@ def check_units(rhs: Mapping[str, str], units: Mapping[str, Any] | None, paramet
     definitions = {str(k): str(v) for k, v in (definitions or {}).items()}
     definitions = {k: without_arguments(v, definitions) for k, v in definitions.items()}
     rhs = {k: without_arguments(str(v), definitions) for k, v in rhs.items()}
-    reader = _Reader(units={str(k): v for k, v in units.items()}, parameters=frozenset(map(str, parameters or {})),
+    reader = _Reader(units={str(k): v for k, v in with_time_unit(units).items()}, parameters=frozenset(map(str, parameters or {})),
                      definitions=definitions, left_out={str(k): str(v) for k, v in (left_out or {}).items()})
     decided = 0
     for state, text in rhs.items():
@@ -452,13 +470,56 @@ def quantities_of_one(question: str) -> dict[str, str]:
             and not any(k != n and _ratio(parse_unit(u), parse_unit(v)) is not None for k, v in ones.items())}
 
 
+_MOMENT = re.compile(r"(?:\bt\s*=|\b(?:at|after)(?:\s+(?:a\s+)?time)?(?:\s+t\s*=)?)\s*(\d[\d,]*(?:\.\d+)?(?:[eE][-+]?\d+)?)\s*([A-Za-zµμ]+)?")
+
+
+def asked_times(question: str, call: Mapping[str, Any]) -> list[float]:
+    """The times that a simulation call reports: those it names, and those the question names ("at t = 1.0 s", "after
+    10 min") inside its time span, in the unit of its t. A time without a unit, or a t without one, is taken as written."""
+    def number(value: Any) -> float | None:
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+
+    named = call.get("report_at")
+    times = [v for x in (named if isinstance(named, (list, tuple)) else [named]) if (v := number(x)) is not None]
+    span = call.get("t_span")
+    if not isinstance(span, (list, tuple)) or len(span) != 2 or None in (ends := [number(x) for x in span]):
+        return times
+    of_t = parse_unit((call.get("units") or {}).get("t")) if isinstance(call.get("units"), Mapping) else None
+    for m in _MOMENT.finditer(re.sub(r"\\(?:mathrm|text|rm)\b|\\[,;! ]|[{}$~]", " ", question or "")):
+        value, unit = float(m[1].replace(",", "")), parse_unit(m[2]) if m[2] else None
+        if unit is not None and of_t is not None:
+            if (ratio := _ratio(unit, of_t)) is None:
+                continue  # "at 25 °C"
+            value *= ratio
+        elif "=" not in m[0] and (unit is None or set(unit.dimensionality) != {"[time]"}):
+            continue  # "at 3 points"
+        if ends[0] < value <= ends[1]:
+            times.append(value)
+    return list(dict.fromkeys(times))[:20]
+
+
+def with_time_unit(units: Mapping[str, Any]) -> dict[str, Any]:
+    """The units with t in seconds when only its unit is missing and the others count time in seconds alone ("ohm" and "N"
+    do too). A unit in minutes or hours leaves t open: which of the two it is only the question tells."""
+    if units.get("t") is not None or not units:
+        return dict(units)
+    written = [str(u) for u in units.values()]
+    if any(re.search(r"\b(?:ms|min|minutes?|h|hr|hours?|days?|d|weeks?|yr|years?)\b", u) for u in written):
+        return dict(units)
+    parsed = [parse_unit(u) for u in written]
+    return {**units, "t": "s"} if any(p is not None and "[time]" in p.dimensionality for p in parsed) else dict(units)
+
+
 def unstated_units(call: Mapping[str, Any]) -> str:
     """What a simulation call has to add before its units can be checked, or "" when nothing is missing. A preset has
     its own equations and is not asked for units."""
     rhs = call.get("rhs")
     if call.get("model_name") or not isinstance(rhs, Mapping) or not rhs:
         return ""
-    units: dict[str, Any] = dict(call.get("units") or {})
+    units: dict[str, Any] = with_time_unit(dict(call.get("units") or {}))
     definitions = {str(k): str(v) for k, v in dict(call.get("definitions") or {}).items()}
     used = _used({str(k): str(v) for k, v in rhs.items()}, definitions)
     names = ["t", *map(str, rhs), *(str(p) for p in call.get("parameters") or {} if str(p) in used and str(p) not in rhs)]
@@ -474,4 +535,4 @@ def unstated_units(call: Mapping[str, Any]) -> str:
             "its value is given in, and \"1\" for a plain number. The equations are checked with them.")
 
 
-__all__ = ["DISAGREE", "NOT_STATED", "UnitsDisagree", "check_units", "parse_unit", "quantities_of_one", "states_units", "unstated_units", "without_arguments"]
+__all__ = ["DISAGREE", "NOT_STATED", "UnitsDisagree", "asked_times", "check_units", "parse_unit", "quantities_of_one", "states_units", "unstated_units", "with_time_unit", "without_arguments"]

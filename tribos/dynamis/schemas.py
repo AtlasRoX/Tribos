@@ -55,6 +55,10 @@ class DynamisSimulateOdeInput(ToolInput):
         default=None,
         description="End the run at the first time after the start at which this expression of the states becomes zero, e.g. 'y' for landing or 'T - 40' for reaching 40. The final values are those at that moment. t_span has to be long enough.",
     )
+    report_at: list[float] | None = Field(
+        default=None, max_length=20,
+        description="Times within t_span, in its unit, at which the result gives the value of every state, e.g. [1.0, 600.0].",
+    )
     model_name: str | None = Field(
         default=None,
         description="Optional built-in preset name (harmonic_oscillator, damped_oscillator, lorenz, lotka_volterra, van_der_pol, sir, pendulum, rc_circuit, rlc_circuit). A preset takes only its own parameters, e.g. damped_oscillator: omega, zeta (not m, c, k); for others leave it out and give rhs.",

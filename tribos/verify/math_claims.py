@@ -501,6 +501,18 @@ INEQUALITIES_MAP = {
 }
 
 
+def _means_ohms(text: str) -> bool:
+    r"""Whether every \Omega of a text stands behind a number ("0.757\ \Omega"), where it is the unit, and never as a name."""
+    uses = list(re.finditer(r"\\Omega(?![A-Za-z])|Ω", text))
+    return bool(uses) and all(re.search(r"(?:\d|\\(?:text|mathrm)\s*\{\s*[kMmµμ]\s*\}|\{)(?:\\[ ,;:!]|[~\s])*$", text[max(0, m.start() - 20): m.start()])
+                              and not re.match(r"\s*(?:_|\^|=|\()", text[m.end():]) for m in uses)
+
+
+def _ohms(tokens: list[Tok]) -> list[Tok]:
+    return [replace(t, kind="word", value="Ω") if t.value == "Omega" and k and tokens[k - 1].kind == "num" else t
+            for k, t in enumerate(tokens)]
+
+
 def _split_pmod(tokens: list[Tok]) -> tuple[list[Tok], list[Tok] | None]:
     for idx, tok in enumerate(tokens):
         if tok.kind == "cmd" and tok.value in ("pmod", "pod"):
@@ -1206,6 +1218,38 @@ def _half_a_unit(t: _Term, value: complex) -> float:
     return 0.5 * abs(value) / number if number and value else 0.5
 
 
+def _grouped_divisor(tokens: list[Tok]) -> list[Tok]:
+    """Tokens with "/2\\pi" and "/2\\sqrt{k m}" as "/(2\\pi)" and "/(2\\sqrt{k m})", as they are usually meant; [] when there is none."""
+    out: list[Tok] = []
+    i, found = 0, False
+    while i < len(tokens):
+        out.append(tokens[i])
+        root = [t.value for t in tokens[i + 1:i + 4]]
+        if tokens[i].value != "/" or len(root) < 2 or tokens[i + 1].kind != "num" or root[1] not in ("pi", "π", "sqrt"):
+            i += 1
+            continue
+        end = i + 3
+        if root[1] == "sqrt":
+            depth = 0
+            while end < len(tokens):
+                depth += {"{": 1, "}": -1}.get(tokens[end].value, 0)
+                end += 1
+                if depth <= 0:
+                    break
+        out += [Tok("sym", "("), *tokens[i + 1:end], Tok("sym", ")")]
+        i, found = end, True
+    return out if found else []
+
+
+def _rounded_integer(t: _Term, other: _Term) -> bool:
+    """Whether a whole number of three digits or more is a rounded result: "43.3(5.16) = 223", "pi^2 (4 x 10^4) N = 395 kN".
+    Between whole numbers without a unit it is exact."""
+    if t.ulp is not None or not t.integer_literal or other.ulp is not None or other.integer_literal:
+        return False
+    digits = next((tok.value for tok in t.source if tok.kind == "num"), "")
+    return _digits(digits) >= 3 and bool(other.decimals or t.unit or t.size)
+
+
 def _first_use(name: str, tokens: list[Tok]) -> int:
     """Where a formula first writes a symbol (its first letter or Greek name)."""
     return next((i for i, t in enumerate(tokens)
@@ -1274,6 +1318,16 @@ class _Term:
     converted: bool = False  # `expr` is the number of `size`: the parser cannot read this term without its units
     source: list[Tok] = field(default_factory=list)  # the tokens it was read from
     celsius: bool = False  # the number is in degrees Celsius, or a value worked out from one that is
+
+
+# The letter i as a quantity, mostly a current: its rate, its course in time, or a value it has. "i^2 = -1" is none of these.
+_I_IS_A_QUANTITY = re.compile(
+    r"\\d?frac\s*\{\s*(?:d|\\mathrm\{d\})\s*i\s*(?:\([^()]{0,4}\))?\s*\}\s*\{\s*(?:d|\\mathrm\{d\})\s*t|\\dot\s*\{?\s*i(?![A-Za-z])|"
+    r"(?<![A-Za-z\\])(?:di/dt|i\s*\(\s*(?:t|0)\s*\)|i\s*(?:=|\\approx)\s*-?\d)")
+
+
+# A heading about one moment or stage: "the speed at t = 1.0 s", "after 600 s", "the final steady state".
+_NAMES_A_MOMENT = re.compile(r"(?i)(?<![A-Za-z])t\s*=\s*\d|\b(?:after|at)\s+[\d.]+\s*(?:ms|s|min|h|days?|years?)\b|\b(?:final|initial|steady|peak|starting)\b")
 
 
 class _Auditor:
@@ -1411,6 +1465,8 @@ class _Auditor:
             or any(canonical_name(s) == "i" for s in self.unknowns)
             or any(d.get("parameter") == "i" for d in (prob.get("definitions") or ()) if isinstance(d, dict))
             or "i" in (prob.get("assumptions") or ())
+            or "i" in getattr(self, "changing", ())
+            or bool(_I_IS_A_QUANTITY.search(getattr(self, "document", "") or ""))
             or bool(re.search(r"\b(?:non[\s-]?negative\s+integer|positive\s+integer|integer|natural|index)\s+i\b|\bi\s+(?:is|in|a|as|be|to\s+be)\s+(?:an?\s+)?(?:non[\s-]?negative\s+integer|positive\s+integer|integer|natural|index)\b", self.query or "", re.I))
             or (prob.get("domain") in ("integer", "nonnegative_integer", "positive_integer", "real") and str(self.env.var) in ("i", "t"))
         )
@@ -1502,6 +1558,8 @@ class _Auditor:
         printed = [t.ulp for t in (a, b) if t.ulp is not None]
         if rel == "approx":
             printed += [_half_a_unit(t, v) for t, v in ((a, lv), (b, rv)) if t.ulp is None and t.integer_literal]
+        else:
+            printed += [_half_a_unit(t, v) for t, v, other in ((a, lv, b), (b, rv, a)) if _rounded_integer(t, other)]
         size = max(1.0, scale) if lv == 0 or rv == 0 else scale  # a result of zero has no size of its own
         floor = (1e-6 if integral else 1e-9) * size
         coef_abs, coef_rel = self._number_rounding(a, b, integral)
@@ -1555,7 +1613,13 @@ class _Auditor:
             single = {i: n for i, n in _rounded_decimals(t.source).items() if _digits(t.source[i].value) <= 1}
             if t.ulp is None and single:
                 more += self._moved_by(t, single, -5) or 0.0  # down: a divisor moves its result further
-            value = self._number_of(t.source) if t.integer_literal and _rounded_decimals(other.source) else None
+            # "1.2 x 333.2/(48 x 10.56) = 0.7892": four digits look like a result that was rounded
+            long = {i: len(tok.value.split(".")[1]) for i, tok in enumerate(t.source)
+                    if tok.kind == "num" and "." in tok.value and _digits(tok.value) >= 4 and i not in _rounded_decimals(t.source)}
+            if t.ulp is None and long:
+                more += self._moved_by(t, long) or 0.0
+            whole = t.integer_literal and (_rounded_decimals(other.source) or (other.decimals and (t.unit or t.size)))
+            value = self._number_of(t.source) if whole else None
             if value is not None:
                 more += min(_half_a_unit(t, value), 5e-3 * abs(value))
         return more
@@ -1664,6 +1728,10 @@ class _Auditor:
             status, detail = self._compare_sizes(a, b, rel, status, detail)
         if status == FAILED:
             status, detail = self._other_scale(a, b, rel, detail)
+        if status == FAILED and rel in ("eq", "approx"):
+            grouped = [replace(self.term(toks), text=t.text) if (toks := _grouped_divisor(t.source)) else t for t in (a, b)]
+            if (grouped[0] is not a or grouped[1] is not b) and self._compare(*grouped, rel)[0] == PASSED:
+                return INCONCLUSIVE, "a slash before a product can be read in two ways; it holds with the whole product as the divisor"
         if a.log10_expr is None and b.log10_expr is None:
             return status, detail
         alt_a = replace(a, expr=a.log10_expr) if a.log10_expr is not None else a
@@ -1966,6 +2034,18 @@ class _Auditor:
                    and {status, self.compare(left, right, rel)[0]} == {PASSED, FAILED}
                    for source, printed, left, right in exact)
 
+    def _is_start_value(self, t: _Term) -> bool:
+        r"""Whether a side is "\omega(0)" of a quantity that changes with time: its value at the start, not \omega times 0."""
+        return ([tok.value for tok in t.source[1:]] == ["(", "0", ")"] and t.source[0].kind == "cmd"
+                and canonical_name(t.source[0].value) in self.changing)
+
+    def _integrates_a_course(self, expr: sp.Expr) -> bool:
+        r"""Whether an integral over time holds a quantity that changes with time, written without "(t)": in
+        "\int_0^{600} V i \, dt" the i is not the starting current the text gave a value to."""
+        return any(canonical_name(s.name) in self.changing and s not in integral.variables
+                   for integral in expr.atoms(sp.Integral) if any(v.name in ("t", "tau") for v in integral.variables)
+                   for s in integral.function.free_symbols)
+
     def _compare(self, a: _Term, b: _Term, rel: str) -> tuple[str, str]:
         if a.expr is None or b.expr is None:
             return INCONCLUSIVE, f"not parsed: {(a.error or b.error)[:80]}"
@@ -1978,6 +2058,10 @@ class _Auditor:
             return INCONCLUSIVE, f"could not be evaluated ({type(exc).__name__})"
         if _has_undefined(left) or _has_undefined(right):
             return "equation", "refers to a function not defined yet"
+        if self._is_start_value(a) or self._is_start_value(b):
+            return "equation", "a value at the start, which no other statement gives"
+        if self._integrates_a_course(a.expr) or self._integrates_a_course(b.expr):
+            return "equation", "the integral runs over a quantity that changes with time, of which one value is known"
         extra_abs, extra_rel = self.env.precision_of(a.expr, b.expr)
         fl, fr = left.free_symbols, right.free_symbols
         integral = left.has(sp.Integral) or right.has(sp.Integral)
@@ -2513,7 +2597,7 @@ class _Auditor:
                 # parameter value, not a restatement. Not comparable with the earlier value, and not rebound.
                 continue
             if (i == 1 and head and head[0] in ("symbol", "function") and rel in ("eq", "approx") and self._is_bound(head)
-                    and self._another_instant(head, st) and self.compare(self._snapshot(head, a), b, rel)[0] == FAILED):
+                    and self._another_instant(head, st, b) and self.compare(self._snapshot(head, a), b, rel)[0] == FAILED):
                 # "stopping at y = 0 ... where the height is y = 25.218 m": y at two instants, not two claims on one value.
                 (self.env.values if head[0] == "symbol" else self.env.funcs).pop(canonical_name(head[1]), None)
                 defined = head
@@ -2536,6 +2620,8 @@ class _Auditor:
             if status == FAILED and i == 1 and len(terms) == 2 and rel in ("eq", "approx") and self._gives_the_start(a, b):
                 status, detail = INCONCLUSIVE, _ANOTHER_MOMENT
             if status == FAILED and i == len(rels) and rel in ("eq", "approx") and self._unit_in_the_text(a, b, st):
+                status, detail = PASSED, ""
+            if status == FAILED and i == len(rels) and rel in ("eq", "approx") and self._said_in_another_unit(a, b, st.unit):
                 status, detail = PASSED, ""
             if quantified is None and rel in ("lt", "gt", "le", "ge") and self._rounding_decides(terms, rels, i, status):
                 status, detail = INCONCLUSIVE, "true or false only because a computed value was rounded"
@@ -2706,9 +2792,16 @@ class _Auditor:
                 return True
         return False
 
-    def _another_instant(self, head: tuple[str, str, tuple[sp.Symbol, ...]], st: _Statement) -> bool:
+    def _another_instant(self, head: tuple[str, str, tuple[sp.Symbol, ...]], st: _Statement, value: _Term) -> bool:
         """A name that changes with time is stated again, and not for the same time as before."""
         c = canonical_name(head[1])
+        if (self.changing and c not in self.changing and head[0] == "symbol" and c not in self.env.params
+                and value.expr is not None and value.expr.is_number and c in self.env.values and self.env.values[c].is_number):
+            # "n = 3382 rpm" in the part about t = 1 s and "n = 3203 rpm" in the part about 600 s: the speed again, under a
+            # name that no equation of the answer differentiates.
+            bound = self.env.bound_heading.get(c)
+            here = (st.context or "").split(" · ")[0]
+            return bool(here and bound and here != bound and (_NAMES_A_MOMENT.search(here) or _NAMES_A_MOMENT.search(bound)))
         if c not in self.changing or (head[0] == "function" and c not in self.env.at_one_moment):
             return False  # a constant, or a function whose formula the answer gives
         before, now = self.instants.get(c), instant(st.lead, st.after)
@@ -2825,7 +2918,21 @@ class _Auditor:
         left, right = (_as_complex(t.expr) if t.expr is not None else None for t in (a, b))
         if size is None or left is None or right is None or not right:
             return False
-        return abs(left - right * size) <= max((b.ulp or 0.0) * size, 5e-4 * abs(right * size))
+        whole = min(0.5 * size, 5e-3 * abs(right * size)) if b.integer_literal else 0.0
+        return abs(left - right * size) <= max((b.ulp or 0.0) * size, 5e-4 * abs(right * size), whole)
+
+    @staticmethod
+    def _written_unit(t: _Term) -> str:
+        """The unit written behind the number of a term, also one that the parser passes over ("rad/s")."""
+        return t.unit or next((tok.value.strip() for before, tok in zip(t.source, t.source[1:])
+                               if before.kind == "num" and tok.kind == "word"), "")
+
+    def _said_in_another_unit(self, a: _Term, b: _Term, unit: str) -> bool:
+        """"180.8 rad = 28.78 revolutions": two plain values, the second in a unit that the parser does not read."""
+        left, right = (_as_complex(t.expr) if t.expr is not None and t.expr.is_number else None for t in (a, b))
+        size = factor(unit) if unit and self._written_unit(a) and not b.unit else None
+        return bool(size and left is not None and right is not None
+                    and math.isclose(left.real, right.real * size, rel_tol=1e-3))
 
     def _another_setting(self, name: str, new: _Term, st: _Statement) -> bool:
         """"Q_h = 60 kW" of the question's process and "Q_h = 28.45 kW" as the power it asks for: one letter for two
@@ -2892,6 +2999,13 @@ class _Auditor:
             exact = next((t for t in reversed(terms[1:]) if t.expr is not None and t.ulp is None and not t.decimals), None)
             if exact is not None and not (value.expr.is_number and self._unknowns(exact, exact)):
                 value = exact
+        size = factor(unit) if unit and not value.unit and value.expr is not None and value.expr.is_number else None
+        if size is not None and not math.isclose(size, 1.0):
+            # "omega = 333.2 rad/s = 3182 rpm": the formulas of the answer use the value in the base unit.
+            in_base = next((t for t in terms[1:] if t is not value and factor(self._written_unit(t)) == 1.0
+                            and t.expr is not None and t.expr.is_number), None)
+            if in_base is not None:
+                value, unit = in_base, self._written_unit(in_base)
         c = canonical_name(name)
         expr = value.expr
         self._since_label.add(c)
@@ -3381,6 +3495,9 @@ def _part_sections(response: str, query: str) -> list[str]:
     return [p for p in pieces if p.strip()]
 
 
+_OF_A_LETTER_RE = re.compile(r"(?<![\\\w])([A-Za-z])\(([A-Za-z])\)")
+
+
 def audit_answer(
     response: str,
     query: str = "",
@@ -3398,7 +3515,10 @@ def audit_answer(
     if record is None:
         record = build_result_record(query, tool_results)
     if changing is None:
-        changing = frozenset(changing_names(response or "", query or "") | places(query or ""))
+        changing = changing_names(response or "", query or "")
+        # R(T) of a winding that heats up is another number at every moment, as T is
+        changing |= {m[1] for m in _OF_A_LETTER_RE.finditer(f"{query}\n{response}") if m[2] in changing and m[1] != m[2]}
+        changing = frozenset(changing | places(query or ""))
     sections = _part_sections(response or "", query or "")
     if sections:
         # A numbered multi-part question ("1. critical points ... 3. the minimum on x + y = 1 ... 4. the heat
@@ -3461,6 +3581,7 @@ def audit_answer(
             auditor.unknowns.add(canonical_name(defn["parameter"]))
 
     auditor.names = names
+    in_ohms = auditor.physical and _means_ohms(md)
     statements: list[_Statement] = []
     case_marks = _case_marks(md, auditor.cases)
     for pos, body, in_table in sorted(_segments(md) + _plain_segments(md)):
@@ -3494,7 +3615,7 @@ def audit_answer(
 
         try:
             tokens = celsius_tokens(name_tokens(tokenize(mark_names(body, names)), names), auditor.physical)
-            tokens = _split_letter_products(_join_continuations(tokens), names)
+            tokens = _split_letter_products(_join_continuations(_ohms(tokens) if in_ohms else tokens), names)
         except Exception:  # noqa: BLE001
             continue
         if any(t.kind == "cmd" and t.value == "forall" for t in tokens) and any(

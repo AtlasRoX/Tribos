@@ -73,7 +73,7 @@ class AxiomCalculusInput(ToolInput):
         ...,
         description="Calculus operation: diff, integrate, limit, series, or sum",
     )
-    variable: str = Field(default="x", min_length=1, max_length=64, description="Variable of differentiation/integration/limit/summation")
+    variable: str | None = Field(default=None, min_length=1, max_length=64, description="Variable of differentiation/integration/limit/summation; x, or the only name in the expression, when omitted")
     order: int = Field(default=1, ge=1, le=20, description="Derivative order or series expansion order")
     lower: str | None = Field(default=None, description="Lower bound for definite integration or summation")
     upper: str | None = Field(default=None, description="Upper bound for definite integration or summation")

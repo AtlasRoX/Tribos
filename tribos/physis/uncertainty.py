@@ -173,7 +173,8 @@ def propagate_uncertainty(
     autofill_constants: bool = True,
 ) -> dict[str, Any]:
     """Propagate uncertainty through an expression using linear GUM, Monte Carlo, or both."""
-    expr = safe_parse_expr(expression)
+    # A given variable is that quantity, also where SymPy has its own meaning for the name (E, I, N, S).
+    expr = safe_parse_expr(expression, local_dict={str(k): sp.Symbol(str(k)) for k in variables})
     free_syms = {str(s) for s in expr.free_symbols}
 
     # Normalize variables dict

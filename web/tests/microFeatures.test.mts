@@ -37,6 +37,8 @@ test("unit hints name the quantity, and a compound unit is not also read as its 
   assert.deepEqual(hints.map((h) => h.unit), ["N·s/m", "N/m", "N", "rad/s"]);
   assert.equal(hints[0].quantity, "damping coefficient");
   assert.deepEqual(unitHints("Explain why the sky is blue."), []);
+  assert.deepEqual(unitHints("Fit dN/dt = r N (1 − N/K) to my data."), [], "a variable called N is not a force");
+  assert.deepEqual(unitHints("a load of 10 kN at midspan").map((h) => h.quantity), ["force"]);
 });
 
 const VALUES = [

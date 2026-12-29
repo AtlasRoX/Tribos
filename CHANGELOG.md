@@ -2,6 +2,26 @@
 
 <!-- version list -->
 
+## v1.6.11 (2026-12-29)
+
+### Bug Fixes
+
+- **agents**: The question is read whole, and its simulations come with figures
+
+- **desktop**: Alt+F4 asks before it stops an answer
+
+- **export**: Tables, formulas and figures arrive whole in every format
+
+- **math**: Matrices, steep integrals, long roots and stated units are solved and checked
+
+- **verify**: Right results are no longer called contradicted
+
+- **web**: Charts, simulations, projects and settings are easier to read and use
+
+### Features
+
+- **providers**: Meta's Muse Spark models can answer
+
 ## v1.6.10 (2026-12-29)
 
 ### Bug Fixes

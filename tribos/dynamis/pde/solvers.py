@@ -77,6 +77,12 @@ class ConvergenceError(RuntimeError):
     """The solve failed or ran past its time limit."""
 
 
+def resolve_given(equation: str, parameters: dict[str, Any] | None) -> set[str]:
+    """The equation's own names of the parameters the caller gave."""
+    aliases = PARAMETER_ALIASES.get(equation, {})
+    return {aliases.get(str(name), str(name)) for name in parameters or {}}
+
+
 def resolve_parameters(equation: str, parameters: dict[str, Any] | None) -> dict[str, float]:
     """The equation's parameters: the caller's values (under any alias) over the defaults, plus any extra ones."""
     aliases = PARAMETER_ALIASES.get(equation, {})
@@ -588,6 +594,7 @@ __all__ = [
     "Problem",
     "StabilityError",
     "laplacian",
+    "resolve_given",
     "resolve_method",
     "resolve_parameters",
 ]

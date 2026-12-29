@@ -1,10 +1,27 @@
-/* A plot drawn for the question: shown in full with the answer (never collapsed), white plot paper on both themes. */
+/* A plot drawn for the question: shown in full with the answer (never collapsed). A user's own plot keeps white paper. */
 .plot {
   margin: 4px 0 12px;
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--bg-surface);
   overflow: hidden;
+}
+
+.sheets {
+  display: flex;
+  flex-direction: column;
+}
+
+.sheet {
+  background: #fff;
+}
+
+.own .sheet {
+  background: var(--bg-surface);
+}
+
+.sheet + .sheet {
+  border-top: 1px solid var(--border-subtle);
 }
 
 .image {
@@ -13,7 +30,18 @@
   max-width: 820px;
   height: auto;
   margin: 0 auto;
-  background: #fff;
+}
+
+/* Tribos' own line figures lie on the card, not on a white sheet: the white of the image takes the card's colour. In the
+   dark theme light and dark are exchanged first and the hues turned back. The saved file stays black on white. */
+.own .image {
+  mix-blend-mode: multiply;
+}
+
+:global([data-theme="dark"]) .own .image,
+:global(.dark) .own .image {
+  filter: invert(1) hue-rotate(180deg) brightness(1.12);
+  mix-blend-mode: screen;
 }
 
 .bar {
@@ -28,8 +56,14 @@
 .values {
   flex: 1 1 240px;
   min-width: 0;
-  font-family: var(--font-mono, ui-monospace, monospace);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
   font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
   color: var(--text-muted);
   overflow-wrap: anywhere;
 }

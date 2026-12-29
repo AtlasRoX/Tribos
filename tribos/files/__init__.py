@@ -95,6 +95,9 @@ def python_code(answer: str, artifacts: dict[str, Any]) -> str:
 
 
 def _cell_text(cell: str) -> str:
+    from ..export.math_text import math_as_plain_text
+
+    cell = math_as_plain_text(cell.replace("\\|", "|"))  # "$\\omega_0$" reads "ω₀" in a spreadsheet
     text = re.sub(r"\*\*(.*?)\*\*|__(.*?)__", lambda m: m.group(1) or m.group(2), cell.strip())
     return re.sub(r"`([^`]*)`", r"\1", text).strip()
 
@@ -106,7 +109,8 @@ def markdown_tables(answer: str) -> list[list[list[str]]]:
     for line in (answer or "").splitlines() + [""]:
         s = line.strip()
         if s.startswith("|") and s.count("|") >= 2:
-            cells = [_cell_text(c) for c in s.strip("|").split("|")]
+            row = s.removeprefix("|")
+            cells = [_cell_text(c) for c in re.split(r"(?<!\\)\|", row[:-1] if re.search(r"(?<!\\)\|$", row) else row)]
             if all(re.fullmatch(r":?-{2,}:?", c.replace(" ", "")) for c in cells if c):
                 continue  # the |---|---| separator
             current.append(cells)
@@ -115,6 +119,14 @@ def markdown_tables(answer: str) -> list[list[list[str]]]:
                 tables.append(current)
             current = []
     return tables
+
+
+def _as_number(cell: str) -> float | None:
+    """The value of a cell that is one number: "1,234.5" and "−3" are, "1,2" (two numbers, or a decimal comma) is not."""
+    text = cell.strip().replace("\u2212", "-")
+    if re.fullmatch(r"-?[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?", text):
+        text = text.replace(",", "")
+    return float(text) if re.fullmatch(r"-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?", text) else None
 
 
 def chart_blocks(answer: str, artifacts: dict[str, Any]) -> list[dict[str, Any]]:
@@ -152,8 +164,10 @@ def _xlsx(tables: list[list[list[str]]]) -> bytes:
         ws = wb.create_sheet(f"Table {i}")
         for r, row in enumerate(table, 1):
             for c, value in enumerate(row, 1):
-                number = re.fullmatch(r"-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?", value.replace(",", ""))
-                ws.cell(row=r, column=c, value=float(value.replace(",", "")) if number else value)
+                number = _as_number(value)
+                cell = ws.cell(row=r, column=c, value=number if number is not None else value)
+                if number is None:
+                    cell.data_type = "s"  # a text that starts with "=" is not a formula
         for cell in ws[1]:
             cell.font = Font(bold=True)
         for col in ws.columns:
@@ -223,7 +237,9 @@ def build_files(question: str, answer: str, kinds: list[str], *, artifacts: dict
     base = _slug(question.split("\n", 1)[0])
     files: list[tuple[str, str, bytes]] = []
     notes: list[str] = []
-    tables = markdown_tables(answer)
+    from ..export.answer_blocks import expand_ui_blocks
+
+    tables = markdown_tables(expand_ui_blocks(answer, {}))  # a table the answer shows as a card counts too
     for kind in kinds:
         try:
             if kind in ("docx", "pdf", "md", "ipynb"):

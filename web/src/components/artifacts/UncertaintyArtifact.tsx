@@ -7,7 +7,9 @@
 // histogram of the sampled output. The card draws the budget as bars so the dominant contributor is obvious.
 
 import React from "react";
+import { formulaText, unitText } from "@/lib/unitText";
 import { Sigma } from "lucide-react";
+import { innerTicks } from "@/lib/ticks";
 import { Card, Disclosure, Pill, Section, Stats, arr, fmt, isNum, str, styles } from "../agentic/ui";
 
 export type UncertaintyBudgetEntry = {
@@ -45,9 +47,11 @@ export type UncertaintyArtifactData = {
   autofilled_constants?: string[];
 };
 
-const W = 280;
-const H = 120;
-const M = { l: 30, r: 8, t: 8, b: 20 };
+const W = 600;
+const H = 200;
+const M = { l: 14, r: 14, t: 10, b: 26 };
+/** Wider than this, the drawing grows with the card and its axis text becomes larger than the headings. */
+const MAX_WIDTH = 640;
 
 /** The Monte Carlo histogram as an SVG path plus its bar tops, so the shape of the output is visible. */
 function Histogram({ counts, binEdges }: { counts: number[]; binEdges: number[] }) {
@@ -62,7 +66,6 @@ function Histogram({ counts, binEdges }: { counts: number[]; binEdges: number[] 
   return (
     <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Monte Carlo histogram of the propagated output">
       <line className={styles.axis} x1={M.l} y1={H - M.b} x2={W - M.r} y2={H - M.b} />
-      <line className={styles.axis} x1={M.l} y1={M.t} x2={M.l} y2={H - M.b} />
       {counts.map((c, i) => {
         const h = (c / maxCount) * (H - M.b - M.t);
         return (
@@ -79,12 +82,9 @@ function Histogram({ counts, binEdges }: { counts: number[]; binEdges: number[] 
           </rect>
         );
       })}
-      <text className={styles.axisText} x={M.l} y={H - 6}>
-        {fmt(lo, 3)}
-      </text>
-      <text className={styles.axisText} x={W - M.r} y={H - 6} textAnchor="end">
-        {fmt(hi, 3)}
-      </text>
+      {innerTicks(lo, hi, 5).map((v) => (
+        <text key={v} className={styles.axisText} x={x(v)} y={H - 8} textAnchor="middle">{fmt(v, 5)}</text>
+      ))}
     </svg>
   );
 }
@@ -97,20 +97,20 @@ export function UncertaintyArtifact({ data }: { data: unknown }) {
   const mc = d.monte_carlo && typeof d.monte_carlo === "object" ? d.monte_carlo : null;
   const warnings = arr<string>(d.warnings).filter((w) => typeof w === "string" && w);
   const constants = arr<string>(d.autofilled_constants).filter((c) => typeof c === "string" && c);
-  const unit = str(d.unit);
+  const unit = unitText(str(d.unit));
   const k = isNum(d.coverage_factor) ? d.coverage_factor : 2;
   const method = str(d.method) || "both";
   const interval = mc && Array.isArray(mc.interval_95) ? mc.interval_95 : [];
 
-  const headline = str(d.formatted) || `${fmt(d.nominal_value, 6)} ± ${fmt(d.expanded_uncertainty, 3)} ${unit}`.trim();
+  const headline = unitText(str(d.formatted)) || `${fmt(d.nominal_value, 6)} ± ${fmt(d.expanded_uncertainty, 3)} ${unit}`.trim();
   const stats = [
     { label: "Value", value: fmt(d.nominal_value, 6), sub: unit || undefined },
-    { label: `U (k=${k})`, value: fmt(d.expanded_uncertainty, 3), sub: unit || undefined },
+    { label: `Expanded uncertainty (k = ${k})`, value: fmt(d.expanded_uncertainty, 3), sub: unit || undefined },
     { label: "Standard uncertainty", value: fmt(d.standard_uncertainty, 3), sub: unit || undefined },
-    mc && isNum(mc.mean) ? { label: "MC mean", value: fmt(mc.mean, 6) } : null,
-    mc && isNum(mc.std) ? { label: "MC std", value: fmt(mc.std, 3) } : null,
+    mc && isNum(mc.mean) ? { label: "Monte Carlo mean", value: fmt(mc.mean, 6), sub: unit || undefined } : null,
+    mc && isNum(mc.std) ? { label: "Monte Carlo deviation", value: fmt(mc.std, 3), sub: unit || undefined } : null,
     mc && isNum(mc.skewness) ? { label: "Skewness", value: fmt(mc.skewness, 3) } : null,
-    mc && isNum(mc.n_samples) ? { label: "Samples", value: String(mc.n_samples) } : null,
+    mc && isNum(mc.n_samples) ? { label: "Samples", value: mc.n_samples.toLocaleString("en-US") } : null,
   ].filter((x): x is { label: string; value: string; sub?: string } => x != null);
 
   // The dominant contributor drives the tone of the bar chart: one input above 80% is worth flagging.
@@ -120,13 +120,13 @@ export function UncertaintyArtifact({ data }: { data: unknown }) {
     <Card
       icon={<Sigma style={{ width: 15, height: 15 }} />}
       title="Uncertainty propagation"
-      meta={`${method === "both" ? "linear + Monte Carlo" : method} · ${headline}`}
+      meta={headline}
       label="Propagated uncertainty"
       collapsible
       defaultOpen={false}
     >
       {stats.length > 0 && (
-        <Section title="Result" meta={str(d.expression) || undefined}>
+        <Section title="Result" meta={formulaText(str(d.expression)) || undefined}>
           <Stats items={stats} />
         </Section>
       )}
@@ -188,7 +188,7 @@ export function UncertaintyArtifact({ data }: { data: unknown }) {
                     <td className={styles.mono}>{str(b.variable) || "—"}</td>
                     <td className={styles.num}>
                       {fmt(b.value, 4)}
-                      {b.unit ? ` ${b.unit}` : ""}
+                      {b.unit ? ` ${unitText(b.unit)}` : ""}
                     </td>
                     <td className={styles.num}>{fmt(b.std_uncertainty, 4)}</td>
                     <td className={styles.num}>{fmt(b.sensitivity, 4)}</td>
@@ -208,13 +208,13 @@ export function UncertaintyArtifact({ data }: { data: unknown }) {
           hint="Distribution of the propagated output over the sampled inputs"
         >
           {mc.histogram && (
-            <div className={styles.plainChart}>
+            <div className={styles.plainChart} style={{ maxWidth: MAX_WIDTH }}>
               <Histogram counts={arr<number>(mc.histogram.counts)} binEdges={arr<number>(mc.histogram.bin_edges)} />
             </div>
           )}
           {method === "both" && isNum(d.standard_uncertainty) && isNum(mc.std) && (
             <p className={styles.note}>
-              First-order GUM standard uncertainty {fmt(d.standard_uncertainty, 3)} versus Monte Carlo {fmt(mc.std, 3)}.
+              Standard uncertainty by the linear method: {fmt(d.standard_uncertainty, 3)}. By Monte Carlo: {fmt(mc.std, 3)}.
             </p>
           )}
         </Section>

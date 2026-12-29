@@ -39,13 +39,14 @@ from app.backend.security import SecurityMiddleware, cors_origins, insecure_allo
 from tribos.agentic import config as agent_config
 from tribos.config import get_bool, validate_environment
 from tribos.config.settings import get_float, get_int
+from tribos.utils import json_safe
 from tribos.utils.llm.llm_factory import (
     default_model,
     get_supported_models,
     is_allowed_model,
     usable_key,
 )
-from tribos.utils.llm.providers import all_providers, available, bind_key
+from tribos.utils.llm.providers import all_providers, available, bind_key, key_problem
 from tribos.utils.memory import get_research_memory_engine
 
 logging.basicConfig(level=logging.INFO)
@@ -393,6 +394,8 @@ def check_caller_api_key(value: str | None) -> str | None:
         return None
     if usable_key(value) is None:
         raise ValueError("The API key looks like a placeholder; supply a real key or leave it empty.")
+    if problem := key_problem(value):
+        raise ValueError(problem)
     return value.strip()
 
 
@@ -976,7 +979,7 @@ async def chat_endpoint(req: ChatRequest, user_id: str = Depends(get_current_use
             dataset_ids=req.dataset_ids or [],
             **_agent_kwargs(req, interactive=False),
         )
-        return orch_res.to_dict()
+        return json_safe.plain(orch_res.to_dict())
 
     except Exception as e:
         request_id = uuid.uuid4().hex[:12]
@@ -1000,26 +1003,9 @@ async def sse_frames(queue: "asyncio.Queue[dict[str, Any]]", heartbeat_s: float)
         except TimeoutError:
             yield ": ping\n\n"
             continue
-        yield f"data: {json.dumps(ev, default=_json_safe)}\n\n"
+        yield f"data: {json_safe.dumps(ev)}\n\n"
         if ev.get("type") in ("done", "error"):
             return
-
-
-def _json_safe(value: Any) -> Any:
-    """A value plain json cannot encode: a NumPy scalar or array from a tool (a numpy.bool_ in one result made the
-    "done" event fail, so the finished answer never reached the browser), a set, a date; else its text."""
-    item = getattr(value, "item", None)
-    if callable(item) and getattr(value, "shape", None) == ():
-        return item()  # NumPy scalar (bool_, int64, float64) -> Python bool / int / float
-    tolist = getattr(value, "tolist", None)
-    if callable(tolist):
-        return tolist()  # NumPy array
-    if isinstance(value, (set, frozenset, tuple)):
-        return list(value)
-    isoformat = getattr(value, "isoformat", None)
-    if callable(isoformat):
-        return isoformat()
-    return str(value)
 
 
 def _release_once(user_id: str, client_request_id: str | None = None) -> Callable[[], None]:

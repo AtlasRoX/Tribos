@@ -18,7 +18,12 @@ export interface PlotData {
   stdout?: string;
   figures?: PlotFigure[];
   seconds?: number;
+  /** "simulation": drawn from a simulation's own trajectory, not by a script for a plot request. */
+  source?: string;
 }
+
+/** Figures Tribos draws itself: lines on white in known colours, which the dark theme can show on its own surface. */
+const OWN_FIGURES = new Set(["simulation", "fit"]);
 
 const ICON = { width: 14, height: 14 } as const;
 
@@ -59,22 +64,20 @@ export function PlotArtifact({ data }: { data: PlotData }) {
   };
 
   return (
-    <figure className={styles.plot}>
-      {figures.map((f, i) => (
-        // eslint-disable-next-line @next/next/no-img-element -- an inline data: URL; next/image cannot optimise it
-        <img
-          key={f.name || i}
-          className={styles.image}
-          src={`data:image/png;base64,${f.b64}`}
-          alt={figureLabel(f, i)}
-          loading="lazy"
-        />
-      ))}
+    <figure className={`${styles.plot} ${OWN_FIGURES.has(data.source || "") ? styles.own : ""}`}>
+      <div className={styles.sheets}>
+        {figures.map((f, i) => (
+          <div key={f.name || i} className={styles.sheet}>
+            {/* eslint-disable-next-line @next/next/no-img-element -- an inline data: URL; next/image cannot optimise it */}
+            <img className={styles.image} src={`data:image/png;base64,${f.b64}`} alt={figureLabel(f, i)} loading="lazy" />
+          </div>
+        ))}
+      </div>
       <figcaption className={styles.bar}>
         {values.length > 0 && (
-          <span className={styles.values} title="Values the plotting script printed">
-            {values.join(" · ")}
-          </span>
+          <ul className={styles.values} aria-label="Values read from the figure">
+            {values.map((v, i) => <li key={i}>{v}</li>)}
+          </ul>
         )}
         <span className={styles.actions}>
           {data.code && (

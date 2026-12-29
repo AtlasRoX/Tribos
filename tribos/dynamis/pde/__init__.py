@@ -27,6 +27,7 @@ from .solvers import (
     ConvergenceError,
     Problem,
     StabilityError,
+    resolve_given,
     resolve_method,
     resolve_parameters,
 )
@@ -36,6 +37,7 @@ OUTPUT_POINTS_1D = 401  # x points of a 1D snapshot in the result
 OUTPUT_POINTS_2D = 80  # points per axis of a 2D snapshot in the result
 MAX_SNAPSHOTS_2D = 11  # a 2D frame is up to 80x80 values, so fewer of them are kept
 MIN_POINTS = 5
+DEFAULT_POINTS = 101
 
 
 def _limits() -> dict[str, Any]:
@@ -171,6 +173,38 @@ def _conservation(setup: _Setup, problem: Problem, raw: dict[str, Any]) -> dict[
     return None
 
 
+# How far from a corner where two edge values differ the field is left out of the convergence study, in sides of the domain.
+CORNER_REACH = 0.15
+
+
+def _corner_jumps(data: BoundaryData, t: float) -> list[tuple[int, int]]:
+    """The corners (0 or 1 along x, 0 or 1 along y) where the values of two Dirichlet edges differ. The field jumps there,
+    so its largest error never falls with the grid, while it converges everywhere else."""
+    if data.grid.dimension != 2:
+        return []
+    fixed = {e: data.values(e, t) for e, kind in data.boundary.items() if kind == "dirichlet"}
+    size = max((float(np.max(np.abs(v))) for v in fixed.values()), default=0.0)
+    found = []
+    for i in (0, 1):
+        for j in (0, 1):
+            edges = (f"x{i}", f"y{j}")
+            if all(e in fixed for e in edges) and abs(fixed[edges[0]][-j] - fixed[edges[1]][-i]) > 1e-9 * size:
+                found.append((i, j))
+    return found
+
+
+def _away_from(corners: list[tuple[int, int]], grid: Grid, coarsest: Grid) -> np.ndarray:
+    """The nodes of the coarsest grid that lie away from those corners, marked on a nested finer one: every level is then
+    measured at the same places."""
+    x, y = np.meshgrid(*grid.axes, indexing="ij")
+    keep = np.zeros(grid.shape, dtype=bool)
+    keep[tuple(slice(None, None, round(c / f)) for c, f in zip(coarsest.spacing, grid.spacing, strict=True))] = True
+    reach = CORNER_REACH * min(hi - lo for lo, hi in grid.domain)
+    for i, j in corners:
+        keep &= np.hypot(x - grid.domain[0][i], y - grid.domain[1][j]) >= reach
+    return keep
+
+
 def _probes(probe_at: list[Any] | None, grid: Grid, snapshots: list[np.ndarray]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for position in probe_at or []:
@@ -201,7 +235,7 @@ def solve_pde(
     boundary: dict[str, Any] | str | None = None,
     boundary_values: dict[str, Any] | None = None,
     t_span: Any = (0.0, 1.0),
-    num_points: int = 101,
+    num_points: int = DEFAULT_POINTS,
     num_times: int = 21,
     method: str | None = None,
     dt: float | None = None,
@@ -237,8 +271,11 @@ def solve_pde(
     cap = limits["grid_1d"] if dim == 1 else limits["grid_2d"]
     if points < MIN_POINTS:
         raise ValueError(f"A grid needs at least {MIN_POINTS} points per axis, got {points}.")
-    if points**dim > cap:
-        raise ValueError(f"A {dim}D grid of {points} points per axis has {points**dim} points, over the cap of {cap}.")
+    largest = math.isqrt(cap) if dim == 2 else cap
+    fitted = dim == 2 and points == DEFAULT_POINTS and points > largest  # the default is meant for a line
+    if points > largest and not fitted:
+        raise ValueError(f"A {dim}D grid of {points} points per axis has {points**dim} points, over the cap of {cap}; "
+                         f"give num_points of at most {largest}.")
     policy = str(on_unstable or "adapt").strip().lower()
     if policy not in ("adapt", "refuse"):
         raise ValueError(f"on_unstable must be 'adapt' or 'refuse', got {on_unstable!r}.")
@@ -254,6 +291,8 @@ def solve_pde(
                          f"{', '.join(DEFAULT_PARAMETERS[name]) or 'none'}. Nothing was run. For heat conduction give alpha = k/(rho*cp).")
     scheme = resolve_method(name, method)
     edges = normalise_boundary(boundary, dim)
+    if fitted:  # the finest grid that has two nested coarser ones for the convergence study
+        points = largest - largest % 4 if any(periodic_axes(edges, dim)) else (largest - 1) // 4 * 4 + 1
     if name == "poisson":
         times = np.array([0.0])
     else:
@@ -275,6 +314,9 @@ def solve_pde(
     snapshots = [np.asarray(s, dtype=float) for s in raw["snapshots"]]
     grid = problem.grid
     warnings = list(problem.notes)
+    assumed = [f"{p} = {v:g}" for p, v in DEFAULT_PARAMETERS[name].items() if p not in resolve_given(name, parameters)]
+    if assumed:
+        warnings.append(f"Not given, so the default was used: {', '.join(assumed)}. The result is for that value.")
 
     # -- Convergence: the same problem on nested grids, the requested one among them --------------------------------
     counts = _study_levels(points, any(setup.periodic), dim, max(2, min(int(convergence_levels), limits["levels"])), cap)
@@ -307,10 +349,17 @@ def solve_pde(
             break
     if len(fields) >= 2:
         exact = [setup.exact_on(g, float(times[-1])) for g in level_grids] if setup.exact is not None else None
+        corners = _corner_jumps(problem.data, float(times[-1]))
         convergence = convergence_table(
             [g.shape[0] for g in level_grids], [g.spacing[0] for g in level_grids], fields, exact,
             [g.shape[0] for g in level_grids].index(points), int(raw.get("expected_order", 2)),
+            size=max(float(np.max(np.abs(s))) for s in snapshots) if name == "wave" else 0.0,
+            compared=[_away_from(corners, g, level_grids[0]) for g in level_grids] if corners else None,
         )
+        if corners:
+            note = (f"The edge values jump at {len(corners)} corner(s), where the field has no single value; the study leaves out the "
+                    f"nodes within {CORNER_REACH:.0%} of a side around them, and values read there are not verified.")
+            convergence["note"] = f"{convergence['note']} {note}".strip()
         if study_note:
             convergence["note"] = f"{convergence['note']} {study_note}".strip()
     else:

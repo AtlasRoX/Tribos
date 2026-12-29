@@ -27,6 +27,7 @@ from tribos.utils.llm.providers import (
     Provider,
     ProviderError,
     UnknownProviderError,
+    key_problem,
     usable_key,
 )
 
@@ -121,6 +122,8 @@ async def provider_models(
         key = providers.server_key(provider)
     if key is None and provider.needs_key:
         raise HTTPException(status_code=422, detail=f"Add the {provider.name} API key first.")
+    if problem := key_problem(key):
+        raise HTTPException(status_code=400, detail=problem)
     try:
         return {"models": await list_models(provider, key)}
     except KeyRefusedError as exc:

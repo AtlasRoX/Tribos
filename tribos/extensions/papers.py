@@ -59,6 +59,15 @@ def _read(dataset_id: str) -> tuple[dict[str, Any] | None, Any]:
     except Exception as exc:  # noqa: BLE001
         return None, ToolResult(success=False, tool_name="archivon_read_paper", error=f"The PDF could not be read "
                                 f"({type(exc).__name__}).", error_type=ErrorType.VALIDATION_ERROR)
+    pages = data["text"]
+    long = [str(p["page"]) for p in pages[:MAX_TEXT_PAGES] if len(p["text"]) > PAGE_TEXT_CHARS]
+    cut = [f"page{'s' if len(long) > 1 else ''} {', '.join(long)} after {PAGE_TEXT_CHARS} characters"] if long else []
+    if len(pages) > MAX_TEXT_PAGES:
+        cut.append(f"everything after page {pages[MAX_TEXT_PAGES - 1]['page']}")
+    if cut:
+        # Equations, parameters and results were taken from the whole paper; only the running text is shortened.
+        data["notes"] = [f"The page text is cut: {' and '.join(cut)}. What it does not show may still be in the paper.",
+                         *(data.get("notes") or [])]
     data["text"] = [{"page": p["page"], "text": p["text"][:PAGE_TEXT_CHARS], "ocr": p["ocr"]}
                     for p in data["text"][:MAX_TEXT_PAGES]]
     return {**(info or {}), **data}, None

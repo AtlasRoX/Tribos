@@ -16,7 +16,13 @@ import re
 from html import escape
 from typing import Any
 
-from ..verify.formal import find_lean, formal_enabled, formalise_and_check, shown_statement, wants_proof
+from ..verify.formal import (
+    find_lean,
+    formal_enabled,
+    formalise_and_check,
+    shown_statement,
+    wants_proof,
+)
 from .runtime import AgentPhase, PhaseOutcome, register_phase
 from .state import AgentState
 
@@ -165,6 +171,9 @@ class FormalProofPhase(AgentPhase):
                    "error": "Lean is not installed (set TRIBOS_LEAN_PATH, or put lean on PATH)."}
             state.artifacts["formal_proof"] = art
             state.mark_phase(PHASE_KEY, "skipped", "Lean is not installed")
+            if FORMAL_REQUEST_RE.search(question or ""):
+                state.scope_notes.append("The question asks for a machine-checked proof, but Lean is not installed on this computer, so no "
+                                         "formal check ran. Say this in one sentence and do not call the proof formally verified.")
             return PhaseOutcome(artifacts={"formal_proof": art})
 
         await state.step("agent_formal", "Formalising the proof in Lean 4", status="running", agent=AGENT_NAME)

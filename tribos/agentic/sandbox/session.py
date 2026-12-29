@@ -80,8 +80,11 @@ class PythonSession:
         error = _LINE_RE.sub(lambda m: f"{m.group(1)}{max(1, int(m.group(2)) - offset)}", error)
         if report.get("violations"):
             error = (error + "\n" + "; ".join(str(v) for v in report["violations"])[:600]).strip()
-        # A note about a line of the replayed cells was given with the cell it belongs to.
-        notes = list(dict.fromkeys(n["text"] for n in report.get("notes") or [] if n["line"] > offset))[:MAX_NOTES]
+        # A note about a line of the replayed cells was given with the cell it belongs to. Line 0 is the run as a whole
+        # (figures left out): given once.
+        given = {text for c in self.history for text in c.notes}
+        notes = list(dict.fromkeys(n["text"] for n in report.get("notes") or []
+                                   if n["line"] > offset or (n["line"] == 0 and n["text"] not in given)))[:MAX_NOTES]
         cell = CellResult(code=code, status=str(report.get("status") or "failed"), stdout=stdout, error=error[:4000],
                           seconds=float(report.get("seconds") or 0.0), result=report.get("result"),
                           figures=[f for f in (report.get("figures") or []) if isinstance(f, dict)], notes=notes)

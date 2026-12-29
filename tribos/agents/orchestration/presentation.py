@@ -23,7 +23,13 @@ from typing import Any
 from ...config.settings import get_bool
 from ...tools.registry import ToolResult
 from ...writer import fact_worker
-from ...writer.editor import EDITOR_SYSTEM_PROMPT, accept_edit, build_editor_request, copy_edit_enabled, guard_view
+from ...writer.editor import (
+    EDITOR_SYSTEM_PROMPT,
+    accept_edit,
+    build_editor_request,
+    copy_edit_enabled,
+    guard_view,
+)
 from ...writer.genui import build_answer_ui, sanitize_ui_blocks
 from ...writer.lint import clean_presentation, presentation_issues
 from ...writer.outline import outline_text, task_outline
@@ -56,12 +62,18 @@ def facts_cover_question(tool_results: dict[str, Any]) -> bool:
     return not (requested.get("rk4") and not data.get("rk4"))
 
 
+def fitted(tool_results: dict[str, Any]) -> bool:
+    """The model the question states was fitted to its data (tribos.agentic.fit): nothing is left to compute."""
+    return any(getattr(r, "success", False) and getattr(r, "tool_name", "") == "dynamis_fit_parameters"
+               and isinstance(r.data, dict) and r.data.get("converged") and r.data.get("parameter_estimates") for r in tool_results.values())
+
+
 def computations_cover_question(tool_results: dict[str, Any]) -> bool:
     """Whether code already computed and checked the question's computations: the solved initial-value problem of
     facts_cover_question, or finite number-theory results each verified a second way (tribos.writer.number_facts).
     The mathematics agent, the symbolic solver and a tool plan would only compute them again; the question's other
     parts (the status of an open problem) are still searched and checked against sources."""
-    if facts_cover_question(tool_results):
+    if facts_cover_question(tool_results) or fitted(tool_results):
         return True
     res = tool_results.get(COMPUTED_RESULTS)
     data = res.data if res is not None and getattr(res, "success", False) and isinstance(res.data, dict) else None

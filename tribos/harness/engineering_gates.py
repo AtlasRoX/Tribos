@@ -300,7 +300,56 @@ def _gives(value: float, unit: str, data: Any) -> bool:
     return trace(value, unit, outputs) is None
 
 
+_AT_TIME = re.compile(r"\b(?:at|after)\s+(?:t\s*=\s*|time\s+)?(\d+(?:\.\d+)?(?:e[-+]?\d+)?)\s*(ms|s|sec|seconds?|min|minutes?|h|hr|hours?)\b", re.I)
+_SECONDS = {"ms": 1e-3, "s": 1.0, "sec": 1.0, "second": 1.0, "seconds": 1.0, "min": 60.0, "minute": 60.0, "minutes": 60.0,
+            "h": 3600.0, "hr": 3600.0, "hour": 3600.0, "hours": 3600.0}
+
+
+def _after_the_end(quantity: str, data: Any) -> str:
+    """Why a run that a condition ended cannot give a value at the time the quantity names; "" when it can."""
+    stopped, asked = data.get("stopped") if isinstance(data, Mapping) else None, _AT_TIME.search(quantity)
+    if not isinstance(stopped, Mapping) or not isinstance(stopped.get("t"), (int, float)) or asked is None:
+        return ""
+    unit = _SECONDS.get(str((data.get("units") or {}).get("t") or "s").lower(), 1.0)
+    end, wanted = float(stopped["t"]) * unit, float(asked[1]) * _SECONDS[asked[2].lower()]
+    if wanted <= end * (1 + 1e-3):
+        return ""
+    return (f"the run ended at t = {end:.4g} s, when {stopped.get('when')}, and says nothing about t = {wanted:g} s. Run the next phase "
+            f"from the final values of this one, with a t_span that ends at t = {wanted:g} s")
+
+
 _TIME_UNITS = frozenset({"s", "ms", "min", "h", "d", "day", "days", "second", "seconds", "minutes", "hours", "hr"})
+
+
+_VALUE_TEXT = re.compile(r"[≈~=\s]*(?P<value>[-+−]?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)"
+                         r"(?:\s*[x×·*]\s*10\s*\^?\s*\{?(?P<power>[-+−]?\d+)\}?)?\s*(?P<unit>[^\d\s].*)?")
+
+
+def _as_number(row: dict[str, Any]) -> dict[str, Any]:
+    """The row with a value written as text ("28.1 mm", "1,250") as a number and its unit, so that it is compared like any
+    other. Text that is more than one value ("turbulent", "2 or 3") stays as it is."""
+    found = _VALUE_TEXT.fullmatch(row["value"].strip()) if isinstance(row.get("value"), str) else None
+    if found is None:
+        return row
+    unit = (found["unit"] or "").strip()
+    if unit and unit != "%" and _base(1.0, unit) is None:
+        return row
+    number = float(found["value"].replace(",", "").replace("−", "-")) * 10.0 ** int((found["power"] or "0").replace("−", "-"))
+    return {**row, "value": number, "unit": unit or row.get("unit")}
+
+
+def _single_values(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One row for each value: a row that lists several ([1.2, 3.4], {"x": 1.2}) is taken apart."""
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        value = row.get("value")
+        items = list(value.items()) if isinstance(value, Mapping) else list(enumerate(value, 1)) if isinstance(value, (list, tuple)) else []
+        if items and len(items) <= 12 and not any(isinstance(v, (Mapping, list, tuple)) for _key, v in items):
+            name = str(row.get("quantity") or "result")[:100]
+            out += [_as_number({**row, "quantity": f"{name} ({key})", "value": v}) for key, v in items]
+        else:
+            out.append(_as_number(row))
+    return out
 
 
 def _rows(value: Any) -> list[dict[str, Any]]:
@@ -313,7 +362,7 @@ def review_finish(finish: Mapping[str, Any], steps: Mapping[str, tuple[str, Any]
     question's numbered parts; simulation: the value asked for belongs to a system that changes in time, so a table or a
     unit check cannot give it."""
     out = Review()
-    rows = _rows(finish.get("results"))
+    rows = _single_values(_rows(finish.get("results")))
     if not steps:
         out.problems.append("No calculation has succeeded yet, so there is nothing to base a result on.")
         return out
@@ -353,6 +402,11 @@ def review_finish(finish: Mapping[str, Any], steps: Mapping[str, tuple[str, Any]
                 tool = steps[step][0]
         if wrong:
             out.problems.append(f"{name}: {wrong} ({step}).")
+            out.unconfirmed.append(name)
+            continue
+        late = _after_the_end(name, data)
+        if late:
+            out.problems.append(f"{name}: {late} ({step}).")
             out.unconfirmed.append(name)
             continue
         out.results.append(dict(row))

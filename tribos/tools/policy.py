@@ -28,7 +28,7 @@ _REVOCATION_RE = re.compile(
 
 # Negative trigger capturing the list of prohibited items/actions
 _TRIGGER_RE = re.compile(
-    r"(?i)\b(?:do\s*n[o']t|don't|no|without|avoid(?:ing)?|skip(?:ping)?|never)\s+(?P<body>[^.;!?\n]{1,160})"
+    r"(?i)\b(?:do\s*n[o'’]?t|no|without|avoid(?:ing)?|skip(?:ping)?|never)\s+(?P<body>[^.;!?\n]{1,160})"
 )
 
 _VERBS = r"(?:run(?:ning)?|use|using|invoke|invoking|call(?:ing)?|attempt(?:ing)?|execute|executing|with|perform(?:ing)?|conduct(?:ing)?)"
@@ -39,12 +39,66 @@ _FORMAL_ITEM = re.compile(
 _SEARCH_ITEM = re.compile(
     rf"(?i)\b(?:{_VERBS}\s+)?(?:the\s+web\s+|online\s+|internet\s+)?(?:web\s*search|internet\s+search|online\s+search|literature\s+search|paper\s+retrieval|external\s+search|search)\b"
 )
-_CODE_ITEM = re.compile(
-    rf"(?i)\b(?:{_VERBS}\s+)?(?:code(?:\s+execution)?|python(?:\s+code|\s+execution)?|sandboxed\s+code|scripts?)\b"
+_CODE_ITEM = re.compile(r"(?i)\b(?:code|python|scripts?)\b")
+_SIM_ITEM = re.compile(r"(?i)\b(?:simulations?|odes?)\b")
+
+# "code", "ODE" and "simulation" are also ordinary subjects of a problem ("do not linearise the ODE", "the building
+# code"). A ban is the rule and these are the exceptions: a ban that is missed runs a tool the user forbade.
+_PROBLEM_VERB = re.compile(
+    r"(?i)\b(?:(?:linear|discret|non-?dimensional)i[sz]|simplif|stop|end(?:ing)?\b|halt|terminat|interrupt|restart|neglect"
+    r"|ignor|overlook|forget|omit|skip|avoid|violat|break|exceed|chang|modif|alter|edit|replac|rewrit|reformulat"
+    r"|approximat|truncat|shorten|decoupl|follow|assum|confus|hesitat|afraid|only\b|just\b|solely\b|merely\b)"
 )
-_SIM_ITEM = re.compile(
-    rf"(?i)\b(?:{_VERBS}\s+)?(?:simulations?|odes?|dynamical\s+simulations?)\b"
+_TOOL_VERB = re.compile(
+    rf"(?i)\b(?:{_VERBS}|do|show|write|give|create|make|produce|provide|start|launch|generate|employ|utili[sz]e|rely|resort"
+    r"|apply|trigger|need)\b"
 )
+_OTHER_CODE = re.compile(
+    r"(?i)\b(?:building|design|safety|electrical|fire|seismic|construction|piping|boiler|vessel|welding|asme|aisc|colou?r"
+    r"|bar|error|fault|zip|postal|material|legal|national|local)\s+$"
+)
+_INSIDE_IT = re.compile(r"(?i)\b(?:in|during|throughout|within|into)\s+(?:the|this|that|my|your|an?)\s+(?:[\w-]+\s+)?$")
+_ABOUT_IT = re.compile(
+    r"(?i)^\s+(?:(?:time|duration|horizon|step|settings?|parameters?)\b|(?:past|beyond|longer|for\s+(?:more|longer))\b"
+    r"|(?:[\w-]+\s+)?(?:(?:is|are|was|were)\s+)?(?:given|stated|specified|mentioned)\b)"
+)
+_INNER_NEGATION = re.compile(r"(?i)\b(?:no|not|without|never)\b")
+
+
+def _names_tool(item: str, noun: re.Pattern[str], carried: bool) -> bool:
+    """Whether the item of a ban means the tool, not a subject of the problem. `carried`: a problem verb of the item
+    before still governs this one ("do not change the mass or the ODE")."""
+    for m in noun.finditer(item):
+        before = item[:m.start()]
+        negations = list(_INNER_NEGATION.finditer(before))
+        if negations:  # "do not neglect drag: no code" is a new ban
+            before = before[negations[-1].end():]
+        elif carried and not _TOOL_VERB.search(before):
+            continue
+        if not (_PROBLEM_VERB.search(before) or _OTHER_CODE.search(before) or _INSIDE_IT.search(before)
+                or _ABOUT_IT.search(item[m.end():])):
+            return True
+    return False
+
+
+def _banned(text: str) -> set[str]:
+    """The kinds of tool a text forbids: "formal", "search", "code", "simulation"."""
+    found: set[str] = set()
+    for m in _TRIGGER_RE.finditer(text):
+        if _ABSENCE_EXCLUDE.search(text[max(0, m.start() - 30):m.end() + 40]):
+            continue
+        carried = False
+        for item in re.split(r"[,;]|\b(?:or|nor|and)\b", m.group("body")):
+            item = item.strip()
+            if not item:
+                continue
+            found |= {kind for kind, pattern in (("formal", _FORMAL_ITEM), ("search", _SEARCH_ITEM)) if pattern.search(item)}
+            found |= {kind for kind, noun in (("code", _CODE_ITEM), ("simulation", _SIM_ITEM))
+                      if _names_tool(item, noun, carried)}
+            carried = not _INNER_NEGATION.search(item) and (
+                bool(_PROBLEM_VERB.search(item)) or (carried and not _TOOL_VERB.search(item)))
+    return found
+
 
 _EXPLICIT_OFF_FORMAL = re.compile(r"(?i)\b(?:formal\s+(?:prover|verification)|lean):\s*(?:off|disabled|no|false|none)\b")
 _EXPLICIT_OFF_SEARCH = re.compile(r"(?i)\b(?:web\s*search|search):\s*(?:off|disabled|no|false|none)\b")
@@ -160,31 +214,23 @@ def extract_tool_policy(
         if not isinstance(standing, str) or not standing.strip():
             continue
         s_unquoted = _QUOTED_RE.sub(" ", standing)
-        for m in _TRIGGER_RE.finditer(s_unquoted):
-            span_all = s_unquoted[max(0, m.start() - 30):min(len(s_unquoted), m.end() + 40)]
-            if _ABSENCE_EXCLUDE.search(span_all):
-                continue
-            body = m.group("body")
-            for item in re.split(r"[,;]|\b(?:or|nor|and)\b", body):
-                item = item.strip()
-                if not item:
-                    continue
-                if _FORMAL_ITEM.search(item):
-                    policy.prohibit_formal = True
-                    policy.formal_reason = "Formal prover disabled by standing instruction"
-                    policy.formal_source = "standing_instruction"
-                if _SEARCH_ITEM.search(item):
-                    policy.prohibit_search = True
-                    policy.search_reason = "Search disabled by standing instruction"
-                    policy.search_source = "standing_instruction"
-                if _CODE_ITEM.search(item):
-                    policy.prohibit_code = True
-                    policy.code_reason = "Code execution disabled by standing instruction"
-                    policy.code_source = "standing_instruction"
-                if _SIM_ITEM.search(item):
-                    policy.prohibit_simulation = True
-                    policy.simulation_reason = "Simulation disabled by standing instruction"
-                    policy.simulation_source = "standing_instruction"
+        banned = _banned(s_unquoted)
+        if "formal" in banned:
+            policy.prohibit_formal = True
+            policy.formal_reason = "Formal prover disabled by standing instruction"
+            policy.formal_source = "standing_instruction"
+        if "search" in banned:
+            policy.prohibit_search = True
+            policy.search_reason = "Search disabled by standing instruction"
+            policy.search_source = "standing_instruction"
+        if "code" in banned:
+            policy.prohibit_code = True
+            policy.code_reason = "Code execution disabled by standing instruction"
+            policy.code_source = "standing_instruction"
+        if "simulation" in banned:
+            policy.prohibit_simulation = True
+            policy.simulation_reason = "Simulation disabled by standing instruction"
+            policy.simulation_source = "standing_instruction"
 
     # Step 3: Parse current turn query (highest precedence)
     unquoted = _QUOTED_RE.sub(" ", query or "")
@@ -219,34 +265,24 @@ def extract_tool_policy(
         policy.simulation_source = "prompt"
 
     # Parse trigger phrases and coordinated lists
-    trigger_found_search = False
-    for m in _TRIGGER_RE.finditer(unquoted):
-        span_all = unquoted[max(0, m.start() - 30):min(len(unquoted), m.end() + 40)]
-        if _ABSENCE_EXCLUDE.search(span_all):
-            continue
-        body = m.group("body")
-        items = re.split(r"[,;]|\b(?:or|nor|and)\b", body)
-        for item in items:
-            item = item.strip()
-            if not item:
-                continue
-            if not policy.prohibit_formal and not revoked_formal and _FORMAL_ITEM.search(item):
-                policy.prohibit_formal = True
-                policy.formal_reason = "Formal prover disabled by user request"
-                policy.formal_source = "prompt"
-            if not revoked_search and _SEARCH_ITEM.search(item):
-                trigger_found_search = True
-                policy.prohibit_search = True
-                policy.search_reason = "Search disabled by user request"
-                policy.search_source = "prompt"
-            if not policy.prohibit_code and _CODE_ITEM.search(item):
-                policy.prohibit_code = True
-                policy.code_reason = "Code execution disabled by user request"
-                policy.code_source = "prompt"
-            if not policy.prohibit_simulation and _SIM_ITEM.search(item):
-                policy.prohibit_simulation = True
-                policy.simulation_reason = "Simulation disabled by user request"
-                policy.simulation_source = "prompt"
+    banned = _banned(unquoted)
+    trigger_found_search = "search" in banned and not revoked_search
+    if "formal" in banned and not policy.prohibit_formal and not revoked_formal:
+        policy.prohibit_formal = True
+        policy.formal_reason = "Formal prover disabled by user request"
+        policy.formal_source = "prompt"
+    if trigger_found_search:
+        policy.prohibit_search = True
+        policy.search_reason = "Search disabled by user request"
+        policy.search_source = "prompt"
+    if "code" in banned and not policy.prohibit_code:
+        policy.prohibit_code = True
+        policy.code_reason = "Code execution disabled by user request"
+        policy.code_source = "prompt"
+    if "simulation" in banned and not policy.prohibit_simulation:
+        policy.prohibit_simulation = True
+        policy.simulation_reason = "Simulation disabled by user request"
+        policy.simulation_source = "prompt"
 
     # If no trigger prohibited search in this prompt, check explicit opt-in (e.g. "search the web for X" when UI was off)
     if not trigger_found_search and _SEARCH_OPT_IN_RE.search(unquoted):

@@ -36,6 +36,7 @@ export function ChatRow({ inv, figure, active, running, projects, indent, handle
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(inv.title);
   const boxRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!menu) return;
@@ -52,6 +53,11 @@ export function ChatRow({ inv, figure, active, running, projects, indent, handle
       document.removeEventListener("keydown", onKey);
     };
   }, [menu]);
+
+  // The menu of a row near the bottom opens below the visible part of the list.
+  useEffect(() => {
+    if (menu) menuRef.current?.scrollIntoView({ block: "nearest" });
+  }, [menu, moving]);
 
   const close = () => {
     setMenu(false);
@@ -92,13 +98,13 @@ export function ChatRow({ inv, figure, active, running, projects, indent, handle
       )}
       {!editing && (
         <button type="button" className={`${styles.iconBtn} ${styles.rowMenuBtn} ${menu ? styles.rowMenuBtnOpen : ""}`}
-          style={{ width: 26, height: 26 }} onClick={() => setMenu((m) => !m)} aria-label={`Options for ${inv.title}`}
+          style={{ width: 26, height: 26 }} onClick={() => { setMoving(false); setMenu((m) => !m); }} aria-label={`Options for ${inv.title}`}
           aria-haspopup="menu" aria-expanded={menu}>
           <MoreHorizontal style={{ width: 16, height: 16 }} />
         </button>
       )}
       {menu && (
-        <div className={styles.menu} role="menu">
+        <div ref={menuRef} className={styles.menu} role="menu">
           {moving ? (
             <>
               <div className={styles.menuLabel}>Move to project</div>

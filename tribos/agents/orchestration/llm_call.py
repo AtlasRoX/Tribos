@@ -33,6 +33,16 @@ def budget_admits(run: RunContext, calls: int) -> bool:
     return not budget.optional_exhausted() and budget.max_llm_calls - budget.final_reserve_calls - budget.llm_calls >= calls
 
 
+def calls_left(run: RunContext, wanted: int) -> int:
+    """How many of `wanted` optional model calls the run still has room for."""
+    budget = _budget(run)
+    if budget is None:
+        return wanted
+    if budget.optional_exhausted():
+        return 0
+    return max(0, min(wanted, budget.max_llm_calls - budget.final_reserve_calls - budget.llm_calls))
+
+
 def _budget(run: RunContext) -> Any:
     return getattr(run.agent_state, "budget", None) if run.agent_state is not None else None
 

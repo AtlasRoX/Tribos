@@ -9,11 +9,12 @@ method nor tolerance agree only in what the equations determine. The check says 
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 import numpy as np
-from scipy import integrate
+
+from .pieces import solve_pieces
 
 # The second method for each first one: explicit for explicit, implicit for implicit, never the same.
 OTHER_METHOD = {"RK45": "DOP853", "RK23": "DOP853", "RK4": "DOP853", "DOP853": "LSODA", "RADAU": "LSODA", "BDF": "LSODA",
@@ -37,10 +38,14 @@ def differs(first: float, second: float, size: float = 0.0) -> bool:
 def second_integration(
     rhs: Callable[[float, np.ndarray], np.ndarray], initial: list[float], t_span: tuple[float, float], method: str,
     names: list[str], summary: Mapping[str, Mapping[str, float]], extrema: Mapping[str, Mapping[str, float]],
+    jumps: bool = False, switches: Sequence[float] = (), sizes: Any = 1.0,
 ) -> dict[str, Any]:
     """Compare the final values, and the extremes where the first run has a dense output, with a second run.
-    "agrees" is None when the second run did not finish in its limits; the first result is then unchecked, not wrong."""
+    "agrees" is None when the second run did not finish in its limits; the first result is then unchecked, not wrong.
+    sizes: what the absolute tolerance is multiplied by, per state, for states far smaller than 1."""
     other = OTHER_METHOD.get(str(method).upper(), "DOP853")
+    if jumps and other == "Radau":
+        other = "DOP853"  # Radau steps over a jump of the equations and would contradict a right result
     rtol, atol = TOLERANCES[other]
     report: dict[str, Any] = {"method": other, "rtol": rtol, "atol": atol, "agrees": None, "differences": []}
     deadline, calls = time.monotonic() + MAX_SECONDS, 0
@@ -53,21 +58,24 @@ def second_integration(
         return rhs(t, y)
 
     try:
-        run = integrate.solve_ivp(limited, t_span, initial, method=other, rtol=rtol, atol=atol, dense_output=True)
+        run = solve_pieces(limited, t_span, initial, switches, method=other, rtol=rtol, atol=atol * np.asarray(sizes), dense_output=True)
     except Exception as exc:  # noqa: BLE001 - whatever stops the check, the first result stands unchecked
         report["note"] = "the second run took too long" if isinstance(exc, _TooLong) else f"the second run failed: {str(exc)[:160]}"
         return report
     if not run.success or not np.isfinite(run.y).all():
         report["note"] = f"the second run failed: {str(run.message)[:160]}"
         return report
+    from .engine import _dense_times
+
     largest = 0.0
+    looked_at = _dense_times(run.sol, float(t_span[0]), float(t_span[1]), 20_001)
     for i, name in enumerate(names):
         low, high = summary[name]["min"], summary[name]["max"]
         size = max(abs(low), abs(high))
         rows = [("final", summary[name]["final"], float(run.y[i, -1]))]
         grid = extrema.get(name, {}).get("dense_grid_points")
         if grid:
-            dense = run.sol(np.linspace(t_span[0], t_span[1], int(grid)))[i]
+            dense = run.sol(looked_at)[i]
             rows += [("min", extrema[name]["dense_min"], float(np.min(dense))),
                      ("max", extrema[name]["dense_max"], float(np.max(dense)))]
         for what, first, second in rows:

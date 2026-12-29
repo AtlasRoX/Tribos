@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import builtins
+import csv
 import hashlib
 import json
 import logging
@@ -36,6 +37,7 @@ from .models import (
     DatasetRecord,
     ResolvedAttachment,
 )
+from .plain_table import AmbiguousTable, write_plain_table
 from .validators import (
     ValidationFailure,
     validate_hdf5,
@@ -62,6 +64,7 @@ _MB = 1024 * 1024
 _ORPHAN_AGE_S = 3600
 _MANIFEST = "manifest.json"
 _PART = "upload.part"
+_PLAIN = "plain.part"
 _ANALYSIS = "data.h5ad"
 
 Chunks = Iterable[bytes] | AsyncIterable[bytes]
@@ -316,6 +319,7 @@ class DatasetStore:
 
             final = ds_dir / f"original{ext}"
             derived_sha: str | None = None
+            plain: Path | None = None
             try:
                 if kind == DatasetKind.HDF5:
                     summary = await asyncio.to_thread(validate_hdf5, part)
@@ -325,9 +329,15 @@ class DatasetStore:
                     summary = await asyncio.to_thread(validate_pdf, part)
                 elif kind == DatasetKind.TABLE:
                     out_h5ad = (ds_dir / _ANALYSIS) if ext in (".csv", ".tsv") else None
+                    notes = await asyncio.to_thread(self._plain, part, ds_dir / _PLAIN, ext) if out_h5ad else []
+                    if notes:
+                        plain = ds_dir / _PLAIN
                     summary, derived_sha = await asyncio.to_thread(
-                        validate_table, part, ext, provenance.table_orientation, out_h5ad
+                        validate_table, plain or part, ext, provenance.table_orientation, out_h5ad
                     )
+                    if notes:
+                        summary = summary.model_copy(update={"warnings": [
+                            "This file was read as follows: " + "; ".join(notes) + ".", *summary.warnings]})
                 else:
                     raise DatasetStoreError(415, f"Unsupported file type '{ext}'.", "unsupported_type")
             except ValidationFailure as exc:
@@ -347,13 +357,24 @@ class DatasetStore:
                 provenance=provenance,
                 validation=summary,
             )
-            await asyncio.to_thread(self._commit, user_id, ds_dir, part, final, record)
+            await asyncio.to_thread(self._commit, user_id, ds_dir, part, final, record, plain)
             return record
         except BaseException:
             shutil.rmtree(ds_dir, ignore_errors=True)
             raise
 
-    def _commit(self, user_id: str, ds_dir: Path, part: Path, final: Path, record: DatasetRecord) -> None:
+    @staticmethod
+    def _plain(part: Path, target: Path, ext: str) -> list[str]:
+        """Write a table with other separators, decimal commas, remarks or another encoding as a plain one; what differed."""
+        try:
+            return write_plain_table(part, target, ext)
+        except AmbiguousTable as exc:
+            raise ValidationFailure("ambiguous_separator", f"This table cannot be read reliably. {exc}") from exc
+        except (UnicodeError, csv.Error, OSError, IndexError) as exc:
+            logger.info("A table was left as uploaded: %s", exc)
+            return []
+
+    def _commit(self, user_id: str, ds_dir: Path, part: Path, final: Path, record: DatasetRecord, plain: Path | None = None) -> None:
         with self._user_lock(user_id):
             if len(self.list(user_id)) >= max_datasets():
                 raise DatasetStoreError(507, f"Dataset limit reached ({max_datasets()} per user); delete one first.", "quota_exceeded")
@@ -361,6 +382,9 @@ class DatasetStore:
                 raise DatasetStoreError(
                     507, f"Upload storage quota ({total_cap_bytes() // _MB} MB per user) exceeded.", "quota_exceeded"
                 )
+            if plain is not None:  # every reader opens `final`; the file as uploaded is kept beside it
+                os.replace(part, final.with_name(f"uploaded{final.suffix}"))
+                part = plain
             os.replace(part, final)
             _write_json_atomic(ds_dir / _MANIFEST, record.model_dump(mode="json"))
 

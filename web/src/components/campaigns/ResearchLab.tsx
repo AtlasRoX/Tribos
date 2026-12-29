@@ -18,7 +18,7 @@ import { UiBlockView } from "@/components/genui/GenUI";
 import { normalizeBlock, type UiBlock } from "@/lib/genui";
 import { errorMessage, type AuthHeaders } from "@/services/apiClient";
 import {
-  TIER_LABEL, fetchProjectFile, fetchThesis, formatDuration, isActive, loopProgress, type Campaign, type Finding,
+  TIER_LABEL, emptyViewText, fetchProjectFile, fetchThesis, formatDuration, isActive, loopProgress, phaseText, type Campaign, type Finding,
   type ResearchRound, type ResearchTest, type ThesisFormat,
 } from "@/services/campaignService";
 import styles from "./ResearchLab.module.css";
@@ -33,15 +33,12 @@ export interface ResearchLabProps {
   onResume: () => void;
   onDelete: () => void;
   onCopyLink: () => void;
-  onContinue: (instruction: string) => Promise<void>;
+  /** Resolves with false when the server refused; the text then stays in its field. */
+  onContinue: (instruction: string) => Promise<boolean>;
 }
 
 type Tab = "overview" | "findings" | "proofs" | "thesis" | "literature" | "activity";
 
-const PHASE: Record<string, string> = {
-  review: "Reading the literature", charter: "Writing the research plan", inputs: "Waiting for your answer", testing: "Running experiments",
-  judging: "Judging the evidence", thesis: "Writing the thesis", done: "Finished",
-};
 const STOP: Record<string, string> = {
   concluded: "Conclusion reached: every deliverable is settled.",
   stagnated: "Stopped: recent rounds made no progress.",
@@ -85,7 +82,6 @@ function LeanStatement({ f }: { f: Finding }) {
 function LoopOrbit({ c }: { c: Campaign }) {
   const rounds = roundsOf(c);
   const tests = c.charter?.tests ?? [];
-  const phase = c.loop?.phase ?? "review";
   const live = isActive(c);
   const size = 236;
   const cx = size / 2;
@@ -94,7 +90,7 @@ function LoopOrbit({ c }: { c: Campaign }) {
   const testRound = (t: ResearchTest) => rounds.findIndex((r) => r.tests.includes(t.id));
   const progress = loopProgress(c);
   return (
-    <figure className={styles.orbit} aria-label={`Research loop: ${rounds.length} round(s), ${PHASE[phase] ?? phase}`}>
+    <figure className={styles.orbit} aria-label={`Research loop: ${rounds.length} round(s), ${phaseText(c)}`}>
       <svg viewBox={`0 0 ${size} ${size}`} role="img">
         <circle cx={cx} cy={cx} r={cx - 6} className={styles.orbitHalo} />
         {Array.from({ length: rings }, (_, i) => {
@@ -124,8 +120,8 @@ function LoopOrbit({ c }: { c: Campaign }) {
       </svg>
       <figcaption>
         {live && <span className={styles.pulseDot} aria-hidden="true" />}
-        {c.loop?.stop_reason ? (STOP[c.loop.stop_reason] ?? c.loop.stop_reason) : (PHASE[phase] ?? phase)}
-        {rounds.length > 0 && ` · round ${rounds.length}`}
+        {c.loop?.stop_reason ? (STOP[c.loop.stop_reason] ?? c.loop.stop_reason) : phaseText(c)}
+        {rounds.length > 0 && `, round ${rounds.length}`}
       </figcaption>
     </figure>
   );
@@ -187,7 +183,7 @@ function Overview({ c, onFinding }: { c: Campaign; onFinding: (id: string) => vo
     return (
       <div className={styles.emptyNote}>
         <FlaskConical aria-hidden="true" />
-        <p>{c.loop?.phase === "review" ? "Reading the literature first. The research plan (deliverables, hypotheses and tests) appears here next." : "Writing the research plan…"}</p>
+        <p>{emptyViewText(c, "plan")}</p>
       </div>
     );
   }
@@ -238,7 +234,7 @@ function Overview({ c, onFinding }: { c: Campaign; onFinding: (id: string) => vo
           {tests.map((t) => (
             <li key={t.id} className={styles[`t_${t.status}`] ?? ""}>
               <span className={styles.tStatus} aria-label={t.status}>
-                {t.status === "running" ? <Loader2 className={styles.spin} /> : t.status === "passed" ? <Check /> : t.status === "blocked" ? <X /> : <span className={styles.dotSm} />}
+                {t.status === "running" && isActive(c) ? <Loader2 className={styles.spin} /> : t.status === "passed" ? <Check /> : t.status === "blocked" ? <X /> : <span className={styles.dotSm} />}
               </span>
               <span className={styles.tId}>{t.id}</span>
               <span className={styles.tKind}>{t.kind}</span>
@@ -257,8 +253,8 @@ function Overview({ c, onFinding }: { c: Campaign; onFinding: (id: string) => vo
               <li key={r.round}>
                 <details>
                   <summary>
-                    <b>Round {r.round}</b> · {r.tests.length} test(s) · {r.finished_at ? (r.concluded ? "conclusion reached" : r.progress ? "progress" : "no progress") : "running"}
-                    {r.seconds ? ` · ${formatDuration(r.seconds)}` : ""}
+                    <b>Round {r.round}</b>, {r.tests.length} {r.tests.length === 1 ? "test" : "tests"}, {r.finished_at ? (r.concluded ? "conclusion reached" : r.progress ? "progress" : "no progress") : isActive(c) ? "running" : "not finished"}
+                    {r.seconds ? `, ${formatDuration(r.seconds)}` : ""}
                   </summary>
                   {r.analysis && <div className={styles.analysis}><MarkdownRenderer content={r.analysis} /></div>}
                 </details>
@@ -279,17 +275,19 @@ function FindingCard({ f, c, test, blocks, focus, backendUrl, authHeaders }: {
   const ref = useRef<HTMLElement>(null);
   const [codeOpen, setCodeOpen] = useState(false);
   useEffect(() => { if (focus) ref.current?.scrollIntoView({ behavior: "smooth", block: "center" }); }, [focus]);
+  const stopped = f.status === "running" && !isActive(c);
   const okCells = (f.cells ?? []).filter((x) => x.status === "ok");
   return (
     <article ref={ref} id={`finding-${f.id}`} className={`${styles.card} ${styles[`f_${f.status}`] ?? ""} ${focus ? styles.cardFocus : ""}`}>
-      <span className={styles.pin} aria-hidden="true" />
       <header className={styles.cardHead}>
         <span className={styles.fid}>{f.id}</span>
         <span className={styles.cardTitle}>{test?.title ?? f.test_id}</span>
         <TierSeal tier={f.tier} />
       </header>
-      <p className={styles.cardMeta}>{f.test_id} · {test?.kind ?? f.kind} · {f.status}{f.round ? ` · round ${f.round}` : ""}{f.seconds ? ` · ${formatDuration(f.seconds)}` : ""}</p>
-      {f.status === "running" ? (
+      <p className={styles.cardMeta}>{f.test_id} · {test?.kind ?? f.kind} · {stopped ? "stopped" : f.status}{f.round ? ` · round ${f.round}` : ""}{f.seconds ? ` · ${formatDuration(f.seconds)}` : ""}</p>
+      {stopped ? (
+        <p className={styles.muted}>This run was stopped before it gave a result. Resume runs it again.</p>
+      ) : f.status === "running" ? (
         <p className={styles.muted}><Loader2 className={styles.spin} /> running…</p>
       ) : (
         <>
@@ -519,7 +517,7 @@ export function ResearchLab(props: ResearchLabProps) {
       <header className={styles.hero}>
         <div className={styles.heroText}>
           <p className={styles.kicker}>
-            Research project · <code>{c.campaign_id}</code>
+            <code>{c.campaign_id}</code>
             <button type="button" className={styles.linkBtn} onClick={onCopyLink}>
               {linkCopied ? <Check /> : <Link2 />} {linkCopied ? "Copied" : "Copy link"}
             </button>
@@ -570,7 +568,7 @@ export function ResearchLab(props: ResearchLabProps) {
         {tab === "thesis" && <ThesisReader c={c} backendUrl={backendUrl} authHeaders={authHeaders} />}
         {tab === "literature" && (
           c.review?.response ? <div className={styles.paper}><MarkdownRenderer content={c.review.response} /></div>
-            : <div className={styles.emptyNote}><BookOpen aria-hidden="true" /><p>{c.review?.status === "failed" ? `The literature review failed (${c.review.error ?? "no answer"}); the plan was made from the goal alone.` : "The literature review is running."}</p></div>
+            : <div className={styles.emptyNote}><BookOpen aria-hidden="true" /><p>{emptyViewText(c, "literature")}</p></div>
         )}
         {tab === "activity" && (
           <ol className={styles.activity}>
@@ -601,7 +599,7 @@ export function ResearchLab(props: ResearchLabProps) {
           <textarea rows={3} value={next} maxLength={4000} onChange={(e) => setNext(e.target.value)} aria-label={questions.length > 0 ? "Your answer" : "Follow-up instruction"}
             placeholder={questions.length > 0 ? "e.g. The air enters at 25 °C." : "e.g. Extend the computation to 10^7 and test whether the variance grows like ln N."} />
           <button type="button" className={styles.btnPrimary} disabled={!next.trim() || busy}
-            onClick={() => void onContinue(next.trim()).then(() => setNext(""))}>
+            onClick={() => void onContinue(next.trim()).then((ok) => ok && setNext(""))}>
             {busy ? <Loader2 className={styles.spin} /> : <Play />} Continue research
           </button>
         </section>

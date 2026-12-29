@@ -31,6 +31,7 @@ from app.backend import warmup
 from app.backend.auth import get_current_user
 from app.backend.limits import RecentRequestIds
 from tribos.agentic.jobs import JOB_ID_RE, STATUSES, JobError, get_job_manager, public_job
+from tribos.utils import json_safe
 
 logger = logging.getLogger("tribos.backend.jobs")
 
@@ -125,7 +126,7 @@ async def get_job(job_id: str = JobIdPath, user_id: str = Depends(get_current_us
     job = get_job_manager().get(job_id, user_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
-    return public_job(job)
+    return json_safe.plain(public_job(job))
 
 
 @router.get("/{job_id}/events")
@@ -145,7 +146,7 @@ async def job_events(
         after = int(last_event_id)
     if not stream:
         events = manager.events(job_id, after=after, limit=limit)
-        return {"job_id": job_id, "events": events, "last_seq": events[-1]["seq"] if events else after}
+        return {"job_id": job_id, "events": json_safe.plain(events), "last_seq": events[-1]["seq"] if events else after}
 
     heartbeat = _heartbeat_s()
 
@@ -156,7 +157,7 @@ async def job_events(
                 if ev is None:
                     yield ": ping\n\n"
                     continue
-                yield f"id: {ev['seq']}\ndata: {json.dumps(ev, default=str)}\n\n"
+                yield f"id: {ev['seq']}\ndata: {json_safe.dumps(ev)}\n\n"
         finally:
             manager.detach_watcher(job_id)
 

@@ -5,6 +5,7 @@ import { saveFile } from "@/lib/saveFile";
 import { Disclosure, fmt, styles as ui } from "./agentic/ui";
 import styles from "./TrajectoryCharts.module.css";
 import { pathIndices } from "@/lib/decimate";
+import { niceTicks, tickText } from "@/lib/ticks";
 
 interface TrajectoryChartsProps {
   /** Sample times, ascending. */
@@ -19,30 +20,10 @@ interface TrajectoryChartsProps {
   overlay?: { t: number[]; series: Record<string, number[]> } | null;
 }
 
-const HEIGHT = 132;
+const HEIGHT = 168;
 const PAD = { top: 10, right: 12, bottom: 22, left: 48 };
 const MAX_PATH_POINTS = 600; // the path is drawn from at most this many samples; the crosshair uses them all
 const TABLE_ROWS = 41;
-
-/** Round tick values covering [lo, hi] (the outer ticks bound the data): about `count` steps of 1, 2, 2.5 or 5 x 10^n. */
-function niceTicks(lo: number, hi: number, count = 4): number[] {
-  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return [];
-  if (lo === hi) return [lo];
-  const raw = (hi - lo) / count;
-  const mag = 10 ** Math.floor(Math.log10(raw));
-  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw) ?? raw;
-  const out: number[] = [];
-  const end = Math.ceil(hi / step - 1e-9) * step;
-  for (let v = Math.floor(lo / step + 1e-9) * step; v <= end + step * 1e-9; v += step) out.push(Math.abs(v) < step * 1e-9 ? 0 : v);
-  return out;
-}
-
-function tickText(v: number): string {
-  if (v === 0) return "0";
-  const a = Math.abs(v);
-  if (a >= 1000 || a < 0.01) return v.toExponential(1).replace("e+", "e");
-  return String(Number(v.toPrecision(3)));
-}
 
 /** Index of the sample nearest to time `x` (t ascending). */
 function nearestIndex(t: number[], x: number): number {
@@ -206,7 +187,7 @@ function Chart({
         {name}
         {unit ? ` (${unit})` : ""}
         <span className={styles.range}>
-          {tickText(yMin)} to {tickText(yMax)}{unit ? ` ${unit}` : ""} · sampled
+          {tickText(yMin)} to {tickText(yMax)}{unit ? ` ${unit}` : ""}
         </span>
         <span className={styles.exports}>
           <button type="button" onClick={() => exportChart(svgRef.current, name, "svg")} title={`Save the ${name} chart as SVG`}>
@@ -310,7 +291,7 @@ export function TrajectoryCharts({ t, series, timeUnit = "s", units = {}, overla
           <table className={ui.table}>
             <thead>
               <tr>
-                <th scope="col" className={ui.num}>t ({timeUnit})</th>
+                <th scope="col" className={ui.num}>{timeUnit ? `t (${timeUnit})` : "t"}</th>
                 {names.map((n) => (
                   <th key={n} scope="col" className={ui.num}>{n}{units[n] ? ` (${units[n]})` : ""}</th>
                 ))}

@@ -37,7 +37,8 @@ export function jobTitle(j: JobSummary): string {
   return text || j.job_id;
 }
 
-function dateOf(v: unknown): Date | null {
+/** A time from the server (seconds, milliseconds or ISO text), or null. */
+export function dateOf(v: unknown): Date | null {
   if (v == null || v === "") return null;
   const d = typeof v === "number" ? new Date(v < 1e12 ? v * 1000 : v) : new Date(String(v));
   return Number.isNaN(d.getTime()) ? null : d;

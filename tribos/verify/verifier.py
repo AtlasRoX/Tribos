@@ -1560,6 +1560,21 @@ def _num_or_none(v: Any) -> float | None:
     return float(v)
 
 
+def _solved_apart_from_the_runs(tool_results: dict[str, Any]) -> list[float]:
+    """The numbers that a root search found, that a script printed, or that the engineering steps confirmed."""
+    out: list[float] = []
+    for res in (tool_results or {}).values():
+        data = getattr(res, "data", None)
+        if not getattr(res, "success", False) or not isinstance(data, dict):
+            continue
+        roots = data.get("roots")
+        out += [v for v in map(_num_or_none, roots.values() if isinstance(roots, dict) else roots if isinstance(roots, list) else ()) if v is not None]
+        out += [v for r in data.get("confirmed_results") or [] if isinstance(r, dict) and (v := _num_or_none(r.get("value"))) is not None]
+        printed = " ".join([str(data.get("stdout") or ""), *(str(c.get("stdout") or "") for c in data.get("cells") or [] if isinstance(c, dict))])
+        out += [float(n) for n in re.findall(r"(?<![\w.])\d+\.\d+(?:[eE][-+]?\d+)?", printed[:20_000])]
+    return out
+
+
 def simulation_variables(tool_results: dict[str, Any]) -> tuple[list[_SimVariable], bool, bool, float | None]:
     """(state variables of every simulated trajectory and fixed point, a time course ran, a fixed point was computed,
     the final time of the time course) from the structured Dynamis outputs."""
@@ -1624,7 +1639,7 @@ _STATE_NUMBER_RE = re.compile(
 
 # After the first number of an expression: an operator, a function, a bracket, or a letter that it multiplies. The asterisks
 # that end "**12.00**" or "*12.00*" are no operator.
-_GOES_ON = re.compile(r"(?:\s|\\[,;:! ])*(?:[/^+×·]|\*\s*[\d\\]|\*[A-Za-z(]|\*\*\d|-\s*[\d\\]|\\(?:cdot|times|ln|log|sqrt|d?frac|sin|cos|tan|exp|left)\b)|[A-Za-z(]")
+_GOES_ON = re.compile(r"(?:\s|\\[,;:! ])*(?:[/^+×·]|\*\s*[\d\\]|\*[A-Za-z(]|\*\*\d|-\s*[\d\\]|\\(?:cdot|times|ln|log|sqrt|d?frac|sin|cos|tan|exp|left)(?![A-Za-z]))|[A-Za-z(]")
 _DEGREES = re.compile(r"\s*(?:°(?!\s*[CFK])|\^\s*\{?\s*\\circ\s*\}?(?!\s*(?:\\(?:text|mathrm)\s*\{\s*)?[CF]\b)|(?:\\text\s*\{\s*)?deg(?:rees?)?\b)")
 _CELSIUS = re.compile(r"[\s$*]*(?:\\[,;:! ]\s*)*(?:°\s*C\b|\^\s*\{?\s*\\circ\s*\}?\s*\{?\s*(?:\\(?:text|mathrm|rm)\b\s*\{?)?\s*C\b)")
 _RATE_OF = re.compile(r"\\d{1,3}ot\s*(?:\{\s*)?$")
@@ -1646,9 +1661,21 @@ def _is_condition(before: str) -> bool:
     return re.search(r"\b(?:when|until|once|if|where)$", words) is not None
 
 
-def _given_in(query: str, value: float, unit_raw: str, declared: str = "") -> bool:
+def _in_unit(value: float, unit: str, wanted: str) -> float | None:
+    from ..physis.units import get_unit_registry
+
+    names = {"°C": "degC", "°F": "degF", "°": "deg", "Ω": "ohm", "rev/min": "rpm"}
+    try:
+        got = get_unit_registry().Quantity(value, names.get(unit, unit)).to(names.get(wanted, wanted))
+        return float(got.magnitude)
+    except Exception:  # noqa: BLE001 - another kind of quantity, or no unit
+        return None
+
+
+def _given_in(query: str, value: float, unit_raw: str, declared: str = "", ulp: float = 0.0) -> bool:
     """Whether the question itself states this value. `declared`: the unit of the variable in the run, for a value written
-    without one; a number of the question that has another unit, or none, is another quantity."""
+    without one; a number of the question that has another unit, or none, is another quantity. With `ulp`, the last place
+    of the value, the question may state it in another unit of the same kind: 3000 rpm for "omega = 314.16 rad/s"."""
     for m in _STATE_NUMBER_RE.finditer(query or ""):
         parts = number_parts(m.group(2))
         if parts is None or m.group(3):
@@ -1658,6 +1685,9 @@ def _given_in(query: str, value: float, unit_raw: str, declared: str = "") -> bo
         if unit_raw or declared:
             (u, scale), (mine, my_scale) = cased_unit_key(theirs), cased_unit_key(unit_raw or _DEGREE_NAMES.get(declared, declared))
             if u != mine:
+                same = _in_unit(given, theirs, unit_raw or declared) if ulp and theirs else None
+                if same is not None and value and abs(same - value) <= 0.55 * ulp:
+                    return True
                 continue
             given = given * scale / my_scale
         if abs(given - value) <= 1e-9 * max(abs(given), abs(value)):
@@ -2571,6 +2601,12 @@ class TribosVerifier:
             return 0, 0
         names = list(dict.fromkeys(v.name for v in variables))
         patterns = {n: _state_name_pattern(n) for n in names}
+        roots: dict[str, list[float]] = {}
+        for res in tool_results.values():
+            found = (getattr(res, "data", None) or {}).get("roots") if getattr(res, "success", False) else None
+            for n, r in found.items() if isinstance(found, dict) else ():
+                if (number := _num_or_none(r)) is not None:
+                    roots.setdefault(str(n), []).append(number)
         passed = failed = 0
         reported: set[tuple[str, float]] = set()
         code_spans = [(m.start(), m.end()) for m in re.finditer(r"```.*?```", text, re.S)]
@@ -2587,6 +2623,8 @@ class TribosVerifier:
                     continue
                 if _RATE_OF.search(text[max(0, m.start() - 24):m.start()]):
                     continue  # the x of "\dot x(0) = 45": the rate of x, not x
+                if re.search(r"[A-Za-z}]\s*(?:\\left)?\($", text[max(0, m.start() - 12):m.start()]) and re.match(r"\s*(?:\\right)?\)", text[m.end():]):
+                    continue  # the T of "R(T) = 0.50": what R depends on
                 line_start = text.rfind("\n", 0, m.start()) + 1
                 line_end = text.find("\n", m.end())
                 line = text[line_start: line_end if line_end >= 0 else len(text)]
@@ -2628,7 +2666,7 @@ class TribosVerifier:
                 value, ulp = parts
                 if sign:
                     value = -value
-                written = value  # as written, before the unit is converted
+                written, last_place = value, ulp  # as written, before the unit is converted
                 declared = next((v.unit for v in mine if v.unit), "")
                 if degrees:
                     if declared.lower() not in ("rad", "radian", "radians"):
@@ -2657,8 +2695,10 @@ class TribosVerifier:
                     if role == "range" and all(v.fixed_point for v in mine):
                         continue  # only the steady state was computed, and the answer does not call this value steady
                     asked = _is_condition(text[line_start:m.start()])
-                    if not ended and (role == "range" or asked) and _given_in(query, written, unit_raw, declared):
+                    if not ended and (role == "range" or asked) and _given_in(query, written, unit_raw, declared, last_place):
                         continue
+                    if not ended and role in ("range", "equilibrium") and any(abs(value - r) <= max(0.55 * ulp, 1e-9 * abs(r)) for r in roots.get(name, ())):
+                        continue  # the solution of another system: "the voltage for 3000 rpm"
                     if role == "initial" and (_STAGES.search(query) or _STAGES.search(text)) and self._state_verdict(mine, value, ulp, "final", False, exact=True) is None:
                         continue  # the state in which the next process starts
                 raw = f"{name}: {nm.group(0).strip()}"
@@ -2715,12 +2755,21 @@ class TribosVerifier:
             return
         names = list(dict.fromkeys(v.name for v in variables))
         patterns = [_state_name_pattern(n) for n in names]
+        ends = [x for v in variables for x in (v.final,) if x is not None]
+        solved = _solved_apart_from_the_runs(tool_results)
         for sentence in self._split_sentences(text):
+            stated = [float(n) for n in re.findall(r"(?<![\w.])\d+\.?\d*(?![\w.]*\d)", sentence) if len(n.replace(".", "").strip("0")) >= 3]
+            near = lambda a, bs: any(abs(a - b) <= 2e-3 * abs(b) for b in bs)  # noqa: E731
+            if any(near(x, solved) and not near(x, ends) for x in stated):
+                continue  # another step solved the steady state: its value is not the one at the end of a run
+            written = [(float(n), 0.55 * 10.0 ** -len(n.partition(".")[2])) for n in re.findall(r"(?<![\w.])\d+(?:\.\d+)?(?![\w.]*\d)", sentence)]
+            if len(stated) > 1 and not any(abs(x - end) <= max(ulp, 5e-3 * abs(end)) for x, ulp in written for end in ends):
+                continue  # none of its values is the end of a run ("$R \\approx 0.757$ and $T \\approx 151$" from the balance)
             if (
                 re.search(r"steady[\s\-]*state|equilibri(?:um|a)|fixed\s+point", sentence, re.IGNORECASE)
                 and re.search(r"\d", sentence)
                 and any(p.search(sentence) for p in patterns)
-                and not re.search(r"amplitude|response|oscillat\w*|periodic|limit\s+cycle|forced|driven|phase\s+lag", sentence, re.IGNORECASE)
+                and not re.search(r"amplitude|response|oscillat\w*|periodic|limit\s+cycle|forced|driven|phase\s+lag|still\s+approach\w*|not\s+yet", sentence, re.IGNORECASE)
                 and not _HEDGE_PATTERN.search(sentence)
                 and not _SUGGESTION_PATTERN.search(sentence)
             ):

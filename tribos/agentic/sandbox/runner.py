@@ -1328,9 +1328,11 @@ def _read_capped(path: str, limit: int, tail: bool = False) -> str:
 
 def result_notes(payload: dict[str, Any]) -> list[dict[str, Any]]:
     """What the sandbox noticed about the script's own calls: [{line, text}], kept apart from what the script printed."""
-    notes = payload.get("notes")
-    return [{"line": int(n["line"]), "text": str(n.get("text") or "")[:600]} for n in (notes if isinstance(notes, list) else [])[:40]
-            if isinstance(n, dict) and type(n.get("line")) is int]
+    notes, warnings = payload.get("notes"), payload.get("warnings")
+    found = [{"line": int(n["line"]), "text": str(n.get("text") or "")[:600]} for n in (notes if isinstance(notes, list) else [])[:40]
+             if isinstance(n, dict) and type(n.get("line")) is int]
+    # A figure that was left out or could not be saved belongs to no line.
+    return found + [{"line": 0, "text": str(w)[:600]} for w in (warnings if isinstance(warnings, list) else [])[:10]]
 
 
 def _empty(status: str, error: str | None, **extra: Any) -> dict[str, Any]:

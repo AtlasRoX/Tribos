@@ -4,12 +4,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod backend;
+mod closing;
 mod downloads;
 mod keys;
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use backend::{Backend, Endpoint, Runtime};
+use closing::Closing;
 use downloads::Downloads;
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, RunEvent, State, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
@@ -56,6 +59,11 @@ fn show_download(id: usize, app: AppHandle, downloads: State<'_, Downloads>) -> 
     app.opener().reveal_item_in_dir(path).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn set_answering(answering: bool, closing: State<'_, Closing>) {
+    closing.set_answering(answering);
+}
+
 fn is_page(url: &Url) -> bool {
     url.origin().ascii_serialization() == PAGE_ORIGIN
 }
@@ -87,13 +95,15 @@ fn main() {
         )
         .plugin(tauri_plugin_opener::init())
         .manage(Downloads::default())
+        .manage(Closing::default())
         .invoke_handler(tauri::generate_handler![
             backend_info,
             restart_backend,
             list_keys,
             set_key,
             open_data_folder,
-            show_download
+            show_download,
+            set_answering
         ])
         .setup(|app| {
             // Not %LOCALAPPDATA%\Tribos: that is where the per-user installer puts the program.
@@ -108,6 +118,7 @@ fn main() {
                 .title("Tribos")
                 .inner_size(1360.0, 860.0)
                 .min_inner_size(720.0, 520.0)
+                .disable_drag_drop_handler() // the page takes dropped files itself; Tauri's handler would swallow them
                 .decorations(false) // the page draws the window buttons (web/src/components/WindowControls.tsx)
                 .background_color(tauri::window::Color(5, 6, 15, 255)) // the dark theme's page colour: no white flash
                 .on_navigation(move |url| {
@@ -129,10 +140,22 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Vanish at once; the engine then finishes its writes unseen.
-            if window.label() == "main" && matches!(event, WindowEvent::CloseRequested { .. }) {
-                let _ = window.hide();
+            let WindowEvent::CloseRequested { api, .. } = event else { return };
+            if window.label() != "main" {
+                return;
             }
+            // Alt+F4 and the taskbar close the window without the page: it asks first while an answer is written.
+            if window.state::<Closing>().must_ask(Instant::now()) {
+                api.prevent_close();
+                if let Some(page) = window.app_handle().get_webview_window("main") {
+                    let _ = page.unminimize();
+                    let _ = page.set_focus();
+                    let _ = page.eval("window.dispatchEvent(new Event('tribos-close-asked'))");
+                }
+                return;
+            }
+            // Vanish at once; the engine then finishes its writes unseen.
+            let _ = window.hide();
         })
         .build(tauri::generate_context!())
         .expect("the Tribos window could not be created")

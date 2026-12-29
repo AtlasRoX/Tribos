@@ -170,9 +170,9 @@ def _evidence_xml(art: dict[str, Any]) -> str:
 def _misread_problem(spec: Any, query: str) -> bool:
     """A parse that misses the problem: a multiple-choice question read with its given values left out, or an
     "expression" that is one bare symbol with no equation to solve (an option letter, a variable name)."""
-    from ..agents.question_text import is_multiple_choice
+    from ..agents.question_text import has_answer_options
 
-    if spec.unaccounted and is_multiple_choice(query):
+    if spec.unaccounted and has_answer_options(query):
         return True
     expr = str(spec.expression or "").strip()
     return spec.kind in ("solve", "simplify") and not spec.equations and bool(re.fullmatch(r"[A-Za-z]", expr))

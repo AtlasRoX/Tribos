@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,7 @@ logger = logging.getLogger(__name__)
 
 MAX_PAGES_READ = 300
 _NEAR_EMPTY_CHARS = 40
+OCR_SECONDS = 40.0  # a scanned paper is read for this long, well inside the tool's own limit; the pages left out are named
 
 DOI_RE = re.compile(r"\b(10\.\d{4,9}/[^\s\"<>,;]+[^\s\"<>,;.)])", re.I)
 ARXIV_RE = re.compile(r"\barXiv:\s*(\d{4}\.\d{4,5}(?:v\d+)?)", re.I)
@@ -120,16 +122,58 @@ def _ocr_near_empty(path: Path, pages: list[dict[str, Any]]) -> list[str]:
 
         if not ocr.available():
             return [f"{len(empty)} page(s) have no text layer and OCR is not installed, so they were not read."]
-        from tribos.vision.reader import _pdf_pages
-
-        images = _pdf_pages(path.read_bytes())[0]
-        for p in empty:
-            if p["page"] - 1 < len(images):
-                p["text"] = ocr.read(images[p["page"] - 1]).markdown or ""
-                p["ocr"] = True
-        return [f"{len(empty)} page(s) were read with OCR; check their values against the PDF."]
+        read = _ocr_pages(path, empty)
     except Exception as exc:  # noqa: BLE001
+        logger.warning("OCR of a paper failed: %s", exc)
         return [f"{len(empty)} page(s) have no text layer; OCR failed ({type(exc).__name__})."]
+    notes = []
+    if read:
+        notes.append(f"{read} page(s) were read with OCR; check their values against the PDF.")
+    if read < len(empty):
+        rest = ", ".join(str(p["page"]) for p in empty[read:][:20]) + (", ..." if len(empty) - read > 20 else "")
+        notes.append(f"{len(empty) - read} page(s) without a text layer were not read, because OCR of the whole paper "
+                     f"takes too long: page {rest}.")
+    return notes
+
+
+def _ocr_text(result: Any) -> str:
+    """The recognised lines as a text layer would have them. The recogniser's Markdown joins lines into paragraphs and
+    spaces formulas out ("$\\mathrm { k } = 2 0 0$"), which the line patterns below do not match."""
+    lines = [line.text for line in result.lines] or re.sub(r"(?m)^#{1,6}\s+", "", result.markdown).splitlines()
+    return "\n".join(re.sub(r"\$+([^$]+)\$+", lambda m: _tidy_formula(m.group(1)), line) for line in lines)
+
+
+def _tidy_formula(tex: str) -> str:
+    out = re.sub(r"(?<=[\d.])\s+(?=[\d.])", "", tex.replace("~", " "))
+    out = re.sub(r"\\(?:mathrm|text|rm)\s*\{([^{}]*)\}", lambda m: re.sub(r"\s+", "", m.group(1)), out)
+    out = re.sub(r"\s*([{}^_])\s*", r"\1", out)
+    out = re.sub(r"\\frac\{d\s*(\w+)\}\{d\s*t\}", r"d\1/dt", out)
+    out = re.sub(r"\\times\s*(?=10\^)", "x ", out)
+    out = re.sub(r"\(\s*(\d+)\s*\)\s*$", r"(\1)", out)  # the equation number
+    return " ".join(re.sub(r"\\q?quad|\\[,;:!]", " ", out).split())
+
+
+def _ocr_pages(path: Path, pages: list[dict[str, Any]]) -> int:
+    """Read the given pages in order until OCR_SECONDS have passed; the number of pages read."""
+    import numpy as np
+    import pypdfium2 as pdfium
+
+    from tribos.vision import ocr
+    from tribos.vision.reader import _page_scale
+
+    deadline = time.monotonic() + OCR_SECONDS
+    doc = pdfium.PdfDocument(str(path))
+    try:
+        for done, p in enumerate(pages):
+            if done and time.monotonic() > deadline:
+                return done
+            page = doc[p["page"] - 1]
+            image = page.render(scale=_page_scale(*page.get_size())).to_pil().convert("RGB")
+            p["text"] = _ocr_text(ocr.read(np.ascontiguousarray(np.asarray(image)[:, :, ::-1]))) or p["text"]
+            p["ocr"] = True
+        return len(pages)
+    finally:
+        doc.close()
 
 
 def _clean_lines(text: str) -> list[str]:

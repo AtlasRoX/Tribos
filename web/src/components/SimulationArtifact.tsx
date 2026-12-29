@@ -5,12 +5,15 @@ import { Activity, Download } from "lucide-react";
 import { Card, Disclosure, ExtLink, Pill, Section, Stats, arr, fmt, isNum, str, styles as ui } from "./agentic/ui";
 import { changeText, checkSteadyState, largestChange } from "@/lib/simulationMath";
 import styles from "./SimulationArtifact.module.css";
+import { useApi } from "./ApiContext";
 import { TrajectoryCharts } from "./TrajectoryCharts";
 import { ExplorePanel } from "./simulation/ExplorePanel";
 
 interface SimulationArtifactProps {
   data?: Record<string, any> | null;
   scan?: Record<string, any> | null;
+  /** The run's figures are shown above the card: it then offers the controls and the numbers, not the same curves again. */
+  figuresShown?: boolean;
 }
 
 const PNG_PREFIX = /^data:image\/png;base64,[A-Za-z0-9+/=\s]+$/;
@@ -35,7 +38,8 @@ function downloadName(raw: unknown): string {
  * Dynamis numerical simulation card: ODE/BVP trajectories, state variables, fixed-point equilibria and Jacobian
  * eigenvalues, optimization results, and parameter sweeps.
  */
-export function SimulationArtifact({ data, scan }: SimulationArtifactProps) {
+export function SimulationArtifact({ data, scan, figuresShown = false }: SimulationArtifactProps) {
+  const api = useApi();
   if (!data && !scan) return null;
 
   const modelId = str(data?.model_id ?? data?.system ?? data?.name ?? data?.model_name);
@@ -53,6 +57,11 @@ export function SimulationArtifact({ data, scan }: SimulationArtifactProps) {
   // Output samples (where the solution is reported), not integrator steps: adaptive solvers choose their own steps.
   const samples = isNum(data?.n_points) ? data.n_points : times.length > 1 ? times.length : isNum(data?.steps) ? data.steps : null;
   const t0 = span && span.length === 2 && isNum(span[0]) ? span[0] : 0;
+  // Time in the unit the question gave; an equation without units has none ("0–100", not "0–100 s").
+  const givenUnits = (data?.units as Record<string, string> | undefined) || {};
+  const timeUnit = givenUnits.t && givenUnits.t !== "1" ? givenUnits.t : data?.units ? "" : "s";
+  const inTime = (text: string) => (timeUnit ? `${text} ${timeUnit}` : text);
+  const explorable = Boolean(api && data?.spec && typeof data.spec === "object" && data.spec.rhs);
   const adaptive = /^(?:RK45|RK23|DOP853|Radau|BDF|LSODA)$/i.test(backend);
   const tolerance = isNum(data?.rtol) ? `rtol ${data.rtol.toExponential(0)}` : "";
   const trajectories =
@@ -148,14 +157,14 @@ export function SimulationArtifact({ data, scan }: SimulationArtifactProps) {
     );
   }
   metaParts.push(adaptive ? `${backend} (adaptive step${tolerance ? `, ${tolerance}` : ""})` : backend);
-  if (duration !== null) metaParts.push(`${fmt(t0)}–${fmt(t0 + duration)} s`);
+  if (duration !== null) metaParts.push(inTime(`${fmt(t0)}–${fmt(t0 + duration)}`));
   if (samples !== null) metaParts.push(`${samples.toLocaleString()} samples`);
   const meta = metaParts.reduce<React.ReactNode[]>((acc, part, i) => (i === 0 ? [part] : [...acc, " · ", part]), []);
 
   return (
     <Card
       icon={<Activity className={styles.icon} style={{ width: 16, height: 16 }} />}
-      title="Numerical simulation & dynamical analysis"
+      title={figuresShown && explorable ? "Explore this simulation" : "Numerical simulation & dynamical analysis"}
       meta={meta}
       label="Numerical simulation and dynamical analysis"
       collapsible
@@ -183,9 +192,9 @@ export function SimulationArtifact({ data, scan }: SimulationArtifactProps) {
       <Stats
         items={[
           { label: "State variables", value: species.length || "—" },
-          ...(duration !== null ? [{ label: "Time span", value: `${fmt(t0)}–${fmt(t0 + duration)} s` }] : []),
+          ...(duration !== null ? [{ label: "Time span", value: inTime(`${fmt(t0)}–${fmt(t0 + duration)}`) }] : []),
           ...(samples !== null
-            ? [{ label: "Output samples", value: samples.toLocaleString(), sub: duration ? `(every ${fmt(duration / Math.max(1, samples - 1), 4)} s)` : undefined }]
+            ? [{ label: "Output samples", value: samples.toLocaleString(), sub: duration ? `(every ${inTime(fmt(duration / Math.max(1, samples - 1), 4))})` : undefined }]
             : []),
           ...(adaptive ? [{ label: "Solver", value: backend, sub: tolerance ? `(${tolerance})` : undefined }] : []),
           ...(ssCheck
@@ -194,7 +203,7 @@ export function SimulationArtifact({ data, scan }: SimulationArtifactProps) {
                   label: "Equilibrium",
                   value: ssReached ? "Reached" : ssUnknown ? "Incomplete" : "Not reached",
                   sub: ssReached
-                    ? `at ${fmt(duration)} s`
+                    ? `at ${inTime(fmt(duration))}`
                     : ssUnknown
                       ? `(${ssCheck.unmatched.length} missing)`
                       : `(${ssCheck.notReached.length} still changing)`,
@@ -220,7 +229,7 @@ export function SimulationArtifact({ data, scan }: SimulationArtifactProps) {
       />
 
       {plot ? (
-        <Section title="Trajectory" meta={duration !== null ? `0–${fmt(duration)} s` : undefined}>
+        <Section title="Trajectory" meta={duration !== null ? inTime(`0–${fmt(duration)}`) : undefined}>
           {/* eslint-disable-next-line @next/next/no-img-element -- data: URL from the solver */}
           <img
             src={plot}
@@ -228,18 +237,18 @@ export function SimulationArtifact({ data, scan }: SimulationArtifactProps) {
             className={styles.plot}
           />
         </Section>
-      ) : trajectories && times.length > 1 ? (
+      ) : trajectories && times.length > 1 && !explorable && !figuresShown ? (
         <Section title="Trajectory" meta="hover for values">
           <TrajectoryCharts
             t={times}
             series={trajectories}
-            timeUnit={(data?.units as Record<string, string> | undefined)?.t || "s"}
-            units={(data?.units as Record<string, string> | undefined) || {}}
+            timeUnit={timeUnit}
+            units={givenUnits}
           />
         </Section>
       ) : null}
 
-      {data?.spec && typeof data.spec === "object" && data.spec.rhs ? <ExplorePanel spec={data.spec} original={data} /> : null}
+      {explorable ? <ExplorePanel spec={data!.spec} original={data} timeUnit={timeUnit} /> : null}
 
       {species.length > 0 && hasAnyValues && (
         <Section

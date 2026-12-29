@@ -19,6 +19,7 @@ MIN_VARS = 2
 MAX_CELLS_X_GENES = 2_000_000_000
 MAX_TABLE_ROWS = 200_000
 MAX_TABLE_COLUMNS = 100_000
+_TIME_NAMES = ("t", "time", "elapsed", "elapsed_time", "seconds", "time_s")
 MAX_HDF5_OBJECTS = 200_000
 MAX_ZARR_FILES = 200_000
 MAX_SBML_ELEMENTS = 500_000
@@ -347,6 +348,28 @@ def infer_table_orientation(row_names: list[str], col_names: list[str]) -> tuple
     return None, basis
 
 
+def _unusable_cells(df: object) -> list[str]:
+    """Cells a later fit or plot would stop at: text in a time column, infinite values."""
+    import numpy as np
+    import pandas as pd
+
+    assert isinstance(df, pd.DataFrame)
+    notes: list[str] = []
+    for i, name in enumerate(df.columns):
+        column = df.iloc[:, i]
+        if re.sub(r"\s*[(\[].*$", "", str(name)).strip().lower() in _TIME_NAMES and not pd.api.types.is_numeric_dtype(column):
+            bad = column[pd.to_numeric(column, errors="coerce").isna() & column.notna()]
+            if len(bad) and len(bad) < len(column):  # a column of dates is not a slip in one cell
+                row = int(df.index.get_indexer([bad.index[0]])[0]) + 2
+                notes.append(f"The time column '{name}' holds text in row {row} ('{str(bad.iloc[0])[:40]}'); "
+                             "remove that row to fit or plot over time")
+    numeric = df.select_dtypes("number")
+    infinite = int(np.isinf(numeric.to_numpy(dtype=float)).sum()) if numeric.shape[1] else 0
+    if infinite:
+        notes.append(f"{infinite} infinite value(s); a fit cannot use them")
+    return notes
+
+
 def _generic_table(df: object, ext: str, path: Path, out_path: Path | None) -> tuple[ValidationSummary, str | None]:
     """An ordinary table: bounds checked, columns and types recorded, missing cells reported (not refused)."""
     import pandas as pd
@@ -362,6 +385,7 @@ def _generic_table(df: object, ext: str, path: Path, out_path: Path | None) -> t
     missing = int(df.isna().sum().sum())
     if missing:
         warnings.append(f"{missing} empty cell(s); they are kept as missing values, not zeros")
+    warnings += _unusable_cells(df)
     derived_sha: str | None = None
     if out_path is not None:
         shutil.copyfile(path, out_path)
@@ -372,6 +396,23 @@ def _generic_table(df: object, ext: str, path: Path, out_path: Path | None) -> t
                           dtypes={str(c): str(t) for c, t in list(df.dtypes.items())[:200]}, warnings=warnings),
         derived_sha,
     )
+
+
+def _workbook_notes(path: Path, df: object) -> list[str]:
+    """What a user should know about a workbook: only its first sheet is read, with its first row as the column names."""
+    import pandas as pd
+    from openpyxl import load_workbook
+
+    assert isinstance(df, pd.DataFrame)
+    notes = []
+    with open(path, "rb") as fh:  # opened here: openpyxl refuses the upload's temporary name
+        sheets = load_workbook(fh, read_only=True).sheetnames
+    if len(sheets) > 1:
+        notes.append(f"The workbook has {len(sheets)} sheets; only the first, '{sheets[0]}', is read. Upload another sheet as its own file.")
+    unnamed = sum(str(c).startswith("Unnamed:") for c in df.columns)
+    if unnamed and unnamed >= len(df.columns) - 1 and len(df.columns) > 1:
+        notes.append("The first row does not name the columns. Move the table to the top of the sheet, with the column names in row 1.")
+    return notes
 
 
 def validate_table(
@@ -401,6 +442,10 @@ def validate_table(
             raise ValidationFailure("matrix_too_large", f"Tables are limited to {MAX_TABLE_COLUMNS:,} columns.")
         if df.shape[1] == 0 or df.shape[0] == 0:
             raise ValidationFailure("table_unreadable", "The table has no data rows or columns.")
+        warnings = _workbook_notes(path, df) if ext == ".xlsx" else []
+        missing = int(df.isna().sum().sum())
+        if missing:
+            warnings.append(f"{missing} empty cell(s); they are kept as missing values, not zeros")
         cols = [str(c) for c in df.columns][:200]
         dtypes = {str(c): str(t) for c, t in list(df.dtypes.items())[:200]}
         derived_sha: str | None = None
@@ -414,6 +459,7 @@ def validate_table(
                 n_columns=int(df.shape[1]),
                 columns=cols,
                 dtypes=dtypes,
+                warnings=warnings,
             ),
             derived_sha,
         )
@@ -422,17 +468,15 @@ def validate_table(
     # Measurement tables retain their time column and signed states; they are not expression matrices.
     try:
         timecourse = pd.read_csv(path, sep=sep, nrows=MAX_TABLE_ROWS + 1)
-        has_time = any(str(c).strip().lower() in ("t", "time", "elapsed", "elapsed_time", "seconds", "time_s")
+        has_time = any(str(c).strip().lower() in _TIME_NAMES
                        for c in timecourse.columns)
-        if has_time:
-            if len(timecourse) > MAX_TABLE_ROWS or len(timecourse.columns) > MAX_TABLE_COLUMNS:
-                raise ValidationFailure("matrix_too_large", "The measurement table exceeds the upload limits.")
-            if len(timecourse) < 2 or len(timecourse.columns) < 2:
-                raise ValidationFailure("table_unreadable", "A time course needs at least two rows and two columns.")
-            if not all(pd.api.types.is_numeric_dtype(timecourse[c]) for c in timecourse):
-                raise ValidationFailure("non_numeric_values", "Measurement columns must contain numeric values.")
-            if not np.isfinite(timecourse.to_numpy(dtype=float)).all():
-                raise ValidationFailure("non_finite_values", "Measurements contain missing or non-finite values.")
+        if has_time and len(timecourse) > MAX_TABLE_ROWS:
+            raise ValidationFailure("matrix_too_large", "The measurement table exceeds the upload limits.")
+        if has_time and timecourse.shape[1] > MAX_TABLE_COLUMNS:
+            raise ValidationFailure("matrix_too_large", f"Tables are limited to {MAX_TABLE_COLUMNS:,} columns.")
+        # A log with a remark column or a gap is still a table: it is described below, with its gaps named, not refused.
+        if has_time and all(pd.api.types.is_numeric_dtype(timecourse[c]) for c in timecourse) and np.isfinite(
+                timecourse.to_numpy(dtype=float)).all():
             return ValidationSummary(format=ext.lstrip("."), n_rows=len(timecourse), n_columns=len(timecourse.columns),
                                      columns=[str(c) for c in timecourse],
                                      dtypes={str(c): str(t) for c, t in timecourse.dtypes.items()}), None

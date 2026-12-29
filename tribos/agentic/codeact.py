@@ -11,6 +11,7 @@ itself checked, and the evidence renderer says so.
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -18,7 +19,10 @@ from typing import Any
 from .budget import BudgetExhausted
 from .sandbox.session import PythonSession
 
-CODE_RE = re.compile(r"```(?:python|py)?[ \t]*\n(.*?)```", re.S | re.I)
+logger = logging.getLogger(__name__)
+
+CODE_RE = re.compile(r"```(?:python3?|py|ipython)?[ \t]*\r?\n(.*?)```", re.S | re.I)
+OPEN_BLOCK_RE = re.compile(r"```(?:python3?|py|ipython)[ \t]*\r?\n", re.I)
 FINAL_RE = re.compile(r"FINAL ANSWER:\s*(.*)", re.S | re.I)
 OBS_CHARS = 2500
 EXTRA_STEPS = 2  # when the last block that ran has a note: a correction must not fail for want of a step
@@ -56,7 +60,8 @@ async def solve(question: str, ask: Callable[[str, list[tuple[str, str]]], Await
     if context.strip():
         opening += f"\n\nAlready established (from other tools):\n{context.strip()[:4000]}"
     messages: list[tuple[str, str]] = [("user", opening)]
-    final, stopped, remarked, asked, extended = "", "step limit", False, False, False
+    final, stopped, remarked, asked, extended, nudged = "", "step limit", False, False, False, False
+    incomplete = False  # the model was told once that its reply was empty or cut off
     noted: tuple[int, str] | None = None  # the last block that ran without an error, when it has a note
     step = 0
     while step < max_steps:
@@ -66,6 +71,23 @@ async def solve(question: str, ask: Callable[[str, list[tuple[str, str]]], Await
         except BudgetExhausted as exc:  # what the earlier cells printed still counts
             stopped = f"run budget used ({exc})"
             break
+        except Exception as exc:  # noqa: BLE001 - one lost reply must not lose the cells that ran
+            if not session.history:
+                raise
+            logger.info("Python session stopped by a failed model call: %s: %s", type(exc).__name__, exc)
+            stopped = f"the model call failed ({type(exc).__name__})"
+            break
+        if not reply.strip() or (CODE_RE.search(reply) is None and OPEN_BLOCK_RE.search(reply)):
+            # Neither is a final answer: the output limit was used up by reasoning, or it cut the block.
+            empty = not reply.strip()
+            stopped = "the model gave an empty reply" if empty else "the last code block was cut off"
+            if incomplete or step == max_steps:
+                break
+            incomplete, stopped = True, "step limit"
+            messages[-1] = ("user", messages[-1][1] + ("\n\nYour last reply was empty." if empty else
+                            "\n\nYour last reply was cut off before its code block ended, so nothing of it ran.")
+                            + " Reply again, short: one small block, or the FINAL ANSWER.")
+            continue
         messages.append(("assistant", reply))
         code = CODE_RE.search(reply)
         if code is None:
@@ -74,6 +96,12 @@ async def solve(question: str, ask: Callable[[str, list[tuple[str, str]]], Await
                 messages.append(("user", f"Block {noted[0]} is the last one that ran without an error, and it has this note: {noted[1]}\nDoes a result use "
                                          "its last values as the state at another time? Then correct that result, and those that follow "
                                          "from it, in one more block. If not, repeat the FINAL ANSWER."))
+                continue
+            if not session.history and not nudged and step < max_steps:
+                # Some models (gpt-oss) describe the program, or answer from memory, before they have run anything.
+                nudged = True
+                messages.append(("user", "Nothing has been run yet: your reply holds no code block. Reply with one block that starts with ```python "
+                                         "and ends with ```, which computes the result and prints it. Write no other text."))
                 continue
             m = FINAL_RE.search(reply)
             final, stopped = (m.group(1) if m else reply).strip(), "final answer"

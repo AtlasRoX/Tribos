@@ -2,7 +2,7 @@
 
 // What Tribos remembers between chats: search it, see its topics, and forget one chat or everything.
 
-import React from "react";
+import React, { useState } from "react";
 import { Search, X } from "lucide-react";
 import { entitySummary, memorySentence, memoryTypeLabel, verificationStatusLabel } from "@/lib/memoryVault";
 import type { MemoryEntity, MemorySearchResult, MemoryStats } from "@/types/api";
@@ -25,6 +25,8 @@ export function MemoryDialog(props: {
 }) {
   const { stats, entities, error, query, results, searching, onClose } = props;
   const sentence = memorySentence(stats);
+  // The words last searched for: a search that finds nothing has to say so.
+  const [asked, setAsked] = useState("");
   return (
     <div ref={props.dialogRef} className="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="memory-modal-title"
       onMouseDown={(e) => {
@@ -44,14 +46,17 @@ export function MemoryDialog(props: {
 
         <div className={styles.body}>
           {error && <div className="memory-error" role="alert">{error}</div>}
-          <form onSubmit={props.onSearch} className={styles.search} role="search">
+          <form onSubmit={(e) => { setAsked(query.trim()); props.onSearch(e); }} className={styles.search} role="search">
             <label htmlFor="memory-search" className="sr-only">Search memory</label>
             <Search aria-hidden="true" />
             <input id="memory-search" type="text" className="field" placeholder="Search what Tribos remembers" value={query}
-              onChange={(e) => props.onQuery(e.target.value)} />
+              onChange={(e) => { setAsked(""); props.onQuery(e.target.value); }} />
             <button type="submit" className="btn" disabled={searching || !query.trim()}>{searching ? "Searching…" : "Search"}</button>
           </form>
 
+          {asked && !searching && !error && results.length === 0 && (
+            <p className={styles.empty} role="status">Nothing remembered matches “{asked}”.</p>
+          )}
           {results.length > 0 && (
             <section aria-label="Search results">
               <div className={styles.sectionHead}>
@@ -76,7 +81,7 @@ export function MemoryDialog(props: {
               <h3>Topics</h3>
             </div>
             {entities.length === 0 ? (
-              <p className={styles.empty}>Nothing yet. Topics appear here after your first few questions.</p>
+              !error && <p className={styles.empty}>Nothing yet. Topics appear here after your first few questions.</p>
             ) : (
               <ul className={styles.topics}>
                 {entities.map((ent, i) => (

@@ -402,6 +402,14 @@ def validate_execution_outputs(
     }
 
 
+def _job_error(report: dict[str, Any]) -> str | None:
+    """The error of a sandbox report. "Rejected by the sandbox policy" alone does not say which line to change, so the
+    first broken rules are named with it."""
+    error, broken = str(report.get("error") or ""), [str(v) for v in report.get("violations") or []]
+    more = f" (and {len(broken) - 3} more)" if len(broken) > 3 else ""
+    return f"{error or 'rejected'}: {'; '.join(broken[:3])}{more}" if broken else error or None
+
+
 def attempt_code_repair(code: str, error_msg: str, stderr: str) -> tuple[str | None, str | None]:
     """
     Attempt exactly one targeted repair for clearly repairable syntax or import errors.
@@ -866,7 +874,7 @@ class PythonExecutionWorker:
                 repaired_code=repaired_code,
                 repair_reason=repair_reason,
                 reused=False,
-                error=report.get("error") or ("; ".join(validation_report["errors"]) if validation_report.get("errors") else None),
+                error=_job_error(report) or ("; ".join(validation_report["errors"]) if validation_report.get("errors") else None),
                 notes=list(dict.fromkeys(n["text"] for n in report.get("notes") or [] if isinstance(n, dict) and n.get("text"))),
             )
 

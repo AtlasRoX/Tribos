@@ -15,6 +15,7 @@ import asyncio
 import base64
 import logging
 import re
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from ..config.settings import get_int, get_str
@@ -178,6 +179,25 @@ class TruncatedReply(RuntimeError):
     """The model stopped at its output limit: the transcription is missing its end."""
 
 
+RETRY_AFTER_S = (2.0, 6.0)  # a provider's outage is often over in seconds
+
+
+def is_outage(exc: BaseException) -> bool:
+    """The provider could not answer now, whatever was asked: the same call can succeed in a moment."""
+    return getattr(exc, "status_code", None) in (429, 500, 502, 503, 504) or type(exc).__name__ in ("APIConnectionError", "APITimeoutError")
+
+
+async def _patient(call: Callable[[], Awaitable[Any]]) -> Any:
+    for wait in RETRY_AFTER_S:
+        try:
+            return await call()
+        except Exception as exc:  # noqa: BLE001 - anything but an outage is raised at once
+            if not is_outage(exc):
+                raise
+            await asyncio.sleep(wait)
+    return await call()
+
+
 async def _ask(image_png: bytes, prompt: str, budget: int, model_name: str | None = None) -> tuple[str, str]:
     from langchain_core.messages import HumanMessage
 
@@ -189,7 +209,7 @@ async def _ask(image_png: bytes, prompt: str, budget: int, model_name: str | Non
     llm = _client(name, rounded)
     url = "data:image/png;base64," + base64.b64encode(image_png).decode()
     msg = HumanMessage(content=[{"type": "text", "text": prompt}, {"type": "image_url", "image_url": {"url": url}}])
-    reply = await llm.ainvoke([msg])
+    reply = await _patient(lambda: llm.ainvoke([msg]))
     content: Any = getattr(reply, "content", "")
     if isinstance(content, list):
         content = "".join(str(p.get("text", "")) if isinstance(p, dict) else str(p) for p in content)

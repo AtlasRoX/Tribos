@@ -243,14 +243,23 @@ async def _leave_open(run: RunContext, halved: list[str], second: str, given: di
     await run.send({"type": "content_delta", "delta": run.candidate_response})
 
 
+def _states_the_fit(answer: str, fit: dict[str, Any]) -> bool:
+    """The answer gives every fitted constant as the fit found it (to three digits)."""
+    from ...harness.engineering_gates import numbers_in
+
+    stated = [value for value, _unit in numbers_in(answer.replace("\\,", ""))]
+    wanted = [float(p["estimate"]) for p in fit["parameters"] if not str(p.get("name", "")).startswith("initial:")]
+    return all(any(abs(v - w) <= 5e-3 * abs(w) for v in stated) for w in wanted)
+
+
 async def finish(run: RunContext, task: asyncio.Task[Second] | None) -> None:
     """Compare the finished answer with the second solution and keep the outcome in the verification report."""
     if run.verification_report is None or not has_one_result(run):
         if task is not None:
             task.cancel()
         return
-    from ...verify.answer_match import final_result, same_answer
     from ...harness.engineering_gates import uses_all_quantities
+    from ...verify.answer_match import final_result, same_answer
     from ...verify.run_claims import doubts, result_of_a_run, states_value_as_given, value_as_given
     from .codeact_stage import halved_lengths
 
@@ -258,6 +267,12 @@ async def finish(run: RunContext, task: asyncio.Task[Second] | None) -> None:
     if calculated(run) and any(str(c.claim_id).startswith("calc:") for c in run.verification_report.claims):
         record = {"state": "calculated", "detail": "A built-in calculator gave the result."}
         run.verification_report.final_answer = record
+        return
+    fit = (getattr(run, "execution_artifacts", None) or {}).get("model_calibration")
+    if isinstance(fit, dict) and fit.get("converged") and fit.get("parameters") and _states_the_fit(run.candidate_response or "", fit):
+        if task is not None:
+            task.cancel()
+        run.verification_report.final_answer = {"state": "calculated", "detail": "A least-squares fit to your data gave the result."}
         return
     simulated = result_of_a_run(run.candidate_response or "", question_of(run), run.tool_results)
     halved = halved_lengths(run) if simulated and not states_value_as_given(run.candidate_response or "", run.tool_results) else []

@@ -13,6 +13,10 @@ type KV = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">
 
 const DB_NAME = "tribos-history";
 const STORE = "kv";
+/** Other tabs hear each change here: every tab writes from its own copy, and a stale copy would undo their changes. */
+const CHANNEL = "tribos-history";
+
+type Change = [key: string, value: string | null];
 
 function request<T>(req: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -26,6 +30,7 @@ export class IdbHistoryStore implements KV {
   private db: IDBDatabase | null = null;
   private pending = new Map<string, string | null>();
   private flushScheduled = false;
+  private channel: BroadcastChannel | null = null;
   readonly ready: Promise<boolean>;
 
   /**
@@ -55,8 +60,31 @@ export class IdbHistoryStore implements KV {
     const store = tx.objectStore(STORE);
     const [keys, values] = await Promise.all([request(store.getAllKeys()), request(store.getAll())]);
     keys.forEach((k, i) => this.map.set(String(k), String(values[i])));
+    this.listen();
     this.adoptLegacy();
     return true;
+  }
+
+  private listen(): void {
+    if (typeof BroadcastChannel !== "undefined") {
+      this.channel = new BroadcastChannel(CHANNEL);
+      this.channel.onmessage = (e: MessageEvent<Change[]>) => this.adopt(e.data);
+    }
+    // A page that is left or closed may not run again: write what is still waiting.
+    const save = () => {
+      if (this.pending.size) void this.flush();
+    };
+    if (typeof window !== "undefined") window.addEventListener?.("pagehide", save);
+    if (typeof document !== "undefined") document.addEventListener?.("visibilitychange", save);
+  }
+
+  /** Takes over what another tab wrote; a change of this tab that still waits is newer and stays. */
+  private adopt(changes: Change[]): void {
+    for (const [k, v] of changes) {
+      if (this.pending.has(k)) continue;
+      if (v === null) this.map.delete(k);
+      else this.map.set(k, v);
+    }
   }
 
   /** History still in localStorage moves here (never overwriting a newer copy) and is removed there. */
@@ -117,15 +145,18 @@ export class IdbHistoryStore implements KV {
       this.flushScheduled = false;
       void this.flush();
     };
-    if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
+    // A page in the background gets no animation frames: an answer that arrives there would wait, unsaved.
+    const hidden = typeof document !== "undefined" && document.hidden;
+    if (typeof requestAnimationFrame === "function" && !hidden) requestAnimationFrame(run);
     else setTimeout(run, 0);
   }
 
   /** Writes every pending change in one transaction; false when IndexedDB is unavailable or the write failed. */
   flush(): Promise<boolean> {
     if (!this.db || !this.pending.size) return Promise.resolve(!!this.db);
-    const batch = Array.from(this.pending.entries());
+    const batch: Change[] = Array.from(this.pending.entries());
     this.pending.clear();
+    this.channel?.postMessage(batch);
     // What could not be written is tried again with the next change, unless that change replaced it.
     const keep = () => {
       for (const [k, v] of batch) if (!this.pending.has(k)) this.pending.set(k, v);

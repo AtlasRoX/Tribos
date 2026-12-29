@@ -3,7 +3,7 @@ The code-writing stage before the first draft (tribos.agentic.codeact).
 
 It runs when the question asks for computation, numerical exploration or Python, the sandbox may execute code, and
 no code module already computed the answer (computed_results covers it). It also runs when the engineering loop left the
-value of a simulation question open, whatever the reason. Its notebook (cells, outputs, the model's
+value of a simulation question open, whatever the reason, and for the lettered parts of a question that the loop left open. Its notebook (cells, outputs, the model's
 summary) goes into the evidence under CODEACT; the draft cites the printed values.
 """
 
@@ -48,7 +48,9 @@ def nothing_left_to_work_out(run: RunContext) -> bool:
     if not record:
         return False
     if record.get("answered"):
-        return not (_differing(run) or record.get("flags") or record.get("stopped") or record.get("not_done"))
+        left = (record.get("not_done") or record.get("open_parts") or record.get("stopped")) and not (
+            parts_open(run) and session_answered(run) and not run.tool_results[CODEACT].data.get("doubts"))
+        return not (_differing(run) or record.get("flags") or left)
     if not record.get("simulation"):
         return False
     if session_answered(run):
@@ -94,6 +96,12 @@ def simulation_open(run: RunContext) -> bool:
     return bool(record) and not record.get("answered")
 
 
+def parts_open(run: RunContext) -> list[dict[str, str]]:
+    """The parts of the question that the engineering loop left without a value, although it computed others."""
+    record = _record(run)
+    return [p for p in record.get("open_parts") or [] if isinstance(p, dict)] if record.get("answered") else []
+
+
 def wants_codeact(run: RunContext) -> bool:
     from ...agentic.codeact import session_available
     from ...axiom.problem import has_math_intent
@@ -104,7 +112,7 @@ def wants_codeact(run: RunContext) -> bool:
         return False
     if getattr(run.ctx, "scope", "research") != "research":
         return False
-    if simulation_open(run):
+    if simulation_open(run) or parts_open(run):
         return not getattr(run.ctx, "suppress_simulation", False)
     # agent_options.codeact == "always": the caller needs code run (a research project's experiments stage), even when
     # a code module computed part of the question or the wording does not look computational.
@@ -133,6 +141,7 @@ def wants_codeact(run: RunContext) -> bool:
 
 def _context(run: RunContext) -> str:
     """What other tools already established, so the session builds on it instead of redoing it."""
+    from ...verify.run_equations import systems_that_ran
     from ..stem_evidence import stem_evidence
 
     try:
@@ -144,7 +153,17 @@ def _context(run: RunContext) -> str:
     if earlier:
         evidence = f"{evidence}\n\nEarlier stages of this research project:\n{earlier[:6000]}".strip()
     record = _loop(run)
-    if record and not record.get("answered"):
+    if left := parts_open(run):
+        known = [f"- {r.get('part') or ''} {r.get('quantity')}: {r.get('value')} {r.get('unit') or ''}".rstrip()
+                 for r in _handed_over(run).get("confirmed_results") or [] if isinstance(r, dict)][:20]
+        solved = systems_that_ran(run.tool_results)[:1]
+        evidence = "\n".join([
+            "Only these parts of the problem are still open. Compute them and print each value with its unit and the letter of its part:",
+            *(f"- ({p['part']}) {p['asks']}" + (f" [not done before: {p['reason']}]" if p.get("reason") else "") for p in left),
+            *(["Values that other steps confirmed; your model has to give them too, so print one or two of them as a check:", *known] if known else []),
+            *([f"The equations that were solved: {solved[0].text()[:900]}"] if solved else []),
+            evidence]).strip()
+    elif record and not record.get("answered"):
         tried = [f"- {line}" for line in record.get("refused") or []]
         evidence = "\n".join([
             "The value asked for has not been computed: an attempt with ready-made tools stopped"
@@ -157,13 +176,31 @@ def _context(run: RunContext) -> str:
 
 def session_answered(run: RunContext) -> bool:
     """The Python session ran, and ended with a result and not at its limit."""
-    data = getattr(run.tool_results.get(CODEACT), "data", None)
-    return isinstance(data, dict) and data.get("ok_cells", 0) > 0 and data.get("stopped") == "final answer" \
-        and cells_print_a_number(data)
+    return computed_in_python(run.tool_results)
+
+
+def computed_in_python(tool_results: dict[str, Any]) -> bool:
+    """A Python session of the run ended with a result that it printed."""
+    data = getattr(tool_results.get(CODEACT), "data", None)
+    return isinstance(data, dict) and data.get("ok_cells", 0) > 0 and data.get("stopped") == "final answer" and cells_print_a_number(data)
 
 
 def cells_print_a_number(data: dict[str, Any]) -> bool:
     return any(c.get("status") == "ok" and re.search(r"\d", str(c.get("stdout") or "")) for c in data.get("cells") or [])
+
+
+def settle_failed_steps(run: RunContext) -> None:
+    """Every part of the question has its value: a step that failed on the way was replaced by another one, whatever tool that
+    used. Without this the page said "Part of the question was not completed" over an answer with all parts."""
+    record, session = _record(run), session_answered(run)
+    left = record.get("not_done") or record.get("open_parts") or record.get("flags")
+    if not record.get("answered") or (left and not session):
+        return
+    steps = {k: r for k, r in run.tool_results.items() if "engineering_loop" in str(k) and r is not None}
+    instead = CODEACT if session else next((k for k in reversed(steps) if steps[k].success), None)
+    for result in steps.values():
+        if instead and not result.success and not (result.metadata or {}).get("recovered_by"):
+            result.metadata = {**(result.metadata or {}), "recovered_by": instead}
 
 
 def simulation_note(run: RunContext) -> list[str]:
@@ -213,6 +250,39 @@ def simulation_note(run: RunContext) -> list[str]:
     return ["NOT COMPUTED: no tool of this run computed the value asked for. Say so in the first sentence, set up the equations "
             "with their numbers, and say how they can be solved. Give no value for it, not even an estimate, and put nothing in a "
             "box. Do not evaluate a formula by hand instead: a root, a series or an exponential worked out without a tool is a guess."]
+
+
+def open_parts_note(run: RunContext) -> list[str]:
+    """What the writer is told about the parts that the engineering loop left open: a Python session computed them, or nothing did.
+    Without this the writer filled them in by hand, and got them wrong."""
+    left = parts_open(run)
+    if not left:
+        return []
+    names = ", ".join(f"({p['part']})" for p in left)
+    if session_answered(run):
+        return [f"PARTS {names} WERE COMPUTED IN THE PYTHON SESSION of the evidence. State the values that it printed for them, and do not work "
+                "them out again by hand. If it printed no value for one of them, say that this part was not computed."]
+    return [f"PARTS {names} WERE NOT COMPUTED by any tool. Say so in each of them, give its equations with their numbers and how they can be "
+            "solved. Give no value for them, not even an estimate, unless it follows from a computed value by a single multiplication or "
+            "division that you show."]
+
+
+_CALCULATIONS = ("dynamis", "calcula_run", "calcula", "analysis_run", "codeact", "axiom", "physis_engineering_calc", "engineering_loop",
+                 "continuum", "computed_results")
+
+
+def failed_calculations_note(run: RunContext) -> list[str]:
+    """What the writer is told when tools were called to calculate and every one of them failed. Failures alone are listed
+    in the tool status, which left open that no number of the answer has a calculation behind it."""
+    ran = [r for r in (run.tool_results or {}).values() if r is not None and not (r.metadata or {}).get("skipped_by_user")
+           and str(getattr(r, "tool_name", "") or "").startswith(_CALCULATIONS)]
+    if not ran or any(r.success for r in ran):
+        return []
+    return ["NO CALCULATION SUCCEEDED: every tool that was to calculate something for this question failed. A value that follows from the "
+            "given numbers by a formula may be worked out with every step shown; say in one sentence that it was worked out by hand and "
+            "that no program checked it. Never write that something was simulated, solved numerically, fitted, sampled or computed. A "
+            "value that needs such a run (a root, an integration in time, a fit, a mesh) is not given, not even as an estimate: say in "
+            "the first sentence that it was not computed, and how it can be."]
 
 
 def halved_lengths(run: RunContext) -> list[str]:
@@ -281,12 +351,12 @@ async def run_codeact(run: RunContext) -> None:
     from ...agentic.codeact import solve
     from ...config.settings import get_int
     from ...tools.registry import ToolResult
-    from .llm_call import ask, budget_admits
+    from .llm_call import ask, calls_left
 
     if not wants_codeact(run):
         return
-    steps = get_int("TRIBOS_CODEACT_MAX_STEPS")
-    if not budget_admits(run, steps):
+    steps = calls_left(run, get_int("TRIBOS_CODEACT_MAX_STEPS"))
+    if steps < 2:  # one call to compute and one to say what came out
         return
     mark_layer(run, "codeact")
     await run.emit("codeact", "Working the problem in Python", f"up to {steps} cells", status="running")
@@ -303,13 +373,13 @@ async def run_codeact(run: RunContext) -> None:
 
     try:
         data = await solve(run.clean_query or run.query, lambda s, m: ask(run, s, m, phase="codeact"), max_steps=steps,
-                           context=_context(run), on_cell=on_cell, remark=remark if simulation_open(run) else None)
+                           context=_context(run), on_cell=on_cell, remark=remark if simulation_open(run) or parts_open(run) else None)
     except Exception as exc:  # noqa: BLE001 - a failed session never blocks the answer
         logger.info("codeact skipped: %s", exc)
         await run.emit("codeact", "Python session failed", str(exc)[:200], status="error")
         return
     ok = data["ok_cells"] > 0
-    if ok and simulation_open(run):
+    if ok and (simulation_open(run) or parts_open(run)):
         await _check_session(run, data)
     run.tool_results[CODEACT] = ToolResult(success=ok, tool_name=CODEACT, data=data,
                                            error=None if ok else "no Python cell ran successfully")
@@ -321,4 +391,4 @@ async def run_codeact(run: RunContext) -> None:
         await _compare_with_loop(run, data)
 
 
-__all__ = ["halved_lengths", "nothing_left_to_work_out", "run_codeact", "run_last_program", "simulation_note", "simulation_open", "wants_codeact"]
+__all__ = ["computed_in_python", "failed_calculations_note", "halved_lengths", "nothing_left_to_work_out", "open_parts_note", "parts_open", "run_codeact", "run_last_program", "settle_failed_steps", "simulation_note", "simulation_open", "wants_codeact"]

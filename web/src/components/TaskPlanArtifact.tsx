@@ -25,12 +25,13 @@ const STATUS: Record<string, { label: string; Icon: typeof Check; tone: string }
 /** The parts of the question, the tool that did each, and how each ended (tribos.agents.task_plan). */
 export function TaskPlanArtifact({ data }: { data: { steps?: PlanStep[] } }) {
   const steps = (data?.steps || []).filter((s) => s && s.title);
-  if (steps.length < 2) return null;
   const finished = steps.filter((s) => s.status === "done" || s.status === "verified").length;
+  // With everything done the answer itself shows the parts; the list is there for a part that is missing.
+  if (steps.length < 2 || finished === steps.length) return null;
   return (
-    <section className={styles.plan} aria-label="Plan">
+    <section className={styles.plan} aria-label="Parts of your question">
       <header className={styles.head}>
-        Plan <span className={styles.count}>{finished} of {steps.length} done</span>
+        Parts of your question <span className={styles.count}>{finished} of {steps.length} done</span>
       </header>
       <ol className={styles.list}>
         {steps.map((s, i) => {
@@ -39,10 +40,7 @@ export function TaskPlanArtifact({ data }: { data: { steps?: PlanStep[] } }) {
             <li key={s.id || i} className={styles.step}>
               <st.Icon className={`${styles.icon} ${st.tone}`} aria-label={st.label} />
               <span className={styles.title}>{s.title}</span>
-              <span className={styles.tool}>
-                {s.tool}
-                {s.detail ? ` · ${s.detail}` : ""}
-              </span>
+              <span className={styles.tool}>{s.detail || st.label}</span>
             </li>
           );
         })}

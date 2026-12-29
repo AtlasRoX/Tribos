@@ -53,6 +53,8 @@ class CampaignCreate(BaseModel):
     # "loop": the adaptive research loop (rounds until a conclusion, then a thesis); "stages": the fixed five stages.
     # Default: "loop", unless `stages` is given (a client choosing stages asks for the classic pipeline).
     mode: str | None = Field(default=None, pattern="^(loop|stages)$")
+    # Seconds one computation of the research loop may run; default TRIBOS_RESEARCH_SANDBOX_TIMEOUT_S.
+    cell_seconds: int | None = Field(default=None, ge=30, le=1800)
 
 
 class CampaignEstimate(BaseModel):
@@ -81,7 +83,7 @@ async def create_campaign(req: CampaignCreate, user_id: str = Depends(get_curren
         campaign = await get_campaign_manager().submit(
             user_id, req.goal, model=req.model, project_id=req.project_id, effort_level=req.effort_level,
             stages=req.stages, web_search=req.enable_web_search,
-            mode=req.mode or ("stages" if req.stages else "loop"))
+            mode=req.mode or ("stages" if req.stages else "loop"), cell_seconds=req.cell_seconds)
     except JobError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     return public_campaign(campaign)

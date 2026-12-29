@@ -985,17 +985,18 @@ export class LocalStorageService {
         usedKb,
         threadCount: invs.length,
         messageCount: msgCount,
-        isQuotaHealthy: usedKb < 4500, // standard localStorage limit ~5MB
+        isQuotaHealthy: s === this.idb || usedKb < 4500, // localStorage holds about 5 MB; IndexedDB has no such limit
       };
     } catch {
       return { usedKb: 0, threadCount: 0, messageCount: 0, isQuotaHealthy: true };
     }
   }
 
-  /** Removes every saved conversation of every user/backend from this browser (device, session and tab memory). */
+  /** Removes every saved conversation of every user/backend from this browser (IndexedDB, device, session and tab memory). */
   public clearAllLocalData(): void {
     const w = this.win();
     const stores: KV[] = [this.memory];
+    if (this.idbReady && this.idb) stores.push(this.idb);
     try {
       if (w?.localStorage) stores.push(w.localStorage);
       if (w?.sessionStorage) stores.push(w.sessionStorage);

@@ -133,13 +133,33 @@ def _drop_echoed_instructions(text: str, question: str) -> str:
 _PROHIBITION_RE = re.compile(r"(?:^|(?<=[.!?\n]))\s*(?:Do\s+not|Don't|Never|Avoid)\b[^.!?\n]*[.!]", re.I)
 
 
+# "self-weight is neglected as stated" when the question states no such thing: the assumption is the method's own.
+_AS_STATED = re.compile(r"\b((?:neglected|ignored|omitted|negligible|excluded))\s*,?\s+as\s+(?:stated|given|specified)(?:\s+in\s+the\s+(?:question|problem))?\b", re.I)
+_ASSUMPTION_WORDS = re.compile(r"neglect|ignor|negligib|omit|exclud|assum|weightless|massless|frictionless|\bideal\b|without", re.I)
+
+
+# A display formula whose end the model split up or left out: "$$V = 45.7$" and then "$$$" on the next line.
+_DISPLAY_OR_CODE = re.compile(
+    r"```.*?(?:```|\Z)|`[^`\n]*`|\$\$(?P<body>(?:(?!\n[ \t]*\n)[^$])+)"
+    r"(?P<end>\$\$|\$[ \t]*\n?[ \t]*\${1,3}(?=\s|\Z)|\$?(?=[ \t]*(?:\n[ \t]*\n|\Z)))", re.S)
+
+
+def _close_display_formulas(text: str) -> str:
+    def close(m: re.Match[str]) -> str:
+        return m.group(0) if m["body"] is None or m["end"] == "$$" else f"$${m['body'].rstrip()}$$"
+
+    return _DISPLAY_OR_CODE.sub(close, text)
+
+
 def clean_presentation(answer: str, question: str = "") -> str:
     """Remove what needs no rewriting: internal ids in headings and bracketed references, background tags, and the
     question's prohibitions echoed back as sentences."""
-    text = _drop_echoed_instructions(answer or "", question)
+    text = _close_display_formulas(_drop_echoed_instructions(answer or "", question))
     text = _ID_HEADING.sub(lambda m: m.group(1), text)
     text = re.sub(r"\s*\[\s*(?:q|req-?)\d+\s*\]", "", text)
-    text = re.sub(r"\s*\((?:see\s+)?(?:q|req-?)\d+\)", "", text, flags=re.I)
+    # "The transistor (Q1)" and "the heat rejected (Q2)" are names of the subject, and so is an id the question uses.
+    text = re.sub(r"\s*\((?:[Ss]ee\s+(?:[Qq]|[Rr]eq-?)|q|[Rr]eq-?)(\d+)\)",
+                  lambda m: m.group(0) if re.search(rf"\bq_?{m.group(1)}\b", question or "") else "", text)
 
     lines = []
     in_fence = False
@@ -155,6 +175,8 @@ def clean_presentation(answer: str, question: str = "") -> str:
                 line = lead + rest[:1].upper() + rest[1:]
         lines.append(line)
     text = "\n".join(lines)
+    if not _ASSUMPTION_WORDS.search(question or ""):
+        text = _AS_STATED.sub(lambda m: m.group(1), text)
     text = _tidy_evidence_labels(text)
     text = _drop_stock_headings(text, question)
     return _drop_closing_box(_drop_step_headings(text, question), question)
@@ -174,6 +196,9 @@ def _tidy_evidence_labels(text: str) -> str:
     """Evidence labels a reader can use: an identifier repeated right after the citation that names it is dropped
     (its level stays), and "unclassified" (no level known) is dropped from a label. Code and math are untouched."""
     def tidy(segment: str) -> str:
+        # The tools' spelling of the unit: "138.9 degC", "$T$ in degC".
+        segment = re.sub(r"(?<![\w°])deg(?:rees?)?[ _]?(?:C|Celsius)\b", "°C", segment)
+
         def unlabel(m: re.Match[str]) -> str:
             inner = m.group(1)
             if not re.search(r"\bunclassified\b", inner, re.I):
@@ -193,7 +218,8 @@ def _tidy_evidence_labels(text: str) -> str:
 
     # Outside fenced code, inline code and math.
     parts = re.split(r"(```.*?```|`[^`\n]*`|\$\$.*?\$\$|\$[^$\n]*\$)", text, flags=re.S)
-    return "".join(p if i % 2 else tidy(p) for i, p in enumerate(parts))
+    text = "".join(p if i % 2 else tidy(p) for i, p in enumerate(parts))
+    return re.sub(r"(\d)(?:\s|\\[,;: ])*\\(?:text|mathrm)\{\s*deg\s?C\s*\}", r"\1\\,^\\circ\\mathrm{C}", text)
 
 
 # Headings that name a slot of a report instead of its content, alone on a line or as a run-in label.

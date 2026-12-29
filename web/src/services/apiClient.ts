@@ -65,12 +65,12 @@ export function detailOf(body: unknown): string {
  * - "detailed" (the chat composer): status plus detail plus what the user can do about it.
  */
 export function httpErrorMessage(status: number, detail: string, style: "brief" | "detailed" = "brief"): string {
-  const d = detail ? `: ${detail}` : "";
+  const d = detail ? `: ${detail.replace(/\.$/, "")}` : ""; // the sentence around it ends with its own full stop
   if (style === "detailed") {
     switch (status) {
       case 401:
       case 403:
-        return `Not authorized (${status})${d}. Check the access token under Settings → Tribos Access Token.`;
+        return `Not authorized (${status})${d}. Check the access token in Settings, under Connection.`;
       case 422:
         return `The request was rejected as invalid (422)${d}.`;
       case 429:
@@ -120,8 +120,8 @@ export interface RequestOptions {
    * original error (a fetch TypeError) is rethrown. Aborts are always rethrown unchanged.
    */
   wrapNetworkErrors?: boolean;
-  /** Called with the status of every response that arrives (e.g. to note auth problems). */
-  onStatus?: (status: number) => void;
+  /** Called with the status of every response that arrives, and what the server says about a refusal (e.g. to note auth problems). */
+  onStatus?: (status: number, detail?: string) => void;
 }
 
 /** fetch() that resolves only for a 2xx response and throws a readable error otherwise. */
@@ -135,9 +135,10 @@ export async function apiFetch(url: string, init: RequestInit = {}, options: Req
     if (isAbortError(err) || init.signal?.aborted || options.wrapNetworkErrors === false) throw err;
     throw new ApiError(0, UNREACHABLE_MESSAGE, { cause: err });
   }
-  options.onStatus?.(res.status);
-  if (!res.ok) {
+  if (res.ok) options.onStatus?.(res.status);
+  else {
     const body = await readJsonBody(res);
+    options.onStatus?.(res.status, detailOf(body));
     if (options.toError) throw options.toError(res.status, body, res);
     const detail = detailOf(body);
     throw new ApiError(res.status, httpErrorMessage(res.status, detail, options.style), { detail, body });

@@ -310,7 +310,7 @@ async def run_computations(run: RunContext) -> None:
     spec: Any = None
     if sim_plan is not None and sim_plan.action != "parameter_scan":
         from tribos.axiom.problem import parse_problem
-        from tribos.dynamis.stated_ode import stated_ode_system
+        from tribos.dynamis.stated_ode import named_ode_system
 
         spec = parse_problem(ctx.clean_query)
         if spec.kind != "ode" or not spec.expression:
@@ -323,7 +323,7 @@ async def run_computations(run: RunContext) -> None:
                         spec = s_cand
                         break
         if spec.kind == "ode" and spec.expression:
-            stated = stated_ode_system(spec.expression, spec.func or "", spec.ics)
+            stated = named_ode_system(spec)
             if stated is None:
                 await emit("dynamis", "Simulation left to the plan",
                            "the stated ODE could not be converted for direct integration", agent="Dynamis")
@@ -404,7 +404,7 @@ async def run_computations(run: RunContext) -> None:
         title_ctx["model"] = "the stated ODE" if stated else label
         title_ctx["scan_parameter"] = sim_plan.scan_parameter or "a parameter"
         system: dict[str, Any] = (
-            {"rhs": stated["rhs"], "initial_state": stated["initial_state"], "parameters": None} if stated
+            {"rhs": stated["rhs"], "initial_state": stated["initial_state"], "parameters": stated.get("parameters")} if stated
             else dict(ODE_PRESETS[label])
         )
 
@@ -437,6 +437,7 @@ async def run_computations(run: RunContext) -> None:
                         "dynamis_simulate_ode",
                         rhs=stated["rhs"],
                         initial_state=stated["initial_state"],
+                        parameters=stated.get("parameters"),
                         t_span=(0.0, duration),
                         num_points=intervals,
                         **solver_args,
@@ -448,10 +449,13 @@ async def run_computations(run: RunContext) -> None:
                         if units:
                             res.data["units"] = units  # from the question's own values; the charts label axes with them
                     return res
-                return await registry.execute(
+                res = await registry.execute(
                     "dynamis_simulate_ode", model_name=label, t_span=(0.0, duration), num_points=intervals,
                     parameters=sim_plan.parameter_overrides or None, **solver_args,
                 )
+                if res.success and isinstance(res.data, dict) and not res.data.get("units"):
+                    res.data["units"] = {"t": "s"}  # a preset's time is in seconds
+                return res
 
             stage2_tasks.append(tracked(DYNAMIS, "Dynamis", run_dynamis()))
             stage2_names.append(DYNAMIS)

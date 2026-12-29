@@ -64,6 +64,45 @@ def option_texts(question: str) -> list[str]:
     return out
 
 
+# An item that asks for something ("(b) Find the maximum moment"), or a question of its own ("(b) How far does it slide?").
+ASK_VERB = (r"(?:find|determine|calculate|compute|derive|show|prove|plot|draw|sketch|simulate|solve|estimate|evaluate|explain|"
+             r"describe|discuss|compare|give|state|list|write|obtain|design|select|choose|check|verify|identify|report|express|"
+             r"repeat|integrate|differentiate|lineari[sz]e|formulate|assess|comment|predict|convert|fit|analy[sz]e|optimi[sz]e|"
+             r"minimi[sz]e|maximi[sz]e|suggest)")
+_ITEM_MARK_RE = re.compile(r"^\(?[a-eA-E][).]\s+")
+_ITEM_ASKS_RE = re.compile(rf"(?:(?:now|then|also|next|briefly)\s+)?{ASK_VERB}\b|(?:what|how|why)\b", re.I)
+# "Determine: (a) ...", "Calculate the following for the shaft: (a) ...", "Find the position at (a) 1 s, (b) 2 s".
+_STEM_ASKS_RE = re.compile(
+    rf"\b{ASK_VERB}\s*(?:the|its)?\s*:?\s*$|\b{ASK_VERB}\b[^.?!]*\bthe\s+following\b[^.?!]*$|"
+    rf"\b{ASK_VERB}\b[^.?!]*\b(?:at|after|for|when|if|with)\s*:?\s*$", re.I)
+_OPTIONS_NAMED_RE = re.compile(
+    r"\banswer\s+(?:choices|options)\b|\bwhich\s+(?:one\s+)?of\s+the\s+(?:following|options|choices|statements)\b|"
+    r"\b(?:correct|best|right)\s+(?:option|answer|choice|statement)\b", re.I)
+
+
+def is_lettered_tasks(question: str) -> bool:
+    """Lettered items that are the parts of the task, not candidate answers: "(a) Find the deflection. (b) Find the
+    maximum moment. (c) Plot it." or "Determine: (a) the shear stress, (b) the angle of twist, (c) the power"."""
+    q = question or ""
+    options = option_texts(q)
+    if not options:
+        return False
+    stem = q[: q.find(options[0])].strip()
+    if _OPTIONS_NAMED_RE.search(stem) or _OPTIONS_NAMED_RE.search(options[-1]):
+        return False
+    bodies = [_ITEM_MARK_RE.sub("", o) for o in options]
+    if 2 * sum(1 for b in bodies if "?" in b) > len(bodies):
+        return True
+    if stem.endswith("?"):
+        return False  # "Which step comes first? (A) Compute the load (B) ..."
+    return 2 * sum(1 for b in bodies if _ITEM_ASKS_RE.match(b)) > len(bodies) or bool(_STEM_ASKS_RE.search(stem))
+
+
+def has_answer_options(question: str) -> bool:
+    """Three or more lettered candidate answers of one problem."""
+    return is_multiple_choice(question) and not is_lettered_tasks(question)
+
+
 # A choose-one question: "Answer choices:", "Which of the following ...", "Choose the correct option".
 _CHOOSE_RE = re.compile(
     r"\b(?:answer\s+(?:choices|options)|which\s+(?:one\s+)?of\s+the\s+(?:following|options|choices|statements)|"
@@ -75,7 +114,7 @@ def is_choice_question(question: str) -> bool:
     "(a) Simulate the Lorenz system (b) Plot x(t) (c) ..." lists requests, "What is ...? (A) 1 (B) 2 (C) 3" lists
     answers. The stem asks to choose, or ends with a question before the options."""
     options = option_texts(question)
-    if not options:
+    if not options or is_lettered_tasks(question):
         return False
     q = question or ""
     stem = q[: q.find(options[0])] if options[0] in q else ""
@@ -94,9 +133,9 @@ _OPTION_MATH_RE = re.compile(r"\$|\\[A-Za-z]+|[=^√∫]")
 def is_math_multiple_choice(question: str) -> bool:
     """A multiple-choice problem whose options (three or more) state formulas or values to check: "(A) the centre of
     mass rotates at $\\omega/5$". One problem, solved by derivation; the options are not separate questions."""
-    options = option_texts(question)
+    options = option_texts(question) if has_answer_options(question) else []
     return sum(1 for o in options if _OPTION_MATH_RE.search(o)) >= 3
 
 
-__all__ = ["image_part", "is_choice_question", "is_math_multiple_choice", "is_multiple_choice", "option_texts",
-           "typed_part"]
+__all__ = ["has_answer_options", "image_part", "is_choice_question", "is_lettered_tasks", "is_math_multiple_choice",
+           "is_multiple_choice", "option_texts", "typed_part"]

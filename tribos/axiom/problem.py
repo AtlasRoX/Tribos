@@ -511,11 +511,13 @@ def _parse_ode(text: str, low: str, spec: ProblemSpec) -> bool:
         p = re.sub(r"^(?:initial|boundary)\s+(?:conditions?|values?)\s*:?\s*", "", p, flags=re.I)
         ic = re.fullmatch(rf"{fname}('*)\s*\(\s*([-+0-9.]+|pi)\s*\)\s*=\s*(.+)", p)
         if ic:
+            # "x'(0) = 0 up to t = 100": the run's length is not part of the condition.
+            given_value = re.sub(r"\s+(?:up\s+to|until|till|to|for|over|from|on|in)\b.*$", "", ic.group(3))
             # "x(0) = 0.1 m": the value, without its unit (a unit read as a symbol would change the condition).
-            number = (re.match(rf"\s*({_NUM_VALUE})\b(?:\s*[A-Za-z][A-Za-z/*^\d\s.]*)?\s*\.?\s*$", ic.group(3))
+            number = (re.match(rf"\s*({_NUM_VALUE})\b(?:\s*[A-Za-z][A-Za-z/*^\d\s.]*)?\s*\.?\s*$", given_value)
                       # "0 m/s. Tasks: ...": a leading number followed by its unit and the next sentence.
-                      or re.match(rf"\s*({_NUM_VALUE})(?=\s*(?:[A-Za-z]+(?:/[A-Za-z]+)*)?\s*(?:[.;]\s|$))", ic.group(3)))
-            val = number.group(1) if number else (extract_math(ic.group(3)) or ic.group(3).strip(" ."))
+                      or re.match(rf"\s*({_NUM_VALUE})(?=\s*(?:[A-Za-z]+(?:/[A-Za-z]+)*)?\s*(?:[.;]\s|$))", given_value))
+            val = number.group(1) if number else (extract_math(given_value) or given_value.strip(" ."))
             spec.ics[f"{fname}{ic.group(1)}({ic.group(2)})"] = val
             continue
         # "m = 2 kg", "omega = 4 rad/s": a given parameter value, substituted into the equation below.
@@ -552,13 +554,16 @@ def _parse_ode(text: str, low: str, spec: ProblemSpec) -> bool:
         if lead is None or (not article and (lead.group(1) in params or _plausible_coefficient(lead.group(1)))):
             break
         main = main[lead.end():]
-    for name, value in params.items():
+    for name in params:
         # "kx" is k times x: split a parameter name from the unknown it multiplies, then substitute the value.
         main = re.sub(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?={fname}(?:\b|'|\())", f"{name} ", main)
+    with_names = main  # the equation in the question's own symbols, for a simulation whose parameters can be changed
+    for name, value in params.items():
         main = re.sub(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])", f"({value})", main)
     if params:
         spec.handled.update(params)
         spec.params = {"given_values": dict(params)}  # recorded for the reader and the fidelity check
+        spec.params["with_names"] = (with_names if "=" in with_names else with_names + " = 0").strip(" .")
     if "=" not in main:
         main = main + " = 0"
     spec.kind, spec.func, spec.variable = "ode", f"{fname}({var})", var
@@ -766,7 +771,48 @@ def _split_clauses(text: str) -> list[str]:
     return parts
 
 
+def _whole_equation(text: str) -> bool:
+    """Whether the text is one equation in names of any length, without prose around it."""
+    if text.count("=") != 1 or re.search(r"[<>:?]|[A-Za-z0-9_)]\s+[A-Za-z(]", text.strip()):
+        return False
+    try:
+        safe_parse_equation(text)
+    except Exception:  # noqa: BLE001
+        return False
+    return True
+
+
+def _rearranged_formula(text: str) -> tuple[str, str] | None:
+    """(formula, quantity) of "solve sigma = E*eps for eps". The rules for one-letter names cut such a formula at a word
+    and solved sigma = 0."""
+    m = re.fullmatch(r"(?is)\s*(?:please\s+)?(?:solve|rearrange)\s*:?\s*(?:the\s+(?:equation|formula)\s+)?([^=<>,;:?]+=[^=<>,;:?]+?)\s+for\s+([a-z]\w*)\s*[.?]?\s*", text)
+    if m is None or m[2] not in re.findall(r"[A-Za-z_]\w*", m[1]) or not _whole_equation(m[1]):
+        return None
+    return m[1].strip(), m[2]
+
+
+def _absolute_values_are_real(spec: ProblemSpec) -> None:
+    if "Abs(" in str(spec.expression) and spec.domain == "complex":
+        spec.domain = "real"
+        spec.ambiguities.append("absolute values: solved over the real numbers")
+
+
+def _is_symbol_of(name: str, equation: str) -> bool:
+    try:
+        if "=" not in equation:
+            return name in {s.name for s in safe_parse_expr(equation).free_symbols}
+        lhs, rhs, _ = safe_parse_equation(equation)
+    except Exception:  # noqa: BLE001 - the solver says what is wrong with it
+        return True
+    # E and I may be read as constants here although the solver takes them as the quantities they are
+    return name in {s.name for s in lhs.free_symbols | rhs.free_symbols} or (name in ("E", "I") and bool(re.search(rf"\b{name}\b", equation)))
+
+
 def _parse_solve(text: str, low: str, spec: ProblemSpec) -> bool:
+    if (formula := _rearranged_formula(text)) is not None and re.search(r"[A-Za-z]{2}", formula[0]):
+        spec.kind, (spec.expression, spec.variable) = "solve", formula
+        _absolute_values_are_real(spec)
+        return True
     asks = re.search(r"\bsolve\b|\broots?\b|\bzeros?\b|\bsolutions?\b|\bfind (?:all )?(?:real |complex )?(?:values of )?[a-z]\b", low)
     has_eq = "=" in text.replace("<=", "").replace(">=", "").replace("->", "")
     if not asks and not has_eq:
@@ -795,15 +841,17 @@ def _parse_solve(text: str, low: str, spec: ProblemSpec) -> bool:
         spec.variables = re.findall(r"\b[a-z]\b", vs.group(1)) if vs else []
         return True
     eq = extract_math(body, equation=True) if has_eq else None
+    if eq is None or "=" not in eq:  # never one side of it: "sigma = E*eps" was read as sigma = 0
+        eq = next((p.strip(" .?") for p in parts if _whole_equation(p.strip(" .?"))), eq)
     if eq is None and asks:
         eq = extract_math(body)  # "roots of x^2 - 4" means = 0
     if eq is None:
         return False
-    spec.kind, spec.expression = "solve", eq
-    spec.variable = _pick_variable(eq, _explicit_variable(text), spec)
-    if "Abs(" in eq and spec.domain == "complex":
-        spec.domain = "real"
-        spec.ambiguities.append("absolute values: solved over the real numbers")
+    variable = _pick_variable(eq, _explicit_variable(text), spec)
+    if variable and _explicit_variable(text) and not _is_symbol_of(variable, eq):
+        return False  # "PV = nRT for T": T is in there, but only as a letter of the name nRT
+    spec.kind, spec.expression, spec.variable = "solve", eq, variable
+    _absolute_values_are_real(spec)
     return True
 
 

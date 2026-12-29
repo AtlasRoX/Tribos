@@ -526,7 +526,7 @@ class QueryContext:
         if self.quantities:
             facts.append(
                 ("Quantities: " if len(self.quantities) > 1 else "Quantity: ")
-                + ", ".join(q.label for q in self.quantities[:4])
+                + ", ".join(q.label for q in self.quantities[:8])
             )
         if self.materials:
             facts.append(

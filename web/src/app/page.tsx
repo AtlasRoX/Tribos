@@ -38,6 +38,7 @@ import { MessageAttachmentChips } from "@/components/MessageAttachmentChips";
 import { ComposerImages, MessageImages } from "@/components/ComposerImages";
 import { expectedSeconds, recordDuration, remainingText } from "@/lib/routeTiming";
 import { linkedValuesFrom } from "@/lib/mathInteractions";
+import { mentionsMissingFile } from "@/lib/missingFile";
 import { emitUi, isTypingTarget, onUi } from "@/lib/uiEvents";
 import { CommandPalette, type PaletteAction } from "@/components/CommandPalette";
 import { AnswerToc } from "@/components/AnswerToc";
@@ -67,6 +68,7 @@ import {
   sentImages,
   type ComposerImage,
 } from "@/services/visionService";
+import { messageImageContext } from "@/components/questionInputs";
 import { AgentOptionsSettings } from "@/components/agentic/AgentOptionsSettings";
 import { JobsPanel } from "@/components/agentic/JobsPanel";
 import { jobTitle } from "@/lib/jobList";
@@ -252,6 +254,8 @@ function parseBackendUrl(value: string): string | null {
 
 /** "about 2 min left" for a live run, from the approach its route step names ("Chose Direct workflow"). */
 /** True while the literature or web search step of a live run is still running. */
+const isPdf = (f: File) => f.type === "application/pdf" || /\.pdf$/i.test(f.name);
+
 /** The server's own "error" event in a chat stream: its reason for ending the answer, not a dropped connection. */
 class StreamServerError extends Error {
   name = "StreamServerError";
@@ -523,8 +527,9 @@ export default function TribosAssistant() {
   const [memoryError, setMemoryError] = useState<string | null>(null);
 
   /** Records an auth problem from any API response status so the banner can explain it. */
-  const noteAuthStatus = (status: number) => {
-    if (status === 503) setAuthProblem("The API reports that authentication is not configured on the server.");
+  const noteAuthStatus = (status: number, detail = "") => {
+    // 503 is also the answer of a store that is busy or an engine that is starting: only its text says that it is about sign-in.
+    if (status === 503 && /authenticat/i.test(detail)) setAuthProblem("The API reports that authentication is not configured on the server.");
     else if (status === 401 || status === 403) setAuthProblem("The API rejected the access token. Set it in Settings, under Connection.");
     else if (status >= 200 && status < 300) setAuthProblem(null);
   };
@@ -631,7 +636,10 @@ export default function TribosAssistant() {
   };
 
   const handleClearCurrentThreadMemory = async () => {
-    if (await deleteServerThreadMemory(threadId)) setMemoryError(null);
+    if (!(await askConfirm({ title: "Forget what Tribos remembers from this chat?", detail: "This cannot be undone. The chat itself stays.", confirmLabel: "Forget this chat" }))) return;
+    if (!(await deleteServerThreadMemory(threadId))) return; // reading the memory again would clear the message
+    setMemoryError(null);
+    pushAlert({ tone: "success", title: "This chat was forgotten" });
     fetchMemoryVault();
   };
 
@@ -641,10 +649,11 @@ export default function TribosAssistant() {
       await apiFetch(`${backendUrl}/api/memory/clear`, { method: "DELETE", headers: authHeaders() }, pageApi);
       setMemorySearchResults([]);
       setMemoryError(null);
+      pushAlert({ tone: "success", title: "Tribos has forgotten everything" });
+      fetchMemoryVault();
     } catch (err: unknown) {
       setMemoryError(describeFailure("Memory was not cleared", err));
     }
-    fetchMemoryVault();
   };
 
   // Sync theme with localStorage & document root
@@ -768,6 +777,8 @@ export default function TribosAssistant() {
     setThreadId(inv.id);
     localStorageService.setActiveThreadId(inv.id);
     const msgs = localStorageService.getMessages(inv.id);
+    // A chat opens at its newest message, or at the search hit that led to it.
+    isNearBottomRef.current = pendingScrollRef.current === null;
     setMessages(msgs);
     setInvestigations(localStorageService.getInvestigations());
     refreshLocalStorageStats();
@@ -778,6 +789,18 @@ export default function TribosAssistant() {
     setProjectViewId(null);
     setResearch({ id });
     showRoute({ kind: "research", id }, push);
+  };
+  /** The research and project pages cover the chat: opening something else from the sidebar or Ctrl+K closes them. */
+  const leavePages = (chatId: string | null) => {
+    setProjectViewId(null);
+    if (!research) return;
+    setResearch(null);
+    const saved = chatId !== null && localStorageService.getMessages(chatId).length > 0;
+    showRoute(saved ? { kind: "chat", id: chatId } : { kind: "home" }, true);
+  };
+  const openProject = (id: string) => {
+    leavePages(activeThreadId);
+    setProjectViewId(id);
   };
   const closeResearch = () => {
     setResearch(null);
@@ -833,6 +856,7 @@ export default function TribosAssistant() {
     if (!(await askConfirm({ title: "Delete this chat?", detail: "Its messages and what Tribos remembers from it are removed.", confirmLabel: "Delete chat" }))) return;
     // Server memory is scoped to the thread; without this it outlives the conversation (orphaned).
     void deleteServerThreadMemory(id).then(() => fetchMemoryVault());
+    deletedThreadsRef.current.add(id);
     localStorageService.deleteInvestigation(id);
     const updated = localStorageService.getInvestigations();
     setInvestigations(updated);
@@ -858,6 +882,7 @@ export default function TribosAssistant() {
 
   const handleClearAllLocalHistory = async () => {
     if (!(await askConfirm({ title: "Delete all chats saved on this device?", detail: "This cannot be undone.", confirmLabel: "Delete all chats" }))) return;
+    deletedThreadsRef.current.add(threadId);
     localStorageService.clearAllLocalData();
     const invs = localStorageService.getInvestigations();
     setInvestigations(invs);
@@ -1087,7 +1112,7 @@ export default function TribosAssistant() {
   const regenerateAnswer = (idx: number) => {
     const at = previousUserIndex(idx);
     if (at < 0 || isProcessing) return;
-    void handleSendMessage(messages[at].content, messages.slice(0, at));
+    void handleSendMessage(messages[at].content, messages.slice(0, at), messages[at]);
   };
 
   // A question with no answer after it: the page reloaded or the connection dropped mid-run. The live question of a
@@ -1110,7 +1135,7 @@ export default function TribosAssistant() {
     const at = messages.findIndex((m) => m.id === msgId);
     setEditingMessageId(null);
     if (at < 0 || isProcessing) return;
-    void handleSendMessage(text, messages.slice(0, at));
+    void handleSendMessage(text, messages.slice(0, at), messages[at]);
   };
 
   // The question an answer replies to: the nearest earlier user message.
@@ -1239,15 +1264,21 @@ export default function TribosAssistant() {
       : `req_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 
   /** The request body for a chat or job; a chat in a project sends its project_id (instructions, files, memory). */
-  const buildRequestPayload = (text: string, sendThreadId: string, sendModel: string): Record<string, unknown> => {
+  const buildRequestPayload = (
+    text: string,
+    sendThreadId: string,
+    sendModel: string,
+    datasets: MessageAttachment[],
+    images: { name: string; text: string }[] | undefined
+  ): Record<string, unknown> => {
     const body: Record<string, unknown> = {
       message: text,
       thread_id: sendThreadId,
       model: sendModel || undefined,
       enable_web_search: isWebSearchEnabled,
       api_key: keyFor(availableModels, sendModel, sessionKeys),
-      dataset_ids: attachedDatasets.length ? attachedDatasets.map((d) => d.id) : undefined,
-      image_context: imageContext(composerImages),
+      dataset_ids: datasets.length ? datasets.map((d) => d.id) : undefined,
+      image_context: images,
       framework: selectedFramework,
       // UI-021: one id per question, reused by the JSON fallback retry. The server answers 409 for an id whose first
       // request is still running, so a retry after a dropped stream never starts a second run (LOG-38).
@@ -1261,24 +1292,38 @@ export default function TribosAssistant() {
     return body;
   };
 
-  const handleSendMessage = async (textToSend?: string, baseOverride?: Message[]) => {
-    if (composerImages.some((i) => i.status === "reading")) return; // wait until every image has been read
+  /**
+   * Asks a question: the composer's, or `textToSend`. A question asked again (`source`) goes out with its own files and
+   * images, and the files attached since; text and images waiting in the composer are neither sent with it nor cleared.
+   */
+  const handleSendMessage = async (textToSend?: string, baseOverride?: Message[], source?: Message) => {
+    if (!textToSend && composerImages.some((i) => i.status === "reading")) return; // wait until every image has been read
     const withImages = !textToSend && imageContext(composerImages) !== undefined;
     const text = textToSend || inputMessage || (withImages ? DEFAULT_IMAGE_QUESTION : "");
-    if (!text.trim() || isProcessing) return;
+    if (!text.trim()) return;
+    if (isProcessing) {
+      if (textToSend && !inputMessage.trim()) setComposerText(textToSend); // a request from a card or a section
+      pushAlert({ tone: "info", title: "An answer is still being written", detail: "Send this when it is finished." });
+      return;
+    }
     if (runInBackground && !textToSend) {
       void handleSubmitJob(text);
       return;
     }
     const sendThreadId = threadId;
     const sendModel = modelInUse;
+    // A file attached after the question (its chip is in the composer) goes along when the question is asked again.
+    const datasets = source
+      ? [...(source.attachments ?? []), ...attachedDatasets].filter((d, i, all) => all.findIndex((x) => x.id === d.id) === i).slice(0, 5)
+      : attachedDatasets;
+    const images = source ? source.images : withImages ? sentImages(composerImages) : undefined;
 
     const userMessage: Message = {
       id: `usr_${Date.now()}`,
       sender: "user",
       content: text,
-      attachments: attachedDatasets.length ? [...attachedDatasets] : undefined,
-      images: withImages ? sentImages(composerImages) : undefined,
+      attachments: datasets.length ? [...datasets] : undefined,
+      images: images?.length ? images : undefined,
       timestamp: nowTimestamp(),
     };
 
@@ -1290,10 +1335,7 @@ export default function TribosAssistant() {
     refreshLocalStorageStats();
     refineConversationTitleAsync(sendThreadId, text, sendModel);
 
-    setInputMessage("");
-    if (textareaRef.current) {
-      textareaRef.current.style.height = "28px";
-    }
+    if (!textToSend) setInputMessage("");
     const startedAt = Date.now();
     const runSessionId = ++activeRunSessionRef.current;
     setIsProcessing(true);
@@ -1307,8 +1349,14 @@ export default function TribosAssistant() {
     const accumulatedThoughts: ThoughtStep[] = [];
     let streamOpened = false;
 
-    const requestBody = JSON.stringify(buildRequestPayload(text, sendThreadId, sendModel));
+    const requestBody = JSON.stringify(
+      buildRequestPayload(text, sendThreadId, sendModel, datasets, source ? messageImageContext(source.images) : withImages ? imageContext(composerImages) : undefined)
+    );
     if (withImages) clearComposerImages();
+    // A reload ends the run and its answer is lost (a background job goes on): the browser asks first.
+    const beforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", beforeUnload);
+    document.documentElement.setAttribute("data-answering", ""); // the window's close button asks first
 
     const systemMessage = (content: string): Message => ({
       id: `err_${Date.now()}`,
@@ -1402,7 +1450,9 @@ export default function TribosAssistant() {
         // The run started: keep what already arrived instead of discarding the work.
         const partial = liveContentRef.current.trim();
         const note = aborted
-          ? "> Stopped. The answer above is incomplete and was not verified."
+          ? partial
+            ? "> Stopped. The answer above is incomplete and was not verified."
+            : "> Stopped before the answer started."
           : `> ⚠️ **The answer stopped early**: ${errorMessage(err, "connection lost")}`;
         appendAssistantMessage(
           {
@@ -1433,6 +1483,8 @@ export default function TribosAssistant() {
         );
       }
     } finally {
+      window.removeEventListener("beforeunload", beforeUnload);
+      document.documentElement.removeAttribute("data-answering");
       abortRef.current = null;
       setIsProcessing(false);
       setStreamingThreadId(null);
@@ -1476,7 +1528,7 @@ export default function TribosAssistant() {
     let content: string;
     let jobId: string | undefined;
     try {
-      const payload = buildRequestPayload(text, sendThreadId, sendModel);
+      const payload = buildRequestPayload(text, sendThreadId, sendModel, attachedDatasets, imageContext(composerImages));
       if (withImages) clearComposerImages();
       const res = await createJob(backendUrl, authHeaders, payload);
       jobId = res.job_id;
@@ -1520,6 +1572,7 @@ export default function TribosAssistant() {
       return;
     }
     followedJobRef.current = job.job_id;
+    leavePages(typeof job.request?.thread_id === "string" && job.request.thread_id ? job.request.thread_id : threadId);
     // UI-014: a job's answer belongs to the investigation it was asked in (its server memory is that thread's), not to
     // whatever investigation is on screen. Switch to it, creating its record if this browser no longer has it.
     const jobThreadId = typeof job.request?.thread_id === "string" && job.request.thread_id ? job.request.thread_id : threadId;
@@ -1652,6 +1705,7 @@ export default function TribosAssistant() {
         localStorageService.setThreadProject(activeThreadId, projectForChat);
         setInvestigations(localStorageService.getInvestigations());
       }
+      leavePages(activeThreadId);
       return;
     }
     // If previous conversation was empty and not pinned, clean it up
@@ -1667,7 +1721,7 @@ export default function TribosAssistant() {
       modelInUse,
       typeof projectForChat === "string" ? projectForChat : null
     );
-    setProjectViewId(null);
+    leavePages(newInv.id);
     setInvestigations(localStorageService.getInvestigations());
     activeThreadIdRef.current = newInv.id;
     setActiveThreadId(newInv.id);
@@ -1715,6 +1769,14 @@ export default function TribosAssistant() {
   const addImages = (files: File[]) => {
     const room = MAX_IMAGES - composerImages.length;
     const picked = files.filter(isAcceptedImage).slice(0, Math.max(0, room));
+    const left = files.filter((f) => !picked.includes(f));
+    if (left.length) {
+      pushAlert({
+        tone: "error",
+        title: left.length === 1 ? `${left[0].name} was not added` : `${left.length} files were not added`,
+        detail: left.some(isAcceptedImage) ? `A question takes at most ${MAX_IMAGES} images.` : "Use a PNG, JPEG, WebP, BMP or TIFF image, or a PDF.",
+      });
+    }
     for (const file of picked) {
       const problem = precheckImage(file);
       const key = `img_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -1781,10 +1843,26 @@ export default function TribosAssistant() {
 
   // Unsent text is kept per conversation and comes back when the conversation is opened again.
   const draftThreadRef = useRef(threadId);
+  const deletedThreadsRef = useRef(new Set<string>());
+  const filesByThreadRef = useRef(new Map<string, MessageAttachment[]>());
   useEffect(() => {
     if (draftThreadRef.current === threadId) return;
+    const from = draftThreadRef.current;
     draftThreadRef.current = threadId;
-    setInputMessage(localStorageService.getDraft(threadId));
+    const draft = localStorageService.getDraft(threadId);
+    if (from === "session_default") {
+      // The history has just loaded: what was typed while the app was starting stays.
+      setInputMessage((typed) => (typed.trim() ? typed : draft));
+    } else {
+      // The delayed save below may not have run yet. A deleted conversation keeps nothing.
+      if (!deletedThreadsRef.current.has(from)) localStorageService.saveDraft(from, inputMessage);
+      setInputMessage(draft);
+    }
+    // Data files belong to a conversation too: they never go along into another one.
+    filesByThreadRef.current.set(from, attachedDatasets);
+    const lastQuestion = localStorageService.getMessages(threadId).filter((m) => m.sender === "user").pop();
+    const files = filesByThreadRef.current.get(threadId) ?? lastQuestion?.attachments ?? [];
+    setAttachedDatasets((now) => (from === "session_default" && now.length ? now : files));
   }, [threadId]);
   useEffect(() => {
     const t = window.setTimeout(() => localStorageService.saveDraft(draftThreadRef.current, inputMessage), 400);
@@ -1873,6 +1951,7 @@ export default function TribosAssistant() {
   const openThreadFromPalette = (id: string, messageId?: string) => {
     const inv = investigations.find((i) => i.id === id);
     if (!inv) return;
+    leavePages(id);
     pendingScrollRef.current = messageId || null;
     if (id === activeThreadId && messageId) {
       document.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1932,17 +2011,23 @@ export default function TribosAssistant() {
     imageInputBlockedRef.current = canSteer;
   });
   const [imageDragActive, setImageDragActive] = useState(false);
+  // Dropped data files, taken one after the other: each has its own form.
+  const [droppedFiles, setDroppedFiles] = useState<File[]>([]);
+  const droppedTaken = useCallback(() => setDroppedFiles((files) => files.slice(1)), []);
+  // A dropped PDF is a paper to read or a scanned problem: only the user knows, and the two are read differently.
+  const [droppedPdfs, setDroppedPdfs] = useState<File[]>([]);
+  const filePickerRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     let depth = 0;
-    const hasImage = (e: DragEvent) =>
-      Array.from(e.dataTransfer?.items ?? []).some((it) => it.kind === "file" && (it.type.startsWith("image/") || it.type === "application/pdf"));
+    // Any file: Windows gives a CSV the type of Excel and an HDF5 file none, so the name decides after the drop.
+    const hasFile = (e: DragEvent) => Array.from(e.dataTransfer?.items ?? []).some((it) => it.kind === "file");
     const onEnter = (e: DragEvent) => {
-      if (!hasImage(e) || imageInputBlockedRef.current) return;
+      if (!hasFile(e) || imageInputBlockedRef.current) return;
       depth += 1;
       setImageDragActive(true);
     };
     const onOver = (e: DragEvent) => {
-      if (hasImage(e) && !imageInputBlockedRef.current) e.preventDefault();
+      if (hasFile(e)) e.preventDefault(); // also while blocked: the browser would open the file instead
     };
     const onLeave = () => {
       depth = Math.max(0, depth - 1);
@@ -1951,11 +2036,19 @@ export default function TribosAssistant() {
     const onDrop = (e: DragEvent) => {
       depth = 0;
       setImageDragActive(false);
-      if (e.defaultPrevented || imageInputBlockedRef.current) return; // the composer handled it
-      const files = Array.from(e.dataTransfer?.files ?? []).filter(isAcceptedImage);
-      if (!files.length) return;
+      if (e.defaultPrevented) return; // the composer handled it
+      const dropped = Array.from(e.dataTransfer?.files ?? []);
+      if (!dropped.length) return;
       e.preventDefault();
-      addImagesRef.current(files);
+      if (imageInputBlockedRef.current) {
+        pushAlert({ tone: "info", title: "An answer is still being written", detail: "Add the file when it is finished." });
+        return;
+      }
+      const files = dropped.filter((f) => isAcceptedImage(f) && !isPdf(f));
+      if (files.length) addImagesRef.current(files);
+      setDroppedPdfs(dropped.filter(isPdf));
+      const data = dropped.filter((f) => !isAcceptedImage(f) && !isPdf(f));
+      if (data.length) setDroppedFiles((waiting) => [...waiting, ...data]);
       textareaRef.current?.focus();
     };
     const onPaste = (e: ClipboardEvent) => {
@@ -2209,7 +2302,7 @@ export default function TribosAssistant() {
         onNewChat={() => handleResetSession()}
         onSearch={() => setPaletteOpen(true)}
         onNewProject={() => setProjectDialog({ project: null })}
-        onOpenProject={(id) => setProjectViewId(id)}
+        onOpenProject={openProject}
         onNewChatInProject={(id) => handleResetSession(id)}
         onOpenSettings={() => openSettings()}
         onOpenMemory={() => setShowMemoryVault(true)}
@@ -2218,7 +2311,7 @@ export default function TribosAssistant() {
         researchActive={research !== null}
         panel={sidebarPanel}
         onSelect={(inv) => {
-          setProjectViewId(null);
+          leavePages(inv.id);
           handleSelectInvestigation(inv);
         }}
         onRename={renameThread}
@@ -2431,9 +2524,11 @@ export default function TribosAssistant() {
                           {showDetails && <VerificationNotice report={msg.verification_report} />}
                           <div
                             style={
-                              showDetails &&
-                              ((msg.verification_report && !msg.verification_report.passed) ||
-                                (msg.task_status && msg.task_status.task_status !== "completed"))
+                              (showDetails &&
+                                ((msg.verification_report && !msg.verification_report.passed) ||
+                                  (msg.task_status && msg.task_status.task_status !== "completed"))) ||
+                              msg.task_status?.task_status === "failed" ||
+                              msg.task_status?.task_status === "needs_input"
                                 ? { marginTop: 14 }
                                 : undefined
                             }
@@ -2486,15 +2581,6 @@ export default function TribosAssistant() {
                               disabled={isProcessing || idx !== messages.length - 1}
                             />
                           )}
-                          {/* Files the question asked for: shown in every view, they are part of the answer. */}
-                          {(msg.execution_artifacts?.files?.length || msg.execution_artifacts?.files_notes?.length) ? (
-                            <FilesStrip
-                              files={(msg.execution_artifacts.files || []) as AnswerFile[]}
-                              notes={msg.execution_artifacts.files_notes as string[] | undefined}
-                              backendUrl={backendUrl}
-                              authHeaders={authHeaders}
-                            />
-                          ) : null}
                           {msg.storage_slimmed === "plots" && (
                             <p className="message-storage-note" role="note">
                               <Info aria-hidden="true" />
@@ -2521,6 +2607,15 @@ export default function TribosAssistant() {
                             </ApiContext.Provider>
                           </ErrorBoundary>
                           )}
+                          {/* The files of the answer, after the figures and cards they belong to; shown in every view. */}
+                          {(msg.execution_artifacts?.files?.length || msg.execution_artifacts?.files_notes?.length) ? (
+                            <FilesStrip
+                              files={(msg.execution_artifacts.files || []) as AnswerFile[]}
+                              notes={msg.execution_artifacts.files_notes as string[] | undefined}
+                              backendUrl={backendUrl}
+                              authHeaders={authHeaders}
+                            />
+                          ) : null}
                         </>
                       ) : (
                         <>
@@ -2543,7 +2638,7 @@ export default function TribosAssistant() {
                       <UnansweredNotice
                         isLast={idx === messages.length - 1}
                         busy={isProcessing}
-                        onRetry={() => void handleSendMessage(msg.content, messages.slice(0, idx))}
+                        onRetry={() => void handleSendMessage(msg.content, messages.slice(0, idx), msg)}
                         onRemove={() => removeMessage(msg.id)}
                       />
                     )}
@@ -2553,7 +2648,7 @@ export default function TribosAssistant() {
                         text={msg.content}
                         busy={isProcessing}
                         onEdit={() => setEditingMessageId(msg.id)}
-                        onResend={() => void handleSendMessage(msg.content)}
+                        onResend={() => void handleSendMessage(msg.content, undefined, msg)}
                       />
                     )}
 
@@ -2661,8 +2756,8 @@ export default function TribosAssistant() {
                       </div>
                     ) : null;
                   })()}
-                  {!liveContent.trim() && !liveApproval && (
-                    // Where the answer will appear: a quiet skeleton that the first streamed words replace.
+                  {!liveContent.trim() && !liveApproval && !liveThoughts.length && !liveReasoning && (
+                    // Until the first step arrives: a quiet skeleton, so the click is answered at once.
                     <div className="answer-skeleton" aria-hidden="true">
                       <span style={{ width: "62%" }} />
                       <span style={{ width: "94%" }} />
@@ -2735,7 +2830,8 @@ export default function TribosAssistant() {
               }}
               onDrop={(e) => {
                 const files = Array.from(e.dataTransfer.files).filter(isAcceptedImage);
-                if (!files.length || canSteer) return;
+                // The page takes data files, and asks how a PDF is meant.
+                if (!files.length || files.length < e.dataTransfer.files.length || files.some(isPdf) || canSteer) return;
                 e.preventDefault();
                 addImages(files);
               }}
@@ -2779,6 +2875,7 @@ export default function TribosAssistant() {
                   addImages(files);
                 }}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return; // Enter picks a character in an input method, it does not send
                   const slash = slashQuery(inputMessage);
                   const commands = slash !== null ? matchingCommands(slash) : [];
                   if (commands.length) {
@@ -2858,10 +2955,31 @@ export default function TribosAssistant() {
                   <UnitHintsRow text={inputMessage} />
                 </div>
               )}
+              {!canSteer && droppedPdfs.length > 0 && (
+                <p className="composer-missing-file" role="status">
+                  {droppedPdfs.length === 1 ? `What is ${droppedPdfs[0].name}?` : `What are these ${droppedPdfs.length} PDF files?`}
+                  <button type="button" className="link-btn" onClick={() => { setDroppedFiles((waiting) => [...waiting, ...droppedPdfs]); setDroppedPdfs([]); }}>
+                    {droppedPdfs.length === 1 ? "A document to read" : "Documents to read"}
+                  </button>
+                  <button type="button" className="link-btn" onClick={() => { addImages(droppedPdfs); setDroppedPdfs([]); }}>
+                    {droppedPdfs.length === 1 ? "A picture of my question" : "Pictures of my question"}
+                  </button>
+                  <button type="button" className="link-btn" onClick={() => setDroppedPdfs([])}>Cancel</button>
+                </p>
+              )}
+              {!canSteer && !droppedPdfs.length && !composerImages.length && mentionsMissingFile(inputMessage, attachedDatasets.length) && (
+                <p className="composer-missing-file" role="status">
+                  Your question mentions a file, but none is attached.
+                  <button type="button" className="link-btn" onClick={() => filePickerRef.current?.()}>Attach a file</button>
+                </p>
+              )}
               <div className="composer-toolbar">
                 <div className="composer-tools">
                   <ComposerAddMenu
                     attached={attachedDatasets}
+                    dropped={droppedFiles[0] ?? null}
+                    onDroppedTaken={droppedTaken}
+                    pickerRef={filePickerRef}
                     onAttach={(a) => setAttachedDatasets((p) => (p.some((x) => x.id === a.id) ? p : [...p, a].slice(0, 5)))}
                     onDeleted={(id) => setAttachedDatasets((p) => p.filter((x) => x.id !== id))}
                     onUpdated={(a) => setAttachedDatasets((p) => p.map((x) => (x.id === a.id ? a : x)))}
@@ -2932,7 +3050,8 @@ export default function TribosAssistant() {
                       <Navigation style={{ width: 17, height: 17 }} />
                     </button>
                   )}
-                  {isProcessing ? (
+                  {/* Only the chat that runs shows Stop: in another one it would end that answer by mistake. */}
+                  {liveHere ? (
                     <button
                       type="button"
                       className="send-btn send-btn-stop"
@@ -2958,11 +3077,12 @@ export default function TribosAssistant() {
                       type="submit"
                       className="send-btn"
                       disabled={
+                        isProcessing ||
                         composerImages.some((i) => i.status === "reading") ||
                         (!inputMessage.trim() && imageContext(composerImages) === undefined)
                       }
                       aria-label="Send question"
-                      title={composerImages.some((i) => i.status === "reading") ? "Reading the image…" : "Send"}
+                      title={isProcessing ? "Wait for the answer in the other chat" : composerImages.some((i) => i.status === "reading") ? "Reading the image…" : "Send"}
                     >
                       <Send style={{ width: 18, height: 18 }} />
                     </button>
@@ -2985,7 +3105,17 @@ export default function TribosAssistant() {
             )}
             {isProcessing && streamingThreadId !== activeThreadId && (
               <p className="composer-footnote" role="status">
-                A question is still running in another chat. Its answer is saved there.
+                A question is still running in another chat. Its answer is saved there.{" "}
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => {
+                    const inv = investigations.find((i) => i.id === streamingThreadId);
+                    if (inv) handleSelectInvestigation(inv);
+                  }}
+                >
+                  Show it
+                </button>
               </p>
             )}
             {!canSteer && !isHome && (
@@ -3050,7 +3180,7 @@ export default function TribosAssistant() {
             onSave={async (input) => {
               if (projectDialog.project) return projectsApi.update(projectDialog.project.id, input);
               const created = await projectsApi.create(input);
-              setProjectViewId(created.id);
+              openProject(created.id);
               return created;
             }}
           />
@@ -3063,15 +3193,15 @@ export default function TribosAssistant() {
           search={(q) => localStorageService.searchHistory(q)}
           onOpenThread={openThreadFromPalette}
           projects={projectsApi.projects}
-          onOpenProject={(id) => setProjectViewId(id)}
+          onOpenProject={openProject}
         />
         <FirstRunTour />
         {imageDragActive && (
           <div className="image-drop-overlay" aria-hidden="true">
             <div className="image-drop-target">
               <ImagePlus style={{ width: 26, height: 26 }} />
-              <span className="image-drop-title">Drop the image to add it to your question</span>
-              <span className="image-drop-hint">PNG, JPEG, WebP, BMP, TIFF or PDF · up to {MAX_IMAGES} files</span>
+              <span className="image-drop-title">Drop the file to add it to your question</span>
+              <span className="image-drop-hint">Pictures and PDF, or data: CSV, Excel, HDF5, MAT</span>
             </div>
           </div>
         )}

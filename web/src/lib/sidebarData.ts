@@ -127,6 +127,25 @@ export function afterProjectDeleted<T extends SidebarThread>(threads: T[], proje
   return { kept, deletedIds: [] };
 }
 
+const ACTIVITY: Record<string, string> = {
+  "project.created": "created the project", "project.updated": "changed the project", "member.added": "added a member",
+  "member.role_changed": "changed the role of a member", "member.removed": "removed a member", "file.added": "added a file",
+  "file.removed": "removed a file", "fact.added": "added a fact", "fact.approved": "approved a fact",
+  "fact.rejected": "rejected a fact", "fact.invalidated": "invalidated a fact", "fact.edited": "edited a fact",
+  "fact.deleted": "deleted a fact",
+};
+
+/** What a member did, for the project's activity: "changed the role of a member" for "member.role_changed". */
+export const activityWords = (action: string): string => ACTIVITY[action] ?? action.replace(/[._]/g, " ");
+
+/** The detail of an activity as a sentence has it: a change is stored as "viewer -> editor". */
+export const activityDetail = (summary: string | undefined | null): string =>
+  String(summary ?? "").replace(/^(.*?)\s*->\s*(.*)$/, "from $1 to $2");
+
+/** A member's name on screen. The app on one computer has a single user, stored under a technical id. */
+export const personName = (id: string | undefined | null, currentUser?: string): string =>
+  !id ? "" : id === currentUser || id === "local_dev_user" ? "you" : id;
+
 export const PROJECT_EMOJIS = ["🧪", "⚙️", "📐", "🔬", "🌊", "🔥", "🧲", "🛰️", "🧮", "📈", "🏗️", "🔋"] as const;
 export const PROJECT_COLORS = ["#2563eb", "#7c3aed", "#db2777", "#dc2626", "#ea580c", "#ca8a04", "#16a34a", "#0d9488"] as const;
 

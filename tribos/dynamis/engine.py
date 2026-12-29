@@ -12,11 +12,12 @@ from typing import Any
 
 import numpy as np
 import sympy as sp
-from scipy import integrate, optimize
+from scipy import optimize
 
 from tribos.axiom.engine import safe_parse_equation, safe_parse_expr
 from tribos.axiom.safe_expr import check_math_text
 from tribos.dynamis.limits import ARRAY_MODULES
+from tribos.dynamis.pieces import solve_pieces, switch_times
 
 ODE_PRESETS: dict[str, dict[str, Any]] = {
     "harmonic_oscillator": {
@@ -142,6 +143,10 @@ def _build_ode_exprs(
             missing_names = sorted(str(s) for s in unresolved)
             raise ValueError(f"Unresolved parameter(s) in ODE RHS for {name!r}: {missing_names}. A number goes in parameters; a quantity "
                              f"worked out from the states goes in definitions, e.g. {{\"{missing_names[0]}\": \"<expression>\"}}.")
+        if expr.has(sp.DiracDelta):
+            raise ValueError(f"The equation of {name!r} holds DiracDelta, which has no value at a time. Give the impulse as the jump it causes: "
+                             "start the run after it with the changed initial value (v + J/m), or write a short pulse such as "
+                             "\"J/0.001 if 1 < t < 1.001 else 0\".")
         exprs.append(expr)
     return t_sym, state_syms, exprs
 
@@ -176,6 +181,12 @@ def inline_definitions(rhs: dict[str, str], definitions: dict[str, str] | None) 
     return {name: written_out(without_arguments(str(expr), definitions)) for name, expr in rhs.items()}
 
 
+def _as_zero(condition: str) -> str:
+    """ "T = 40" and "h <= 0" as the expression that is zero at that moment."""
+    parts = re.split(r"<=|>=|==|=|<|>", condition)
+    return f"({parts[0]}) - ({parts[1]})" if len(parts) == 2 and all(p.strip() for p in parts) else condition
+
+
 def _first_crossing(solution: Any, function: Any, t0: float, tf: float) -> float | None:
     """The first time after the start at which function(state) changes its sign; a zero at the start itself is none."""
     times = np.linspace(t0, tf, 20_001)
@@ -194,6 +205,60 @@ def _first_crossing(solution: Any, function: Any, t0: float, tf: float) -> float
     if values[at] == 0.0:
         return float(times[at])
     return float(optimize.brentq(lambda t: float(function(*solution.sol(t))), times[at - 1], times[at], xtol=1e-13, rtol=1e-13))
+
+
+def _dense_times(dense: Any, t0: float, tf: float, count: int) -> np.ndarray:
+    """Where extremes are looked for: an even grid, and points within each step of the solver. A short event in a long run
+    (the starting current of a motor that then runs for ten minutes) lies between two points of any even grid, but the
+    solver took small steps through it."""
+    even = np.linspace(t0, tf, count)
+    steps = np.asarray(getattr(dense, "ts", ()), dtype=float)
+    if steps.size < 2:
+        return even
+    inside = max(1, min(8, 200_000 // steps.size))
+    fine = (steps[:-1, None] + np.diff(steps)[:, None] * (np.arange(inside) / inside)).ravel()
+    return np.unique(np.concatenate([even, fine, steps]))
+
+
+_EXPLICIT = frozenset({"RK23", "RK45", "DOP853"})
+_MANY_STEPS = 30_000  # an explicit method that needs more than this only to stay stable is the wrong one
+
+
+def has_jumps(expressions: Any) -> bool:
+    """Whether an equation switches between cases, so that its right-hand side can jump."""
+    return any(e.has(sp.Piecewise, sp.Heaviside, sp.sign, sp.floor, sp.ceiling) for e in expressions)
+
+
+def suited_method(rhs: dict[str, str], names: list[str], parameters: dict[str, float] | None, initial: dict[str, float],
+                  t_span: tuple[float, float], method: str) -> tuple[str, str | None]:
+    """The solver to use, and why it is not the one asked for. Two cases where the asked one is wrong or very slow:
+
+    - Radau and BDF take a step across a jump of the equations without noticing it (a motor held by friction got 94 A
+      instead of 87.8 A). LSODA and the explicit methods reduce their step there.
+    - An explicit method on a fast decay in a long run takes its small steps to the end: about 3.3 / |rate| each.
+    """
+    upper = method.upper()
+    try:
+        t, symbols, expressions = _build_ode_exprs(rhs, names, parameters)
+        if upper in ("RADAU", "BDF"):
+            return ("LSODA", f"{method} can step over a sudden switch in the equations; LSODA was used") if has_jumps(expressions) else (method, None)
+        if upper not in _EXPLICIT:
+            return method, None
+        function = sp.lambdify((t, symbols), expressions, modules=ARRAY_MODULES)
+        start, y = float(t_span[0]), np.array([float(initial[n]) for n in names])
+        base = np.asarray(function(start, y), dtype=float).ravel()
+        columns = []
+        for i, value in enumerate(y):
+            moved, h = y.copy(), 1e-6 * max(1.0, abs(value))
+            moved[i] += h
+            columns.append((np.asarray(function(start, moved), dtype=float).ravel() - base) / h)
+        rates = np.linalg.eigvals(np.array(columns).T)
+    except Exception:  # noqa: BLE001 - the method asked for then reports what is wrong with the equations
+        return method, None
+    fastest = float(max(0.0, -np.min(rates.real)))
+    if np.isfinite(fastest) and fastest * (t_span[1] - t_span[0]) / 3.3 > _MANY_STEPS:
+        return "LSODA", f"the equations are stiff (a decay rate of {fastest:.3g} over a span of {t_span[1] - t_span[0]:g}); LSODA was used instead of {method}"
+    return method, None
 
 
 class FiniteTimeBlowUp(RuntimeError):
@@ -221,16 +286,26 @@ def integrate_system(
             [float(initial_state[n]) for n in names], t_span, step_size=step_size, num_steps=num_steps,
         )
         return solution, exprs, syms
-    from .stepping import Watch, refuse_undefined_start
+    from .stepping import Watch, refuse_undefined_start, sized_tolerances
 
     start = np.array([float(initial_state[n]) for n in names])
     refuse_undefined_start(np.asarray(function(float(t_span[0]), start), dtype=float), names)
+    switches = switch_times(exprs, t_sym, t_span)
     watch = Watch(names, t_span)
-    solution = integrate.solve_ivp(
-        lambda t, y: np.asarray(function(t, y), dtype=float).ravel(), t_span,
-        [float(initial_state[n]) for n in names], t_eval=times, method=method,
-        rtol=1e-8, atol=1e-10, dense_output=dense_output, events=watch,
-    )
+
+    def run(atol: Any, counted: Any) -> tuple[Any, np.ndarray]:
+        watched = Watch(names, t_span)
+        done = solve_pieces(
+            counted(lambda t, y: np.asarray(function(t, y), dtype=float).ravel()), t_span, start, switches, t_eval=times, method=method,
+            rtol=1e-8, atol=atol, dense_output=dense_output, events=watched,
+        )
+        if watch.steps and not done.success:
+            raise RuntimeError(done.message)  # the run before this one stands
+        watch.__dict__.update(watched.__dict__)
+        return done, watched.largest if done.success else np.ones(len(names))
+
+    solution, solution_atol = sized_tolerances(run)
+    solution.atol, solution.switches = solution_atol, switches
     if not solution.success or solution.y.shape[1] != len(times) or not np.isfinite(solution.y).all():
         # The step size collapsing while |y| has grown by many orders of magnitude is a singularity, not a solver
         # fault: y' = y^3 from y(0) = 1 stops at t = 1/2 whatever the tolerance.
@@ -243,6 +318,9 @@ def integrate_system(
                 raise FiniteTimeBlowUp(t_last, peak / y0, solution.message)
         raise RuntimeError(f"ODE integration failed ({solution.message}) {watch.where()}. {watch.advice()}")
     return solution, exprs, syms
+
+
+_SWITCH = re.compile(r"\bif\b|\bPiecewise\b|\bHeaviside\b|\bsign\b")
 
 
 def dynamis_simulate_ode(
@@ -260,13 +338,51 @@ def dynamis_simulate_ode(
     definitions: dict[str, str] | None = None,
     stop_when: str | None = None,
     left_out: dict[str, str] | None = None,
+    report_at: list[float] | None = None,
 ) -> dict[str, Any]:
     """Integrate a stated ODE system, using fixed-step RK4 or SciPy's adaptive solvers as requested.
 
     definitions: helper quantities worked out from the states, usable in rhs and stop_when. stop_when: an expression of the
     states; the run ends at the first time after the start at which it becomes zero, and the final values are those there.
     units: of t, the states and the parameters. An equation whose units contradict each other is not solved (unit_check).
-    left_out: quantities whose value is 1, with their units, that the equations may leave out."""
+    left_out: quantities whose value is 1, with their units, that the equations may leave out.
+    report_at: times at which the result states the value of every state ("at")."""
+    given: dict[str, Any] = {
+        "rhs": rhs, "initial_state": initial_state, "t_span": t_span, "parameters": parameters, "method": method,
+        "num_points": num_points, "model_name": model_name, "step_size": step_size, "num_steps": num_steps,
+        "analytic_reference": analytic_reference, "units": units, "definitions": definitions, "stop_when": stop_when, "left_out": left_out,
+        "report_at": report_at,
+    }
+    from .stepping import STEPS_AHEAD_ON_A_SWITCH, StandsStill, patience
+
+    equations = [*(rhs or {}).values(), *(definitions or {}).values()] if isinstance(rhs, dict) else []
+    if not _SWITCH.search(" ".join(map(str, equations))):
+        return _simulate_ode(**given)
+    try:
+        with patience(STEPS_AHEAD_ON_A_SWITCH):
+            return _simulate_ode(**given)
+    except StandsStill:
+        return _simulate_ode(**given)  # no other way was found: slowly, then
+
+
+def _simulate_ode(
+    rhs: dict[str, str] | None = None,
+    initial_state: dict[str, float] | None = None,
+    t_span: tuple[float, float] = (0.0, 10.0),
+    parameters: dict[str, float] | None = None,
+    method: str = "RK45",
+    num_points: int = 200,
+    model_name: str | None = None,
+    step_size: float | None = None,
+    num_steps: int | None = None,
+    analytic_reference: bool = False,
+    units: dict[str, str] | None = None,
+    definitions: dict[str, str] | None = None,
+    stop_when: str | None = None,
+    left_out: dict[str, str] | None = None,
+    report_at: list[float] | None = None,
+    check_again: bool = True,
+) -> dict[str, Any]:
     invariant_expr_str: str | None = None
     preset_defaults: dict[str, float] = {}
     given_state = dict(initial_state or {})
@@ -296,10 +412,11 @@ def dynamis_simulate_ode(
     if not initial_state or not isinstance(initial_state, dict):
         raise ValueError("initial_state must be a non-empty dict of state variable -> initial float value.")
 
-    from .stepping import run_until
+    from .stepping import IntegrationStopped, StandsStill, run_until
+    from .switches import solve_with_narrow_switches
     from .unit_check import check_units
 
-    unit_check = check_units(rhs, units, parameters, definitions, stop_when, left_out)  # as written; refuses what they rule out
+    unit_check = check_units(rhs, units, parameters, definitions, _as_zero(str(stop_when)) if stop_when else None, left_out)  # as written; refuses what they rule out
     rhs = inline_definitions(rhs, definitions)
     state_names = list(rhs.keys())
     for name in state_names:
@@ -316,28 +433,80 @@ def dynamis_simulate_ode(
     fixed = str(method).upper() == "RK4"
     if not fixed and (step_size is not None or num_steps is not None):
         raise ValueError("A fixed step/count requires method='RK4'; adaptive output samples are not solver steps.")
+    asked_method, method_note = str(method), None
+    if not fixed:
+        method, method_note = suited_method(rhs, state_names, parameters, initial_state, (t0, tf), str(method))
     stopped: dict[str, Any] | None = None
+    equations_end = False
+    requested_end = tf
+    related = bool(stop_when) and _as_zero(str(stop_when)) != str(stop_when)
+    reached = str(stop_when) if related else f"{stop_when} = 0"
+
+    def on_the_switch(stall: RuntimeError) -> dict[str, Any]:
+        """The run again with its switches spread over a narrow band (tribos.dynamis.switches), reported for the equations as given."""
+        ends = inline_definitions({"stop_when": _as_zero(str(stop_when))}, definitions)["stop_when"] if stop_when else None
+        done = solve_with_narrow_switches(_simulate_ode, rhs, initial_state, parameters, t_span=(t0, requested_end),
+                                          num_points=num_points, stop_when=ends, report_at=report_at)
+        if done is None:
+            raise stall
+        if done.get("stopped"):
+            done["stopped"]["when"] = reached
+        done["spec"] = {**done["spec"], "rhs": dict(rhs), "model_name": model_name}
+        if asked_method.upper() != "LSODA":
+            done.update(requested_method=asked_method, method_note=method_note or "LSODA was used for a system that stays on a switch")
+        done["canonical_id"] = _canonical_id("dynamis_simulate_ode", {"rhs": rhs, "initial_state": initial_state, "t_span": done["t_span"],
+                                                                      "parameters": parameters or {}, "switches": done["switches"]["rhs"]})
+        return {**done, "units": dict(units or {}), "model_name": model_name,
+                **({"preset_defaults": preset_defaults} if preset_defaults else {}),
+                **({"unit_check": unit_check} if unit_check is not None else {})}
+
     if stop_when:
         if fixed:
             raise ValueError("stop_when needs an adaptive method such as DOP853, not RK4.")
         t_symbol, symbols, derivatives = _build_ode_exprs(rhs, state_names, parameters)
-        text = inline_definitions({"stop_when": str(stop_when)}, definitions)["stop_when"]
+        text = inline_definitions({"stop_when": _as_zero(str(stop_when))}, definitions)["stop_when"]
         condition = safe_parse_expr(text, local_dict={**{str(k): sp.Float(float(v)) for k, v in (parameters or {}).items()},
                                                       **dict(zip(state_names, symbols, strict=True))})
         if not condition.free_symbols or condition.free_symbols - set(symbols):
             raise ValueError(f"stop_when {stop_when!r} must be an expression of the states, such as \"y\" for the moment y is zero again.")
         slope = sp.lambdify((t_symbol, symbols), derivatives, modules=ARRAY_MODULES)
-        found = run_until(lambda t, y: np.asarray(slope(t, y), dtype=float).ravel(), sp.lambdify(symbols, condition, modules=ARRAY_MODULES),
-                          _first_crossing, [float(initial_state[n]) for n in state_names], (t0, tf), str(method), state_names,
-                          rtol=1e-8, atol=1e-10)
+        try:
+            found, equations_end = run_until(lambda t, y: np.asarray(slope(t, y), dtype=float).ravel(), sp.lambdify(symbols, condition, modules=ARRAY_MODULES),
+                              _first_crossing, [float(initial_state[n]) for n in state_names], (t0, tf), str(method), state_names,
+                              rtol=1e-8, switches=switch_times(derivatives, t_symbol, (t0, tf)))
+        except RuntimeError as stall:
+            if isinstance(stall, IntegrationStopped) and not isinstance(stall, StandsStill):
+                raise  # out of time
+            return on_the_switch(stall)
         if found is None:
-            raise ValueError(f"{stop_when} does not become zero between t = {t0:g} and {tf:g}. Give a longer t_span.")
-        tf, stopped = found, {"when": f"{stop_when} = 0", "t": found, "note": "the final values are those at this moment"}
+            raise ValueError(f"{'The condition ' + reached + ' is not met' if related else str(stop_when) + ' does not become zero'} between t = "
+                             f"{t0:g} and {tf:g}. Give a longer t_span.")
+        stopped = {"when": reached, "t": found, "requested_t_end": tf,
+                   "note": f"the final values are those at this moment. The run ended here: it gives no value for any later time, "
+                           f"also not for t = {tf:g}. For what happens after it, start another run from these final values"}
+        tf = found
         t_eval = np.linspace(t0, tf, n_pts)
     blow_up: dict[str, Any] | None = None
+    if stopped and equations_end:
+        # Where the equations end with the condition (sqrt(h) at h = 0) the last step may not reach it: stop just before.
+        for before in (0.0, 1e-11, 1e-9, 1e-7):
+            nearly = t0 + (stopped["t"] - t0) * (1 - before)
+            try:
+                integrate_system(rhs, initial_state, (t0, nearly), parameters, str(method), np.array([t0, nearly]))
+            except RuntimeError as failed:
+                if isinstance(failed, IntegrationStopped) and not isinstance(failed, StandsStill):
+                    raise
+                continue
+            tf = nearly
+            t_eval = np.linspace(t0, tf, n_pts)
+            break
     try:
         sol, exprs, state_syms = integrate_system(rhs, initial_state, (t0, tf), parameters, str(method), t_eval,
                                                  dense_output=not fixed, step_size=step_size, num_steps=num_steps)
+    except IntegrationStopped as stall:
+        if not isinstance(stall, StandsStill):
+            raise  # out of time
+        return on_the_switch(stall)
     except FiniteTimeBlowUp as exc:
         # Report the singularity and the trajectory up to just before it, rather than a failed run.
         t_stop = t0 + (exc.t_last - t0) * 0.99
@@ -350,11 +519,14 @@ def dynamis_simulate_ode(
         t_eval = np.linspace(t0, tf, n_pts)
         sol, exprs, state_syms = integrate_system(rhs, initial_state, (t0, tf), parameters, str(method), t_eval,
                                                  dense_output=True)
+    except RuntimeError as stall:
+        return on_the_switch(stall)  # a solver can also give up at once on a switch; raises it again where there is none
     n_pts = len(sol.t)
     # The output samples are where the solution is reported, not where the solver stepped: extremes between samples
     # are found on the solver's dense (interpolating) output over a fine grid, and both are reported.
     n_dense = int(min(200_000, max(20 * n_pts, 20_001)))
-    t_dense = np.linspace(t0, tf, n_dense)
+    t_dense = _dense_times(sol.sol, t0, tf, n_dense)
+    n_dense = len(t_dense)
     y_dense = sol.sol(t_dense) if sol.sol is not None else None
     internal_steps = n_pts - 1 if fixed else (int(len(sol.sol.ts) - 1) if sol.sol is not None and hasattr(sol.sol, "ts") else None)
 
@@ -387,17 +559,30 @@ def dynamis_simulate_ode(
             })
         extrema[name] = entry
 
+    at: list[dict[str, float]] = []
+    for moment in sorted({float(m) for m in report_at or [] if t0 <= float(m) <= tf})[:20]:
+        if sol.sol is not None:
+            values = np.asarray(sol.sol(moment), dtype=float).ravel()
+        elif len(near := np.flatnonzero(np.isclose(sol.t, moment, rtol=1e-9, atol=1e-9 * (tf - t0)))):
+            values = sol.y[:, near[0]]  # fixed steps have no values between them
+        else:
+            continue
+        at.append({"t": moment, **{n: float(v) for n, v in zip(state_names, values, strict=True)}})
+
     from .cross_check import second_integration
 
     again = sp.lambdify((sp.Symbol("t"), state_syms), exprs, modules=ARRAY_MODULES)
-    cross_check = None if blow_up is not None else second_integration(
+    cross_check = None if blow_up is not None or not check_again else second_integration(
         lambda t, y: np.asarray(again(t, y), dtype=float).ravel(), [float(initial_state[n]) for n in state_names], (t0, tf),
-        str(method), state_names, summary, extrema)
+        str(method), state_names, summary, extrema, jumps=has_jumps(exprs), switches=getattr(sol, "switches", ()),
+        sizes=1.0 if fixed else sol.atol / 1e-10)
+
+    atol = None if fixed else float(np.min(sol.atol))
 
     # Check conservation law (either explicit preset invariant or sum of derivatives == 0)
     conserved_check: dict[str, Any] = {"checked": False, "conserved": True, "drift": 0.0}
     try:
-        if invariant_expr_str is None and len(exprs) > 1 and sp.simplify(sum(exprs)) == 0:
+        if check_again and invariant_expr_str is None and len(exprs) > 1 and sp.simplify(sum(exprs)) == 0:
             invariant_expr_str = " + ".join(state_names)
         if invariant_expr_str is not None:
             local_env: dict[str, Any] = dict(zip(state_names, state_syms, strict=False))
@@ -435,14 +620,16 @@ def dynamis_simulate_ode(
         **({"stopped": stopped} if stopped else {}),
         "t_span": [t0, tf],
         "method": method,
+        **({"requested_method": asked_method, "method_note": method_note} if method_note else {}),
         "rtol": None if fixed else 1e-8,
-        "atol": None if fixed else 1e-10,
+        "atol": atol,
         "t": t_list,
         "trajectories": trajectories,
         "summary": summary,
         "extrema": extrema,
+        **({"at": at} if at else {}),
         "solver": {
-            "method": str(method), "rtol": None if fixed else 1e-8, "atol": None if fixed else 1e-10, "t_span": [t0, tf],
+            "method": str(method), "rtol": None if fixed else 1e-8, "atol": atol, "t_span": [t0, tf],
             "output_samples": n_pts, "output_spacing": (tf - t0) / (n_pts - 1),
             "internal_steps": internal_steps, "function_evaluations": int(sol.nfev),
             "step_control": "fixed; output times are the actual RK4 steps" if fixed else "adaptive (error-controlled); output times are interpolated, not solver steps",
@@ -504,7 +691,10 @@ def dynamis_equilibrium(
         if name not in guess:
             raise ValueError(f"guess is missing starting value for state variable {name!r}.")
 
-    _, state_syms, exprs = _build_ode_exprs(rhs, state_names, parameters)
+    t_sym, state_syms, exprs = _build_ode_exprs(rhs, state_names, parameters)
+    if timed := [n for n, e in zip(state_names, exprs, strict=True) if t_sym in e.free_symbols]:
+        raise ValueError(f"The equation of {' and '.join(timed)} depends on the time t, so the system has no equilibrium. Leave the "
+                         "time-dependent term out, or give its value at one time as a number.")
     sym_jac = sp.Matrix(exprs).jacobian(state_syms)
 
     f_vec = sp.lambdify(state_syms, exprs, modules=ARRAY_MODULES)
@@ -644,12 +834,13 @@ def dynamis_optimize(
     """Perform constrained or unconstrained numerical optimization using scipy.optimize.minimize."""
     if not variables:
         raise ValueError("variables list must not be empty.")
-    var_syms = [sp.Symbol(str(v).strip()) for v in variables]
+    var_syms = [sp.Symbol(str(v).strip(), real=True) for v in variables]
     local_env = {s.name: s for s in var_syms}
     obj_expr = safe_parse_expr(objective, local_dict=local_env)
     unresolved = obj_expr.free_symbols - set(var_syms)
     if unresolved:
-        raise ValueError(f"Objective contains undeclared variable(s): {sorted(str(s) for s in unresolved)}")
+        raise ValueError(f"Objective contains undeclared variable(s): {sorted(str(s) for s in unresolved)}. Write the number of a constant "
+                         "into the objective, or add the name to variables if it is to be chosen.")
 
     sign = 1.0 if minimize else -1.0
     grad_exprs = [sp.diff(obj_expr, s) for s in var_syms]
@@ -705,17 +896,10 @@ def dynamis_optimize(
         method = "BFGS"
         opts = {"gtol": 1e-8, "maxiter": 500}
 
-    res = optimize.minimize(
-        _fun,
-        x0,
-        jac=_jac,
-        method=method,
-        bounds=scipy_bounds,
-        constraints=scipy_constraints if scipy_constraints else (),
-        options=opts,
-    )
+    from .minimum import minimise
 
-    x_opt = res.x
+    res = minimise(_fun, _jac, x0, method=method, bounds=scipy_bounds, constraints=scipy_constraints, options=opts)
+    x_opt = res["x"]
     opt_val = float(f_obj(*x_opt))
     grad_at_opt = np.asarray(f_grad(*x_opt), dtype=float).ravel()
     grad_norm = float(np.linalg.norm(grad_at_opt))
@@ -731,10 +915,11 @@ def dynamis_optimize(
         "optimal_point": opt_point,
         "optimal_value": opt_val,
         "gradient_norm": grad_norm,
-        "converged": bool(res.success),
-        "iterations": int(getattr(res, "nit", 0)),
-        "message": str(res.message),
-        "verified": bool(res.success),
+        "converged": res["found"],
+        "iterations": res["iterations"],
+        "message": res["message"],
+        **({"note": res["note"]} if res["note"] else {}),
+        "verified": res["found"],
         "canonical_id": cid,
     }
 
@@ -901,6 +1086,12 @@ def dynamis_root_find(
             expr = expr.subs(param_subs)
         res_exprs.append(expr)
 
+    if unset := sorted({s.name for e in res_exprs for s in e.free_symbols} - set(var_names)):
+        raise ValueError(f"{', '.join(unset)} {'has' if len(unset) == 1 else 'have'} no value. Give it in parameters, or a start value in "
+                         "initial_guess when it is an unknown.")
+    if len(res_exprs) < len(var_names):
+        raise ValueError(f"{len(res_exprs)} equations cannot fix {len(var_names)} unknowns ({', '.join(var_names)}). Add the missing "
+                         "equation, or give one of them as a parameter instead of a guess.")
     sym_jac = sp.Matrix(res_exprs).jacobian(var_syms)
     f_vec = sp.lambdify(var_syms, res_exprs, modules=ARRAY_MODULES)
     j_mat = sp.lambdify(var_syms, sym_jac, modules=ARRAY_MODULES)

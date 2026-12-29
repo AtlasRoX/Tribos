@@ -1548,6 +1548,8 @@ html.light .welcome-emblem {
 
 /* Composer */
 .composer-dock {
+  position: relative;
+  z-index: 20; /* a layer of its own: its toolbar (z-index 100) stays under the pages that cover the chat (35, 36) */
   padding: 8px 32px 10px;
   flex-shrink: 0;
   background: var(--bg-primary);
@@ -1698,6 +1700,15 @@ button.composer-pill {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.composer-missing-file {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-muted);
 }
 
 .composer-tools,
@@ -2680,6 +2691,9 @@ html[data-resizing] * {
   font-size: var(--text-xs);
   color: var(--text-faint);
   text-align: right;
+}
+.msg-unanswered > span {
+  flex: 1 1 220px;
 }
 
 /* ---------------------------------------------------------------------------
