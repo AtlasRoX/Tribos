@@ -75,6 +75,7 @@ class _Value:
     usual: bool = True  # a number that formulas hold for no physical reason: 1/2, 4/3, pi
     given: bool = False  # it holds a parameter
     celsius: bool = False
+    beside_number: bool = False  # a sum with a bare number, "50 - x": the number and the factor 1 of x can carry units
 
 
 _UNKNOWN = _Value()
@@ -142,8 +143,12 @@ class _Reader:
         if name in self.definitions:
             self._known[name] = _UNKNOWN  # a circle of definitions is refused by the engine
             value = self.read(_parse(self.definitions[name]))
+            stated = parse_unit(self.units.get(name))
             if value.number is None and value.unit is None:
-                value = _Value(unit=parse_unit(self.units.get(name)), given=value.given)
+                value = _Value(unit=stated, given=value.given)
+            elif value.beside_number and stated is not None and _ratio(value.unit, stated) is None:
+                self.note(f"a number in {name} = {self.definitions[name][:60]} may carry a unit")
+                value = _Value(unit=stated, given=value.given)
         elif name in _NUMBER_NAMES and name not in self.units and name not in self.parameters:
             value = _Value(number=_NUMBER_NAMES[name])
         else:
@@ -168,7 +173,11 @@ class _Reader:
         for term, value in zip(terms, values, strict=True):
             if value.number and not first.unit.dimensionless:
                 self.note(f"the number {_text(term)} has no unit")
-        return _Value(unit=first.unit, given=given)
+        beside_number = not first.unit.dimensionless and any(v.number for v in values)
+        if beside_number and all(_names(_text(t)) == {"t"} for t, _v in known):
+            # The mass of a rocket that burns 1 kg/s is "50 - 1.0*t": the factor 1 is a rate, and the sum is no time.
+            return _Value(given=given)
+        return _Value(unit=first.unit, given=given, beside_number=beside_number)
 
     def _product(self, node: ast.AST) -> _Value:
         factors = [(part, sign, self.read(part)) for part, sign in _factors(node)]

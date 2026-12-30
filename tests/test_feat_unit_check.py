@@ -242,3 +242,36 @@ def test_a_name_before_a_bracket_is_a_factor_as_in_the_solver():
     units = {"y": "m", "t": "s", "k": "1/s"}
     assert check_units({"y": "-k(y)"}, units, {"k": 1.0})["status"] == "checked"
     assert "Multiply" in _refusal({"y": "-k(k)"}, units, ["k"])
+
+
+ROCKET = {"rhs": {"h": "v", "v": "Thrust/m - g - 0.5*rho*Abs(v)*v*Cd*A/m"},
+          "definitions": {"m": "50 - 1.0*t", "rho": "rho0*exp(-h/H)"},
+          "parameters": {"Thrust": 2000.0, "Cd": 0.45, "A": 0.0201061929829747, "g": 9.81, "rho0": 1.225, "H": 8500.0},
+          "units": {"t": "s", "h": "m", "v": "m/s", "Thrust": "N", "Cd": "1", "A": "m^2", "g": "m/s^2", "rho0": "kg/m^3",
+                    "H": "m", "m": "kg"}}
+
+
+@pytest.mark.parametrize("mass", ["50 - 1.0*t", "50 - t", "50.0 - 1*t", "50 - 1.2*t"])
+def test_a_rate_of_exactly_one_does_not_make_the_mass_of_a_rocket_a_time(mass):
+    """In a run of 2026-12-30 "50 - 1.0*t" was read as seconds, and the right equation was refused: "Thrust/m is in N/s"."""
+    definitions = {**ROCKET["definitions"], "m": mass}
+    assert check_units(ROCKET["rhs"], ROCKET["units"], ROCKET["parameters"], definitions)["status"] == "partly"
+    inline = {"h": "v", "v": f"Thrust/({mass}) - g"}
+    assert check_units(inline, ROCKET["units"], ROCKET["parameters"])["status"] == "partly"
+
+
+def test_the_rocket_is_solved():
+    data = dynamis_simulate_ode(**ROCKET, initial_state={"h": 0.0, "v": 0.0}, t_span=[0.0, 20.0])
+    assert data["extrema"]["h"]["dense_max"] == pytest.approx(6025.73, rel=1e-4)
+    assert data["extrema"]["v"]["dense_max"] == pytest.approx(577.744, rel=1e-4)
+
+
+def test_the_stated_unit_of_a_definition_wins_over_a_bare_number_in_it():
+    units = {"t": "s", "v": "m/s", "s": "m", "F": "N", "m": "kg", "burnt": "s"}
+    assert check_units({"v": "F/m"}, units, {"F": 1.0, "burnt": 1.0}, {"m": "50 - burnt"})["status"] == "not_checked"
+
+
+def test_a_bare_number_beside_a_state_still_shows_a_wrong_unit():
+    units = {"t": "s", "T": "K", "k": "1/min"}
+    assert "factor of 60" in _refusal({"T": "k*(T - 300)"}, units, ["k"])
+    assert "Thrust/m" in _refusal({"v": "Thrust/m - g"}, {**ROCKET["units"], "m": "s"}, ["Thrust", "m", "g"])
