@@ -15,6 +15,7 @@ from tests.test_agentic_planning import _ctx, make_state
 from tribos.agentic.engineering_loop import (
     EngineeringLoopPhase,
     calculator_guide,
+    is_control_question,
     is_engineering_question,
     observe,
 )
@@ -137,6 +138,19 @@ def test_a_later_call_can_use_an_earlier_result():
 ])
 def test_engineering_questions_are_recognised(question, expected):
     assert is_engineering_question(question) is expected
+
+
+@pytest.mark.parametrize(("question", "expected"), [
+    ("The plant G(s) = 2/((s + 1)(s + 2)) is controlled by a PI controller C(s) = 4 + 3/s in a unity feedback loop. Find the "
+     "largest value of the output for a unit step.", True),
+    ("Determine the phase margin of L(s) = 60/(s (s + 2)(s + 10)).", True),
+    ("What is a transfer function?", False),  # nothing to calculate
+    ("Find the inverse Laplace transform of 1/(s^2 + 4).", False),
+    ("Does the drug controller agency approve 3 doses of 5 mg in 2 weeks?", False),  # no value asked for
+    ("How many of the 120 patients in the 3 control groups had a response after 4 weeks?", False),
+])
+def test_control_questions_are_recognised(question, expected):
+    assert is_control_question(question) is expected
 
 
 @pytest.mark.parametrize("question, expected", [

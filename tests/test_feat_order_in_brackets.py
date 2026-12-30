@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from tribos.verify.math_claims import audit_answer
+from tribos.verify.result_record import given_values
 
 SERIES = r"""Let $f(x)=\ln(1+x)$, so $f(0)=0$.
 
@@ -48,3 +49,15 @@ def test_a_power_stays_a_power():
 def test_e_to_the_power_zero_is_no_unit():
     question = "A tank of 2 m^3 drains with a flow of 4 L/s that decays with exp(-t). Find the flow at the start."
     assert not _failed(r"At the start $Q = 4e^{0} = 4$, so $Q = 4\ \text{L/s}$.", question)
+
+
+GAIN = ("The open-loop transfer function of a unity feedback loop is K/(s (s + 3)(s + 8)). Find (a) the largest gain K for which the "
+        "closed loop is stable and (b) the steady-state error to a unit ramp at K = 60.")
+
+
+def test_a_value_set_for_one_part_is_not_given_for_the_others():
+    assert not _failed("### a.\n\nThe boundary is $K_{crit}=264$. At $K=264$ the roots are $-11$ and $\\pm j\\sqrt{24}$.\n", GAIN)
+    assert given_values(GAIN) == {}
+    # Given before the parts, or once for a question without parts: it holds everywhere.
+    assert given_values("For a loop with K = 60, find (a) the error and (b) the crossover.")["K"]["value"] == 60
+    assert given_values("Find the error at K = 60.")["K"]["value"] == 60

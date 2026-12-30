@@ -144,7 +144,7 @@ def _unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 def _bracket_slip(text: str, start: int) -> tuple[int, list[tuple[str, int]], list[int], int] | int:
     """The first bracket that does not fit, reading from start: (its position, the open brackets, the closing brackets
     before it, the last comma at its level). A key inside an array counts too: the array or its last object was closed in
-    the wrong place. When every bracket fits: the end of the value, or -1 when it was cut off."""
+    the wrong place. So does an object where a key should stand: the object before it was not closed. When every bracket fits: the end of the value, or -1 when it was cut off."""
     stack: list[tuple[str, int]] = []
     closers: list[int] = []
     commas: list[int] = []
@@ -161,6 +161,8 @@ def _bracket_slip(text: str, start: int) -> tuple[int, list[tuple[str, int]], li
         elif ch == '"':
             in_str = True
         elif ch in "{[":
+            if ch == "{" and stack and stack[-1][0] == "{" and 0 <= commas[-1] and not text[commas[-1] + 1:i].strip():
+                return i, stack, closers, commas[-1]
             stack.append((ch, i))
             commas.append(-1)
         elif ch in "}]":
@@ -200,7 +202,7 @@ def _repair_brackets(text: str, edits: int = 2) -> Any:
                     continue
             pos, stack, closers, comma = found
             closer = "}" if stack[-1][0] == "{" else "]"
-            if cand[pos] == ":":
+            if cand[pos] in ":{":
                 if comma >= 0:
                     following.append(cand[:comma] + closer + cand[comma:])
             else:
@@ -229,6 +231,8 @@ def _json_fault(text: str) -> str:
         return "not valid JSON"
     pos, stack, _closers, _comma = found
     near = text[max(start, pos - 60):pos + 1]
+    if text[pos] == "{":
+        return f"an object stands where a key should, so the object before it is not closed: {near!r}"
     if text[pos] == ":":
         return f"a key stands directly inside an array, so a bracket before it closes in the wrong place: {near!r}"
     return f"'{text[pos]}' does not close the open '{stack[-1][0]}' at the end of {near!r}"

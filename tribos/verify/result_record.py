@@ -99,10 +99,17 @@ class ResultRecord:
         self.revision = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16]
 
 
+_LETTERED_PART_RE = re.compile(r"(?<![\w)])\(([a-h])\)(?=\s)")
+_FOR_THIS_PART_RE = re.compile(r"\b(?:at|for|when|if|with)\s+(?:an?\s+|the\s+)?(?:\w+\s+){0,2}\$?$", re.I)
+
+
 def given_values(text: str, scoped: set[str] | frozenset[str] = frozenset()) -> dict[str, dict[str, Any]]:
     """Values a question states as "name = number unit"; function values such as x(0) = 0.1 are excluded. A name the
     question assigns different values ("Case A: n = 40. Case B: n = 41.") or names case-local (`scoped`) is not a
-    parameter of the whole problem: each value belongs to its own case, so none is kept here."""
+    parameter of the whole problem: each value belongs to its own case, so none is kept here. The same holds for a value
+    that one of several parts sets for itself: "(a) the largest gain K, (b) the error at K = 60"."""
+    parts = [m.start() for m in _LETTERED_PART_RE.finditer(text or "")]
+    first_part = parts[0] if len(parts) > 1 else len(text or "")
     out: dict[str, dict[str, Any]] = {}
     seen: dict[str, set[float]] = {}
     for m in _GIVEN_RE.finditer(text or ""):
@@ -112,6 +119,8 @@ def given_values(text: str, scoped: set[str] | frozenset[str] = frozenset()) -> 
             continue
         if re.search(r"[+\-−*/^·×]\s*$", (text or "")[: m.start()]):
             continue  # "x + y = 1" is a constraint on x and y, not the given value y = 1
+        if m.start() > first_part and _FOR_THIS_PART_RE.search((text or "")[max(first_part, m.start("name") - 60): m.start("name")]):
+            continue
         unit = (m.group("unit") or "").strip()
         if unit.split(" ")[0].lower() in _NOT_UNITS:
             unit = ""
