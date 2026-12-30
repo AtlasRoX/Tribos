@@ -26,7 +26,7 @@ import { mentionsMissingFile } from "@/lib/missingFile";
 import { emitUi, isTypingTarget, onUi } from "@/lib/uiEvents";
 import { CommandPalette, type PaletteAction } from "@/components/CommandPalette";
 import { FirstRunTour } from "@/components/FirstRunTour";
-import { finishNoticeEnabled, noticeFinished, setFinishNotice } from "@/lib/finishNotice";
+import { finishNoticeEnabled, noticeFinished } from "@/lib/finishNotice";
 import {
   LatexInsert,
   RoutePreviewChip,
@@ -47,20 +47,17 @@ import {
   sentImages,
 } from "@/services/visionService";
 import { messageImageContext } from "@/components/questionInputs";
-import { AgentOptionsSettings } from "@/components/agentic/AgentOptionsSettings";
 import { JobsPanel } from "@/components/agentic/JobsPanel";
 import { jobTitle } from "@/lib/jobList";
 import { CodePanel } from "@/components/CodePanel";
 import { ResearchProjects } from "@/components/campaigns/ResearchProjects";
 import { parseRoute, showRoute, type AppRoute } from "@/lib/appRoute";
 import { DESKTOP_HISTORY_KEY, desktopBackend, engineIsSlow, isDesktop, restartDesktopBackend, setDesktopKey } from "@/lib/desktop";
-import { DesktopEngine, DesktopKeys } from "@/components/DesktopSettings";
-import { ProviderSettings } from "@/components/providers/ProviderSettings";
 import { ConnectModel, HomeExamples } from "@/components/home/HomeStart";
 import { PluckedString } from "@/components/home/PluckedString";
 import { MemoryDialog } from "@/components/settings/MemoryDialog";
-import { Segmented, SettingRow, SettingsDialog, SwitchRow, type SettingsSection } from "@/components/settings/SettingsDialog";
-import settingsStyles from "@/components/settings/Settings.module.css";
+import { SettingsDialog } from "@/components/settings/SettingsDialog";
+import { pageSettings } from "@/components/settings/pageSettings";
 import { jobQuestion } from "@/lib/jobs";
 import { JOB_NOTE_AGENT, finishedJobAnswer, jobAnswer, jobPlace, keepsJobAnswer, mayReplace, plainNote, quoted, replacedTurns, replacesTurns, withJobMessage } from "@/lib/chatTurns";
 import { changeHistory } from "@/lib/historyChange";
@@ -85,7 +82,6 @@ import { useFileDrop } from "@/hooks/useFileDrop";
 import {
   DEFAULT_HISTORY_PREFS,
   localStorageService,
-  type HistoryMode,
   type HistoryPrefs,
   type InvestigationItem,
   type StorageNotice,
@@ -99,7 +95,7 @@ import { readModels } from "@/services/modelService";
 import { generateDynamicTitle, plainMath } from "@/lib/dynamicTitle";
 import { normalizeThoughtAgents } from "@/lib/legacyNames";
 import { DEFAULT_MODEL_ID, migrateSavedModel } from "@/lib/modelMigration";
-import { activeModel, isUsable, keyFor, modelAfterSetup, modelGroups, modelLabel, NO_KEYS, type SessionKeys } from "@/lib/models";
+import { activeModel, isUsable, keyFor, modelAfterSetup, modelLabel, NO_KEYS, type SessionKeys } from "@/lib/models";
 import { checkKey, fetchProviders, type AiProvider, type ProviderList } from "@/services/providerService";
 import { finalizeThoughts } from "@/components/agentic/thoughts";
 import { resolveAnswer } from "@/lib/assistantAnswer";
@@ -1744,194 +1740,14 @@ export default function TribosAssistant() {
   const bannerText =
     engineProblem ?? authProblem ?? (keyMissing && !isHome ? (providerList && readyProviders.length === 0 ? "No AI provider is set up yet." : `The selected model needs a key for ${modelInfo.provider_name || modelInfo.provider}.`) : null);
 
-  const connectionStatus = (
-    <SettingRow
-      label="Status"
-      hint={
-        <span aria-live="polite">
-          {backendHealthError
-            ? `${desktop ? "The engine" : "The server"} does not answer (${backendHealthError}).`
-            : !backendHealth
-              ? "Checking…"
-              : authProblem
-                ? authProblem
-                : [
-                    desktop ? "The engine is running." : "Connected.",
-                    !desktop && (backendHealth.auth?.mode === "disabled" ? "No token is needed (local development)." : "An access token is needed."),
-                    providerList && (readyProviders.length ? `AI providers ready: ${readyProviders.map((p) => p.name).join(", ")}.` : "No AI provider is set up."),
-                  ]
-                    .filter(Boolean)
-                    .join(" ")}
-        </span>
-      }
-    >
-      {() => null}
-    </SettingRow>
-  );
-  const settingsSections: SettingsSection[] = [
-    {
-      id: "general",
-      label: "General",
-      content: (
-        <>
-          <SettingRow label="Appearance">
-            {() => (
-              <Segmented label="Appearance" value={theme} options={[{ value: "light", label: "Light" }, { value: "dark", label: "Dark" }]}
-                onChange={(next) => next !== theme && toggleTheme()} />
-            )}
-          </SettingRow>
-          <SwitchRow label="Tell me when an answer is ready" hint="A sound and a notification, when Tribos is in the background."
-            checked={notifyOnFinish}
-            onChange={(on) => {
-              setNotifyOnFinish(on);
-              void setFinishNotice(on);
-            }}
-          />
-          <SwitchRow label="Show research details" hint="Under every answer: the evidence, each check, the solver results and the steps taken."
-            checked={showDetails} onChange={toggleShowDetails} />
-          <h4 className={settingsStyles.group}>Chats</h4>
-          <p className={settingsStyles.note}>
-            {localStorageStats.threadCount} {localStorageStats.threadCount === 1 ? "chat" : "chats"} saved on this device,{" "}
-            {localStorageStats.usedKb} KB, not encrypted.
-            {!localStorageStats.isQuotaHealthy && " Storage is almost full: delete old chats or keep them for a shorter time."}
-          </p>
-          <SettingRow label="Keep chats">
-            {({ id }) => (
-              <select id={id} className="field" value={historyPrefs.mode}
-                onChange={(e) => void changeHistoryPrefs({ mode: e.target.value as HistoryMode })}>
-                <option value="device">On this device</option>
-                <option value="session">{desktop ? "Until Tribos closes" : "Until the browser closes"}</option>
-                <option value="off">Don&apos;t keep them</option>
-              </select>
-            )}
-          </SettingRow>
-          <SettingRow label="Delete a chat after" hint="Pinned chats and chats in a project are never deleted this way.">
-            {({ id }) => (
-              <select id={id} className="field" value={String(historyPrefs.retentionDays)} disabled={historyPrefs.mode === "off"}
-                onChange={(e) => void changeHistoryPrefs({ retentionDays: Number(e.target.value) })}>
-                <option value="1">1 day without a new message</option>
-                <option value="7">7 days without a new message</option>
-                <option value="30">30 days without a new message</option>
-                <option value="90">90 days without a new message</option>
-                <option value="0">Never</option>
-              </select>
-            )}
-          </SettingRow>
-          <SettingRow label="Delete all chats" hint="Removes every chat from this device. What Tribos remembers is kept in Memory.">
-            {({ id }) => <button id={id} type="button" className="btn btn-danger" onClick={handleClearAllLocalHistory}>Delete all chats</button>}
-          </SettingRow>
-        </>
-      ),
-    },
-    {
-      id: "model",
-      label: "AI model",
-      content: (
-        <>
-          <SettingRow label="Model" hint={noModel ? undefined : modelInfo?.description} stacked>
-            {({ id }) => (
-              <select id={id} className="field" value={noModel ? "" : modelInUse} onChange={(e) => chooseModel(e.target.value)}>
-                {noModel && <option value="">None yet: set up a provider below</option>}
-                {!modelInfo && <option value={modelInUse}>{modelInUse || "The server's default"}</option>}
-                {modelGroups(availableModels, sessionKeys, noModel ? "" : modelInUse).map((g) => (
-                  <optgroup key={g.provider} label={g.label}>
-                    {g.models.map((m) => (
-                      <option key={m.id} value={m.id}>{m.name || m.id}{isUsable(m, sessionKeys) ? "" : " (needs a key)"}</option>
-                    ))}
-                  </optgroup>
-                ))}
-              </select>
-            )}
-          </SettingRow>
-          <ProviderSettings list={providerList} backendUrl={backendUrl} authHeaders={authHeaders} desktop={desktop} sessionKeys={sessionKeys}
-            onKey={saveProviderKey} onChanged={providerChanged} />
-          {desktop && <DesktopKeys onKeysChanged={() => setHealthRefresh((n) => n + 1)} />}
-        </>
-      ),
-    },
-    {
-      id: "answers",
-      label: "Answers",
-      content: <AgentOptionsSettings value={agentOptions} onChange={updateAgentOptions} agentic={isAgenticFramework} />,
-    },
-    desktop
-      ? {
-          id: "app",
-          label: "This app",
-          content: (
-            <>
-              <DesktopEngine onRestarted={connectDesktop} />
-              {connectionStatus}
-            </>
-          ),
-        }
-      : {
-          id: "connection",
-          label: "Connection",
-          content: (
-            <>
-              <SettingRow label="Server address" stacked>
-                {({ id }) => (
-                  <>
-                    <input
-                      id={id}
-                      type="url"
-                      inputMode="url"
-                      className="field"
-                      value={backendUrlDraft}
-                      onChange={(e) => {
-                        setBackendUrlDraft(e.target.value);
-                        setBackendUrlError(null);
-                      }}
-                      onBlur={commitBackendUrl}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") commitBackendUrl();
-                      }}
-                      aria-invalid={backendUrlError ? true : undefined}
-                      aria-describedby={backendUrlError ? "settings-backend-url-error" : undefined}
-                    />
-                    {backendUrlError && (
-                      <div id="settings-backend-url-error" className="settings-field-error" role="alert">{backendUrlError}</div>
-                    )}
-                  </>
-                )}
-              </SettingRow>
-              <SettingRow label="Access token" stacked
-                hint={
-                  rememberAuthToken
-                    ? "Issued by whoever runs your Tribos server. Kept in this browser until you clear it, so use only a device you trust."
-                    : "Issued by whoever runs your Tribos server. Forgotten when this tab is closed."
-                }
-              >
-                {({ id, hintId }) => (
-                  <>
-                    <input
-                      id={id}
-                      type="password"
-                      autoComplete="off"
-                      className="field"
-                      value={authTokenDraft}
-                      onChange={(e) => setAuthTokenDraft(e.target.value.trim())}
-                      onBlur={() => {
-                        if (authTokenDraft !== authToken) updateAuthToken(authTokenDraft);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && authTokenDraft !== authToken) updateAuthToken(authTokenDraft);
-                      }}
-                      aria-describedby={hintId}
-                    />
-                    <label className={settingsStyles.checkLine}>
-                      <input type="checkbox" checked={rememberAuthToken} onChange={(e) => updateRememberAuthToken(e.target.checked)} />
-                      Remember on this device
-                    </label>
-                  </>
-                )}
-              </SettingRow>
-              {connectionStatus}
-            </>
-          ),
-        },
-  ];
+  const settingsSections = pageSettings({
+    desktop, theme, toggleTheme, notifyOnFinish, setNotifyOnFinish, showDetails, toggleShowDetails, localStorageStats,
+    historyPrefs, changeHistoryPrefs, handleClearAllLocalHistory, modelInfo, modelInUse, noModel, availableModels, chooseModel,
+    providerList, readyProviders, sessionKeys, saveProviderKey, providerChanged, backendUrl, authHeaders,
+    onKeysChanged: () => setHealthRefresh((n) => n + 1), agentOptions, updateAgentOptions, isAgenticFramework, connectDesktop,
+    backendHealth, backendHealthError, authProblem, backendUrlDraft, setBackendUrlDraft, backendUrlError, setBackendUrlError,
+    commitBackendUrl, authToken, authTokenDraft, setAuthTokenDraft, updateAuthToken, rememberAuthToken, updateRememberAuthToken,
+  });
 
   return (
     <div
