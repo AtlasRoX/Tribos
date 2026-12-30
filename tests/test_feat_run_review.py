@@ -164,6 +164,75 @@ def test_the_figures_reach_the_answer_and_never_replace_a_requested_plot(van_der
     assert asked.execution_artifacts["plot"] == {"figures": ["the reader's"]}
 
 
+# ---- a process in phases: a rocket that burns and then coasts (run of 2026-12-30, drawn only from t = 20 s on) ----
+
+DRAG = "0.5*1.225*exp(-h/8500)*Abs(v)*v*0.45*0.0201061929829747"
+UNITS = {"t": "s", "h": "m", "v": "m/s"}
+
+
+@pytest.fixture(scope="module")
+def flight():
+    burn = dynamis_simulate_ode(rhs={"h": "v", "v": f"(2000 - {DRAG})/(50 - t) - 9.81"}, initial_state={"h": 0.0, "v": 0.0}, t_span=(0, 20))
+    coast = dynamis_simulate_ode(rhs={"h": "v", "v": f"-9.81 - {DRAG}/30"}, initial_state={"h": 6025.73, "v": 577.744}, t_span=(20, 200),
+                                 stop_when="v")
+    return {**burn, "units": UNITS}, {**coast, "units": UNITS}
+
+
+def _runs(*shown_last):
+    run = _run(shown_last[-1])
+    run.tool_results = {f"call_{i}": SimpleNamespace(success=True, tool_name="dynamis_simulate_ode", data=d) for i, d in enumerate(shown_last)}
+    return run
+
+
+def test_the_figure_shows_every_phase_of_a_flight(flight):
+    burn, coast = flight
+    other = {**burn, "trajectories": {n: [0.9 * v for v in values] for n, values in burn["trajectories"].items()}}  # another mass
+    for runs in ((other, burn, coast), (burn, other, coast), (coast, burn)):
+        phases = figures.phases_of(_runs(*runs), coast)
+        assert phases == [burn, coast]
+    assert figures.phases_of(_runs(burn, coast), burn) == [burn, coast]
+    whole = figures.joined([burn, coast])
+    assert whole["t"][0] == 0 and whole["t"][-1] == pytest.approx(59.836, abs=1e-3) and whole["joints"] == [20.0]
+    assert max(whole["trajectories"]["h"]) == pytest.approx(15054, abs=1)
+    assert [f["name"] for f in figures.draw(whole)] == ["time_course.png", "phase_portrait.png"]
+    run = _runs(burn, coast)
+    asyncio.run(figures.run_simulation_figures(run))
+    assert len(run.execution_artifacts["plot"]["figures"]) == 2 and run.execution_artifacts["plot"]["code"] == ""
+
+
+def test_a_phase_may_restart_its_clock_or_drop_a_state(flight):
+    """Both ways the model wrote it in two live runs: the mass as a state of the burn only, and a coast from t = 0 again."""
+    _, late = flight
+    burn = {**dynamis_simulate_ode(rhs={"h": "v", "v": f"(2000 - {DRAG})/m - 9.81", "m": "-1.0"},
+                                   initial_state={"h": 0.0, "v": 0.0, "m": 50.0}, t_span=(0, 20)), "units": {**UNITS, "m": "kg"}}
+    draft, coast = ({**dynamis_simulate_ode(rhs={"h": "v", "v": f"-9.81 - {DRAG}/30"}, initial_state={"h": h, "v": v}, t_span=(0, 200),
+                                            stop_when="v"), "units": {"t": "s"}} for h, v in ((6025.0, 577.0), (6025.7299, 577.74404)))
+    for shown in (burn, coast):
+        phases = figures.phases_of(_runs(burn, coast, draft, burn), shown)
+        assert [d["t"][-1] for d in phases] == [burn["t"][-1], coast["t"][-1]]
+    assert len(figures.phases_of(_runs(draft, burn), burn)) == 2  # the draft is better than half a flight
+    whole = figures.joined([burn, coast])
+    assert list(whole["trajectories"]) == ["h", "v"] and whole["joints"] == [20.0] and whole["units"]["h"] == "m"
+    assert whole["t"][-1] == pytest.approx(59.836, abs=1e-3) and (np.diff(whole["t"]) >= 0).all()
+    assert whole["t"][-1] == pytest.approx(late["t"][-1], abs=1e-4)
+    assert [f["name"] for f in figures.draw(whole)] == ["time_course.png", "phase_portrait.png"]
+
+
+def test_the_same_process_with_other_parameters_is_no_next_phase():
+    runs = [dynamis_simulate_ode(rhs={"x": "v", "v": "-w*w*x"}, initial_state={"x": 1.0, "v": 0.0}, parameters={"w": w}, t_span=(0, 6.283185307179586))
+            for w in (1.0, 2.0, 3.0)]  # each ends where all of them start
+    assert figures.phases_of(_runs(*runs), runs[1]) == [runs[1]]
+
+
+def test_runs_that_do_not_continue_each_other_stay_apart(flight):
+    burn, coast = flight
+    assert figures.phases_of(_runs(burn), burn) == [burn]
+    for changed in ({"units": {**UNITS, "h": "km"}}, {"t": [v + 5 for v in burn["t"]]}, {"t": [v / 2 for v in burn["t"]]},
+                    {"trajectories": {"h": burn["trajectories"]["h"]}},
+                    {"trajectories": {**burn["trajectories"], "v": [1.01 * v for v in burn["trajectories"]["v"]]}}):
+        assert figures.phases_of(_runs({**burn, **changed}, coast), coast) == [coast]
+
+
 # ---- a stated model fitted to the attached data ----
 
 LOGISTIC = "Fit dN/dt = r N (1 − N/K) to my data. Give r and K with 95% confidence intervals."
