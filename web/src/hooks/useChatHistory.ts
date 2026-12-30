@@ -266,7 +266,7 @@ export function useChatHistory({
     setThreadId(initialActiveId);
     setMessages(localStorageService.getMessages(initialActiveId));
     refreshLocalStorageStats();
-  }, [credentialsLoaded, historyReady, historyUrl, historyToken]);
+  }, [credentialsLoaded, historyReady, historyUrl, historyToken, setInvestigations, setMessages, setThreadId]);
 
   // UI-008: slimming, pruning and expiry of saved history are announced, never silent.
   // The answer to a change in Settings is shown over the settings, which cover the composer.

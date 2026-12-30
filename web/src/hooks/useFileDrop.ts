@@ -84,7 +84,7 @@ export function useFileDrop({ addImages, blocked, textareaRef }: Options) {
       window.removeEventListener("drop", onDrop);
       document.removeEventListener("paste", onPaste);
     };
-  }, []);
+  }, [textareaRef]);
 
   return { imageDragActive, droppedFiles, setDroppedFiles, droppedPdfs, setDroppedPdfs, droppedTaken };
 }

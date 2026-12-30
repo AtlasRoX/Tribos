@@ -396,7 +396,7 @@ export default function TribosAssistant() {
     liveShownRef.current = text;
     const el = messagesContainerRef.current;
     if (el && isNearBottomRef.current) el.scrollTop = el.scrollHeight;
-  }, []);
+  }, [liveShownRef]);
 
   const handleSavedReveal = useCallback(() => {
     const el = messagesContainerRef.current;
