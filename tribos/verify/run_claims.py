@@ -117,12 +117,24 @@ def confirmed_values(tool_results: Mapping[str, Any] | None) -> list[tuple[str, 
 _AT_A_POINT = re.compile(r"\$?\b[A-Za-z]\w*\s*=\s*0\b(?![.,]\d)\$?")  # "returns to $y=0$" says where, and is no result
 
 
+_AT_A_MOMENT = re.compile(r"\$?\bt\s*=\s*\$?\s*(?P<value>\d+(?:\.\d+)?)\s*\$?(?:\\[,;: ])*\s*(?:\\(?:mathrm|text)\{\s*)?s\b\}?\$?")
+
+
+def _without_moments(text: str, tool_results: Mapping[str, Any] | None) -> str:
+    """The sentence without "at t = 20 s" where a simulation in seconds started, ended or was read at that time: it says when."""
+    known = [float(x) for _key, name, data in _succeeded(tool_results)
+             if name == "dynamis_simulate_ode" and isinstance(data, Mapping) and (data.get("units") or {}).get("t") == "s"
+             for x in (*(data.get("t_span") or ()), *(row.get("t") for row in data.get("at") or [])) if isinstance(x, (int, float))]
+    return _AT_A_MOMENT.sub(lambda m: " " if _is_given(m["value"].ljust(4, "0") if "." in m["value"] else m["value"] + ".00", 0, known)
+                            else m[0], text)
+
+
 def states_confirmed_results(text: str, tool_results: Mapping[str, Any] | None) -> bool:
     """Every figure with a unit in this sentence is a result that the engineering loop confirmed, in the same unit."""
     from .answer_match import convert_unit, results
 
     computed = [(value, unit) for _name, value, unit in confirmed_values(tool_results) if unit]
-    stated = [row for row in results(_AT_A_POINT.sub(" ", text)) if row[2]]
+    stated = [row for row in results(_AT_A_POINT.sub(" ", _without_moments(text, tool_results))) if row[2]]
     return bool(stated) and all(
         _is_given(digits, power, [x for value, own in computed if (x := value if own == unit else convert_unit(value, own, unit)) is not None])
         for digits, power, unit in stated)

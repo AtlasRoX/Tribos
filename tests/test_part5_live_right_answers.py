@@ -46,3 +46,14 @@ def test_a_sentence_that_repeats_a_confirmed_result():
     assert not states_confirmed_results("The range is 92.24 m and the speed is 25.0 m/s.", run)
     assert not states_confirmed_results("The range is 92.24 m/s.", run)
     assert not states_confirmed_results("The body returns to y = 0.", run)
+
+
+def test_the_moment_of_a_run_is_no_result_to_confirm():
+    """Two right values of a rocket question were marked as unsupported on 2026-12-30, because "t = 20 s" is no result."""
+    rows = [{"quantity": "h", "value": 6025.7299, "unit": "m"}, {"quantity": "v", "value": 577.744, "unit": "m/s"}]
+    run = {"loop": ToolResult(success=True, tool_name="engineering_loop", data={"confirmed_results": rows}),
+           "burn": ToolResult(success=True, tool_name="dynamis_simulate_ode", data={"units": {"t": "s"}, "t_span": [0.0, 20.0]})}
+    assert states_confirmed_results("Integration to $t=20$ s gives $h=6025.73$ m, i.e. about 6026 m.", run)
+    assert states_confirmed_results(r"At $t = 20\ \mathrm{s}$ the speed is 577.7 m/s.", run)
+    assert not states_confirmed_results("At $t=20$ s the altitude is 6126 m.", run)
+    assert not states_confirmed_results("At $t=21$ s the altitude is 6026 m.", run)
