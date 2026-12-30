@@ -71,6 +71,15 @@ ASK_VERB = (r"(?:find|determine|calculate|compute|derive|show|prove|plot|draw|sk
              r"minimi[sz]e|maximi[sz]e|suggest)")
 _ITEM_MARK_RE = re.compile(r"^\(?[a-eA-E][).]\s+")
 _ITEM_ASKS_RE = re.compile(rf"(?:(?:now|then|also|next|briefly)\s+)?{ASK_VERB}\b|(?:what|how|why)\b", re.I)
+# After a condition: "(b) If the load is doubled, find ...", "(c) Hence find ...". Not "cost, design and weight".
+_ITEM_ASKS_LATER_RE = re.compile(rf"(?:[.,;:]\s+|\b(?:hence|then)\s+){ASK_VERB}\s+(?!(?:and|or|of|is|are)\b)[\w$\\(]", re.I)
+
+
+def asks(item: str) -> bool:
+    """Whether an item of a list, without its mark, asks for something, at its start or after a condition."""
+    return bool(_ITEM_ASKS_RE.match(item) or _ITEM_ASKS_LATER_RE.search(item))
+
+
 # "Determine: (a) ...", "Calculate the following for the shaft: (a) ...", "Find the position at (a) 1 s, (b) 2 s".
 _STEM_ASKS_RE = re.compile(
     rf"\b{ASK_VERB}\s*(?:the|its)?\s*:?\s*$|\b{ASK_VERB}\b[^.?!]*\bthe\s+following\b[^.?!]*$|"
@@ -95,7 +104,7 @@ def is_lettered_tasks(question: str) -> bool:
         return True
     if stem.endswith("?"):
         return False  # "Which step comes first? (A) Compute the load (B) ..."
-    return 2 * sum(1 for b in bodies if _ITEM_ASKS_RE.match(b)) > len(bodies) or bool(_STEM_ASKS_RE.search(stem))
+    return 2 * sum(1 for b in bodies if asks(b)) > len(bodies) or bool(_STEM_ASKS_RE.search(stem))
 
 
 def has_answer_options(question: str) -> bool:
@@ -137,5 +146,5 @@ def is_math_multiple_choice(question: str) -> bool:
     return sum(1 for o in options if _OPTION_MATH_RE.search(o)) >= 3
 
 
-__all__ = ["has_answer_options", "image_part", "is_choice_question", "is_lettered_tasks", "is_math_multiple_choice",
+__all__ = ["asks", "has_answer_options", "image_part", "is_choice_question", "is_lettered_tasks", "is_math_multiple_choice",
            "is_multiple_choice", "option_texts", "typed_part"]

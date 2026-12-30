@@ -140,6 +140,7 @@ class RunContext:
     synthesis_model: str = ""
     llm_ok: bool = True
     too_large: bool = False  # the provider refused the writing request for its size
+    cut_off: str = ""  # why the end of the answer is missing ("" when it is whole)
     candidate_response: str = ""
     streamed_draft: str = ""
     answer_outline: list[tuple[str, str]] = field(default_factory=list)  # the user's own numbered tasks, in order

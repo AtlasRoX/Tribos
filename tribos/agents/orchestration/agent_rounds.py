@@ -16,6 +16,7 @@ from ...agentic.control import RunCancelled
 from . import draft as draft_stage
 from . import section_repair
 from .context import CutOffError, RunContext, logger, orchestrator_module
+from .whole_answer import IncompleteRevision, lost_from, settle_cut_off
 
 _GAP_FEEDBACK_PREFIX = "Gap re-retrieval"
 _SECTION_EVIDENCE_CHARS = 8000
@@ -359,6 +360,10 @@ async def draft_rounds(run: RunContext) -> None:
                 if finish[-1:] == ["length"]:
                     raise CutOffError("the rewrite reached the output limit")  # the complete draft before it stands
                 rewritten = orch._sanitize_answer(round_text or "".join(round_parts))
+                # A remark or one repaired section never replaces the answer. A user who steers the run may ask for less.
+                if (post.feedback and rewritten.strip() and not agent_state.bag.get("steering")
+                        and (lost := lost_from(candidate_response, rewritten))):
+                    raise IncompleteRevision(lost)
                 ratio = change_ratio(candidate_response, rewritten) if rewritten.strip() else 0.0
                 # A rewrite that changed under 5% of the text has converged: another round would cost a full resend
                 # of the evidence for a smaller change still (measured: 14%, then 3%).
@@ -366,6 +371,7 @@ async def draft_rounds(run: RunContext) -> None:
                 # Any edit is kept (a minimal edit may touch one sentence); only an identical text is "unchanged".
                 unchanged = bool(rewritten.strip()) and rewritten.strip() == candidate_response.strip()
                 if rewritten.strip():
+                    settle_cut_off(run, candidate_response, rewritten)
                     candidate_response = streamed_draft = rewritten
                     await send({"type": "content_reset", "reason": "agent_round"})
                     await send({"type": "content_delta", "delta": candidate_response})
@@ -390,8 +396,10 @@ async def draft_rounds(run: RunContext) -> None:
                 logger.warning("Agent synthesis round failed: %s", round_err)
                 await emit(
                     round_id,
-                    "Rewrite failed; keeping the previous draft",
-                    f"{type(round_err).__name__}: {str(round_err)[:200]}",
+                    "Rewrite was not complete; keeping the previous draft" if isinstance(round_err, IncompleteRevision)
+                    else "Rewrite failed; keeping the previous draft",
+                    str(round_err)[:200] if isinstance(round_err, IncompleteRevision)
+                    else f"{type(round_err).__name__}: {str(round_err)[:200]}",
                     status="error",
                 )
                 break

@@ -102,6 +102,7 @@ async def mc_vote(run: RunContext) -> None:
         await run.emit("mc_vote", f"Kept option {first}", f"votes {dict(counts)}", status="done")
         return
     replacement = next(t for t in texts if answer_letter(t, letters) == chosen)
+    run.cut_off = ""  # a whole answer of its own
     run.candidate_response = replacement
     run.streamed_draft = replacement
     await run.send({"type": "content_reset", "reason": "mc_vote"})
