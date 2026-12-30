@@ -104,3 +104,9 @@ export function withJobMessage(messages: Message[], message: Message, question: 
   const placed = [...messages.slice(0, index), message, ...messages.slice(replace ? index + 1 : index)];
   return placed.filter((m, i) => i === index || m.sender === "user" || !message.job_id || m.job_id !== message.job_id);
 }
+
+/** A note or an answer as one line of plain text for an alert. */
+export function plainNote(note: string): string {
+  const text = note.replace(/^>[ \t]?/gm, "").replace(/⚠️|\*\*|`/g, "").replace(/\s+/g, " ").trim();
+  return text.length > 400 ? `${text.slice(0, 400).trimEnd()}…` : text;
+}

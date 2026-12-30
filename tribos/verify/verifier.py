@@ -51,6 +51,8 @@ from ..utils.text import (  # noqa: F401
     shorten_blanks,
 )
 from .digit_groups import join_digit_groups
+from .run_claims import states_confirmed_results
+from .statements import role_of_value, without_minutes
 
 logger = logging.getLogger(__name__)
 
@@ -1615,15 +1617,6 @@ def simulation_variables(tool_results: dict[str, Any]) -> tuple[list[_SimVariabl
     return out, time_course, equilibrium, t_final
 
 
-# What the answer says a value is: the run's final, initial, extreme or mean value, or an equilibrium.
-_VALUE_ROLE_RES: tuple[tuple[str, re.Pattern], ...] = (
-    ("equilibrium", re.compile(r"\b(?:steady[\s\-]*state|equilibri(?:um|a)|fixed\s+point)\b", re.IGNORECASE)),
-    ("final", re.compile(r"\b(?:final(?:ly)?|at\s+the\s+end|end\s+of|ends?\b|ended|settles?\s+(?:at|to)|after\s+the\s+run)\b", re.IGNORECASE)),
-    ("initial", re.compile(r"\b(?:initial(?:ly)?|starts?\s+(?:at|from)|starting|at\s+t\s*=\s*0\b)", re.IGNORECASE)),
-    ("max", re.compile(r"\b(?:peak|peaks|maximum|max|highest|largest)\b", re.IGNORECASE)),
-    ("min", re.compile(r"\b(?:minimum|min|lowest|smallest|trough)\b", re.IGNORECASE)),
-    ("mean", re.compile(r"\b(?:mean|average|averaged)\b", re.IGNORECASE)),
-)
 # Between a state variable's name and its value: punctuation, markup and words that attach the value ("x reached
 # 0.42", "| x | 0.42 |", "x(10) ≈ **0.42**").
 _STATE_VALUE_GAP = re.compile(
@@ -1643,7 +1636,11 @@ _GOES_ON = re.compile(r"(?:\s|\\[,;:! ])*(?:[/^+×·]|\*\s*[\d\\]|\*[A-Za-z(]|\*
 _DEGREES = re.compile(r"\s*(?:°(?!\s*[CFK])|\^\s*\{?\s*\\circ\s*\}?(?!\s*(?:\\(?:text|mathrm)\s*\{\s*)?[CF]\b)|(?:\\text\s*\{\s*)?deg(?:rees?)?\b)")
 _CELSIUS = re.compile(r"[\s$*]*(?:\\[,;:! ]\s*)*(?:°\s*C\b|\^\s*\{?\s*\\circ\s*\}?\s*\{?\s*(?:\\(?:text|mathrm|rm)\b\s*\{?)?\s*C\b)")
 _RATE_OF = re.compile(r"\\d{1,3}ot\s*(?:\{\s*)?$")
-_ARGUMENT_LIST = re.compile(r"[A-Za-z]\w*\s*\([^()]*,\s*$")
+_ARGUMENT_LIST = re.compile(r"[A-Za-z]\w*\s*\([^()]*,\s*$|(?<![A-Za-z])[A-Za-z](?:_\{?\w+\}?)?\($")
+# "exp(-8750/T(X))(1 - X)": the name stands inside a bracket with a calculation, and what follows the bracket is no value of it.
+_IN_A_CALCULATION = re.compile(r"\([^()]*[-+*/^=\d\\][^()]*$")
+# "The speed is largest at the bottom, \\theta = 0": the place of another quantity's extremum.
+_EXTREMUM_AT = re.compile(r"\b(?:is|are|was|be)\s+(?:peak|maximum|max|highest|largest|minimum|min|lowest|smallest)\s+(?:at|when|where|for)\b[^.;=]*$", re.I)
 # What links a name to a negative value: without it, the minus of "[T(t)-20]" subtracts.
 _LINKS_VALUE = re.compile(r"[=≈:|~]|\*\*|[A-Za-z]")
 # The question or the answer has more than one stage: the end of one is the start of the next.
@@ -2609,6 +2606,7 @@ class TribosVerifier:
                     roots.setdefault(str(n), []).append(number)
         passed = failed = 0
         reported: set[tuple[str, float]] = set()
+        role_text = without_minutes(text)
         code_spans = [(m.start(), m.end()) for m in re.finditer(r"```.*?```", text, re.S)]
         # The times of the states that the answer gives, "h(3600)": a run that a condition stopped before the last of
         # them did not reach every state of the answer.
@@ -2633,6 +2631,8 @@ class TribosVerifier:
                 rest = text[m.end(): line_end if line_end >= 0 else len(text)][:120]
                 arg = re.match(r"\s*\(([^()]{0,20})\)", rest)
                 at, ended = None, []  # the time in "h(3600)", and the runs that ended at that time
+                if arg and re.search(r"\\infty|∞", arg.group(1)):
+                    continue  # "y(\infty) = 1": no run reaches it, and a run that was replaced may end elsewhere
                 if arg:
                     at = number_parts(arg.group(1).strip().lstrip("t= "))
                     ended = [v for v in mine if at is not None and v.t_end is not None
@@ -2650,8 +2650,9 @@ class TribosVerifier:
                 sign, num_str, relative, unit_raw = nm.group(1), nm.group(2), nm.group(3), (nm.group(4) or "").strip()
                 if relative:
                     continue  # percentages, fold changes and ratios are not state values
-                if _ARGUMENT_LIST.search(text[max(line_start, m.start() - 40):m.start()]) and rest.lstrip().startswith(")"):
-                    continue  # the y of "H(x, y) = 0.3 ln x": an argument of another quantity
+                before = text[max(line_start, m.start() - 60):m.start()]
+                if rest.lstrip().startswith(")") and (_ARGUMENT_LIST.search(before) or _IN_A_CALCULATION.search(before)):
+                    continue  # the y of "H(x, y) = 0.3 ln x", the T of "k(T(X))(1 - X)": an argument of another quantity
                 following = segment[nm.end():]
                 degrees = unit_raw.lower() in ("°", "deg", "degree", "degrees") or _DEGREES.match(following)
                 if not degrees and _GOES_ON.match(following):
@@ -2683,8 +2684,11 @@ class TribosVerifier:
                         continue  # a prefixed or time unit for a variable whose unit the tool did not state
                 if sign and not _LINKS_VALUE.search(segment[: nm.start(1)]):
                     continue  # the 20 of "[T(t) - 20]" is subtracted
-                context = text[max(line_start, m.start() - 60): m.end() + (nm.end() if nm else 0) + 40]
-                role = "final" if ended else "initial" if arg and arg.group(1).strip() in ("0", "t=0", "t = 0") else next((r for r, pat in _VALUE_ROLE_RES if pat.search(context)), "range")
+                said = m.end() + (arg.end() if arg else 0)  # where `rest` begins
+                role = "final" if ended else "initial" if arg and arg.group(1).strip() in ("0", "t=0", "t = 0") else role_of_value(
+                    role_text[max(line_start, m.start() - 60):said + nm.start()], role_text[said + nm.end():said + len(rest)][:40])
+                if role in ("max", "min") and _EXTREMUM_AT.search(before):
+                    role = "range"
                 ends = [v.t_end for v in mine if v.t_end is not None]
                 if at is not None and ends and at[0] > max(ends) * (1 + 1e-9):
                     continue  # after the end of every run: neither wrong nor confirmed
@@ -3553,6 +3557,9 @@ class TribosVerifier:
                 status, reason, doc, pos = self._absence_verdict(text, cited, lit_docs, docs)
             elif kind == "empirical":
                 status, reason, doc = self._empirical_verdict(text, cited, figure_docs, table=from_table)
+                if status == "unsupported" and not cited and states_confirmed_results(text, tool_results):
+                    # "The x value at y = 0 is about 92.24 m": the words differ from the record's, the figure is its result.
+                    status, reason = "not_checked", "the figure is a result that the engineering loop confirmed"
             else:
                 status, reason, doc = self._cited_verdict(text, cited, docs)
 

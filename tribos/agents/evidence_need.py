@@ -73,6 +73,14 @@ _EMPIRICAL_RE = re.compile(
     r"viscosity|density\s+of|modulus\s+of|coefficient\s+of\s+(?:friction|drag|restitution|thermal))\b",
     re.IGNORECASE,
 )
+# "The yield strength is 350 MPa", "viscosity 1.0e-3 Pa s", "coefficient of friction mu = 0.3": a property whose value the
+# question states is no gap. "The yield strength of 304 stainless steel" and "of S355 at 20 °C" name a material and no value.
+_PROPERTY_GIVEN_RE = re.compile(
+    r"\b(?:(?:yield|tensile)\s+strength|thermal\s+conductivity|viscosity|density\s+of|modulus\s+of|"
+    r"coefficient\s+of\s+(?:friction|drag|restitution|thermal))\b"
+    r"(?:\s+(?!(?:what|which|how|at|do|does|has|have|for|and|not|unknown)\b)[A-Za-z]+\b){0,4}?"
+    r"(?:\s*(?:\(?[A-Za-zµμρηνσε]\w{0,3}\b\)?\s*)?[=:≈]\s*(?=\d)|(?<!\bof)\s+(?=\d[\d.]*(?:[eE][-+]?\d+)?\s*(?:[GMk]?Pa|N|W|mPa|kg|m\^?2|cP|cSt|psi|ksi)\b)"
+    r"|(?<!\bof)\s+(?=0\.\d))", re.IGNORECASE)
 # Entity kinds whose facts live outside the question.
 _DOMAIN_ENTITY_ATTRS = ("materials", "constants", "systems", "genes", "drugs", "diseases", "variants")
 
@@ -141,6 +149,9 @@ def _given_quantities(text: str) -> int:
         if not is_unit_word(unit_word) or unit_word == "pm":  # "at 3 pm" is a time, and picometres are rare in a question
             continue
         if len(unit_word) == 1 and unit_word.isalpha():
+            if unit_word == "K" and "K" not in declared and float(re.match(r"[\d.]+", m.group(0))[0].rstrip(".")) >= 100:
+                count += 1  # "air at 300 K ... with k = 1.4": a temperature, although k is a symbol of the question
+                continue
             if unit_word in declared or unit_word.lower() in {d.lower() for d in declared}:
                 continue
             if _is_algebraic_occurrence(text or "", m.start(), m.end(), unit_word):
@@ -291,7 +302,7 @@ def assess_evidence_need(query: str, ctx: Any = None) -> EvidenceNeed:
     # established knowledge. Retrieval on its words ("measured", "typically", named systems) added model calls and
     # distracting passages, and in one case the wrong option (benchmark failure analysis, 2026-11-06).
     choice = _choice_item(text)
-    empirical = _match(_EMPIRICAL_RE, text)
+    empirical = _match(_EMPIRICAL_RE, _PROPERTY_GIVEN_RE.sub(" ", text))
     if empirical and not choice:
         return EvidenceNeed("optional", "empirical", "the answer uses measured or tabulated values", empirical)
     entities = _domain_entities(ctx)

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import itertools
 import re
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -101,6 +101,12 @@ class Printed:
     value: float
     bare: float
     step: float
+
+
+def numbers_put_in(given: Iterable[float]) -> frozenset[float]:
+    """The numbers that stand for a value of the question when a formula shows them without a unit: "M(x) = R_A x - 4 x^2" with a
+    load of 8 kN/m, and its double in "R_A^2/16". A given 1 or 2 is not told apart from a factor of the formula."""
+    return frozenset(v * f for v in given if abs(v) >= 3 for f in (0.5, 1.0, 2.0))
 
 
 def _plain_text(text: str) -> str:

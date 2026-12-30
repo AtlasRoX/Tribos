@@ -33,6 +33,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import re
 from typing import Any
 
@@ -57,6 +58,7 @@ from .budget import BudgetExhausted
 from .codeact import session_available
 from .config import AGENTIC, DEBATE, env_flag, env_int
 from .executor import PlanExecutor
+from . import one_pass
 from .guardrails import SPOTLIGHT_RULE, spotlight
 from .llm import AgentLLMUnavailable
 from .plan_execute import link_recoveries, prior_calls, request_dag_approval
@@ -92,10 +94,14 @@ _ENGINEERING = re.compile(
     r"(?:rl?c|rl|lc)[- ](?:circuits?|networks?|ladders?|sections?|stages?|time constants?)|amplifiers?|impedances?|"
     r"power factor|conductors?|turbines?|compressors?|refrigerat\w+|"
     r"heat pumps?|engines?|rankine|brayton|carnot|concrete|footings?|foundations?|retaining walls?|soil|dams?|cranes?|"
-    r"hydraulic\w*|pneumatic\w*|actuators?|brakes?|clutch\w*|rotors?|machin(?:e|ing)|steel|alumini?um|titanium)\b", re.I)
+    r"hydraulic\w*|pneumatic\w*|actuators?|brakes?|clutch\w*|rotors?|machin(?:e|ing)|steel|alumini?um|titanium|"
+    r"reactors?|cstr|pfr|residence time|rate constants?|(?:first|second)[- ]order (?:reaction|kinetics)|activation energy|distillation|"
+    r"otto|diesel cycle|compression ratio|isentropic\w*|adiabatic\w*|isothermal\w*|ideal gas|psychrometric\w*|"
+    r"pendulums?|point mass|projectiles?|rigid (?:body|rod|bar)|released from rest|frictionless|moment of inertia|orbits?|"
+    r"wavelengths?|lens(?:es)?|half[- ]life|dop(?:ed|ing)|antennas?|signal[- ]to[- ]noise)\b", re.I)
 _QUANTITY = re.compile(
     r"(?<![\w.])\d+(?:[.,]\d+)?(?:\s*(?:[x×*]|\\times)\s*10\s*\^?\s*\{?[-−]?\d+\}?|[eE][-+]?\d+)?\s*"
-    r"(?:[kMGmµunc]?(?:Pa|N|W|J|V|A|Hz|F|H|m|g|L)|kg|t|bar|psi|ksi|lbf?|in|ft|mil|°\s?[CF]|K|Ω|[kM]?ohms?|k?Wh|rpm|hp|"
+    r"(?:[kMGmµunc]?(?:Pa|N|W|J|V|A|Hz|F|H|m|g|L)|kg|t|bar|psi|ksi|lbf?|in|ft|mil|m?mol|min|m?s|eV|d[Bb]m?|°\s?[CF]|K|Ω|[kM]?ohms?|k?Wh|rpm|hp|"
     r"l/(?:min|s|h)|litres?|liters?|met(?:er|re)s?|deg(?:rees)?|%)(?![A-Za-z])")
 
 # A system that changes in time and has to be integrated: its equation of motion, or a problem that leads to one.
@@ -104,6 +110,16 @@ _DYNAMICS = re.compile(
     r"\\frac\{d(?:\^\{?2\}?)?\s?\\?[A-Za-z]+\}\{d\s?[tx]|y\^\{\\prime|\b(?:differential equations?|initial value problem|equations? of motion|"
     r"pendulum|oscillators?|van der pol|lorenz|lotka|predators?|epidemic|quadratic (?:air )?drag|air (?:drag|resistance)|drag coefficient|"
     r"thermal diffusivity|transient)\b", re.I)
+# Control engineering: its numbers stand in a transfer function and often have no unit.
+_CONTROL = re.compile(
+    r"\b(?:transfer functions?|(?:open|closed)[- ]loop|(?:unity|negative|state) feedback|feedback (?:loop|control\w*|gain)|pid?[- ]control\w*|"
+    r"controllers?|(?:phase|gain) margins?|root locus|bode|nyquist|step response|settling time|overshoot|steady[- ]state error|"
+    r"state[- ]space|laplace domain)\b|\b[A-Z][a-z]?\(\s*[sz]\s*\)\s*=", re.I)
+# Statistics of data in the question: a p-value from memory looks like a calculated one.
+_STATISTICS = re.compile(
+    r"\b(?:t[- ]?tests?|z[- ]?tests?|f[- ]?tests?|welch\w*|anova|chi[- ]?squared?|p[- ]?values?|confidence intervals?|prediction intervals?|"
+    r"standard (?:deviations?|errors?)|variances?|regression|least[- ]squares|correlation|mann[- ]whitney|wilcoxon|kolmogorov\w*|"
+    r"control limits?|process capability|c_?pk|weibull|(?:line|curve) (?:fit|of best fit)|calibration)\b", re.I)
 _NUMBER = re.compile(r"(?<![\w.])\d+(?:\.\d+)?")
 _ASKS_VALUE = re.compile(
     r"\b(?:what (?:is|are|was|percentage|fraction|speed|angle|time|temperature)|how (?:far|long|high|fast|many|much|large)|find|determine|"
@@ -112,8 +128,9 @@ _ASKS_VALUE = re.compile(
 INPUT_ADVICE = (" Read that part of the question again, word by word. If the number was misread or left out, correct the call and run it "
                 "again. If it is not needed, or enters in another form, say how under \"assumptions\".")
 
+ANOTHER_WRITER = " Another writer turns your confirmed results into the answer."
 SYSTEM = """[phase:engineering_loop]
-You are the working loop of an engineering and science assistant. You solve the question by calling tools, reading what they return, and deciding the next step. Another writer turns your confirmed results into the answer.
+You are the working loop of an engineering and science assistant. You solve the question by calling tools, reading what they return, and deciding the next step.@WRITER@
 
 Each turn, reply with only one JSON object, in one of two forms.
 
@@ -133,6 +150,8 @@ How to work:
 - A system that changes in time (an equation of motion, a reaction, a population) is integrated, never estimated: dynamis_simulate_ode takes first-order equations in "rhs" (x'' becomes x: "v", v: "..."), and Abs(v) for |v|. "summary.final" is the value at the end of "t_span", so end it at the time asked for; "extrema" holds the largest and smallest values with their times. A helper quantity such as a speed goes in "definitions": {"speed": "sqrt(vx**2 + vy**2)"}, never in "rhs". For the moment a condition is met (landing, crossing a level) set "stop_when" to the expression that becomes zero there ("y", or "T - 40") with a "t_span" that is long enough: "summary.final" then holds the values at that moment and "stopped.t" the time. No script is needed for this. A run ended by "stop_when" says nothing about later times. A process with phases (a switch, a thermostat, friction that holds a body at rest) is one run with the case written into "rhs" or "definitions", such as "(K*i - T_load)/J if omega > 0 or K*i > T_load else 0", or a second run whose "initial_state" is the final state of the first. Values asked for at several times take one run: list the times in "report_at" ([1.0, 600.0]); "at" in the result holds every state at each of them. "units" holds the unit of t, of every state and of every parameter; an equation whose units do not agree is not solved.
 - Arguments are JSON, so a number stands there worked out. Better: give the given values as "parameters" and write the arithmetic into "rhs", where it is evaluated.
 - Conduction that changes in time is solved by dynamis_solve_pde: "parameters": {"alpha": ...}, the position asked for in "probe_at". A surface cooled by a fluid is "boundary": {"x1": "robin"} with "boundary_values": {"x1": {"h": ..., "k": ..., "u_inf": ...}}; a symmetry plane is "x0": "neumann". It holds for flat walls; a cylinder or sphere needs a script.
+- A statistical test, interval or fit is computed in a script with scipy.stats from the data as given, never from tables or memory.
+- A transfer function is computed in a script: multiply the loop out to one numerator and one denominator in s, then use scipy.signal for the response and the roots of the denominator for the poles, and refine a peak or a crossing between the samples. Written as differential equations it keeps every term of the numerator: (2s + 5)/(s^2 + 3s + 7) contains the derivative of the input as well, so give the integral of a PI controller a state of its own (z' = r - y) instead of dropping that term.
 - Compute only the system the question states, with its numbers. Assume a missing value only when it has a usual one (E of steel), and list it under "assumptions".
 - When a call is refused, read the error, correct the call and send it again. Do not repeat a call that already ran.
 - When a result says a check is not met or the method is outside its range, use a method that holds there, or keep the result and say so.
@@ -150,6 +169,18 @@ def is_simulation_question(query: str) -> bool:
     """A system that changes in time, with the numbers to integrate it and a value asked for."""
     text = query or ""
     return bool(_DYNAMICS.search(text)) and len(_NUMBER.findall(text)) >= 3 and bool(_ASKS_VALUE.search(text))
+
+
+def is_control_question(query: str) -> bool:
+    """A control loop or a transfer function, with its numbers and a value asked for."""
+    text = query or ""
+    return bool(_CONTROL.search(text)) and len(_NUMBER.findall(text)) >= 3 and bool(_ASKS_VALUE.search(text))
+
+
+def is_statistics_question(query: str) -> bool:
+    """A test, an interval or a fit of data that stand in the question, with a value asked for."""
+    text = query or ""
+    return bool(_STATISTICS.search(text)) and len(_NUMBER.findall(text)) >= 5 and bool(_ASKS_VALUE.search(text) or "compare" in text.lower())
 
 
 def loop_tools(state: Any) -> list[Any]:
@@ -206,6 +237,48 @@ def observe(node: PlanNode, result: Any) -> str:
     return head + f"{node.status.upper()}: {error[:1200]}"
 
 
+def _lifted(call: Any) -> Any:
+    """The call with its own fields taken out of its arguments. A bracket in the wrong place put "purpose" there in every
+    second run of the twelve questions of tests/quality; each time the call was refused and a turn was lost, and two runs
+    ended without a result for no other reason."""
+    args = call.get("args") if isinstance(call, dict) else None
+    if not isinstance(args, dict) or "purpose" not in args or not set(args) - {"purpose", "depends_on"}:
+        return call
+    return {"purpose": args["purpose"], **call, "args": {k: v for k, v in args.items() if k != "purpose"}}
+
+
+CONSTANT_ADVICE = ("Work this constant out from the question's numbers in one step, and take the results from a run that uses exactly that "
+                   "value. If the two are different things, say so under \"assumptions\".")
+
+
+def two_values(nodes: list[PlanNode], results: dict[str, Any], sources: set[str]) -> list[str]:
+    """The constants that a run behind the results uses with another value than a different step gave them.
+
+    A live run on a ball with air drag solved the same equations with kd = 0.007003 and with 0.003502, a script gave 0.006965,
+    and the answer took the run with half the drag: 115 m instead of 92 m, and every check passed. Runs that are all behind the
+    results are cases of the question, a value that a script of the run gives too is the one it worked out, and a value in
+    another power of ten is another unit."""
+    given: dict[str, list[tuple[str, float]]] = {}
+    for node in nodes:
+        data = getattr(results.get(node.id), "data", None)
+        found = data.get("result") if node.tool in OWN_CODE_TOOLS and isinstance(data, dict) else (node.resolved_args or node.args).get("parameters")
+        for name, value in found.items() if node.status == "done" and isinstance(found, dict) else ():
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value:
+                given.setdefault(str(name), []).append((node.id, float(value)))
+    scripts = {n.id for n in nodes if n.tool in OWN_CODE_TOOLS}
+    used = sources - scripts
+    out = []
+    for name, rows in given.items():
+        for step, value in rows:
+            if step not in used or any(s in scripts and abs(v - value) <= 2e-3 * abs(value) for s, v in rows):
+                continue
+            others = [(s, v) for s, v in rows if s not in sources and abs(v - value) > 2e-3 * abs(value)
+                      and (v * value < 0 or abs(math.log10(v / value) - round(math.log10(v / value))) > 1e-3 or round(math.log10(v / value)) == 0)]
+            if others:
+                out.append(f"{step} uses {name} = {value:.6g}, but " + " and ".join(f"{s} has {name} = {v:.6g}" for s, v in others[:3]) + ".")
+    return out[:3]
+
+
 class _Transcript:
     """The loop so far. The oldest outputs are shortened first when it grows past its limit."""
 
@@ -226,6 +299,15 @@ class _Transcript:
             else:
                 out.append(full)
         return "\n".join(out)
+
+
+def _in_place(reply: dict[str, Any]) -> dict[str, Any]:
+    """The reply with "last" beside the calls. A model that forgets the bracket behind "args" writes it as one more call."""
+    calls = reply.get("calls")
+    if not isinstance(calls, list):
+        return reply
+    stray = [c for c in calls if isinstance(c, dict) and set(c) == {"last"}]
+    return {**stray[-1], **reply, "calls": [c for c in calls if c not in stray]} if stray else reply
 
 
 def turns_for(parts: int) -> int:
@@ -281,7 +363,8 @@ class EngineeringLoopPhase(AgentPhase):
             return False
         query = state.clean_query or state.query
         simulation = is_simulation_question(query)
-        if not simulation and not is_engineering_question(query):
+        calculated = is_control_question(query) or is_statistics_question(query)
+        if not simulation and not calculated and not is_engineering_question(query):
             return False
         need = getattr(state.ctx, "evidence_need", None)
         kind = getattr(need, "kind", "")
@@ -289,7 +372,7 @@ class EngineeringLoopPhase(AgentPhase):
             return False
         # "open" is also the kind of every sizing question (a heat exchanger, a beam) and of whatever has no clearer sign.
         # With two or more given quantities there is something to calculate.
-        if kind == "open" and not simulation and len(_QUANTITY.findall(query)) < 2:
+        if kind == "open" and not simulation and not calculated and len(_QUANTITY.findall(query)) < 2:
             return False
         from ..agents.orchestration.presentation import computations_cover_question
         from ..verify.formal.prove import wants_proof
@@ -304,7 +387,14 @@ class EngineeringLoopPhase(AgentPhase):
             limit = min(limit, 4)
         simulation = is_simulation_question(query)
         tools, parts = loop_tools(state), _parts(query)
-        system = SYSTEM.replace("@CALLS@", str(CALLS_PER_TURN)).replace("@SPOTLIGHT_RULE@", SPOTLIGHT_RULE)
+        writes = bool(state.bag.get(one_pass.ASKED))
+        system = (SYSTEM.replace("@CALLS@", str(CALLS_PER_TURN)).replace("@SPOTLIGHT_RULE@", SPOTLIGHT_RULE)
+                  .replace("@WRITER@", "" if writes else ANOTHER_WRITER))
+        if writes:
+            from ..skills import skills_prompt
+
+            system += "\n\n" + one_pass.WRITE_THE_ANSWER + skills_prompt(query)  # the procedures that the writer gets
+        asked: dict[str, Any] = {"answer": [], "max_output": one_pass.MAX_OUTPUT_TOKENS} if writes else {}
         head = self._question(state, tools)
         log = _Transcript()
         nodes: list[PlanNode] = []
@@ -314,7 +404,7 @@ class EngineeringLoopPhase(AgentPhase):
                                     "simulation": simulation, "answered": False, "refused": [], "second_run": []}
         plan: dict[str, Any] = {"planner": "llm", "mode": "react", "rationale": "", "replans": 0, "nodes": [], "rejected": []}
         finish: dict[str, Any] | None = None
-        idle, formal, settled, asked_about_inputs = 0, 0, False, False
+        idle, formal, settled, asked_about_inputs, asked_about_constants = 0, 0, False, False, False
         disputed: list[str] = []
         extended = False
         best: tuple[Any, ...] | None = None  # a finish that was sent back although a step confirms its results
@@ -347,8 +437,15 @@ class EngineeringLoopPhase(AgentPhase):
                     else f"Your next id is n{len(nodes) + 1}. Turns left after this one: {left}. Reply with one JSON object.",
                 ) if p)
                 try:
-                    reply = await state.llm.json(system, user, phase=PHASE_KEY)
+                    reply = await state.llm.json(system, user, phase=PHASE_KEY, **asked)
                 except (ValueError, BudgetExhausted, AgentLLMUnavailable) as exc:
+                    if not nodes and isinstance(exc, ValueError) and not idle and left:
+                        # One sentence of prose instead of a first call: asked once more before the problem goes to the
+                        # general tool plan, which costs several times as much.
+                        idle += 1
+                        artifact["turns"] = turn
+                        log.add("Your last reply held no JSON object, so nothing ran. Reply with the calls themselves.")
+                        continue
                     if not nodes:
                         raise
                     # What the finished steps computed still reaches the writer.
@@ -357,7 +454,7 @@ class EngineeringLoopPhase(AgentPhase):
                 artifact["turns"] = turn
                 if isinstance(reply, list):  # the calls without the object around them
                     reply = {"calls": reply}
-                reply = reply if isinstance(reply, dict) else {}
+                reply = _in_place(reply) if isinstance(reply, dict) else {}
                 think = str(reply.get("think") or "")[:300]
                 plan["rationale"] = plan["rationale"] or think
                 calls = reply.get("calls")
@@ -373,6 +470,10 @@ class EngineeringLoopPhase(AgentPhase):
                         halved, unused = self._inputs(query, [n for n in nodes if n.id in sources], nodes)
                         others = self._others(query, review.results, nodes, results, as_given) if halved else []
                         artifact["doubts"] = []
+                        artifact["constants"] = two_values(nodes, results, sources)
+                        if artifact["constants"] and not asked_about_constants:
+                            review.problems += [f"{c} {CONSTANT_ADVICE}" for c in artifact["constants"]]
+                            asked_about_constants, extended = True, extended or not left
                         if others:
                             halved += f" {' and '.join(others)} used the number itself and gave another value."
                             artifact["doubts"] = [f"The result may rest on a misread number. {halved}"]
@@ -434,6 +535,8 @@ class EngineeringLoopPhase(AgentPhase):
             artifact["stopped"] = artifact["stopped"] or "the time of the run was used up"
             raise
         finally:
+            if asked.get("answer"):
+                state.bag[one_pass.TEXT] = asked["answer"][-1]  # the last one: a corrected finish may leave it as it was
             if best is not None and not (finish or {}).get("results"):
                 finish, disputed, artifact["second_run"], artifact["doubts"] = best
             done = self._done(nodes, results)
@@ -505,7 +608,7 @@ class EngineeringLoopPhase(AgentPhase):
                          failed: set[str], tools: list[Any]) -> tuple[list[PlanNode], list[dict[str, Any]]]:
         if not isinstance(calls, list) or not calls:
             return [], [{"node": "-", "reason": "the reply had neither calls nor a finish"}]
-        graph = parse_plan({"nodes": calls[:CALLS_PER_TURN]}, round_no=turn, taken_ids={n.id for n in nodes})
+        graph = parse_plan({"nodes": [_lifted(c) for c in calls[:CALLS_PER_TURN]]}, round_no=turn, taken_ids={n.id for n in nodes})
         offered = {e.name for e in tools}
         validate_plan(graph, state.registry, state.ctx, max_nodes=CALLS_PER_TURN, prior_calls=prior_calls(state, nodes),
                       external_ids=set(results))
@@ -746,4 +849,4 @@ class EngineeringLoopPhase(AgentPhase):
 
 register_phase(EngineeringLoopPhase())
 
-__all__ = ["EngineeringLoopPhase", "calculator_guide", "is_engineering_question", "is_simulation_question", "loop_tools", "observe", "open_parts"]
+__all__ = ["EngineeringLoopPhase", "calculator_guide", "is_control_question", "is_engineering_question", "is_simulation_question", "is_statistics_question", "loop_tools", "observe", "open_parts"]

@@ -1,10 +1,11 @@
 r"""Conclusions in words that contradict the working beside them.
 
 Equations are re-evaluated by math_claims; the sentence that states the result in words was not compared with anything:
-"$F = ma = 6$ N. Therefore, the force is 60 N." passed. Three checks, all on what the answer itself says:
+"$F = ma = 6$ N. Therefore, the force is 60 N." passed. Four checks, all on what the answer itself says:
 
 - `value_conflicts`: the value of a concluding sentence that no equation of the answer ends in;
 - `number_conflicts`: the same for a named quantity without a unit (an efficiency, a Reynolds number);
+- `list_conflicts`: a value in the list of results at the end that the answer above it does not give;
 - `phase_conflicts`: "the current lags the voltage" in a circuit the same answer calls capacitive (or works out to be).
 
 A value can come from a step that was not written down, so a conflict is called false only where nothing else explains it (a
@@ -21,6 +22,7 @@ from typing import Any
 
 from .digit_groups import join_digit_groups
 from .stated_units import dimensions, unit_expr
+from .statements import listed_results
 
 FALSE, OPEN = "failed", "inconclusive"
 Segment = tuple[int, str, bool]
@@ -29,7 +31,7 @@ _NUMBER = r"[-+]?(?:\d+\.?\d*|\.\d+)"
 _POWER = r"(?:\s*(?:\\times|\\cdot|×|\*)\s*10\^\{?([-+]?\d+)\}?|[eE]([-+]?\d+))?"
 _UNIT = r"[A-Za-zµμΩ°][A-Za-zµμΩ°0-9²³/*·^()\-]*"
 _VALUE_UNIT = re.compile(rf"(?<![\w.^])({_NUMBER}){_POWER}\s*({_UNIT})")
-_MARKUP = re.compile(r"\*\*|\$|\\[()\[\]]|\\(?:left|right|quad|qquad)(?![A-Za-z])|\\[,;:! ]|~")
+_MARKUP = re.compile(r"\\rm(?![A-Za-z])|\*\*|\$|\\[()\[\]]|\\(?:left|right|quad|qquad)(?![A-Za-z])|\\[,;:! ]|~")
 _UPRIGHT = re.compile(r"\\(?:text|mathrm|textrm|boxed|operatorname)\s*\{([^{}]*)\}")
 _SENTENCE_END = re.compile(r"(?<=[.!?:])\s+(?=[A-Z$\\*#])|\n+")
 _CONCLUDES = re.compile(r"(?i)^\W*(?:therefore|thus|hence|so|consequently|finally|in conclusion|wait|(?:the\s+)?(?:final\s+)?answer)\b")
@@ -166,6 +168,82 @@ def value_conflicts(text: str, segments: Iterable[Segment], question: str = "") 
 def _pure(found: re.Match[str], first: int) -> float:
     number, tex_power, e_power, percent = (found[first + k] for k in range(4))
     return float(number) * 10.0 ** int(tex_power or e_power or 0) * (0.01 if percent else 1.0)
+
+
+# Units that Pint does not count as a dimension, by what a list and a text write for them.
+_BARE_UNITS = (("%", r"\\?%|percent"), ("deg", r"\^?\s*\{?\s*\\circ\s*\}?(?!\s*\\?(?:text|mathrm|rm)?\s*\{?\s*[CF]\b)|°(?!\s*[CF])|deg(?:rees?)?\b"), ("dB", r"dB\b"))
+_NUMBERS = re.compile(rf"(?<![\w.])({_NUMBER}){_POWER}")
+# "d = 0.04947" and 49.5 mm, 0.3517 and 35.17 %: a number of the working whose unit is not written.
+_MULTIPLES = (*(10.0 ** (3 * k) for k in range(-4, 5)), 100.0, 0.01, 10.0, 0.1)
+
+
+def _written(text: str) -> list[tuple[float, float, str]]:
+    """(value, half a unit of its last digit, what follows) for each number of a text, without its unit."""
+    out = []
+    for m in _NUMBERS.finditer(text):
+        scale = 10.0 ** int(m[2] or m[3] or 0)
+        out.append((abs(float(m[1])) * scale, 0.5 * 10.0 ** -len(m[1].partition(".")[2]) * scale, text[m.end():m.end() + 24]))
+    return out
+
+
+def _gives(value: float, half: float, stated: float, stated_half: float) -> bool:
+    """Whether a value of the working is the stated one, up to the rounding of the two. One digit rounds to nearly anything."""
+    allowed = max(stated_half, half if half <= 0.006 * value else 0.0)
+    return abs(value - stated) <= 1.02 * allowed + 1e-9 * stated
+
+
+def _bare_unit(after: str) -> str:
+    return next((name for name, pattern in _BARE_UNITS if re.match(rf"\s*(?:{pattern})", after)), "")
+
+
+def _unit_name(after: str) -> str:
+    found = re.match(rf"\s*({_UNIT}|\^?\s*\{{?\s*\\circ\s*\}}?\s*[CF]|°\s*[CF])", after)
+    return re.sub(r"[\s{}^\\]|circ|°|[.()-]+$", "", found[1]) if found else ""
+
+
+def listed_values(text: str) -> dict[str, float]:
+    """The value of each part in the list at the end, in base units; the parts whose unit is not read are left out."""
+    read = {item.part: _VALUE_UNIT.search(_plain(item.text)) for item in listed_results(text)}
+    return {part: value.number for part, found in read.items() if found and (value := _read(found)) is not None}
+
+
+def list_conflicts(text: str, question: str = "") -> list[dict[str, Any]]:
+    """Each value of the list "(a) = 20.67 kN" at the end that no number of the answer above it gives, in any multiple of its unit.
+    It is false where the answer has another value of the same kind for that part, and open where it has none."""
+    listed = listed_results(text)
+    if not listed:
+        return []
+    above = _plain(text[:listed[0].position])
+    numbers = _written(above)
+    known = numbers + _written(_plain(question))
+    values = [v for m in _VALUE_UNIT.finditer(above) if (v := _read(m)) is not None]
+    out = []
+    for item in listed:
+        stated = _plain(item.text)
+        found = _written(stated)
+        if len(found) != 1 or not found[0][0]:
+            continue
+        number, half, after = found[0]
+        unit = _VALUE_UNIT.search(stated)
+        read = _read(unit) if unit else None
+        bare = _bare_unit(after)
+        size = abs(read.number) / number if read is not None else 1.0  # of the unit
+        if any(_gives(value * scale, other * scale, number, half) for value, other, rest in known
+               for scale in ((1.0,) if re.match(r"\s*[A-Za-zµΩ]", rest) else _MULTIPLES)):
+            continue
+        same_kind = [v for v in values if read is not None and v.dims == read.dims]
+        if any(_gives(abs(v.number) / size, _written(v.text)[0][1] * abs(v.number) / (_written(v.text)[0][0] or 1.0) / size, number, half) for v in same_kind):
+            continue
+        if bare == "deg" and any(_gives(value * 180 / math.pi, other * 180 / math.pi, number, half) for value, other, _rest in numbers):
+            continue
+        alike = [v.text for v in same_kind if 0.5 <= abs(v.number / read.number) <= 2]  # type: ignore[union-attr]
+        alike += [f"{value:g} {bare}" for value, _half, rest in numbers if bare and _bare_unit(rest) == bare and 0.5 <= value / number <= 2]
+        name = _unit_name(after)  # a unit that is also a word (min, A) or that Pint does not read
+        alike += [f"{value:g} {name}" for value, _half, rest in numbers if name and _unit_name(rest) == name and 0.5 <= value / number <= 2]
+        said = f"the list at the end gives {item.text} for part ({item.part}), and no value of the answer is that"
+        out.append({"statement": f"({item.part}) = {item.text}", "position": item.position, "status": FALSE if alike else OPEN,
+                    "reason": said + (f"; the working gives {alike[-1]}" if alike else "")})
+    return out
 
 
 def number_conflicts(text: str, segments: Iterable[Segment], question: str = "") -> list[dict[str, Any]]:

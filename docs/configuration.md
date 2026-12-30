@@ -17,7 +17,7 @@ Precedence for state directories: a specific variable (`TRIBOS_MEMORY_DIR`, `TRI
 `TRIBOS_UPLOAD_ROOT`, `TRIBOS_JOBS_DIR`, `TRIBOS_TOOL_CACHE_DIR`) wins over `TRIBOS_DATA_DIR`; with
 neither set, every store keeps its historical location under the workspace.
 
-273 variables.
+275 variables.
 
 ## State directories
 
@@ -140,7 +140,7 @@ neither set, every store keeps its historical location under the workspace.
 | `TRIBOS_LLM_RETRY_ATTEMPTS` | int (1 to 5) | `3` | `tribos/utils/llm/provider_retry.py` | Attempts per NVIDIA NIM model request on a transient provider failure (408/409/429/5xx or no connection); replaces the SDK's own retry, so attempts are not multiplied. |
 | `TRIBOS_LLM_RETRY_DEADLINE_S` | float (0 to 120) | `20.0` | `tribos/utils/llm/provider_retry.py` | Seconds from a model request's first attempt after which no further transient-failure retry starts. |
 | `TRIBOS_PROVIDER_SETTINGS` | off \| auto \| on | `auto` | `tribos/utils/llm/providers.py` | Whether users may add AI providers and choose models (auto: only with authentication disabled). An added provider's key is read from TRIBOS_PROVIDER_KEY_<ID>. |
-| `TRIBOS_SYNTHESIS_MODEL` | str | unset | `tribos/agentic/campaign.py`<br>`tribos/agentic/research/model.py`<br>`tribos/agents/orchestration/draft.py` (+2) | Model that writes the final answer (default: the turn's model). |
+| `TRIBOS_SYNTHESIS_MODEL` | str | unset | `tribos/agentic/campaign.py`<br>`tribos/agentic/one_pass.py`<br>`tribos/agentic/research/model.py` (+3) | Model that writes the final answer (default: the turn's model). |
 | `XAI_API_KEY` | str | (secret, unset) | `tribos/utils/llm/providers.py` | xAI (Grok) models. |
 
 ## TRIBOS_AGENT_*: Agentic runtime
@@ -177,6 +177,7 @@ neither set, every store keeps its historical location under the workspace.
 | `TRIBOS_ENGINEERING_LOOP_STEPS` | int (1 to 20) | `8` | `tribos/agentic/engineering_loop.py` | Maximum model turns of the engineering tool loop (at most 4 at low effort). |
 | `TRIBOS_ESCALATE_ON_WEAK_SIGNALS` | bool | `false` | `tribos/agentic/router.py` | Auto runs: also escalate to the critic debate on an uncertain route, a fallen-back core step or open sub-questions (off: only contradicting evidence or safety-critical questions do). |
 | `TRIBOS_FIRST_DRAFT_MAX_OUTPUT_TOKENS` | int (>= 256) | `16000` | `tribos/agents/orchestration/draft.py` | Output tokens (reasoning included) admitted for the first draft of an agentic run and sent as its max_tokens. |
+| `TRIBOS_ONE_PASS` | off \| auto | `off` | `tribos/agentic/one_pass.py` | auto: the last step of the engineering loop also writes the answer when nothing is in doubt. off: always a separate writing call, which catches mistakes of the loop. |
 | `TRIBOS_PROGRESS_HEARTBEAT_S` | float (>= 0) | `5.0` | `tribos/agents/orchestration/context.py` | Seconds between liveness re-emits of a step waiting on a long model call (0 disables). |
 | `TRIBOS_REWRITE_MAX_OUTPUT_TOKENS` | int (>= 1) | `8192` | `tribos/agents/orchestration/agent_rounds.py` | Most output tokens one answer rewrite or verifier revision may produce (never more than the run budget has left; a rewrite that would be cut off is skipped). |
 | `TRIBOS_ROUTER_DIR` | path | unset | `tribos/agentic/router_store.py` | Auto routing outcome store (default <TRIBOS_RUNS_DIR>/router, else <TRIBOS_DATA_DIR>/router, else data/router). |
@@ -367,6 +368,7 @@ neither set, every store keeps its historical location under the workspace.
 | `TRIBOS_MATH_AGENT` | bool | `true` | `tribos/agentic/math_agent.py` | Run the verified mathematics agent (bounded ReAct loop over the Axiom tools with an independent verifier) on mathematical questions. |
 | `TRIBOS_MATH_AGENT_MAX_REPAIRS` | int (0 to 10) | `4` | `tribos/agentic/math_agent.py`<br>`tribos/axiom/agent.py` | Local repairs of one failed step before the agent switches strategy. |
 | `TRIBOS_MATH_AGENT_MAX_STEPS` | int (2 to 40) | `12` | `tribos/axiom/agent.py` | Tool calls one mathematics-agent run may make. |
+| `TRIBOS_MATH_SECOND_READING` | bool | `true` | `tribos/agentic/math_agent.py` | The model reads a mathematical question too, in a fixed form; an answer is called verified only when both readings agree. off: the pattern reader alone. |
 | `TRIBOS_MATH_TRAJECTORY_DIR` | path | unset | `tribos/axiom/agent.py` | Append every mathematics-agent trajectory here as JSONL (tool calls, observations, verification labels) for evaluation and fine-tuning data. |
 | `TRIBOS_MC_VOTES` | int (1 to 9) | `1` | `tribos/agents/orchestration/mc_vote.py` | Drafts that vote on a choose-one question's option (self-consistency); 1 is off, 3 or 5 multiply the drafting cost and keep the majority option. |
 | `TRIBOS_SAGEMATH_PATH` | str | unset | `tribos/axiom/sagemath.py` | SageMath executable, or `wsl:<wsl.exe arguments>` to run it inside WSL; discovered on PATH and in WSL when unset. |

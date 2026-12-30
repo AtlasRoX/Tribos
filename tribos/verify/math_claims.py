@@ -46,9 +46,9 @@ import sympy as sp
 from sympy.core.function import AppliedUndef
 
 from .agreement import false_agreements
-from .conclusions import number_conflicts, phase_conflicts, value_conflicts
+from .conclusions import list_conflicts, listed_values, number_conflicts, phase_conflicts, value_conflicts
 from .digit_groups import decimal_commas_as_points
-from .given_values import Printed, assignments, is_given, printed_numbers, stated_values
+from .given_values import Printed, assignments, is_given, numbers_put_in, printed_numbers, stated_values
 from .latex_math import (
     FUNCTIONS,
     INEQUALITIES,
@@ -81,8 +81,8 @@ from .second_values import (
     is_of_one_phase,
     part_labels,
     sentence,
-    without_label_equations,
 )
+from .statements import as_read
 from .stated_units import (
     CELSIUS,
     CELSIUS_OFFSET,
@@ -1574,6 +1574,7 @@ class _Auditor:
         self.cases: dict[str, dict[str, str]] = {str(c["id"]): dict(c.get("bindings") or {})
                                                  for c in problem.get("cases") or [] if c.get("id")}
         self.current_case: str | None = None
+        self.as_written: dict[str, tuple[sp.Expr, sp.Expr]] = {}  # name -> (the value bound, its number as the text writes it)
         self.piecewise: set[str] = set()  # answer functions written branch by branch
         # The problem's unknowns (solve / inequality / extremum): "x = 0" names a case examined, never binds x.
         self.unknowns = {canonical_name(u) for u in unknowns or ()}
@@ -1616,6 +1617,7 @@ class _Auditor:
         self.failed_unless_solved: dict[tuple[str, int], str] = {}  # what a pending equation that failed is guilty of
         self.case = self.known_case = 0  # the number of the case of the statement at hand
         self.part = ""  # and the label of its part
+        self.listed: dict[str, float] = {}  # part -> its value in the list at the end, in base units
         self._n = 0
 
     # -- parsing --------------------------------------------------------------------------------------------------------
@@ -2051,7 +2053,9 @@ class _Auditor:
                 in_base[c] = stated.base
                 turns[c] = stated.base / (2 * math.pi) if stated.unit.lower() in ("rpm", "rev/min", "r/min") else stated.base
         plain_numbers = all(n.isdigit() and int(n) < 30 for n in numbers)
-        if status == FAILED and not plain_numbers and self._holds_as_printed(a, b, rel, symbols):
+        # "M = R_A x - 4 x^2" with a load of 8 kN/m: the 4 is a value put in, although it looks like a factor.
+        put_in = numbers_put_in(q.bare for q in self.stated if not math.isclose(q.bare, q.value))
+        if status == FAILED and (not plain_numbers or any(float(n) in put_in for n in numbers)) and self._holds_as_printed(a, b, rel, symbols):
             if {"1240", "1239.8", "1239.84"} & set(numbers):
                 return PASSED, ""  # "1240/E = 620 nm" with E = 2 eV
             return INCONCLUSIVE, "holds for the numbers as they are printed; the units of the constant in the formula are not stated"
@@ -3055,8 +3059,12 @@ class _Auditor:
                 status, detail = self._stated_before(defined[1], b, terms, st) or (status, detail)
             if status == FAILED and rel in ("eq", "approx") and self._put_in_for_another_case(a, b, st):
                 status, detail = INCONCLUSIVE, "a symbol still stands for the value of another case"
-            if status == FAILED and rel in ("eq", "approx") and not defined and self._solved_again_below(a, b, st):
+            if status == FAILED and rel != "ne" and not defined and self._solved_again_below(a, b, st):
                 status, detail = INCONCLUSIVE, "this part of the answer works out a new value for one of the symbols"
+            if status == FAILED and rel in ("eq", "approx") and self._holds_in_the_units_as_written(a, b, st.unit):
+                status, detail = PASSED, "in the units in which the values are stated"
+            if status == FAILED and rel in ("lt", "gt", "le", "ge") and self._is_a_range(terms, rels):
+                status, detail = INCONCLUSIVE, "a range in which the name may lie"
             if status == FAILED and i == 1 and len(terms) == 2 and rel in ("eq", "approx") and self._gives_the_start(a, b):
                 status, detail = INCONCLUSIVE, _ANOTHER_MOMENT
             if status == FAILED and 1 < i and rel in ("eq", "approx"):
@@ -3207,7 +3215,16 @@ class _Auditor:
         if self.compare(self._snapshot(head, terms[0]), terms[-1], "eq")[0] == PASSED:
             return False  # the same value again
         return self._own_calculation(terms) or (len(terms) == 2 and self._is_plain(terms[1]) and (
-            in_a_label(st.lead, st.after) or self._of_the_question(self._value(terms[1]))))
+            in_a_label(st.lead, st.after) or self._of_the_question(self._value(terms[1])))) or self._listed_for_two_parts(c, terms, st)
+
+    def _listed_for_two_parts(self, c: str, terms: list[_Term], st: _Statement) -> bool:
+        """"d = 47.9 mm" of part (a) and "d = 49.5 mm" of part (b), where the list at the end gives each part its own."""
+        old, new = _as_complex(self.env.values[c]), terms[-1].size
+        mine = self.listed.get(st.part)
+        if old is None or new is None or mine is None or not mine:
+            return False
+        return math.isclose(float(new[0]), mine, rel_tol=5e-3) and any(
+            math.isclose(old.real, value, rel_tol=5e-3) for part, value in self.listed.items() if part != st.part)
 
     def _stated_before(self, name: str, new: _Term, terms: list[_Term], st: _Statement) -> tuple[str, str] | None:
         """The verdict on a symbol stated with another value than the bound one, where the text explains it: the calculated value
@@ -3563,6 +3580,57 @@ class _Auditor:
         return bool(size and left is not None and right is not None
                     and math.isclose(left.real, right.real * size, rel_tol=1e-3))
 
+    def _is_a_range(self, terms: list[_Term], rels: list[str]) -> bool:
+        """"0 <= u <= 2" with u = x - 6: where u may lie. That x had a value somewhere above says nothing about it. A name with a
+        value of its own is judged."""
+        if len(terms) != 3 or len(rels) != 2 or not all(t.expr is not None and t.expr.is_number for t in (terms[0], terms[2])):
+            return False
+        middle = terms[1].expr
+        if not isinstance(middle, sp.Symbol) or {r in ("lt", "le") for r in rels} not in ({True}, {False}):
+            return False
+        c = canonical_name(middle.name)
+        return c in self.env.values and c not in self.given_exactly
+
+    def _written_value(self, name: str) -> sp.Expr | None:
+        """The number of a name as the text writes it: 0.5 for "k1 = 0.5 1/min", which is bound as 0.00833 1/s."""
+        c = canonical_name(name)
+        stated = self._quantity(c)
+        if stated is not None:
+            size = factor(stated.unit)
+            return sp.Float(stated.base / size) if size else None
+        value = self.env.values.get(c)
+        if c in self.as_written and self.as_written[c][0] == value:
+            return self.as_written[c][1]
+        given = ((self.record.parameters if self.record else {}) or {}).get(c)
+        base = self.env.params.get(c)
+        if given and (value is None or base is not None and value.is_number and math.isclose(float(value), float(base), rel_tol=1e-9)):
+            return sp.Float(given["value"])
+        return value
+
+    def _holds_in_the_units_as_written(self, a: _Term, b: _Term, unit: str) -> bool:
+        """"C_B(3) = 0.75 mol/L" with tau in minutes and k in 1/min: the 3 has no unit, so the function is evaluated with every
+        value as it is written, and not with the values in base units."""
+        for left, right in ((a, b), (b, a)):
+            calls = [] if left.expr is None or right.expr is None else [
+                f for f in left.expr.atoms(AppliedUndef) if canonical_name(type(f).__name__) in self.env.funcs and all(x.is_number for x in f.args)]
+            stated = _as_complex(right.expr) if calls and right.expr is not None and right.expr.is_number else None
+            if stated is None or not all(x != 0 for f in calls for x in f.args):
+                continue
+            expr = left.expr
+            for _ in range(6):
+                found = {f: body.subs(dict(zip(names, f.args, strict=False))) for f in expr.atoms(AppliedUndef)
+                         if canonical_name(type(f).__name__) in self.env.funcs
+                         for names, body in [self.env.funcs[canonical_name(type(f).__name__)]] if len(names) == len(f.args)}
+                put_in = {s: v for s in expr.free_symbols if (v := self._written_value(s.name)) is not None}
+                if not found and not put_in:
+                    break
+                expr = expr.xreplace(found).xreplace(put_in)
+            value = _as_complex(expr) if not expr.free_symbols else None
+            sizes = [1.0, *(s for u in (unit, right.unit) if u and (s := factor(u)))]
+            if value is not None and any(abs(value - stated / s) <= max(0.55 * (right.ulp or 0.0) / s, 2e-3 * abs(value)) for s in sizes):
+                return True
+        return False
+
     def _another_setting(self, name: str, new: _Term, st: _Statement) -> bool:
         """"Q_h = 60 kW" of the question's process and "Q_h = 28.45 kW" as the power it asks for: one letter for two
         settings of the same thing. Both are plain values, one of them is a value with a unit of the question, and they
@@ -3659,6 +3727,9 @@ class _Auditor:
             (self.in_kilowatts.add if value.unit == "kW" else self.in_kilowatts.discard)(c)
             in_celsius = value.celsius or (value.size is None and any(t.celsius for t in terms))
             (self.celsius.add if in_celsius else self.celsius.discard)(c)
+            digits = [t.value for t in value.source if t.kind == "num"]
+            if value.unit and digits and value.source[0].kind == "num" and self._is_plain(value):
+                self.as_written[c] = expr, sp.Float(digits[0])  # also for a unit that is not one word: "0.5 min^{-1}"
             stated = self._as_quantity(expr, unit, bool(value.unit))
             if stated is not None:
                 self.env.quantities[c] = (expr, stated)
@@ -4181,6 +4252,12 @@ def _word_behind(tokens: list[Tok], piece: list[Tok]) -> str:
 _OF_A_LETTER_RE = re.compile(r"(?<![\\\w])([A-Za-z])\(([A-Za-z])\)")
 
 
+def _conclusion_claims(conflicts: list[dict[str, Any]]) -> list[MathClaim]:
+    return [MathClaim(claim_id=f"conclusion-{i}", text=issue["statement"], context="Conclusion", kind="conclusion", status=issue["status"],
+                      detail=issue["reason"], source_text=issue["statement"], position=issue["position"])
+            for i, issue in enumerate(conflicts)]
+
+
 def audit_answer(
     response: str,
     query: str = "",
@@ -4193,7 +4270,10 @@ def audit_answer(
     from ..utils.text import shorten_blanks
     from .result_record import build_result_record
 
-    response, query = without_label_equations(shorten_blanks(response)), shorten_blanks(query)
+    response, query = shorten_blanks(response), shorten_blanks(query)
+    listed = list_conflicts(response, query) if changing is None else []  # once for the whole answer, not for each section
+    by_part = listed_values(response)
+    response = as_read(response)
     tool_results = tool_results or {}
     if record is None:
         record = build_result_record(query, tool_results)
@@ -4220,6 +4300,7 @@ def audit_answer(
                     merged.units[key] = merged.units.get(key, 0) + value
                 elif isinstance(value, list):
                     merged.units.setdefault(key, []).extend(value)
+        merged.claims.extend(_conclusion_claims(listed))
         return merged
     md = decimal_commas_as_points(response or "")
 
@@ -4229,7 +4310,7 @@ def audit_answer(
     p_defs = tuple(sorted((str(d.get("name", "")), str(d.get("parameter", "")), str(d.get("domain", ""))) for d in problem.get("definitions") or [] if isinstance(d, dict)))
     p_bind = tuple(sorted((str(k), str(v)) for k, v in (problem.get("bindings") or {}).items()))
     math_hash = _math_content_hash(md)
-    cache_key = (record.revision, q_canon, p_dom, p_defs, p_bind, math_hash, changing)
+    cache_key = (record.revision, q_canon, p_dom, p_defs, p_bind, math_hash, changing, tuple(issue["statement"] for issue in listed), tuple(by_part.items()))
     if cache_key in _AUDIT_CACHE:
         import copy
 
@@ -4254,6 +4335,7 @@ def audit_answer(
     auditor.changing = {canonical_name(name) for name in changing}
     for name in places(query or ""):
         auditor.env.params.pop(canonical_name(name), None)  # "the ground is at y = 0" gives y no value
+    auditor.listed = by_part
     auditor.riemann_zeta = _zeta_is_the_function(f"{query}\n{md}")
     auditor.constants = _named_constants(f"{query}\n{md}")
     auditor.document = md  # statements' positions index into it (their sentences state domains, AUDIT-111)
@@ -4395,11 +4477,8 @@ def audit_answer(
             kind="agreement", status=FAILED, detail=issue["reason"], source_text=issue["statement"],
             position=issue["position"]))
     segments = [*_segments(md), *_plain_segments(md)]
-    conflicts = [*value_conflicts(md, segments, query or ""), *number_conflicts(md, segments, query or ""), *phase_conflicts(md, query or "")]
-    for i, issue in enumerate(conflicts):
-        auditor.claims.append(MathClaim(claim_id=f"conclusion-{i}", text=issue["statement"], context="Conclusion",
-            kind="conclusion", status=issue["status"], detail=issue["reason"], source_text=issue["statement"],
-            position=issue["position"]))
+    conflicts = [*value_conflicts(md, segments, query or ""), *number_conflicts(md, segments, query or ""), *phase_conflicts(md, query or ""), *listed]
+    auditor.claims.extend(_conclusion_claims(conflicts))
     question_norm = re.sub(r"[\s$\\{}]", "", query or "")
     for claim in auditor.claims:
         text = re.sub(r"[\s$\\{}]", "", claim.text or "")

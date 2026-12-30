@@ -242,6 +242,7 @@ _SETTINGS: Sequence[Setting] = (
     Setting("TRIBOS_AGENT_PLAN_CONCURRENCY", "int", 4, "Plan nodes executed in parallel.", _AGENT, min=1, max=16),
     Setting("TRIBOS_AGENT_REACT_STEPS", "int", 4, "Maximum tool rounds in react plan mode.", _AGENT, min=1, max=12),
     Setting("TRIBOS_ENGINEERING_LOOP", "str", "auto", "Tool loop for engineering questions with given quantities (call a tool, read its result, decide the next step): off uses the up-front tool plan instead.", _AGENT, choices=FLAG),
+    Setting("TRIBOS_ONE_PASS", "str", "off", "auto: the last step of the engineering loop also writes the answer when nothing is in doubt. off: always a separate writing call, which catches mistakes of the loop.", _AGENT, choices=("off", "auto")),
     Setting("TRIBOS_ENGINEERING_LOOP_STEPS", "int", 8, "Maximum model turns of the engineering tool loop (at most 4 at low effort).", _AGENT, min=1, max=20),
     Setting("TRIBOS_AGENT_DECOMPOSE", "str", "auto", "Sub-question decomposition: off, auto (complex questions only) or on (always).", _AGENT, choices=FLAG),
     Setting("TRIBOS_AGENT_APPROVAL_TIMEOUT", "float", 300.0, "Seconds a plan waits for the user's approval before running as proposed.", _AGENT, min=5.0, max=3600.0),
@@ -426,6 +427,7 @@ _SETTINGS: Sequence[Setting] = (
     Setting("JAVA_HOME", "path", None, "Java installation that runs OPSIN (compound names to structures) when java is not "
             "on PATH; without Java, names outside the built-in grammar stay unread.", _MATH),
     Setting("TRIBOS_MC_VOTES", "int", 1, "Drafts that vote on a choose-one question's option (self-consistency); 1 is off, 3 or 5 multiply the drafting cost and keep the majority option.", _MATH, min=1, max=9),
+    Setting("TRIBOS_MATH_SECOND_READING", "bool", True, "The model reads a mathematical question too, in a fixed form; an answer is called verified only when both readings agree. off: the pattern reader alone.", _MATH),
     Setting("TRIBOS_MATH_AGENT_MAX_STEPS", "int", 12, "Tool calls one mathematics-agent run may make.", _MATH, min=2, max=40),
     Setting("TRIBOS_MATH_AGENT_MAX_REPAIRS", "int", 4, "Local repairs of one failed step before the agent switches strategy.", _MATH, min=0, max=10),
     Setting("TRIBOS_MATH_TRAJECTORY_DIR", "path", None, "Append every mathematics-agent trajectory here as JSONL (tool calls, observations, verification labels) for evaluation and fine-tuning data.", _MATH),

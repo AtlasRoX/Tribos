@@ -15,6 +15,7 @@ from tribos.axiom.engine import safe_parse_expr
 from tribos.physis.units import get_unit_registry
 
 from .digit_groups import join_digit_groups
+from .given_values import numbers_put_in
 from .latex_math import parse_latex
 from .moments import changing_names, event_times, places, plain_name
 from .second_values import (
@@ -27,9 +28,9 @@ from .second_values import (
     is_choice,
     is_of_one_phase,
     mark,
-    without_label_equations,
 )
 from .stated_units import pint_text
+from .statements import as_read
 
 _CODE = re.compile(r"```.*?```|`[^`\n]*`", re.S)
 # The units a quantity can have by its name alone: a speed is also one of rotation, an energy also one per volume, mass, mole
@@ -84,7 +85,7 @@ def _quantity(text: str) -> Any | None:
             return None
         units = get_unit_registry().parse_units(pint_text(unit.replace("{", "").replace("}", "")))
         return get_unit_registry().Quantity(float(scalar), units)
-    except (ValueError, TypeError, pint.PintError):
+    except (ValueError, TypeError, KeyError, pint.PintError):  # KeyError: Pint, for a unit to the power 0 ("4e^{0}")
         return None
 
 
@@ -433,7 +434,7 @@ _IN_TEXT = re.compile(r"(?<![\w.^])\d+(?:\.\d+)?(?:[eE][+\-]?\d+)?\s*[A-Za-zµ°
 
 def audit_units(answer: str, question: str = "", changing: frozenset[str] | None = None) -> dict[str, Any]:
     """`changing`: names whose value differs from one instant to the next, when the caller knows the whole answer."""
-    answer = without_label_equations(answer)
+    answer = as_read(answer)
     if changing is None:
         changing = frozenset(changing_names(answer, question) | places(question))
     events = event_times(answer)
@@ -444,6 +445,7 @@ def audit_units(answer: str, question: str = "", changing: frozenset[str] | None
     texts: dict[str, str] = {}
     more: dict[str, list[tuple[Any, tuple[float, bool]]]] = {}  # the values a name also has, chosen or of other cases
     given = [q for m in _IN_TEXT.finditer(_clean(question or "")) if (q := _quantity(m[0])) is not None]
+    put_in = numbers_put_in(float(q.magnitude) for q in given if not q.dimensionless)
     asked_at: set[str] = {"t"} if len(event_times(question)) > 1 else set()  # "at t = 0", "at t = 3600 s": t names no one value
     report: dict[str, Any] = {"checked": 0, "consistent": 0, "inconsistent": [], "not_evaluated": 0}
     statements = _placed_statements(answer, question)
@@ -534,7 +536,7 @@ def audit_units(answer: str, question: str = "", changing: frozenset[str] | None
                     lhs, rhs = _as_difference(lhs), _as_difference(rhs)
                 lhs, rhs = _everyday_reading(lhs, rhs), _everyday_reading(rhs, lhs)
                 if lhs.dimensionality != rhs.dimensionality and any(
-                        _has_a_value_without_unit(side, bindings, q.dimensionless) for side, q in ((left, lhs), (right, rhs))):
+                        _has_a_value_without_unit(side, bindings, q.dimensionless, put_in) for side, q in ((left, lhs), (right, rhs))):
                     # "16 * 398 / (pi d^3) = 31.7 MPa": the 398 stands for 398 N m, and in "10 * (2 kΩ)/(5 kΩ) = 4 V" the 10 for 10 V.
                     report["not_evaluated"] += 1
                     continue
@@ -565,6 +567,9 @@ def audit_units(answer: str, question: str = "", changing: frozenset[str] | None
                     # It holds for the calculated diameter, and the chosen one is the last that was stated.
                     report.update(checked=checked["checked"], consistent=checked["consistent"], not_evaluated=checked["not_evaluated"] + 1)
             except pint.DimensionalityError as exc:
+                if any(_has_a_value_without_unit(side, bindings, put_in=put_in) for side in (left, right)):
+                    report["not_evaluated"] += 1  # "y = 4.4933 + 0.744 x": a fitted line, whose coefficients have units that are not written
+                    continue
                 report["checked"] += 1
                 report["inconsistent"].append({"statement": statement, "lhs_dim": str(exc.dim1),
                     "rhs_dim": str(exc.dim2), "reason": "Inconsistent units within the expression."})
@@ -587,14 +592,15 @@ def audit_units(answer: str, question: str = "", changing: frozenset[str] | None
     return report
 
 
-def _has_a_value_without_unit(side: str, bindings: dict[str, Any], units_cancel: bool = False) -> bool:
-    """A number in a formula that looks like a value put in, and not like a factor of the formula (2, 16, 1/2, 0.5). Where the
-    units of the formula cancel, any number can be the value."""
+def _has_a_value_without_unit(side: str, bindings: dict[str, Any], units_cancel: bool = False,
+                              put_in: frozenset[float] = frozenset()) -> bool:
+    """A number in a formula that looks like a value put in, and not like a factor of the formula (2, 16, 1/2, 0.5), unless the
+    question gives it. Where the units of the formula cancel, any number can be the value."""
     for match in re.finditer(r"(?<![\w.^{\-])(\d+(?:\.\d+)?)(?![\d.])(?:\s*([A-Za-zµΩ°]\w*))?", side):
         value = float(match[1])
         if match[2] and match[2] not in bindings and match[2] not in {"pi", "sqrt"}:
             continue  # it has its unit
-        if units_cancel or value >= 100 or value * 4 % 1:
+        if units_cancel or value >= 100 or value * 4 % 1 or value in put_in:
             return True
     return False
 

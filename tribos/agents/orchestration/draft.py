@@ -15,6 +15,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from tribos.config.settings import get_int
 
+from ...agentic import one_pass
 from ...agentic.budget import BudgetExhausted, RunDeadlineExceeded
 from ...agentic.control import RunCancelled
 from ...utils.run_notices import RUN_FAILED, RUN_INCOMPLETE
@@ -469,6 +470,24 @@ def _verified_render(run: RunContext) -> str | None:
         return None
 
 
+def _written_with_results(run: RunContext) -> str:
+    """The answer that the engineering loop wrote with its results, when nothing is in doubt; "" otherwise. The record of
+    the loop says which it was and why (execution_artifacts.engineering_loop.one_pass)."""
+    from ...agentic.engineering_loop import PHASE_KEY
+
+    state = run.agent_state
+    record = state.artifacts.get(PHASE_KEY) if state is not None else None
+    if not isinstance(record, dict):
+        return ""
+    try:
+        why = state.bag.get("one_pass_refused") or one_pass.refused_after(run)
+    except Exception as exc:  # noqa: BLE001 - the usual writer remains
+        logger.warning("The loop's answer could not be judged: %s", exc)
+        why = "it could not be judged"
+    record["one_pass"] = {"used": not why, "why": why}
+    return "" if why else run.orch._sanitize_answer(str(state.bag[one_pass.TEXT])).strip()
+
+
 async def write_first_draft(run: RunContext) -> None:
     """Stream the first draft from the synthesis model; on a model error, show the raw evidence instead."""
     ao = orchestrator_module()
@@ -546,6 +565,21 @@ async def write_first_draft(run: RunContext) -> None:
                temperature=None, synthesis_model="verified_computation", synthesis_served_model=None)
         run.synthesis_prompt, run.system_prompt, run.synthesis_model = synthesis_prompt, system_prompt, "verified_computation"
         run.llm_ok, run.candidate_response, run.streamed_draft = True, rendered, rendered
+        return
+
+    written = _written_with_results(run)
+    if written:
+        await emit("synthesis", title="The answer was written with the last step of the calculation",
+                   text=f"{len(written.split())} words; no second writing call was needed")
+        for piece in one_pass.paragraphs(written):
+            await on_text(piece)
+        model = agent_state.llm.model_name
+        record("set_synthesis", system_prompt_sha256=hashlib.sha256(system_prompt.encode("utf-8")).hexdigest(),
+               synthesis_prompt_sha256=hashlib.sha256(synthesis_prompt.encode("utf-8")).hexdigest(),
+               scope_notes=list(scope_notes), llm_ok=True, fallback_error=None, response_words=len(written.split()),
+               temperature=None, synthesis_model=model, synthesis_served_model=None)
+        run.synthesis_prompt, run.system_prompt, run.synthesis_model = synthesis_prompt, system_prompt, model
+        run.llm_ok, run.candidate_response, run.streamed_draft = True, written, written
         return
 
     distinct = distinct_results(tool_results)  # an alias key ("papersearch", "oderun") is not another source

@@ -144,6 +144,9 @@ def tokenize(src: str) -> list[Tok]:
                             # function, not a word: as a word it would split the statement and lose its left side.
                             out.append(Tok("cmd", content))
                         else:
+                            pieces = content.split()
+                            if len(pieces) > 1 and re.match(r"\s*\^", s[i:]) and all(is_unit_word(p) for p in pieces):
+                                content = "·".join(pieces)  # "\\text{N m}^2" is N·m², the power belongs to the last unit
                             # An operator this parser does not know ("\\operatorname{Ei}(x)") stays in the term as a function
                             # nobody defined: left out, its argument alone would be compared with its value.
                             out.append(Tok("word", content, bare=name == "operatorname" and re.fullmatch(r"[A-Za-z]{2,}", content) is not None))
@@ -565,6 +568,7 @@ class _Parser:
         while self.at("sym", "'"):
             self.next()
             order += 1
+        order = order or self.order_in_brackets(name)
         is_fn = name in self.ctx.functions or order > 0
         if not is_fn and len(name) == 1 and name.isalpha() and self._value_application():
             # "x(0)", "v(t)": a function value (initial conditions, evaluations), never the product x*0.
@@ -591,6 +595,21 @@ class _Parser:
         if name == "i" and self.ctx.imaginary_i:
             return sp.I
         return sp.Symbol(name)
+
+    def order_in_brackets(self, name: str) -> int:
+        r"""The order of "f^{(4)}(0)", which is read here; 0 when no such mark follows. A number in brackets above a name is
+        never a power. "x^{(1)}(t)" may as well be the first of several x: it is not judged."""
+        ahead = [self.peek(k) for k in range(6)]
+        if [t.value if t is not None and t.kind == "sym" else "" for t in ahead] != ["^", "{", "(", "", ")", "}"]:
+            return 0
+        number, behind = ahead[3], self.peek(6)
+        applied = behind is not None and behind.kind == "sym" and behind.value == "("
+        if number is None or number.kind != "num" or not number.value.isdigit() or not (applied or name in self.ctx.functions):
+            return 0
+        if int(number.value) < 2:
+            raise Unsupported("a number in brackets above a name")
+        self.i += 6
+        return int(number.value)
 
     def function_call(self, fn: Any, name: str = "") -> sp.Expr:
         power = base = None

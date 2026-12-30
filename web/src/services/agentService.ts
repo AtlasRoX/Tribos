@@ -709,3 +709,7 @@ export function fetchConversationTitle(
   });
 }
 
+/** The server's own "error" event in a chat stream: its reason for ending the answer, not a dropped connection. */
+export class StreamServerError extends Error {
+  name = "StreamServerError";
+}

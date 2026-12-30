@@ -233,6 +233,7 @@ _LABEL_RE = re.compile(
     r"(?:\*\*)?(?P<part>\([a-h]\)|[a-h]\)|\((?:i{1,3}|iv|v)\))|"
     rf"\*\*(?P<bold>[^*\n$=]{{1,60}}(?:{_SAID_IN_LABEL}[ \t]*:?)?)\*\*|"
     rf"(?P<plain>[A-Za-z][^$=\n:.,]{{0,40}}(?:{_SAID_IN_LABEL})?):(?=\s))")
+_PART_HEADING_RE = re.compile(r"\W*(?:part\s+)?(\([a-h]\)|[a-h][.)](?=\s))", re.I)  # "(a) the slope", "a. the slope"
 # Two cases in one sentence or paragraph: "the initial pressure is ... and the final pressure is ...".
 _NO_CASE = r"\s+(?!laws?\b|principle|derivative|order\b|moments?\b|method|way\b|approach|steps?\b|check|equation|term|root|solution)[a-z]"
 _PAIRS = [tuple(re.compile(rf"\b(?:{word})\b", re.I) for word in pair) for pair in (
@@ -282,7 +283,7 @@ def case_marks(text: str, question: str = "") -> list[tuple[int, str]]:
     for m in _LABEL_RE.finditer(text):
         label = re.sub(r"^\W*\d{1,2}[.):]\s+", "", m["heading"] or m["bold"] or m["plain"] or "")
         label = re.sub(r"\((?=[^()]*[$=]).*$", "", label)
-        if m["part"] or re.match(r"\W*(?:part\s+)?\([a-h]\)", label, re.I):
+        if m["part"] or _PART_HEADING_RE.match(label):
             marks.append((m.start(), CASE))
         elif not _SAME_CASE_RE.search(label):
             labels.append((m.start(), label, _label_words(label)))
@@ -303,26 +304,17 @@ def case_marks(text: str, question: str = "") -> list[tuple[int, str]]:
     return sorted(marks)
 
 
-_LABEL_AS_NAME_RE = re.compile(r"(?m)^([ \t]*(?:[-*•]\s+)?\**\$?)(\((?:[a-z]|[ivx]{1,4}|\d{1,2})\)\**\s*=)(?=\s*\$?\s*[-−+]?\d)")
-
-
-def without_label_equations(text: str) -> str:
-    """A list of results writes "(b) = 0.0144 mV/N" for the result of part (b); no quantity b is meant. The label becomes blanks,
-    so that every position stays."""
-    return _LABEL_AS_NAME_RE.sub(lambda m: m[1] + " " * len(m[2]), text or "")
-
-
 def part_labels(text: str) -> list[tuple[int, str]]:
     """(position, label) of the parts of a text, "(a)", "(b)", to which a summary at its end comes back."""
     found = [(m.start(), m["part"]) for m in _INLINE_PART_RE.finditer(text)]
     for m in _LABEL_RE.finditer(text):
         label = m["heading"] or m["bold"] or ""
-        named = re.match(r"\W*(?:part\s+)?(\([a-h]\))", label, re.I)
+        named = _PART_HEADING_RE.match(label)
         if m["part"] or named:
             found.append((m.start(), m["part"] or named[1]))  # type: ignore[index]
         elif m["heading"]:
             found.append((m.start(), ""))  # a section of its own, "### Final answer", belongs to no part
-    return sorted((at, label.strip("()").lower()) for at, label in found)
+    return sorted((at, label.strip("().").lower()) for at, label in found)
 
 
 def case_at(marks: list[tuple[int, str]], position: int, *kinds: str) -> int:

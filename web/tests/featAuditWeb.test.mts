@@ -18,18 +18,18 @@ test("passed execution checks do not hide a claim that failed", () => {
 });
 
 test("the header helper keeps its identity between renders", () => {
-  assert.match(source("app/page.tsx"), /const authHeaders = useCallback\(/);
+  assert.match(source("hooks/useBackendConnection.ts"), /const authHeaders = useCallback\(/);
 });
 
 test("nothing is loaded before the address and the token are known", () => {
   const page = source("app/page.tsx");
   assert.match(page, /useProjects\(backendUrl, authHeaders, credentialsLoaded && Boolean\(backendUrl\)\)/);
   assert.match(page, /ready=\{credentialsLoaded && Boolean\(backendUrl\)\}/);
-  assert.match(page, /if \(!credentialsLoaded \|\| !backendUrl\) return;[^\n]*\n\s*fetchMemoryVault\(\);/);
+  assert.match(source("hooks/useMemoryVault.ts"), /if \(!credentialsLoaded \|\| !backendUrl\) return;[^\n]*\n\s*fetchMemoryVault\(\);/);
 });
 
 test("the short view shows the check of an answer without steps, and says when it is partial", () => {
-  assert.match(source("app/page.tsx"), /hasThoughts \|\| Boolean\(msg\.verification_report\) \|\| msg\.task_status\?\.task_status === "partial"/);
+  assert.match(source("components/chat/ChatMessage.tsx"), /hasThoughts \|\| Boolean\(msg\.verification_report\) \|\| msg\.task_status\?\.task_status === "partial"/);
   assert.match(source("components/VerificationNotice.tsx"), /Part of the question was not completed\. /);
 });
 

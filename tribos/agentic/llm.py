@@ -37,8 +37,20 @@ _THINK_RE = re.compile(r"<think>.*?</think>", re.S | re.I)
 _FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)```", re.S | re.I)
 
 
+_ANSWER_RE = re.compile(r"<answer>(.*?)(</answer>|\Z)", re.S | re.I)
+
+
 class AgentLLMUnavailable(RuntimeError):
     pass
+
+
+def cut_answer(text: str) -> tuple[str, str]:
+    """(the reply without its <answer> block, the block's text). The text is "" when there is none or it was cut off.
+    Text stands beside the JSON object, not in it: LaTeX does not survive a model's JSON escapes."""
+    found = _ANSWER_RE.search(text or "")
+    if found is None:
+        return text, ""
+    return text[:found.start()] + text[found.end():], found.group(1).strip() if found.group(2) else ""
 
 
 def strip_reasoning(text: str) -> str:
@@ -132,7 +144,7 @@ def _unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 def _bracket_slip(text: str, start: int) -> tuple[int, list[tuple[str, int]], list[int], int] | int:
     """The first bracket that does not fit, reading from start: (its position, the open brackets, the closing brackets
     before it, the last comma at its level). A key inside an array counts too: the array or its last object was closed in
-    the wrong place. When every bracket fits: the end of the value, or -1 when it was cut off."""
+    the wrong place. So does an object where a key should stand: the object before it was not closed. When every bracket fits: the end of the value, or -1 when it was cut off."""
     stack: list[tuple[str, int]] = []
     closers: list[int] = []
     commas: list[int] = []
@@ -149,6 +161,8 @@ def _bracket_slip(text: str, start: int) -> tuple[int, list[tuple[str, int]], li
         elif ch == '"':
             in_str = True
         elif ch in "{[":
+            if ch == "{" and stack and stack[-1][0] == "{" and 0 <= commas[-1] and not text[commas[-1] + 1:i].strip():
+                return i, stack, closers, commas[-1]
             stack.append((ch, i))
             commas.append(-1)
         elif ch in "}]":
@@ -188,7 +202,7 @@ def _repair_brackets(text: str, edits: int = 2) -> Any:
                     continue
             pos, stack, closers, comma = found
             closer = "}" if stack[-1][0] == "{" else "]"
-            if cand[pos] == ":":
+            if cand[pos] in ":{":
                 if comma >= 0:
                     following.append(cand[:comma] + closer + cand[comma:])
             else:
@@ -217,6 +231,8 @@ def _json_fault(text: str) -> str:
         return "not valid JSON"
     pos, stack, _closers, _comma = found
     near = text[max(start, pos - 60):pos + 1]
+    if text[pos] == "{":
+        return f"an object stands where a key should, so the object before it is not closed: {near!r}"
     if text[pos] == ":":
         return f"a key stands directly inside an array, so a bracket before it closes in the wrong place: {near!r}"
     return f"'{text[pos]}' does not close the open '{stack[-1][0]}' at the end of {near!r}"
@@ -551,13 +567,20 @@ class AgentLLM:
         schema: type[T] | None = None,
         phase: str = "agent",
         retries: int = 1,
+        max_output: int | None = None,
+        answer: list[str] | None = None,
     ) -> Any:
-        """A parsed JSON reply, validated against schema when given; one repair retry on a malformed reply."""
+        """A parsed JSON reply, validated against schema when given; one repair retry on a malformed reply. With
+        `answer`, the text of an <answer> block beside the object is added to that list."""
         prompt = user
         last_err: Exception | None = None
         text = ""
         for _ in range(retries + 1):
-            text = await self.complete(system, prompt, phase=phase)
+            text = await self.complete(system, prompt, phase=phase, max_output=max_output)
+            if answer is not None:
+                text, written = cut_answer(text)
+                if written:
+                    answer.append(written)
             try:
                 value = extract_json(text)
                 return schema.model_validate(value) if schema is not None else value
