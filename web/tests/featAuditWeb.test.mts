@@ -29,7 +29,7 @@ test("nothing is loaded before the address and the token are known", () => {
 });
 
 test("the short view shows the check of an answer without steps, and says when it is partial", () => {
-  assert.match(source("app/page.tsx"), /hasThoughts \|\| Boolean\(msg\.verification_report\) \|\| msg\.task_status\?\.task_status === "partial"/);
+  assert.match(source("components/chat/ChatMessage.tsx"), /hasThoughts \|\| Boolean\(msg\.verification_report\) \|\| msg\.task_status\?\.task_status === "partial"/);
   assert.match(source("components/VerificationNotice.tsx"), /Part of the question was not completed\. /);
 });
 

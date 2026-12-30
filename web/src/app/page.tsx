@@ -3,11 +3,8 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
   Clock,
-  Hourglass,
   Globe,
-  Info,
   Loader2,
-  RefreshCw,
   Navigation,
   Send,
   Square,
@@ -15,27 +12,19 @@ import {
   Sun,
   Moon,
   ImagePlus,
-  SkipForward,
   X,
 } from "lucide-react";
-import { MarkdownRenderer } from "@/components/MarkdownRenderer";
-import { SmoothMarkdown } from "@/components/SmoothMarkdown";
-import { ThinkingProcess } from "@/components/ThinkingProcess";
-import { AnswerTrust, TaskStatusNotice, VerificationNotice, stripVerificationBanner } from "@/components/VerificationNotice";
-import { MessageArtifacts } from "@/components/MessageArtifacts";
-import { AnswerActions, PromptActions, PromptEditor, UnansweredNotice } from "@/components/MessageActions";
+import { ChatMessage } from "@/components/chat/ChatMessage";
+import { LiveAnswer } from "@/components/chat/LiveAnswer";
 import { FrameworkGuide } from "@/components/FrameworkMenu";
 import { ChatGPTEffortControl } from "@/components/ChatGPTEffortControl";
 import { ComposerAddMenu } from "@/components/ComposerAddMenu";
 import { ComposerAttachmentChips } from "@/components/ComposerAttachmentChips";
-import { MessageAttachmentChips } from "@/components/MessageAttachmentChips";
-import { ComposerImages, MessageImages } from "@/components/ComposerImages";
+import { ComposerImages } from "@/components/ComposerImages";
 import { recordDuration } from "@/lib/routeTiming";
-import { linkedValuesFrom } from "@/lib/mathInteractions";
 import { mentionsMissingFile } from "@/lib/missingFile";
 import { emitUi, isTypingTarget, onUi } from "@/lib/uiEvents";
 import { CommandPalette, type PaletteAction } from "@/components/CommandPalette";
-import { AnswerToc } from "@/components/AnswerToc";
 import { FirstRunTour } from "@/components/FirstRunTour";
 import { finishNoticeEnabled, noticeFinished, setFinishNotice } from "@/lib/finishNotice";
 import {
@@ -63,7 +52,6 @@ import { JobsPanel } from "@/components/agentic/JobsPanel";
 import { jobTitle } from "@/lib/jobList";
 import { CodePanel } from "@/components/CodePanel";
 import { ResearchProjects } from "@/components/campaigns/ResearchProjects";
-import { FilesStrip, type AnswerFile } from "@/components/FilesStrip";
 import { parseRoute, showRoute, type AppRoute } from "@/lib/appRoute";
 import { DESKTOP_HISTORY_KEY, desktopBackend, engineIsSlow, isDesktop, restartDesktopBackend, setDesktopKey } from "@/lib/desktop";
 import { DesktopEngine, DesktopKeys } from "@/components/DesktopSettings";
@@ -80,7 +68,7 @@ import { pushAlert } from "@/lib/alerts";
 import { damagedFileAlerts } from "@/lib/healthNotices";
 import { useJobAlerts } from "@/hooks/useJobAlerts";
 import { askConfirm } from "@/lib/confirm";
-import { ApprovalCard, ClarificationChips, SteeringNotes, type SteerNote } from "@/components/agentic/LiveRunControls";
+import type { SteerNote } from "@/components/agentic/LiveRunControls";
 import { ProjectDialog } from "@/components/projects/ProjectDialog";
 import { ProjectView } from "@/components/projects/ProjectView";
 import { Sidebar } from "@/components/sidebar/Sidebar";
@@ -103,13 +91,10 @@ import {
   type StorageNotice,
 } from "@/services/localStorageService";
 import { JobFailedError, StreamServerError, cancelRun, createJob, fetchConversationTitle, fetchFrameworks, getJob, normalizeAgentOptions, skipRunStep, steerRun, streamJobEvents, toAgentOptions } from "@/services/agentService";
-import { ApiContext } from "@/components/ApiContext";
 import { ApiError, apiFetch, errorMessage, errorStatus, readSseEvents, requestJson, type RequestOptions } from "@/services/apiClient";
-import { ArtifactRenderFallback, ErrorBoundary, MessageRenderFallback } from "@/components/ErrorBoundary";
 import { useFocusTrap } from "@/lib/useFocusTrap";
-import { liveRemaining, searchRunning, stepAfterDraft } from "@/lib/liveStep";
 import { AUTH_TOKEN_STORAGE_KEY, BACKEND_URL_STORAGE_KEY, ENGINE_STARTING, backendPort, parseBackendUrl } from "@/lib/backendAddress";
-import { FALLBACK_DEFAULT_FRAMEWORK, FRAMEWORK_LABEL, FRAMEWORK_OPTIONS, ORCHESTRATION_FRAMEWORK } from "@/lib/frameworkOptions";
+import { FALLBACK_DEFAULT_FRAMEWORK, FRAMEWORK_OPTIONS, ORCHESTRATION_FRAMEWORK } from "@/lib/frameworkOptions";
 import { readModels } from "@/services/modelService";
 import { generateDynamicTitle, plainMath } from "@/lib/dynamicTitle";
 import { normalizeThoughtAgents } from "@/lib/legacyNames";
@@ -117,9 +102,7 @@ import { DEFAULT_MODEL_ID, migrateSavedModel } from "@/lib/modelMigration";
 import { activeModel, isUsable, keyFor, modelAfterSetup, modelGroups, modelLabel, NO_KEYS, type SessionKeys } from "@/lib/models";
 import { checkKey, fetchProviders, type AiProvider, type ProviderList } from "@/services/providerService";
 import { finalizeThoughts } from "@/components/agentic/thoughts";
-import { renderableAnswer, resolveAnswer } from "@/lib/assistantAnswer";
-import { parseAnswerUi } from "@/lib/genui";
-import { AnswerUiPanel } from "@/components/genui/GenUI";
+import { resolveAnswer } from "@/lib/assistantAnswer";
 import { memoryBadgeCount } from "@/lib/memoryVault";
 import { Message, ThoughtStep, FrameworkOption } from "@/types/chat";
 import type { MessageAttachment } from "@/types/datasets";
@@ -2123,377 +2106,63 @@ export default function TribosAssistant() {
               </>
             ) : (
               messages.map((msg, idx) => {
-              const isAssistant = msg.sender === "assistant";
-              const answerUi = isAssistant ? parseAnswerUi(msg.execution_artifacts?.answer_ui) : null;
-              const hasThoughts = (msg.thoughts && msg.thoughts.length > 0) || !!msg.reasoning;
-
-              return (
-                <ErrorBoundary key={msg.id} name={`Message ${msg.id}`} resetKey={msg.content} fallback={<MessageRenderFallback content={msg.content} />}>
-                <div
-                  data-message-id={msg.id}
-                  style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    alignItems: isAssistant ? "flex-start" : "flex-end",
-                    width: "100%",
-                    order: liveAfter >= 0 && idx > liveAfter ? 2 : undefined,
-                  }}
-                >
-                  {/* Who is speaking: the logo for Tribos; the user's bubble needs no name, only one for screen readers. */}
-                  {isAssistant ? (
-                    <div className="msg-meta" title={msg.timestamp}>
-                      <span className="msg-avatar" aria-hidden="true">
-                        <img src="/tribos/icon.png" alt="" className="tribos-icon" style={{ width: "13px", height: "13px", objectFit: "contain" }} />
-                      </span>
-                      <span className="msg-author">Tribos</span>
-                      {showDetails && msg.framework_used ? (
-                        <span
-                          title={
-                            msg.execution_artifacts?.framework_routing?.reason
-                              ? `Auto chose ${msg.execution_artifacts.framework_routing.label || FRAMEWORK_LABEL[msg.framework_used] || msg.framework_used}: ${msg.execution_artifacts.framework_routing.reason}`
-                              : `Ran: ${FRAMEWORK_LABEL[msg.framework_used] || msg.framework_used}`
-                          }
-                        >
-                          {(msg.execution_artifacts?.framework_routing?.requested === "auto" &&
-                            msg.execution_artifacts.framework_routing.label) ||
-                            FRAMEWORK_LABEL[msg.framework_used] ||
-                            msg.framework_used}
-                          {msg.execution_artifacts?.framework_routing?.requested === "auto" ? ", chosen by Auto" : ""}
-                        </span>
-                      ) : null}
-                      {showDetails && <span>{msg.timestamp}</span>}
-                    </div>
-                  ) : (
-                    <span className="sr-only">You, {msg.timestamp}</span>
-                  )}
-
-                  {/* Message Bubble Container */}
-                  <div
-                    className={isAssistant ? undefined : "msg-user-column"}
-                    style={{
-                      maxWidth: isAssistant ? "100%" : "min(600px, 85%)",
-                      width: isAssistant ? "100%" : editingMessageId === msg.id ? "min(600px, 85%)" : "auto",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: "10px",
+                const handoff = streamHandoffRef.current;
+                return (
+                  <ChatMessage
+                    key={msg.id}
+                    msg={msg}
+                    question={idx > 0 && messages[idx - 1].sender === "user" ? messages[idx - 1].content : undefined}
+                    askedFor={previousUserContent(idx)}
+                    isLast={idx === messages.length - 1}
+                    belowLive={liveAfter >= 0 && idx > liveAfter}
+                    busy={isProcessing}
+                    showDetails={showDetails}
+                    justStreamed={justStreamedIdRef.current === msg.id}
+                    handoffText={handoff?.id === msg.id && performance.now() - handoff.at < 1500 ? handoff.text : undefined}
+                    onReveal={handleSavedReveal}
+                    editing={editingMessageId === msg.id}
+                    editorText={unsentEdit?.id === msg.id ? unsentEdit.text : msg.content}
+                    onEdit={() => setEditingMessageId(msg.id)}
+                    onCancelEdit={() => {
+                      setEditingMessageId(null);
+                      setUnsentEdit(null);
                     }}
-                  >
-                    {/* Collapsible Thinking Process for Assistant Messages (Claude / ChatGPT Style) */}
-                    {isAssistant && hasThoughts && (
-                      <ThinkingProcess
-                        thoughts={msg.thoughts || []}
-                        reasoning={msg.reasoning}
-                        durationSeconds={msg.duration_seconds}
-                        compact={!showDetails}
-                      />
-                    )}
+                    onSubmitEdit={(text) => void submitEditedPrompt(msg.id, text)}
+                    unanswered={isUnanswered(idx)}
+                    onRetry={() => void handleSendMessage(msg.content, messages.slice(0, idx), msg)}
+                    onRemove={() => void removeMessage(msg.id)}
+                    onResend={() => void handleSendMessage(msg.content, undefined, msg)}
+                    onAsk={(text) => void handleSendMessage(text)}
+                    onRegenerate={() => void regenerateAnswer(idx)}
+                    threadId={activeThreadId || threadId}
+                    cardApi={cardApi}
+                  />
+                );
+              })
+            )}
 
-                    {/* Main Content Bubble */}
-                    <div
-                      className={
-                        isAssistant
-                          ? `msg-assistant-card${justStreamedIdRef.current === msg.id ? " msg-no-enter" : ""}`
-                          : "msg-user"
-                      }
-                      style={{ position: "relative" }}
-                    >
-                      {/* Content: Markdown rendering for Assistant, pre-wrap text for User */}
-                      {isAssistant ? (
-                        <>
-                          {/* The clean view keeps only notices that change what the reader can do: a failed run or a
-                              question back. Partial-coverage and verification notices are research details. */}
-                          {(showDetails || msg.task_status?.task_status === "failed" ||
-                            msg.task_status?.task_status === "needs_input") && <TaskStatusNotice outcome={msg.task_status} />}
-                          {showDetails && <VerificationNotice report={msg.verification_report} />}
-                          <div
-                            style={
-                              (showDetails &&
-                                ((msg.verification_report && !msg.verification_report.passed) ||
-                                  (msg.task_status && msg.task_status.task_status !== "completed"))) ||
-                              msg.task_status?.task_status === "failed" ||
-                              msg.task_status?.task_status === "needs_input"
-                                ? { marginTop: 14 }
-                                : undefined
-                            }
-                          >
-                            {showDetails && msg.answer_revised && (
-                              <div className="answer-revised-note" role="note">
-                                <RefreshCw style={{ width: 12, height: 12 }} aria-hidden="true" />
-                                Answer revised after new evidence or critique
-                              </div>
-                            )}
-                            {answerUi && (
-                              <ErrorBoundary name={`Results panel ${msg.id}`} resetKey={msg.execution_artifacts} fallback={null}>
-                                {/* The panel was already on screen in the live view: no second entrance. */}
-                                <AnswerUiPanel ui={answerUi} animate={justStreamedIdRef.current !== msg.id} />
-                              </ErrorBoundary>
-                            )}
-                            <ErrorBoundary name={`Answer ${msg.id}`} resetKey={msg.content} fallback={<MessageRenderFallback content={msg.content} />}>
-                            {justStreamedIdRef.current === msg.id ? (
-                              <SmoothMarkdown
-                                content={renderableAnswer(stripVerificationBanner(msg.content), msg.execution_artifacts)}
-                                streaming={false}
-                                citations={msg.citations}
-                                initialText={
-                                  streamHandoffRef.current?.id === msg.id &&
-                                  performance.now() - streamHandoffRef.current.at < 1500
-                                    ? streamHandoffRef.current.text
-                                    : undefined
-                                }
-                                onReveal={handleSavedReveal}
-                                sectionActions={msg.agent !== "System"}
-                                linkedValues={linkedValuesFrom(msg.execution_artifacts)}
-                              />
-                            ) : (
-                              <>
-                                {showDetails && <AnswerToc content={msg.content} messageId={msg.id} />}
-                                <MarkdownRenderer
-                                  content={renderableAnswer(stripVerificationBanner(msg.content), msg.execution_artifacts)}
-                                  citations={msg.citations}
-                                  linkedValues={linkedValuesFrom(msg.execution_artifacts)}
-                                  sectionActions={msg.agent !== "System"}
-                                />
-                              </>
-                            )}
-                            </ErrorBoundary>
-                          </div>
-                          {msg.task_status?.task_status === "needs_input" && msg.execution_artifacts?.clarification && (
-                            <ClarificationChips
-                              data={msg.execution_artifacts.clarification}
-                              onSelect={(option) => handleSendMessage(option)}
-                              disabled={isProcessing || idx !== messages.length - 1}
-                            />
-                          )}
-                          {msg.storage_slimmed === "plots" && (
-                            <p className="message-storage-note" role="note">
-                              <Info aria-hidden="true" />
-                              Plots and source passages of this answer were not kept: browser storage was full when it was saved.
-                            </p>
-                          )}
-                          {/* Each card has its own boundary inside MessageArtifacts (with a visible fallback); this outer one only
-                              catches a failure of the list itself (UI-001, UI-006). */}
-                          {/* The clean view keeps the interactive results (simulations, fields, distributions); the
-                              research details add the evidence, verification, solver and trace cards. */}
-                          {(
-                          <ErrorBoundary
-                            name={`Artifacts of ${msg.id}`}
-                            resetKey={msg.execution_artifacts}
-                            fallback={<ArtifactRenderFallback label="result cards" data={msg.execution_artifacts} />}
-                          >
-                            <ApiContext.Provider value={cardApi}>
-                              <MessageArtifacts
-                                artifacts={msg.execution_artifacts}
-                                question={idx > 0 && messages[idx - 1].sender === "user" ? messages[idx - 1].content : undefined}
-                                taskStatus={msg.task_status}
-                                visualOnly={!showDetails}
-                              />
-                            </ApiContext.Provider>
-                          </ErrorBoundary>
-                          )}
-                          {/* The files of the answer, after the figures and cards they belong to; shown in every view. */}
-                          {(msg.execution_artifacts?.files?.length || msg.execution_artifacts?.files_notes?.length) ? (
-                            <FilesStrip
-                              files={(msg.execution_artifacts.files || []) as AnswerFile[]}
-                              notes={msg.execution_artifacts.files_notes as string[] | undefined}
-                              backendUrl={backendUrl}
-                              authHeaders={authHeaders}
-                            />
-                          ) : null}
-                        </>
-                      ) : (
-                        <>
-                          {editingMessageId === msg.id ? (
-                            <PromptEditor
-                              initial={unsentEdit?.id === msg.id ? unsentEdit.text : msg.content}
-                              onCancel={() => {
-                                setEditingMessageId(null);
-                                setUnsentEdit(null);
-                              }}
-                              onSubmit={(text) => void submitEditedPrompt(msg.id, text)}
-                            />
-                          ) : (
-                            <div style={{ whiteSpace: "pre-wrap" }}>{msg.content}</div>
-                          )}
-                          {msg.attachments?.length ? <MessageAttachmentChips attachments={msg.attachments} /> : null}
-                          {msg.images?.length ? <MessageImages images={msg.images} /> : null}
-                        </>
-                      )}
-                    </div>
-
-                    {!isAssistant && editingMessageId !== msg.id && isUnanswered(idx) && (
-                      <UnansweredNotice
-                        isLast={idx === messages.length - 1}
-                        busy={isProcessing}
-                        onRetry={() => void handleSendMessage(msg.content, messages.slice(0, idx), msg)}
-                        onRemove={() => void removeMessage(msg.id)}
-                      />
-                    )}
-
-                    {!isAssistant && editingMessageId !== msg.id && (
-                      <PromptActions
-                        text={msg.content}
-                        busy={isProcessing}
-                        onEdit={() => setEditingMessageId(msg.id)}
-                        onResend={() => void handleSendMessage(msg.content, undefined, msg)}
-                      />
-                    )}
-
-                    {isAssistant && !showDetails && (hasThoughts || Boolean(msg.verification_report) || msg.task_status?.task_status === "partial") && msg.agent !== "System" && msg.task_status?.task_status !== "failed" &&
-                      msg.task_status?.task_status !== "needs_input" && <AnswerTrust report={msg.verification_report} outcome={msg.task_status} />}
-
-                    {isAssistant && (
-                      <AnswerActions
-                        message={msg}
-                        question={previousUserContent(idx)}
-                        text={stripVerificationBanner(msg.content)}
-                        threadId={activeThreadId || threadId}
-                        backendUrl={backendUrl}
-                        authHeaders={authHeaders}
-                        busy={isProcessing}
-                        showDetails={showDetails}
-                        onRegenerate={() => void regenerateAnswer(idx)}
-                      />
-                    )}
-                  </div>
-                </div>
-                </ErrorBoundary>
-              );
-            })
-          )}
-
-            {/* Live Streaming Thinking (shown while processing in Claude/ChatGPT style) */}
             {/* Live turn: same layout as a finished assistant message, so nothing jumps on completion */}
             {isProcessing && streamingThreadId === activeThreadId && (
-              <div
-                aria-busy="true"
-                aria-live="off"
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  alignItems: "flex-start",
-                  width: "100%",
-                  order: liveAfter >= 0 ? 1 : undefined,
-                }}
-              >
-                <div className="msg-meta">
-                  <span className="msg-avatar" aria-hidden="true">
-                    <img
-                      src="/tribos/icon.png"
-                      alt=""
-                      className="tribos-icon"
-                      style={{ width: "13px", height: "13px", objectFit: "contain" }}
-                    />
-                  </span>
-                  <span className="msg-author">Tribos</span>
-                </div>
-
-                <div
-                  style={{
-                    maxWidth: "100%",
-                    width: "100%",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: "10px",
-                  }}
-                >
-                  <ThinkingProcess
-                    thoughts={liveThoughts}
-                    reasoning={liveReasoning}
-                    isStreaming={true}
-                    elapsedSeconds={liveElapsedSeconds}
-                    answerStarted={liveContent.trim().length > 0}
-                    remaining={liveRemaining(liveThoughts, liveElapsedSeconds)}
-                  />
-                  {liveRunId && searchRunning(liveThoughts) && (
-                    <button
-                      type="button"
-                      className="skip-search-btn"
-                      disabled={skipRequested}
-                      onClick={skipSearch}
-                      title="Stop the literature and web search now; the answer is written from the evidence gathered so far"
-                    >
-                      <SkipForward style={{ width: 12, height: 12 }} aria-hidden="true" />
-                      {skipRequested ? "Skipping the search…" : "Skip the search"}
-                    </button>
-                  )}
-
-                  {liveApproval && (
-                    <ApprovalCard
-                      key={liveApproval.approval_id}
-                      request={liveApproval}
-                      backendUrl={backendUrl}
-                      authHeaders={authHeaders}
-                      onResolved={() => setLiveApproval(null)}
-                    />
-                  )}
-
-                  {liveAnswerUi && (
-                    <ErrorBoundary name="Live results panel" fallback={null}>
-                      <AnswerUiPanel ui={liveAnswerUi} />
-                    </ErrorBoundary>
-                  )}
-                  {!liveContent.trim() && !liveApproval && liveAnswerUi && (() => {
-                    // The results panel pushes the step list out of view: the step under way is named here, where the
-                    // reader is looking, and cross-fades as the run moves on.
-                    const current = [...liveThoughts].reverse().find((t) => t.status === "running") || liveThoughts[liveThoughts.length - 1];
-                    return current ? (
-                      <div className="answer-wait-status" role="status" aria-live="polite">
-                        <span className="answer-wait-dot" aria-hidden="true" />
-                        <span key={current.id || current.title} className="answer-wait-title">{current.title}</span>
-                      </div>
-                    ) : null;
-                  })()}
-                  {!liveContent.trim() && !liveApproval && !liveThoughts.length && !liveReasoning && (
-                    // Until the first step arrives: a quiet skeleton, so the click is answered at once.
-                    <div className="answer-skeleton" aria-hidden="true">
-                      <span style={{ width: "62%" }} />
-                      <span style={{ width: "94%" }} />
-                      <span style={{ width: "88%" }} />
-                      <span style={{ width: "40%" }} />
-                    </div>
-                  )}
-                  {liveContent.trim() && (
-                    <div className="msg-assistant-card answer-arrive" style={{ position: "relative" }}>
-                      {/* UI-003: the live text has not been checked yet; the verifier may still remove or revise claims. */}
-                      <div className="verify-draft-label" role="status">
-                        <Hourglass style={{ width: 12, height: 12 }} aria-hidden="true" />
-                        Not checked yet. Parts may still change.
-                      </div>
-                      {liveRevised && (
-                        <div className="answer-revised-note" role="status">
-                          <RefreshCw style={{ width: 12, height: 12 }} aria-hidden="true" />
-                          Answer revised after new evidence or critique
-                        </div>
-                      )}
-                      {/* Remounting (e.g. after switching back to this thread) resumes from what was already shown. */}
-                      <ErrorBoundary name="Live answer" fallback={<MessageRenderFallback content={liveContent} />}>
-                        <SmoothMarkdown
-                          content={liveContent}
-                          streaming
-                          initialText={liveShownRef.current || undefined}
-                          onReveal={handleLiveReveal}
-                        />
-                      </ErrorBoundary>
-                      {(() => {
-                        // The text can be complete minutes before the run is: high effort looks for more evidence and
-                        // rewrites. Without this line the answer looks stuck.
-                        const after = stepAfterDraft(liveThoughts);
-                        return after ? (
-                          <div className="answer-wait-status" role="status" aria-live="polite">
-                            <span className="answer-wait-dot" aria-hidden="true" />
-                            <span key={after} className="answer-wait-title">Still working: {after}</span>
-                            {liveRunId && searchRunning(liveThoughts) && !skipRequested && (
-                              <button type="button" className="link-btn" onClick={skipSearch}>Skip the search</button>
-                            )}
-                          </div>
-                        ) : null;
-                      })()}
-                    </div>
-                  )}
-
-                  <SteeringNotes items={liveSteers} onRetry={(n) => void sendSteer(n)} />
-                </div>
-              </div>
+              <LiveAnswer
+                inside={liveAfter >= 0}
+                thoughts={liveThoughts}
+                reasoning={liveReasoning}
+                content={liveContent}
+                elapsedSeconds={liveElapsedSeconds}
+                answerUi={liveAnswerUi}
+                runId={liveRunId}
+                approval={liveApproval}
+                onApprovalResolved={() => setLiveApproval(null)}
+                revised={liveRevised}
+                steers={liveSteers}
+                onRetrySteer={(n) => void sendSteer(n)}
+                skipRequested={skipRequested}
+                onSkipSearch={skipSearch}
+                shownRef={liveShownRef}
+                onReveal={handleLiveReveal}
+                backendUrl={backendUrl}
+                authHeaders={authHeaders}
+              />
             )}
 
             {/* Bottom spacer for clean scroll padding */}

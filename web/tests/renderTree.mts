@@ -1,6 +1,6 @@
 // Runs a React component without a browser: its hooks work, effects included, and what it returned can be searched and
-// used (`tree.find(...).props.onClick()`). With `deep` false only the component itself runs, so the whole page can be
-// tested by what it hands to its buttons and panels.
+// used (`tree.find(...).props.onClick()`). With `deep` false only the component itself runs, and the parts the page was
+// split into (PAGE_PARTS), so the whole page can be tested by what it hands to its buttons and panels.
 import { existsSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -8,6 +8,7 @@ import * as React from "react";
 import ts from "typescript";
 
 const SRC = new URL("../src/", import.meta.url);
+const PAGE_PARTS = new Set(["ChatMessage", "LiveAnswer"]);
 
 // Node runs .ts files but not .tsx, "@/" paths or style sheets.
 registerHooks({
@@ -86,11 +87,11 @@ export class Tree {
   private expand(node: any, path: string, root = false): any {
     if (Array.isArray(node)) return node.map((n, i) => this.expand(n, `${path}/${n?.key ?? i}`));
     if (!isElement(node)) return node;
-    if (typeof node.type === "function" && !node.type.prototype?.isReactComponent && (root || this.deep)) {
+    if (typeof node.type === "function" && !node.type.prototype?.isReactComponent && (root || this.deep || PAGE_PARTS.has(node.type.name))) {
       const at = `${path}<${node.type.name}:${node.key ?? ""}>`;
       return this.expand(this.call(node.type, node.props, at), at);
     }
-    if (!this.deep || node.props.children === undefined || typeof node.props.children === "function") return node;
+    if (node.props.children === undefined || typeof node.props.children === "function") return node;
     return { ...node, props: { ...node.props, children: this.expand(node.props.children, `${path}/${node.key ?? "c"}`) } };
   }
 
