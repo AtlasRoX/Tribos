@@ -194,6 +194,8 @@ def _dynamis_equilibrium(tool: str, d: dict[str, Any]) -> list[str]:
         out.append(f"<eigenvalues>{_json(eig)}</eigenvalues>")
     if d.get("jacobian"):
         out.append(f"<jacobian>{_json(d['jacobian'])}</jacobian>")
+    if d.get("note"):
+        out.append(f"<note>{_text(d['note'], 500)}</note>")
     out.append("</dynamis_equilibrium>")
     return out
 
@@ -233,13 +235,15 @@ def _dynamis_other(tool: str, d: dict[str, Any]) -> list[str]:
     if "optimal_point" in d:
         return [
             f'<dynamis_optimum tool="{_attr(tool)}" objective="{_attr(d.get("objective"))}" '
-            f'goal="{"minimum" if d.get("minimize", True) else "maximum"}" value="{_attr(num(d.get("optimal_value"), RESULT_DIGITS))}" '
-            f'converged="{_attr(str(bool(d.get("converged"))).lower())}">{_json(d.get("optimal_point") or {})}</dynamis_optimum>'
+            f'goal="{"local " if d.get("optimum_kind") == "local" else ""}{"minimum" if d.get("minimize", True) else "maximum"}" value="{_attr(num(d.get("optimal_value"), RESULT_DIGITS))}" '
+            f'converged="{_attr(str(bool(d.get("converged"))).lower())}">{_json(d.get("optimal_point") or {})}</dynamis_optimum>',
+            *([f"<note>{_text(d['note'], 500)}</note>"] if d.get("note") else []),
         ]
     if "roots" in d:
         return [
             f'<dynamis_roots tool="{_attr(tool)}" residual_norm="{_attr(num(d.get("residual_norm")))}" '
-            f'converged="{_attr(str(bool(d.get("converged"))).lower())}">{_json(d.get("roots") or {})}</dynamis_roots>'
+            f'converged="{_attr(str(bool(d.get("converged"))).lower())}">{_json(d.get("roots") or {})}</dynamis_roots>',
+            *([f"<note>{_text(d['note'], 500)}</note>"] if d.get("note") else []),
         ]
     return []
 
@@ -543,6 +547,8 @@ def render_physis(res: Any) -> list[str]:
             )
             if check.get("not_checked"):
                 out.append(f"<warning>Not checked, since these parts are no unit expressions: {_text('; '.join(map(str, check['not_checked'])), 300)}</warning>")
+        if d.get("note"):  # "an atmosphere was assumed between gauge and absolute pressure"
+            out.append(f"<note>{_text(d['note'], 300)}</note>")
         if d.get("error"):
             out.append(f"<error>{_text(d['error'], 300)}</error>")
     elif "materials" in d:

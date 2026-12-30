@@ -33,7 +33,7 @@ _SOURCE = re.compile(r"\bet al\b|\]\(|\[\d", re.I)  # somebody else's run
 # What a tool result repeats from its input or says about the run itself; none of it is a result.
 _NOT_A_RESULT = {
     "spec", "parameters", "initial_state", "initial", "t_span", "args", "inputs", "code", "solver", "rtol", "atol", "units", "t",
-    "trajectories", "conserved_check", "runtime_manifest", "reproducibility_bundle", "downloads", "figures", "validation",
+    "trajectories", "conserved_check", "runtime_manifest", "policy", "reproducibility_bundle", "downloads", "figures", "validation",
     "exit_code", "seconds", "cross_check", "second_run", "steps", "ok_cells", "stderr", "error", "job_id", "canonical_id",
     "equations", "lengths",
     "question", "final",  # of a Python session: the question's own numbers, and the model's words about the output

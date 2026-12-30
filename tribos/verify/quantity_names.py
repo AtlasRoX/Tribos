@@ -18,6 +18,8 @@ KNOWN_NAMES = frozenset(
     {"Bi", "Da", "Ec", "Eu", "Fo", "Fr", "Gr", "Kn", "Le", "Ma", "Nu", "Pe", "Pr", "Ra", "Re", "Sc", "Sh", "St", "We", "Wo"}
     | {"COP", "LMTD", "NPSH", "NTU"}
 )
+# Units as well, but in front of "=" these are quantities: the junction and the wall temperature, the voltage at A.
+_NAMES_LIKE_UNITS = frozenset({"TJ", "TW", "VA"})
 _UPRIGHT = r"\\(?:mathrm|mathit|mathsf|mathbf|text|textrm|textit|textbf|operatorname|mbox)\s*\{"
 _STATED_RE = re.compile(
     r"(?:^|[=,;&]|\\\\|\\(?:q?quad|Rightarrow|Longrightarrow|implies|therefore|approx)(?![A-Za-z]))\s*"
@@ -41,7 +43,7 @@ def quantity_names(bodies: Iterable[str]) -> frozenset[str]:
     for m in found:
         name = m.group("name")
         product = not m.group("upright") and set(name) <= letters
-        if name in KNOWN_NAMES or (name.isupper() and not product and not is_unit_word(name)):
+        if name in KNOWN_NAMES or (name.isupper() and not product and (name in _NAMES_LIKE_UNITS or not is_unit_word(name))):
             names.add(name)
     return frozenset(names)
 

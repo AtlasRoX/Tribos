@@ -1639,7 +1639,7 @@ _STATE_NUMBER_RE = re.compile(
 
 # After the first number of an expression: an operator, a function, a bracket, or a letter that it multiplies. The asterisks
 # that end "**12.00**" or "*12.00*" are no operator.
-_GOES_ON = re.compile(r"(?:\s|\\[,;:! ])*(?:[/^+×·]|\*\s*[\d\\]|\*[A-Za-z(]|\*\*\d|-\s*[\d\\]|\\(?:cdot|times|ln|log|sqrt|d?frac|sin|cos|tan|exp|left)(?![A-Za-z]))|[A-Za-z(]")
+_GOES_ON = re.compile(r"(?:\s|\\[,;:! ])*(?:[/^+×·]|\*\s*[\d\\]|\*[A-Za-z(]|\*\*\d|-\s*[\d\\]|\\(?:cdot|times|ln|log|sqrt|d?frac|sin|cos|tan|exp|left)(?![A-Za-z])|(?:e|\\mathrm\s*\{\s*e\s*\})\s*\^)|[A-Za-z(]")
 _DEGREES = re.compile(r"\s*(?:°(?!\s*[CFK])|\^\s*\{?\s*\\circ\s*\}?(?!\s*(?:\\(?:text|mathrm)\s*\{\s*)?[CF]\b)|(?:\\text\s*\{\s*)?deg(?:rees?)?\b)")
 _CELSIUS = re.compile(r"[\s$*]*(?:\\[,;:! ]\s*)*(?:°\s*C\b|\^\s*\{?\s*\\circ\s*\}?\s*\{?\s*(?:\\(?:text|mathrm|rm)\b\s*\{?)?\s*C\b)")
 _RATE_OF = re.compile(r"\\d{1,3}ot\s*(?:\{\s*)?$")
