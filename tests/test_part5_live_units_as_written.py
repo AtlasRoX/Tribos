@@ -55,3 +55,20 @@ def test_no_run_reaches_infinity():
         return TribosVerifier()._check_simulation_values(text, STEP, [], [], [], "Find the largest value.")[1]
     assert failed(r"By the final-value theorem $y(\infty)=1$.") == 0
     assert failed("The final value is y = 1.") == 1
+
+
+HEATING = {"d": ToolResult(success=True, tool_name="dynamis_simulate_ode", data=dynamis_simulate_ode(
+    {"T": "k*(Tm - T)"}, {"T": 350.0}, (0, 2.3), parameters={"k": 1.0, "Tm": 362.5}, units={"t": "min", "T": "K", "k": "1/min", "Tm": "K"}))}
+SWING = {"d": ToolResult(success=True, tool_name="dynamis_simulate_ode", data=dynamis_simulate_ode(
+    {"theta": "w", "w": "-8.175*sin(theta)"}, {"theta": 2.0944, "w": 0.0}, (0, 3.0)))}
+
+
+@pytest.mark.parametrize(("text", "run", "failed"), [
+    (r"$$t = \int_0^{0.9}\frac{dX}{7.2\times10^{10}\exp(-8750.54/T(X))(1-X)}.$$", HEATING, 0),
+    (r"The final value is $T = 340$ K.", HEATING, 1),
+    (r"The speed is largest at the bottom, $\theta=0$.", SWING, 0),
+    (r"The largest angle is $\theta = 0$.", SWING, 1),
+    (r"It starts from rest at $\theta = 1.5$.", SWING, 1),
+])
+def test_a_name_inside_a_calculation_and_the_place_of_an_extremum(text, run, failed):
+    assert TribosVerifier()._check_simulation_values(text, run, [], [], [], "Find the time.")[1] == failed

@@ -1637,6 +1637,10 @@ _DEGREES = re.compile(r"\s*(?:°(?!\s*[CFK])|\^\s*\{?\s*\\circ\s*\}?(?!\s*(?:\\(
 _CELSIUS = re.compile(r"[\s$*]*(?:\\[,;:! ]\s*)*(?:°\s*C\b|\^\s*\{?\s*\\circ\s*\}?\s*\{?\s*(?:\\(?:text|mathrm|rm)\b\s*\{?)?\s*C\b)")
 _RATE_OF = re.compile(r"\\d{1,3}ot\s*(?:\{\s*)?$")
 _ARGUMENT_LIST = re.compile(r"[A-Za-z]\w*\s*\([^()]*,\s*$|(?<![A-Za-z])[A-Za-z](?:_\{?\w+\}?)?\($")
+# "exp(-8750/T(X))(1 - X)": the name stands inside a bracket with a calculation, and what follows the bracket is no value of it.
+_IN_A_CALCULATION = re.compile(r"\([^()]*[-+*/^=\d\\][^()]*$")
+# "The speed is largest at the bottom, \\theta = 0": the place of another quantity's extremum.
+_EXTREMUM_AT = re.compile(r"\b(?:is|are|was|be)\s+(?:peak|maximum|max|highest|largest|minimum|min|lowest|smallest)\s+(?:at|when|where|for)\b[^.;=]*$", re.I)
 # What links a name to a negative value: without it, the minus of "[T(t)-20]" subtracts.
 _LINKS_VALUE = re.compile(r"[=≈:|~]|\*\*|[A-Za-z]")
 # The question or the answer has more than one stage: the end of one is the start of the next.
@@ -2646,7 +2650,8 @@ class TribosVerifier:
                 sign, num_str, relative, unit_raw = nm.group(1), nm.group(2), nm.group(3), (nm.group(4) or "").strip()
                 if relative:
                     continue  # percentages, fold changes and ratios are not state values
-                if _ARGUMENT_LIST.search(text[max(line_start, m.start() - 40):m.start()]) and rest.lstrip().startswith(")"):
+                before = text[max(line_start, m.start() - 60):m.start()]
+                if rest.lstrip().startswith(")") and (_ARGUMENT_LIST.search(before) or _IN_A_CALCULATION.search(before)):
                     continue  # the y of "H(x, y) = 0.3 ln x", the T of "k(T(X))(1 - X)": an argument of another quantity
                 following = segment[nm.end():]
                 degrees = unit_raw.lower() in ("°", "deg", "degree", "degrees") or _DEGREES.match(following)
@@ -2682,6 +2687,8 @@ class TribosVerifier:
                 said = m.end() + (arg.end() if arg else 0)  # where `rest` begins
                 role = "final" if ended else "initial" if arg and arg.group(1).strip() in ("0", "t=0", "t = 0") else role_of_value(
                     role_text[max(line_start, m.start() - 60):said + nm.start()], role_text[said + nm.end():said + len(rest)][:40])
+                if role in ("max", "min") and _EXTREMUM_AT.search(before):
+                    role = "range"
                 ends = [v.t_end for v in mine if v.t_end is not None]
                 if at is not None and ends and at[0] > max(ends) * (1 + 1e-9):
                     continue  # after the end of every run: neither wrong nor confirmed
