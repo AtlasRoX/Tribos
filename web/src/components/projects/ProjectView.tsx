@@ -50,8 +50,12 @@ function LoadNote({ of }: { of: ResourceState<unknown> }) {
   return of.loading && !of.data ? <p className={styles.notice}>Loading…</p> : null;
 }
 
+/** Instructions typed but not saved yet, by project: they stay when the user opens another tab, project or chat. */
+const unsavedInstructions = new Map<string, string>();
+
 function InstructionsTab({ project, canWrite, onUpdate }: Pick<ProjectViewProps, "project" | "onUpdate"> & { canWrite: boolean }) {
-  const [text, setText] = useState(project.instructions ?? "");
+  const [unsaved, setUnsaved] = useState(() => unsavedInstructions.get(project.id));
+  const text = unsaved ?? project.instructions ?? "";
   const [status, setStatus] = useState<string | null>(null);
   if (!canWrite) {
     return project.instructions ? <pre className={styles.pre}>{project.instructions}</pre> : <p className={styles.notice}>No instructions.</p>;
@@ -59,13 +63,19 @@ function InstructionsTab({ project, canWrite, onUpdate }: Pick<ProjectViewProps,
   return (
     <form onSubmit={(e) => {
       e.preventDefault();
-      onUpdate({ instructions: text }).then(() => setStatus("Saved."), (err) => setStatus(errorMessage(err, "Not saved.")));
+      onUpdate({ instructions: text }).then(() => {
+        if ((unsavedInstructions.get(project.id) ?? text) !== text) return; // typed on while it was saved
+        unsavedInstructions.delete(project.id);
+        setStatus("Saved.");
+      }, (err) => setStatus(errorMessage(err, "Not saved.")));
     }}>
       <p className={styles.hint}>Added to every chat in this project, as guidance from its members.</p>
-      <textarea className={styles.textarea} rows={8} maxLength={8000} value={text} onChange={(e) => { setText(e.target.value); setStatus(null); }}
+      <textarea className={styles.textarea} rows={8} maxLength={8000} value={text} onChange={(e) => { unsavedInstructions.set(project.id, e.target.value); setUnsaved(e.target.value); setStatus(null); }}
         aria-label="Project instructions" />
       <div className={styles.dialogButtons}>
-        {status && <span className={styles.hint} role="status">{status}</span>}
+        {(status || (unsaved ?? project.instructions) !== project.instructions) && (
+          <span className={styles.hint} role="status">{status ?? "Not saved yet. The text stays here until you save it or close Tribos."}</span>
+        )}
         <button type="submit" className={styles.btnPrimary}>Save instructions</button>
       </div>
     </form>

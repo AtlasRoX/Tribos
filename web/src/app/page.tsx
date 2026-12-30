@@ -76,7 +76,7 @@ import { CodePanel } from "@/components/CodePanel";
 import { ResearchProjects } from "@/components/campaigns/ResearchProjects";
 import { FilesStrip, type AnswerFile } from "@/components/FilesStrip";
 import { parseRoute, showRoute, type AppRoute } from "@/lib/appRoute";
-import { DESKTOP_HISTORY_KEY, desktopBackend, isDesktop, setDesktopKey } from "@/lib/desktop";
+import { DESKTOP_HISTORY_KEY, desktopBackend, engineIsSlow, isDesktop, restartDesktopBackend, setDesktopKey } from "@/lib/desktop";
 import { DesktopEngine, DesktopKeys } from "@/components/DesktopSettings";
 import { ProviderSettings } from "@/components/providers/ProviderSettings";
 import { ConnectModel, HomeExamples } from "@/components/home/HomeStart";
@@ -85,7 +85,10 @@ import { MemoryDialog } from "@/components/settings/MemoryDialog";
 import { Segmented, SettingRow, SettingsDialog, SwitchRow, type SettingsSection } from "@/components/settings/SettingsDialog";
 import settingsStyles from "@/components/settings/Settings.module.css";
 import { jobQuestion } from "@/lib/jobs";
+import { JOB_NOTE_AGENT, finishedJobAnswer, jobAnswer, jobPlace, keepsJobAnswer, mayReplace, quoted, replacedTurns, replacesTurns, withJobMessage } from "@/lib/chatTurns";
+import { changeHistory } from "@/lib/historyChange";
 import { pushAlert } from "@/lib/alerts";
+import { damagedFileAlerts } from "@/lib/healthNotices";
 import { useJobAlerts } from "@/hooks/useJobAlerts";
 import { askConfirm } from "@/lib/confirm";
 import { ApprovalCard, ClarificationChips, SteeringNotes, type SteerNote } from "@/components/agentic/LiveRunControls";
@@ -219,6 +222,7 @@ const FRAMEWORK_LABEL: Record<string, string> = {
 const AUTH_TOKEN_STORAGE_KEY = "tribos-auth-token";
 const BACKEND_URL_STORAGE_KEY = "tribos-backend-url";
 const SHOW_DETAILS_KEY = "tribos-show-research-details";
+const ENGINE_STARTING = "The Tribos engine is still starting. After an update this can take a few minutes.";
 
 /** The port of a backend URL, for the "start it with uvicorn --port N" hint (8000 when the URL names none). */
 function backendPort(url: string): string {
@@ -239,6 +243,12 @@ async function readModels(backendUrl: string, signal?: AbortSignal): Promise<{ m
     models: models.filter((m): m is ModelInfo => !!m && typeof m === "object" && typeof (m as { id?: unknown }).id === "string"),
     fallback: typeof data?.default === "string" ? data.default : "",
   };
+}
+
+/** A note or an answer as one line of plain text for an alert. */
+function plainNote(note: string): string {
+  const text = note.replace(/^>[ \t]?/gm, "").replace(/⚠️|\*\*|`/g, "").replace(/\s+/g, " ").trim();
+  return text.length > 400 ? `${text.slice(0, 400).trimEnd()}…` : text;
 }
 
 /** A backend base URL the user typed, normalized, or null when it is not an http(s) URL. */
@@ -391,25 +401,53 @@ export default function TribosAssistant() {
   // True in the Windows app; set after mount, so the prerendered page and the first client render agree.
   const [desktop, setDesktop] = useState(false);
   const [engineProblem, setEngineProblem] = useState<string | null>(null);
+  const connectRef = useRef(0);
   /** Windows app: takes the engine's address and token from the shell. They change whenever the engine starts. */
   const connectDesktop = useCallback(async () => {
-    try {
-      const { url, token } = await desktopBackend();
-      setEngineProblem(null);
-      setBackendUrl(url);
-      setBackendUrlDraft(url);
-      setAuthToken(token);
-      setAuthTokenDraft(token);
-    } catch (err) {
-      setEngineProblem(errorMessage(err, "The Tribos engine did not start."));
+    const call = ++connectRef.current; // a restart asks again: only the newest call reports
+    for (;;) {
+      try {
+        const { url, token } = await desktopBackend();
+        if (connectRef.current !== call) return;
+        setEngineProblem(null);
+        setBackendUrl(url);
+        setBackendUrlDraft(url);
+        setAuthToken(token);
+        setAuthTokenDraft(token);
+        return;
+      } catch (err) {
+        if (connectRef.current !== call) return;
+        if (!engineIsSlow(err)) {
+          setEngineProblem(errorMessage(err, "The Tribos engine did not start."));
+          return;
+        }
+        // The shell stops waiting after a while, but the engine may announce its address later: ask again.
+        setEngineProblem(ENGINE_STARTING);
+        setCredentialsLoaded(true); // saved chats do not need the engine
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        if (connectRef.current !== call) return;
+      }
     }
   }, []);
+  const [restartingEngine, setRestartingEngine] = useState(false);
+  const restartEngine = async () => {
+    setRestartingEngine(true);
+    try {
+      await restartDesktopBackend();
+      await connectDesktop();
+    } catch (err) {
+      setEngineProblem(errorMessage(err, "The Tribos engine did not start."));
+    } finally {
+      setRestartingEngine(false);
+    }
+  };
 
   useEffect(() => {
     if (isDesktop()) {
       setDesktop(true);
       void connectDesktop().finally(() => setCredentialsLoaded(true));
-      return;
+      const calls = connectRef;
+      return () => void calls.current++; // stops asking
     }
     try {
       const remembered = localStorage.getItem(AUTH_TOKEN_STORAGE_KEY) || "";
@@ -452,7 +490,10 @@ export default function TribosAssistant() {
     const controller = new AbortController();
     setBackendHealthError(null);
     requestJson<BackendHealth | null>(`${backendUrl}/api/health`, { signal: controller.signal }, { wrapNetworkErrors: false })
-      .then((health) => setBackendHealth(health))
+      .then((health) => {
+        setBackendHealth(health);
+        damagedFileAlerts(health).forEach(pushAlert);
+      })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
         setBackendHealth(null);
@@ -715,6 +756,20 @@ export default function TribosAssistant() {
   const justStreamedIdRef = useRef<string | null>(null);
   const activeRunSessionRef = useRef<number>(0);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  // A changed question that got no answer: its text is in the editor again, over the question as it was.
+  const [unsentEdit, setUnsentEdit] = useState<{ id: string; text: string } | null>(null);
+  // A question asked again shows without the turns it replaces; the saved chat keeps them until the answer arrives.
+  const replacingRef = useRef<{ threadId: string; shown: Message[] } | null>(null);
+  const [replacing, setReplacing] = useState(false);
+  // The user pressed Stop: what the run still sends does not replace earlier turns.
+  const stopAskedRef = useRef(false);
+  // A background job's live answer stands below its own question: the message it follows, when others come after it.
+  const [liveAfterId, setLiveAfterId] = useState<string | null>(null);
+  const liveInsideRef = useRef(false);
+  const showLiveAfter = (id: string | null) => {
+    liveInsideRef.current = id !== null;
+    setLiveAfterId(id);
+  };
 
   // Local storage usage and investigations state
   const [localStorageStats, setLocalStorageStats] = useState<{
@@ -776,7 +831,8 @@ export default function TribosAssistant() {
     setActiveThreadId(inv.id);
     setThreadId(inv.id);
     localStorageService.setActiveThreadId(inv.id);
-    const msgs = localStorageService.getMessages(inv.id);
+    const replacing = replacingRef.current;
+    const msgs = replacing?.threadId === inv.id ? replacing.shown : localStorageService.getMessages(inv.id);
     // A chat opens at its newest message, or at the search hit that led to it.
     isNearBottomRef.current = pendingScrollRef.current === null;
     setMessages(msgs);
@@ -848,50 +904,75 @@ export default function TribosAssistant() {
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
+  /** After the open chat was deleted: shows the newest one that is left, or an empty chat with an id of its own. */
+  const leaveDeletedChat = () => {
+    const [next] = localStorageService.getInvestigations();
+    if (next) {
+      handleSelectInvestigation(next);
+      return;
+    }
+    const id = `session_${Date.now()}`;
+    activeThreadIdRef.current = id;
+    setActiveThreadId(id);
+    setThreadId(id);
+    localStorageService.setActiveThreadId(id);
+    setMessages([]);
+    refreshLocalStorageStats();
+  };
+
   const handleDeleteInvestigation = async (id: string) => {
     if (streamingThreadId === id) {
       pushAlert({ tone: "info", title: "This chat is still running", detail: "Stop it before you delete it." });
       return;
     }
-    if (!(await askConfirm({ title: "Delete this chat?", detail: "Its messages and what Tribos remembers from it are removed.", confirmLabel: "Delete chat" }))) return;
+    const title = investigations.find((i) => i.id === id)?.title;
+    const detail = "Its messages and what Tribos remembers from it are removed. This cannot be undone.";
+    if (!(await askConfirm({ title: title ? `Delete “${title}”?` : "Delete this chat?", detail, confirmLabel: "Delete chat" }))) return;
     // Server memory is scoped to the thread; without this it outlives the conversation (orphaned).
     void deleteServerThreadMemory(id).then(() => fetchMemoryVault());
     deletedThreadsRef.current.add(id);
     localStorageService.deleteInvestigation(id);
-    const updated = localStorageService.getInvestigations();
-    setInvestigations(updated);
+    setInvestigations(localStorageService.getInvestigations());
     refreshLocalStorageStats();
-    if (activeThreadId === id) {
-      if (updated.length > 0) {
-        handleSelectInvestigation(updated[0]);
-      } else {
-        handleResetSession();
-      }
-    }
+    if (activeThreadId === id) leaveDeletedChat();
   };
 
-  /** Applies a history-storage preference and reloads the (possibly moved or pruned) history. */
-  const changeHistoryPrefs = (next: Partial<HistoryPrefs>) => {
-    const prefs = localStorageService.setHistoryPrefs(next);
+  /** Applies a history-storage preference, after a question when it deletes chats, and reloads the history. */
+  const changeHistoryPrefs = async (next: Partial<HistoryPrefs>) => {
+    const prefs = await changeHistory(localStorageService, next, askConfirm, desktop, threadId);
     setHistoryPrefs(prefs);
     setInvestigations(localStorageService.getInvestigations());
-    // The open conversation stays on screen; save it to the new location so a reload in the same session keeps it.
-    if (messages.length) localStorageService.saveMessages(threadId, messages);
+    // The open conversation stays on screen; one that was not saved yet is saved where chats are kept now.
+    if (messages.length && !localStorageService.getMessages(threadId).length) localStorageService.saveMessages(threadId, messages);
     refreshLocalStorageStats();
   };
 
   const handleClearAllLocalHistory = async () => {
-    if (!(await askConfirm({ title: "Delete all chats saved on this device?", detail: "This cannot be undone.", confirmLabel: "Delete all chats" }))) return;
-    deletedThreadsRef.current.add(threadId);
+    const count = investigations.filter((i) => i.messageCount > 0).length;
+    const agreed = await askConfirm({
+      title: "Delete all chats saved on this device?",
+      detail: [
+        count > 0 && `${count === 1 ? "1 chat goes" : `${count} chats go`}, also pinned chats and chats in projects.`,
+        !desktop && "So do chats that were kept for another server or access token.",
+        abortRef.current && "The answer that is on screen now stops and is not kept.",
+        localStorageService.databaseClosed() &&
+          "Chats that could not be opened in this start are not deleted: start Tribos again and delete them then.",
+        "This cannot be undone.",
+      ].filter(Boolean).join(" "),
+      confirmLabel: "Delete all chats",
+    });
+    if (!agreed) return;
+    // An answer that is still on its way must not bring its chat back.
+    for (const id of [threadId, ...localStorageService.getInvestigations().map((i) => i.id)]) deletedThreadsRef.current.add(id);
+    stopDeletedRun();
     localStorageService.clearAllLocalData();
-    const invs = localStorageService.getInvestigations();
-    setInvestigations(invs);
-    const firstId = invs[0]?.id || `session_${Date.now()}`;
-    activeThreadIdRef.current = firstId;
-    setActiveThreadId(firstId);
-    setThreadId(firstId);
-    setMessages([]);
-    refreshLocalStorageStats();
+    setInvestigations([]);
+    leaveDeletedChat();
+  };
+
+  /** Ends the running answer when its chat was deleted. A background job goes on: its answer stays in Jobs. */
+  const stopDeletedRun = () => {
+    if (streamingThreadId !== null && deletedThreadsRef.current.has(streamingThreadId)) abortRef.current?.abort();
   };
 
   const chatEndRef = useRef<HTMLDivElement>(null);
@@ -923,10 +1004,13 @@ export default function TribosAssistant() {
     };
   }, []);
 
+  // The Windows app has one history, whatever address and token its engine gets: an engine that starts late or again
+  // must not load it a second time, which would open another empty chat under the text that is being typed.
+  const historyUrl = desktop ? DESKTOP_HISTORY_KEY : backendUrl;
+  const historyToken = desktop ? "" : authToken;
   useEffect(() => {
     if (!credentialsLoaded || !historyReady) return;
-    if (desktop) localStorageService.configure(DESKTOP_HISTORY_KEY, "");
-    else localStorageService.configure(backendUrl, authToken);
+    localStorageService.configure(historyUrl, historyToken);
     setHistoryPrefs(localStorageService.getHistoryPrefs());
     // The address decides where the app opens: /c/<id> opens that conversation, /research[/<id>] the research view.
     const route = parseRoute(window.location.pathname);
@@ -945,10 +1029,14 @@ export default function TribosAssistant() {
     setThreadId(initialActiveId);
     setMessages(localStorageService.getMessages(initialActiveId));
     refreshLocalStorageStats();
-  }, [credentialsLoaded, historyReady, backendUrl, authToken, desktop]);
+  }, [credentialsLoaded, historyReady, historyUrl, historyToken]);
 
   // UI-008: slimming, pruning and expiry of saved history are announced, never silent.
-  useEffect(() => localStorageService.subscribe((notice) => setStorageNotice(notice)), []);
+  // The answer to a change in Settings is shown over the settings, which cover the composer.
+  useEffect(() => localStorageService.subscribe((notice) => {
+    if (notice.kind === "not_moved") pushAlert({ tone: "error", title: "Your chats were not moved", detail: notice.message });
+    else setStorageNotice(notice);
+  }), []);
 
 
   const scrollToBottom = (_instant: boolean = false) => {
@@ -987,7 +1075,7 @@ export default function TribosAssistant() {
 
   const handleMessagesScroll = () => {
     const el = messagesContainerRef.current;
-    if (el) isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+    if (el) isNearBottomRef.current = !liveInsideRef.current && el.scrollHeight - el.scrollTop - el.clientHeight < 120;
   };
 
   // Live timer tick during processing
@@ -1037,6 +1125,7 @@ export default function TribosAssistant() {
     setLiveRevised(false);
     setLiveSteers([]);
     setStoppingRun(false);
+    showLiveAfter(null);
   };
 
   // Only agent labels are renamed; titles and text stay exactly as the server sent them (LOG-31).
@@ -1108,10 +1197,22 @@ export default function TribosAssistant() {
     return -1;
   };
 
+  /** Asks before other turns go along with the one that is asked again. */
+  const agreesToReplace = async (confirmLabel: string, at: number, answerAt?: number): Promise<boolean> => {
+    const gone = replacedTurns(messages, at, answerAt);
+    if (!gone) return true;
+    const yes = await askConfirm({
+      title: "Replace this part of the chat?",
+      detail: `This also removes ${gone}. Nothing is removed before the new answer has arrived.`,
+      confirmLabel,
+    });
+    return yes && abortRef.current === null && activeThreadIdRef.current === threadId; // still the same chat, and idle
+  };
+
   // Regenerate: drop this answer (and its question, which is sent again) and ask once more; later turns go too.
-  const regenerateAnswer = (idx: number) => {
+  const regenerateAnswer = async (idx: number) => {
     const at = previousUserIndex(idx);
-    if (at < 0 || isProcessing) return;
+    if (at < 0 || isProcessing || !(await agreesToReplace("Regenerate answer", at, idx))) return;
     void handleSendMessage(messages[at].content, messages.slice(0, at), messages[at]);
   };
 
@@ -1124,17 +1225,26 @@ export default function TribosAssistant() {
     return !(isProcessing && streamingThreadId === threadId);
   };
 
-  const removeMessage = (msgId: string) => {
+  /** Removes a question that got no answer. */
+  const removeMessage = async (msgId: string) => {
+    const gone = messages.find((m) => m.id === msgId);
+    if (!gone || !(await askConfirm({ title: "Remove this question?", detail: `${quoted(gone.content)} is deleted. This cannot be undone.`, confirmLabel: "Remove question" }))) return;
     const kept = messages.filter((m) => m.id !== msgId);
     setMessages(kept);
     localStorageService.saveMessages(threadId, kept);
   };
 
   // Edit a prompt: everything from that prompt on is replaced by the edited question and its new answer.
-  const submitEditedPrompt = (msgId: string, text: string) => {
+  const submitEditedPrompt = async (msgId: string, text: string) => {
     const at = messages.findIndex((m) => m.id === msgId);
+    if (at < 0) return;
+    if (isProcessing) {
+      pushAlert({ tone: "info", title: "An answer is still being written", detail: "Send this when it is finished." });
+      return; // the editor stays open with the text
+    }
+    if (!(await agreesToReplace("Send question", at))) return;
     setEditingMessageId(null);
-    if (at < 0 || isProcessing) return;
+    setUnsentEdit(null);
     void handleSendMessage(text, messages.slice(0, at), messages[at]);
   };
 
@@ -1150,19 +1260,28 @@ export default function TribosAssistant() {
    * Saves an answer to the thread it was asked in. The view only changes if that thread is still on
    * screen: switching investigations mid-run must not paint the old thread into the new one.
    */
-  const appendAssistantMessage = (assistantMessage: Message, baseMessages: Message[], forThreadId: string) => {
+  const saveAnswer = (assistantMessage: Message, allMessages: Message[], forThreadId: string, title?: string) => {
+    if (deletedThreadsRef.current.has(forThreadId)) return; // saving would bring the deleted chat back
     // The answer was already on screen while streaming; don't replay the entrance animation.
     if (liveContentRef.current) {
       justStreamedIdRef.current = assistantMessage.id;
       // The saved message picks up the reveal where the live view left it and finishes it smoothly.
       streamHandoffRef.current = { id: assistantMessage.id, text: liveShownRef.current, at: performance.now() };
     }
-    const allMessages = [...baseMessages, assistantMessage];
-    localStorageService.saveMessages(forThreadId, allMessages);
-    if (activeThreadIdRef.current === forThreadId) setMessages(allMessages);
+    localStorageService.saveMessages(forThreadId, allMessages, title);
+    if (activeThreadIdRef.current === forThreadId) {
+      // An answer above later turns is brought into view; at the end of the chat the view follows it by itself.
+      if (allMessages[allMessages.length - 1] !== assistantMessage) {
+        isNearBottomRef.current = false;
+        pendingScrollRef.current = assistantMessage.id;
+      }
+      setMessages(allMessages);
+    }
     setInvestigations(localStorageService.getInvestigations());
     refreshLocalStorageStats();
   };
+  const appendAssistantMessage = (assistantMessage: Message, baseMessages: Message[], forThreadId: string, title?: string) =>
+    saveAnswer(assistantMessage, [...baseMessages, assistantMessage], forThreadId, title);
 
   const handleStopGenerating = () => {
     abortRef.current?.abort();
@@ -1174,6 +1293,7 @@ export default function TribosAssistant() {
    */
   const handleStopRun = () => {
     const runId = liveRunIdRef.current;
+    stopAskedRef.current = true;
     if (!runId || stoppingRun) {
       handleStopGenerating();
       return;
@@ -1311,6 +1431,8 @@ export default function TribosAssistant() {
       return;
     }
     const sendThreadId = threadId;
+    deletedThreadsRef.current.delete(sendThreadId);
+    stopAskedRef.current = false;
     const sendModel = modelInUse;
     // A file attached after the question (its chip is in the composer) goes along when the question is asked again.
     const datasets = source
@@ -1330,10 +1452,17 @@ export default function TribosAssistant() {
     const currentMessages = [...(baseOverride ?? messages), userMessage];
     setMessages(currentMessages);
     const dynamicTitle = conversationTitle(text);
-    localStorageService.saveMessages(sendThreadId, currentMessages, dynamicTitle);
-    setInvestigations(localStorageService.getInvestigations());
-    refreshLocalStorageStats();
-    refineConversationTitleAsync(sendThreadId, text, sendModel);
+    // Asked again: the chat stays saved as it is, and comes back when no new answer arrives.
+    const previous = baseOverride && replacesTurns(messages, baseOverride.length) ? messages : null;
+    setReplacing(previous !== null);
+    if (previous) {
+      replacingRef.current = { threadId: sendThreadId, shown: currentMessages };
+    } else {
+      localStorageService.saveMessages(sendThreadId, currentMessages, dynamicTitle);
+      setInvestigations(localStorageService.getInvestigations());
+      refreshLocalStorageStats();
+      refineConversationTitleAsync(sendThreadId, text, sendModel);
+    }
 
     if (!textToSend) setInputMessage("");
     const startedAt = Date.now();
@@ -1370,6 +1499,45 @@ export default function TribosAssistant() {
       timestamp: nowTimestamp(),
     });
 
+    /** No new answer: the turns it was to replace are shown again, and a changed question is back in its editor. */
+    const restorePrevious = (before: Message[], note: string, stopped = stopAskedRef.current || controller.signal.aborted) => {
+      if (deletedThreadsRef.current.has(sendThreadId)) return; // there is no chat to go back to
+      const edited = source !== undefined && text !== source.content;
+      if (edited) {
+        setUnsentEdit({ id: source.id, text });
+        setEditingMessageId(source.id);
+      }
+      if (activeThreadIdRef.current === sendThreadId) {
+        if (source) {
+          isNearBottomRef.current = false; // back to the question that was asked again, not to the end of the chat
+          pendingScrollRef.current = source.id;
+        }
+        setMessages(before);
+      }
+      pushAlert({
+        tone: stopped ? "info" : "error",
+        title: "No new answer: your chat is as it was before",
+        detail: `${edited ? "Your changed question is still in its editor. " : ""}${stopped ? "You stopped the new answer before it was finished." : plainNote(note)}`,
+      });
+    };
+    const reportFailure = (note: string) => {
+      if (previous) restorePrevious(previous, note);
+      else appendAssistantMessage(systemMessage(note), currentMessages, sendThreadId);
+    };
+    const showAnswer = (result: ChatResult) => {
+      const answer = resolveAnswer(result);
+      if (previous && (stopAskedRef.current || !mayReplace(answer))) {
+        const status = answer.task_status?.task_status;
+        const note = status === "needs_input"
+          ? `Tribos asked back: ${answer.content} Add this to your question and send it again.`
+          : answer.task_status?.reason || answer.content;
+        restorePrevious(previous, note, stopAskedRef.current || status === "cancelled");
+        return;
+      }
+      appendAssistantMessage(buildAssistantMessage(result, sendModel), currentMessages, sendThreadId, previous ? dynamicTitle : undefined);
+      if (previous) refineConversationTitleAsync(sendThreadId, text, sendModel);
+    };
+
     try {
       // An HTTP answer is final (auth, validation, rate limit, server error): the JSON endpoint would say the same.
       const response = await apiFetch(
@@ -1397,11 +1565,11 @@ export default function TribosAssistant() {
       if (!finalResult) {
         throw new Error("The connection closed before the answer finished.");
       }
-      appendAssistantMessage(buildAssistantMessage(finalResult, sendModel), currentMessages, sendThreadId);
+      showAnswer(finalResult);
     } catch (err: unknown) {
       const aborted = controller.signal.aborted;
       if (err instanceof ApiError && err.status > 0) {
-        appendAssistantMessage(systemMessage(`> ⚠️ **Request not accepted.** ${err.message}`), currentMessages, sendThreadId);
+        reportFailure(`> ⚠️ **Request not accepted.** ${err.message}`);
       } else if (!streamOpened && !aborted && err instanceof TypeError) {
         // Only a network failure (fetch TypeError, e.g. a proxy that blocks streaming) retries the JSON endpoint once.
         try {
@@ -1410,39 +1578,31 @@ export default function TribosAssistant() {
             { method: "POST", headers: authHeaders({ "Content-Type": "application/json" }), body: requestBody, signal: controller.signal },
             { ...pageApi, style: "detailed" }
           );
-          appendAssistantMessage(buildAssistantMessage(result ?? {}, sendModel), currentMessages, sendThreadId);
+          showAnswer(result ?? {});
         } catch (jsonErr: unknown) {
           if (controller.signal.aborted) {
-            appendAssistantMessage(systemMessage("> Stopped before the answer started."), currentMessages, sendThreadId);
+            reportFailure("> Stopped before the answer started.");
           } else if (jsonErr instanceof ApiError && jsonErr.status === 409) {
             // LOG-38: the server is still answering the first request (same client_request_id) and refused to start a
             // second run. Its answer cannot be reattached to this page; the question is not run twice.
-            appendAssistantMessage(
-              systemMessage(
-                "> ⚠️ **The connection to the answer was lost.** The server is still working on this question from the " +
-                  "first attempt, so it was not started again. Wait for it to finish, then ask again. Long questions can run " +
-                  "as background jobs (**Run in the background**, in the **+** menu), which you can reopen from **Jobs** after a dropped connection."
-              ),
-              currentMessages,
-              sendThreadId
+            reportFailure(
+              "> ⚠️ **The connection to the answer was lost.** The server is still working on this question from the " +
+                "first attempt, so it was not started again. Wait for it to finish, then ask again. Long questions can run " +
+                "as background jobs (**Run in the background**, in the **+** menu), which you can reopen from **Jobs** after a dropped connection."
             );
           } else if (jsonErr instanceof ApiError && jsonErr.status > 0) {
-            appendAssistantMessage(systemMessage(`> ⚠️ **Request not accepted.** ${jsonErr.message}`), currentMessages, sendThreadId);
+            reportFailure(`> ⚠️ **Request not accepted.** ${jsonErr.message}`);
           } else {
             // Honest error handling without fabricating simulated outputs
-            appendAssistantMessage(
-              systemMessage(
+            reportFailure(
+              (desktop
+                ? "> ⚠️ **The Tribos engine is not answering.**\n>\n"
+                : `> ⚠️ **Tribos backend unreachable** at \`${backendUrl}\`.\n>\n`) +
+                `> ${errorMessage(jsonErr) || errorMessage(err) || "The server is offline, unreachable, or timed out"}.\n>\n` +
                 (desktop
-                  ? "> ⚠️ **The Tribos engine is not answering.**\n>\n"
-                  : `> ⚠️ **Tribos backend unreachable** at \`${backendUrl}\`.\n>\n`) +
-                  `> ${errorMessage(jsonErr) || errorMessage(err) || "The server is offline, unreachable, or timed out"}.\n>\n` +
-                  (desktop
-                    ? "> Choose **Restart engine** in Settings, then send your question again."
-                    : `> Start it with \`uvicorn app.backend.main:app --port ${backendPort(backendUrl)}\`, or change the ` +
-                      "backend URL in Settings, then send your question again.")
-              ),
-              currentMessages,
-              sendThreadId
+                  ? "> Choose **Restart engine** in Settings, then send your question again."
+                  : `> Start it with \`uvicorn app.backend.main:app --port ${backendPort(backendUrl)}\`, or change the ` +
+                    "backend URL in Settings, then send your question again.")
             );
           }
         }
@@ -1454,7 +1614,9 @@ export default function TribosAssistant() {
             ? "> Stopped. The answer above is incomplete and was not verified."
             : "> Stopped before the answer started."
           : `> ⚠️ **The answer stopped early**: ${errorMessage(err, "connection lost")}`;
-        appendAssistantMessage(
+        // Half an answer never replaces the turns before it, also when the user stopped it there.
+        if (previous) restorePrevious(previous, note);
+        else appendAssistantMessage(
           {
             id: `ast_${Date.now()}`,
             sender: "assistant",
@@ -1485,6 +1647,8 @@ export default function TribosAssistant() {
     } finally {
       window.removeEventListener("beforeunload", beforeUnload);
       document.documentElement.removeAttribute("data-answering");
+      replacingRef.current = null;
+      setReplacing(false);
       abortRef.current = null;
       setIsProcessing(false);
       setStreamingThreadId(null);
@@ -1504,6 +1668,7 @@ export default function TribosAssistant() {
   /** Queues the question as a background job (POST /api/jobs); the answer is read later from the Jobs panel. */
   const handleSubmitJob = async (text: string) => {
     const sendThreadId = threadId;
+    deletedThreadsRef.current.delete(sendThreadId);
     const sendModel = modelInUse;
     const withImages = imageContext(composerImages) !== undefined;
     const userMessage: Message = {
@@ -1536,7 +1701,10 @@ export default function TribosAssistant() {
       content =
         (res.duplicate
           ? `> This question is already queued as background job \`${res.job_id}\`; it was not started again. `
-          : `> Queued as background job \`${res.job_id}\`. It keeps running on the server, even if you close this tab. `) +
+          : `> Queued as background job \`${res.job_id}\`. ${
+              desktop
+                ? "It goes on while you use other chats. Closing Tribos stops it; you can resume it from **Jobs** after the next start. "
+                : "It keeps running on the server, even if you close this tab. "}`) +
         "Open it from **Jobs** to follow it live or to read the answer.";
       setJobsRefreshKey((k) => k + 1);
     } catch (err: unknown) {
@@ -1552,7 +1720,7 @@ export default function TribosAssistant() {
         id: `job_${Date.now()}`,
         sender: "assistant",
         content,
-        agent: "Background jobs",
+        agent: JOB_NOTE_AGENT,
         model: sendModel,
         steps: [],
         thoughts: [],
@@ -1571,16 +1739,33 @@ export default function TribosAssistant() {
       pushAlert({ tone: "info", title: "An answer is still being written", detail: "Open the background job from Jobs when it is finished." });
       return;
     }
-    followedJobRef.current = job.job_id;
-    leavePages(typeof job.request?.thread_id === "string" && job.request.thread_id ? job.request.thread_id : threadId);
     // UI-014: a job's answer belongs to the investigation it was asked in (its server memory is that thread's), not to
     // whatever investigation is on screen. Switch to it, creating its record if this browser no longer has it.
     const jobThreadId = typeof job.request?.thread_id === "string" && job.request.thread_id ? job.request.thread_id : threadId;
     const sendThreadId = jobThreadId;
+    deletedThreadsRef.current.delete(sendThreadId);
+    leavePages(sendThreadId);
     const sendModel = (typeof job.request?.model === "string" && job.request.model) || modelInUse;
     // The typed text without image transcriptions (LOG-37); older servers only store `message`.
     const question = jobQuestion(job);
     let baseMessages = sendThreadId === threadId ? [...messages] : localStorageService.getMessages(sendThreadId);
+    // The chat already holds this answer: show it, never add it again. Copies that an older version added go.
+    const shown = finishedJobAnswer(baseMessages, job);
+    if (shown) {
+      const once = withJobMessage(baseMessages, shown, question);
+      if (once.length !== baseMessages.length) {
+        localStorageService.saveMessages(sendThreadId, once);
+        if (sendThreadId === threadId) {
+          isNearBottomRef.current = false;
+          pendingScrollRef.current = shown.id;
+          setMessages(once);
+          return;
+        }
+      }
+      openThreadFromPalette(sendThreadId, shown.id);
+      return;
+    }
+    followedJobRef.current = job.job_id;
     if (sendThreadId !== threadId) {
       if (!localStorageService.getInvestigations().some((i) => i.id === sendThreadId)) {
         const now = new Date().toISOString();
@@ -1600,7 +1785,7 @@ export default function TribosAssistant() {
       setMessages(baseMessages);
       setInvestigations(localStorageService.getInvestigations());
     }
-    if (question && !baseMessages.some((m) => m.sender === "user" && m.content === question)) {
+    if (question && !baseMessages.some((m) => m.job_id === job.job_id || (m.sender === "user" && m.content === question))) {
       baseMessages = [...baseMessages, { id: `usr_${Date.now()}`, sender: "user", content: question, timestamp: nowTimestamp() }];
       setMessages(baseMessages);
       localStorageService.saveMessages(sendThreadId, baseMessages, conversationTitle(jobTitle(job)));
@@ -1613,7 +1798,16 @@ export default function TribosAssistant() {
     setStreamingThreadId(sendThreadId);
     resetLiveState();
     setLiveStartTime(startedAt);
-    isNearBottomRef.current = true;
+    // The live answer stands below its own question, also when others were asked since.
+    const place = jobPlace(baseMessages, job.job_id, question);
+    const above = baseMessages[place.replace ? place.index : place.index - 1];
+    const inside = above !== undefined && above !== baseMessages[baseMessages.length - 1];
+    showLiveAfter(inside ? above.id : null);
+    isNearBottomRef.current = !inside;
+    if (inside) {
+      pendingScrollRef.current = above.id;
+      setMessages([...baseMessages]);
+    }
     const controller = new AbortController();
     abortRef.current = controller;
     const accumulatedThoughts: ThoughtStep[] = [];
@@ -1630,14 +1824,22 @@ export default function TribosAssistant() {
         runSessionId
       );
       // Replay from the start (the live view was just reset); a dropped connection resumes from the last seq.
+      // The stream ends after the newest run: the log of a resumed job also holds the answer of the run that was stopped.
       await streamJobEvents(
         backendUrl,
         authHeaders,
         job.job_id,
         0,
         (ev) => {
+          const e = ev as { type?: string; resumed?: boolean } | null;
+          if (e?.type === "job" && e.resumed && activeRunSessionRef.current === runSessionId) {
+            doneSeen = false;
+            finalResult = null;
+            accumulatedThoughts.length = 0;
+            resetLiveState();
+            showLiveAfter(inside ? above.id : null);
+          }
           handleEvent(ev);
-          return doneSeen;
         },
         controller.signal
       );
@@ -1647,46 +1849,56 @@ export default function TribosAssistant() {
         finalResult = (record?.result as ChatResult | null | undefined) ?? null;
       }
       if (!finalResult) throw new Error("The job's event stream ended before the answer finished.");
-      appendAssistantMessage({ ...buildAssistantMessage(finalResult, sendModel), job_id: job.job_id }, baseMessages, sendThreadId);
+      const result = resolveAnswer(finalResult);
+      if (keepsJobAnswer(baseMessages, job.job_id, result)) {
+        const stopped = result.task_status?.task_status === "cancelled";
+        pushAlert({ tone: stopped ? "info" : "error", title: "The earlier answer of this job is kept", detail: plainNote(result.task_status?.reason || result.content) });
+        return;
+      }
+      const answer: Message = { ...buildAssistantMessage(finalResult, sendModel), job_id: job.job_id };
+      saveAnswer(answer, withJobMessage(baseMessages, answer, question), sendThreadId);
     } catch (err: unknown) {
       const aborted = controller.signal.aborted;
       const partial = liveContentRef.current.trim();
       if (aborted) followedJobRef.current = null;
+      if (deletedThreadsRef.current.has(sendThreadId)) return; // nothing to put a note in
       // The job's own error event (LOG-35): the server's reason, not a dropped connection.
       const jobFailed = !aborted && err instanceof JobFailedError ? err : null;
       const note = aborted
-        ? "> Detached from the background job; it keeps running on the server. Open it again from **Jobs**."
+        ? "> Detached from the background job; it goes on. Open it again from **Jobs**."
         : jobFailed
           ? jobFailed.cancelled
             ? `> The background job was cancelled. ${jobFailed.message}`
             : `> ⚠️ **The background job failed**: ${jobFailed.message}`
           : `> ⚠️ **Could not follow the background job**: ${errorMessage(err, "connection lost")}`;
-      appendAssistantMessage(
-        {
-          id: `ast_${Date.now()}`,
-          sender: "assistant",
-          content: partial ? `${partial}\n\n${note}` : note,
-          agent: "Background jobs",
-          model: sendModel,
-          steps: [],
-          thoughts: sanitizeThoughts(accumulatedThoughts).map((th) =>
-            th.status === "running" ? { ...th, status: "error", text: aborted ? "Detached" : "Interrupted" } : th
-          ),
-          reasoning: liveReasoningRef.current,
-          selected_agents: [],
-          duration_seconds: Math.round((Date.now() - startedAt) / 100) / 10,
-          job_id: job.job_id,
-          // Detaching leaves the job running on the server; any other failure means no answer was shown (UI-014).
-          task_status: aborted
-            ? undefined
-            : jobFailed
-              ? { task_status: jobFailed.cancelled ? "cancelled" : "failed", reason: jobFailed.message }
-              : { task_status: "failed", reason: `Could not follow the background job: ${errorMessage(err, "connection lost")}` },
-          timestamp: nowTimestamp(),
-        },
-        baseMessages,
-        sendThreadId
-      );
+      if (jobAnswer(baseMessages, job.job_id)) {
+        // An answer of an earlier run of this job stays: a note says less than it.
+        pushAlert({ tone: aborted ? "info" : "error", title: "The earlier answer of this job is kept", detail: plainNote(note) });
+        return;
+      }
+      const jobNote: Message = {
+        id: `ast_${Date.now()}`,
+        sender: "assistant",
+        content: partial ? `${partial}\n\n${note}` : note,
+        agent: JOB_NOTE_AGENT,
+        model: sendModel,
+        steps: [],
+        thoughts: sanitizeThoughts(accumulatedThoughts).map((th) =>
+          th.status === "running" ? { ...th, status: "error", text: aborted ? "Detached" : "Interrupted" } : th
+        ),
+        reasoning: liveReasoningRef.current,
+        selected_agents: [],
+        duration_seconds: Math.round((Date.now() - startedAt) / 100) / 10,
+        job_id: job.job_id,
+        // Detaching leaves the job running on the server; any other failure means no answer was shown (UI-014).
+        task_status: aborted
+          ? undefined
+          : jobFailed
+            ? { task_status: jobFailed.cancelled ? "cancelled" : "failed", reason: jobFailed.message }
+            : { task_status: "failed", reason: `Could not follow the background job: ${errorMessage(err, "connection lost")}` },
+        timestamp: nowTimestamp(),
+      };
+      saveAnswer(jobNote, withJobMessage(baseMessages, jobNote, question), sendThreadId);
     } finally {
       abortRef.current = null;
       setIsProcessing(false);
@@ -2082,6 +2294,7 @@ export default function TribosAssistant() {
 
   const readyProviders = providerList?.providers.filter((p) => p.available || sessionKeys[p.id]) ?? [];
   // The start page: nothing asked yet in this chat.
+  const liveAfter = liveAfterId === null ? -1 : messages.findIndex((m) => m.id === liveAfterId);
   const isHome = messages.length === 0 && !(isProcessing && streamingThreadId === activeThreadId);
   const bannerText =
     engineProblem ?? authProblem ?? (keyMissing && !isHome ? (providerList && readyProviders.length === 0 ? "No AI provider is set up yet." : `The selected model needs a key for ${modelInfo.provider_name || modelInfo.provider}.`) : null);
@@ -2140,21 +2353,21 @@ export default function TribosAssistant() {
           <SettingRow label="Keep chats">
             {({ id }) => (
               <select id={id} className="field" value={historyPrefs.mode}
-                onChange={(e) => changeHistoryPrefs({ mode: e.target.value as HistoryMode })}>
+                onChange={(e) => void changeHistoryPrefs({ mode: e.target.value as HistoryMode })}>
                 <option value="device">On this device</option>
                 <option value="session">{desktop ? "Until Tribos closes" : "Until the browser closes"}</option>
                 <option value="off">Don&apos;t keep them</option>
               </select>
             )}
           </SettingRow>
-          <SettingRow label="Delete a chat after">
+          <SettingRow label="Delete a chat after" hint="Pinned chats and chats in a project are never deleted this way.">
             {({ id }) => (
               <select id={id} className="field" value={String(historyPrefs.retentionDays)} disabled={historyPrefs.mode === "off"}
-                onChange={(e) => changeHistoryPrefs({ retentionDays: Number(e.target.value) })}>
-                <option value="1">1 day without use</option>
-                <option value="7">7 days without use</option>
-                <option value="30">30 days without use</option>
-                <option value="90">90 days without use</option>
+                onChange={(e) => void changeHistoryPrefs({ retentionDays: Number(e.target.value) })}>
+                <option value="1">1 day without a new message</option>
+                <option value="7">7 days without a new message</option>
+                <option value="30">30 days without a new message</option>
+                <option value="90">90 days without a new message</option>
                 <option value="0">Never</option>
               </select>
             )}
@@ -2416,6 +2629,13 @@ export default function TribosAssistant() {
           {bannerText && (
             <div className="backend-banner" role="alert">
               {bannerText}{" "}
+              {engineProblem && engineProblem !== ENGINE_STARTING && (
+                <>
+                  <button type="button" className="link-btn" disabled={restartingEngine} onClick={() => void restartEngine()}>
+                    {restartingEngine ? "Restarting…" : "Restart engine"}
+                  </button>{" "}
+                </>
+              )}
               <button type="button" className="link-btn" onClick={() => openSettings(engineProblem ? "app" : keyMissing ? "model" : "connection")}>
                 Open settings
               </button>
@@ -2454,6 +2674,7 @@ export default function TribosAssistant() {
                     flexDirection: "column",
                     alignItems: isAssistant ? "flex-start" : "flex-end",
                     width: "100%",
+                    order: liveAfter >= 0 && idx > liveAfter ? 2 : undefined,
                   }}
                 >
                   {/* Who is speaking: the logo for Tribos; the user's bubble needs no name, only one for screen readers. */}
@@ -2621,9 +2842,12 @@ export default function TribosAssistant() {
                         <>
                           {editingMessageId === msg.id ? (
                             <PromptEditor
-                              initial={msg.content}
-                              onCancel={() => setEditingMessageId(null)}
-                              onSubmit={(text) => submitEditedPrompt(msg.id, text)}
+                              initial={unsentEdit?.id === msg.id ? unsentEdit.text : msg.content}
+                              onCancel={() => {
+                                setEditingMessageId(null);
+                                setUnsentEdit(null);
+                              }}
+                              onSubmit={(text) => void submitEditedPrompt(msg.id, text)}
                             />
                           ) : (
                             <div style={{ whiteSpace: "pre-wrap" }}>{msg.content}</div>
@@ -2639,7 +2863,7 @@ export default function TribosAssistant() {
                         isLast={idx === messages.length - 1}
                         busy={isProcessing}
                         onRetry={() => void handleSendMessage(msg.content, messages.slice(0, idx), msg)}
-                        onRemove={() => removeMessage(msg.id)}
+                        onRemove={() => void removeMessage(msg.id)}
                       />
                     )}
 
@@ -2665,7 +2889,7 @@ export default function TribosAssistant() {
                         authHeaders={authHeaders}
                         busy={isProcessing}
                         showDetails={showDetails}
-                        onRegenerate={() => regenerateAnswer(idx)}
+                        onRegenerate={() => void regenerateAnswer(idx)}
                       />
                     )}
                   </div>
@@ -2686,6 +2910,7 @@ export default function TribosAssistant() {
                   flexDirection: "column",
                   alignItems: "flex-start",
                   width: "100%",
+                  order: liveAfter >= 0 ? 1 : undefined,
                 }}
               >
                 <div className="msg-meta">
@@ -2810,8 +3035,8 @@ export default function TribosAssistant() {
             )}
 
             {/* Bottom spacer for clean scroll padding */}
-            {!isHome && <div style={{ minHeight: "24px", height: "24px" }} />}
-            <div ref={chatEndRef} />
+            {!isHome && <div style={{ minHeight: "24px", height: "24px", order: 3 }} />}
+            <div ref={chatEndRef} style={{ order: 3 }} />
           </div>
 
           {/* Composer */}
@@ -3061,7 +3286,7 @@ export default function TribosAssistant() {
                         stoppingRun
                           ? "Stopping… click again to stop immediately"
                           : liveRunId
-                            ? "Stop the run and keep the partial answer"
+                            ? replacing ? "Stop the run and bring back the chat as it was" : "Stop the run and keep the partial answer"
                             : "Stop"
                       }
                       data-stopping={stoppingRun || undefined}
@@ -3100,7 +3325,7 @@ export default function TribosAssistant() {
             )}
             {canSteer && (
               <p className="composer-footnote" role="status">
-                What you send now guides this answer. Stop keeps the part already written.
+                What you send now guides this answer. {replacing ? "Stop brings the chat back as it was." : "Stop keeps the part already written."}
               </p>
             )}
             {isProcessing && streamingThreadId !== activeThreadId && (
@@ -3148,6 +3373,7 @@ export default function TribosAssistant() {
           <div data-tauri-drag-region style={{ position: "fixed", inset: 0, left: sidebar.narrow ? 0 : sidebar.expanded ? sidebarPanel.width : 60, top: 0,
             paddingTop: "var(--window-bar, 0px)", background: "var(--bg-primary)", zIndex: 35, overflowY: "auto", display: "flex" }}>
             <ProjectView
+              key={projectView.id}
               project={projectView}
               backendUrl={backendUrl}
               auth={projectsApi.auth}
@@ -3161,8 +3387,13 @@ export default function TribosAssistant() {
               onUpdate={(patch) => projectsApi.update(projectView.id, patch)}
               onDelete={async (keepChats) => {
                 await projectsApi.remove(projectView.id);
+                const before = localStorageService.getInvestigations().map((i) => i.id);
                 localStorageService.removeProject(projectView.id, keepChats);
-                setInvestigations(localStorageService.getInvestigations());
+                const left = localStorageService.getInvestigations();
+                for (const id of before) if (!left.some((i) => i.id === id)) deletedThreadsRef.current.add(id);
+                setInvestigations(left);
+                stopDeletedRun();
+                if (deletedThreadsRef.current.has(activeThreadId)) leaveDeletedChat();
                 setProjectViewId(null);
               }}
               onLeft={() => {

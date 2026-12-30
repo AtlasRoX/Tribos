@@ -205,8 +205,9 @@ export function Sidebar(props: SidebarProps) {
                             {chats.map((inv) => <ChatRow key={inv.id} {...rowProps(inv, true)} handlers={handlers} />)}
                             {p.role !== "viewer" && (
                               <button type="button" className={`${styles.action} ${styles.indent}`} style={{ paddingLeft: 30, fontSize: 12.5 }}
-                                onClick={select(() => props.onNewChatInProject(p.id))}>
-                                <Plus style={{ width: 12, height: 12 }} /> New chat in {p.name}
+                                title={`New chat in ${p.name}`} onClick={select(() => props.onNewChatInProject(p.id))}>
+                                <Plus style={{ width: 12, height: 12, flexShrink: 0 }} />
+                                <span className={styles.rowTitle}>New chat in {p.name}</span>
                               </button>
                             )}
                           </div>

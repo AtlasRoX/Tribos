@@ -6,6 +6,8 @@
 export interface UiEvents {
   /** Put a question in the composer (send: true sends it right away). */
   "tribos:ask": { text: string; send?: boolean };
+  /** Open the list of background jobs. */
+  "tribos:jobs": Record<string, never>;
   /** Open (true) or close (false) every collapsible card. */
   "tribos:cards": { open: boolean };
   /** Highlight the element that holds a computed value ("param:steady_state_amplitude"). */

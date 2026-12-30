@@ -3,6 +3,8 @@
 // The backend (tribos/dynamis/pde) sends the x (and y) grid once at the top level and one value array per
 // snapshot: a list over x in 1D, a list of rows over x (each a list over y) in 2D.
 
+import { isFlat } from "../../lib/ticks.ts";
+
 export type PdeSnapshot = { t?: number | null; values?: unknown };
 
 export type PdeLevel = {
@@ -119,7 +121,7 @@ export function valueRange(values: Iterable<number>): { lo: number; hi: number }
     if (v > hi) hi = v;
   }
   if (!Number.isFinite(lo)) return { lo: 0, hi: 1 };
-  if (lo === hi) {
+  if (isFlat(lo, hi)) {
     const pad = Math.abs(lo) > 0 ? Math.abs(lo) * 0.05 : 0.5;
     return { lo: lo - pad, hi: hi + pad };
   }

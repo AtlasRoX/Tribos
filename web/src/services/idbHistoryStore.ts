@@ -18,6 +18,12 @@ const CHANNEL = "tribos-history";
 
 type Change = [key: string, value: string | null];
 
+/**
+ * Keys that both places hold: `mine` as in the database, `legacy` as in localStorage. Returns what to store instead;
+ * a key that is left out keeps the database's value.
+ */
+export type MergeHistory = (both: { key: string; mine: string; legacy: string }[]) => Map<string, string>;
+
 function request<T>(req: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     req.onsuccess = () => resolve(req.result);
@@ -37,15 +43,23 @@ export class IdbHistoryStore implements KV {
    * @param legacy where history used to live (localStorage), moved here on first start
    * @param isHistoryKey which legacy keys are history (investigations, active thread, messages, drafts)
    * @param onWriteError told when a background save fails, so the reader learns it was not kept
+   * @param merge joins what both places hold: a start in which the database did not open wrote to localStorage
    */
   private legacy: KV | null;
   private isHistoryKey: (key: string) => boolean;
   private onWriteError: (error: unknown) => void;
+  private merge: MergeHistory;
 
-  constructor(legacy: KV | null, isHistoryKey: (key: string) => boolean, onWriteError: (error: unknown) => void = () => {}) {
+  constructor(
+    legacy: KV | null,
+    isHistoryKey: (key: string) => boolean,
+    onWriteError: (error: unknown) => void = () => {},
+    merge: MergeHistory = () => new Map()
+  ) {
     this.legacy = legacy;
     this.isHistoryKey = isHistoryKey;
     this.onWriteError = onWriteError;
+    this.merge = merge;
     this.ready = this.open().catch(() => false);
   }
 
@@ -87,7 +101,7 @@ export class IdbHistoryStore implements KV {
     }
   }
 
-  /** History still in localStorage moves here (never overwriting a newer copy) and is removed there. */
+  /** History still in localStorage moves here, joined with what is here already, and is removed there. */
   private adoptLegacy(): void {
     const legacy = this.legacy;
     if (!legacy) return;
@@ -96,10 +110,15 @@ export class IdbHistoryStore implements KV {
       const k = legacy.key(i);
       if (k && this.isHistoryKey(k)) keys.push(k);
     }
+    const both: { key: string; mine: string; legacy: string }[] = [];
     for (const k of keys) {
       const v = legacy.getItem(k);
-      if (v !== null && !this.map.has(k)) this.setItem(k, v);
+      const mine = this.getItem(k);
+      if (v === null || v === mine) continue;
+      if (mine === null) this.setItem(k, v);
+      else both.push({ key: k, mine, legacy: v });
     }
+    for (const [k, v] of this.merge(both)) this.setItem(k, v);
     // Removed only once the copy is safely written, so a failed migration loses nothing.
     void this.flush().then((ok) => {
       if (!ok) return;

@@ -251,6 +251,9 @@ function jobFailedFrom(ev: Record<string, unknown>): JobFailedError {
  * Follows a job's event log: replays events after `after`, then follows live ones until done/error.
  * Events carry the chat stream's types. onEvent returns true to stop. Resolves when the stream ends.
  *
+ * The server ends the stream after the "done" of the current attempt. The log of a resumed job also holds the "done"
+ * of the attempt that was stopped, so a caller must not stop at the first one.
+ *
  * A dropped or stalled connection is reopened with `after=<last seen seq>`, so no event is replayed twice
  * and none is missed. An HTTP error (401, 404, ...) is final and thrown at once.
  *
@@ -273,6 +276,8 @@ export async function streamJobEvents(
   let failures = 0;
   // The latest error event; cleared when a resume starts a new attempt. Kept across reconnects.
   let failed: JobFailedError | null = null;
+  // The same for a "done" event: the answer has arrived, unless a resume follows.
+  let answered = false;
   for (;;) {
     let progressed = false;
     let stopped = false;
@@ -296,7 +301,11 @@ export async function streamJobEvents(
             failed = jobFailedFrom(e);
             return false;
           }
-          if (e.type === "job" && e.status === "queued") failed = null;
+          if (e.type === "job" && e.status === "queued") {
+            failed = null;
+            answered = false;
+          }
+          if (e.type === "done") answered = true;
           if (onEvent(event)) {
             stopped = true;
             return true;
@@ -307,7 +316,7 @@ export async function streamJobEvents(
       );
       if (failed && !stopped) throw failed;
       // A clean end with nothing new means the job is no longer active and its log is drained.
-      if (stopped || !progressed) return;
+      if (stopped || answered || !progressed) return;
       failures = 0;
     } catch (err) {
       if (err instanceof JobFailedError) throw err;
@@ -315,7 +324,10 @@ export async function streamJobEvents(
       if (err instanceof ApiError && err.status > 0) throw err;
       if (progressed) failures = 0;
       failures += 1;
-      if (failures > maxReconnects) throw err;
+      if (failures > maxReconnects) {
+        if (answered) return;
+        throw err;
+      }
     }
     await delay(baseDelay * 2 ** Math.max(0, failures - 1), signal);
   }

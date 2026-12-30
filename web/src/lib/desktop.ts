@@ -40,6 +40,8 @@ function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
 
 /** The engine's address, as soon as it listens (well before it has finished loading: early requests just wait). */
 export const desktopBackend = () => call<DesktopBackend>("backend_info");
+/** The shell stopped waiting (Backend::endpoint in backend.rs), but the engine is not broken: it may still announce itself. */
+export const engineIsSlow = (err: unknown): boolean => err instanceof Error && /did not start in time/.test(err.message);
 export const restartDesktopBackend = () => call<void>("restart_backend");
 export const listDesktopKeys = () => call<DesktopKey[]>("list_keys");
 /** Saves a key in the Windows Credential Manager and hands it to the running engine; "" deletes it. */
@@ -50,6 +52,6 @@ export const showDownload = (id: number) => call<void>("show_download", { id });
 
 /** The window has no title bar of its own: components/WindowControls.tsx draws the buttons. */
 export const windowAction = (action: "minimize" | "toggle_maximize" | "close") => call<void>(`plugin:window|${action}`);
-/** While an answer is written, the shell has the page ask (event "tribos-close-asked") before Alt+F4 closes the window. */
+/** While an answer is written or a job runs, the shell has the page ask (event "tribos-close-asked") before Alt+F4 closes. */
 export const setDesktopAnswering = (answering: boolean) => call<void>("set_answering", { answering });
 export const windowIsMaximized = () => call<boolean>("plugin:window|is_maximized");

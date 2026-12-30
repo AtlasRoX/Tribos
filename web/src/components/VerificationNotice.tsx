@@ -5,7 +5,7 @@ import { AlertTriangle, ChevronRight, CircleAlert, CircleCheck, CircleDashed, Ci
 import { decodeEntities } from "@/lib/entities";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import { emitUi } from "@/lib/uiEvents";
-import { answerMissing, claimSummary, taskHeadline, verificationState } from "@/lib/verificationState";
+import { answerMissing, claimSummary, taskHeadline, verificationState, type VerificationState } from "@/lib/verificationState";
 import { unitsSummary } from "@/lib/unitsSummary";
 import type { ClaimCheck, ClaimStatus, TaskOutcome, TaskStatus, VerificationReport } from "@/types/chat";
 
@@ -92,10 +92,10 @@ export function VerificationNotice({ report }: VerificationNoticeProps) {
   const state = verificationState(report);
   const units = unitsSummary(report?.units);
   if (state.kind !== "problems" || !report) {
-    const Icon = state.kind === "not_checked" || state.kind === "not_evaluated" ? CircleDashed : CircleCheck;
+    const Icon = shownState(state) === "checked" || shownState(state) === "verified" ? CircleCheck : CircleDashed;
     if (state.kind === "not_checked" || state.kind === "not_evaluated" || Array.isArray(report?.numerical_execution_checks)) {
       return (
-        <div className="task-status verify-state" data-verification={state.kind} role="status">
+        <div className="task-status verify-state" data-verification={shownState(state)} role="status">
           <Icon style={{ width: 13, height: 13, flexShrink: 0 }} aria-hidden={true} />
           <span>{state.text}{units && ` · ${units}`}</span>
         </div>
@@ -106,7 +106,7 @@ export function VerificationNotice({ report }: VerificationNoticeProps) {
       <button
         type="button"
         className="task-status verify-state verify-state-link"
-        data-verification={state.kind}
+        data-verification={shownState(state)}
         title="Show what was checked"
         onClick={(e) => {
           const messageId = e.currentTarget.closest("[data-message-id]")?.getAttribute("data-message-id") || undefined;
@@ -236,6 +236,11 @@ export function VerificationNotice({ report }: VerificationNoticeProps) {
   );
 }
 
+/** The mark beside the state: a green tick only when no claim was left open ("partly_checked" has none). */
+function shownState({ kind, counts }: VerificationState): VerificationState["kind"] | "partly_checked" {
+  return (kind === "checked" || kind === "verified") && counts.inconclusive > 0 ? "partly_checked" : kind;
+}
+
 /**
  * The clean view's one line under an answer: whether it was checked, with the claims a click away. It says exactly what
  * verificationState found, so an answer without a check says so instead of looking like a checked one.
@@ -252,7 +257,8 @@ export function AnswerTrust({ report, outcome }: VerificationNoticeProps & { out
     : claims.length
       ? claimSummary(claimCounts(claims), claims.length, report?.defects?.length ?? 0).summary
       : "Parts of this answer could not be checked";
-  const Icon = problems || partial ? AlertTriangle : state.kind === "verified" || state.kind === "checked" ? CircleCheck : CircleDashed;
+  const shown = shownState(state);
+  const Icon = problems || partial ? AlertTriangle : shown === "verified" || shown === "checked" ? CircleCheck : CircleDashed;
   const expandable = problems || claims.length > 0;
   if (answerMissing(outcome)) {
     return (
@@ -265,7 +271,7 @@ export function AnswerTrust({ report, outcome }: VerificationNoticeProps & { out
     );
   }
   return (
-    <div className="answer-trust" data-verification={state.kind}>
+    <div className="answer-trust" data-verification={shown}>
       <button type="button" className="answer-trust-line" aria-expanded={expandable ? open : undefined}
         aria-controls={expandable ? panelId : undefined} disabled={!expandable} onClick={() => setOpen((o) => !o)}>
         <Icon style={{ width: 15, height: 15, flexShrink: 0 }} aria-hidden="true" />

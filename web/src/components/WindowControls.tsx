@@ -5,28 +5,46 @@
 // room for them (--window-controls and --window-bar in globals.css). Elements with data-tauri-drag-region move the window.
 
 import React, { useEffect, useState } from "react";
-import { askConfirm } from "@/lib/confirm";
+import { askConfirm, currentConfirm } from "@/lib/confirm";
 import { isDesktop, setDesktopAnswering, windowAction, windowIsMaximized } from "@/lib/desktop";
 import styles from "./WindowControls.module.css";
 
 const icon = { width: 10, height: 10, viewBox: "0 0 10 10", fill: "none", stroke: "currentColor", "aria-hidden": true } as const;
 
-const isAnswering = () => document.documentElement.hasAttribute("data-answering");
-const tellShell = (answering: boolean) => setDesktopAnswering(answering).catch(() => {});
-let asking = false;
+const BUSY = ["data-answering", "data-job-running"];
+/** What closing would stop now, or "" when nothing runs. */
+const losses = () => {
+  const [answering, job] = BUSY.map((name) => document.documentElement.hasAttribute(name));
+  return [
+    answering && "An answer is still being written. It stops and is not saved.",
+    job && "A background job is not finished. It stops, and you can resume it from Jobs after the next start.",
+  ].filter(Boolean).join(" ");
+};
+const tellShell = (busy: boolean) => setDesktopAnswering(busy).catch(() => {});
+/** What the open question says would stop; null while none is open. */
+let asked: string | null = null;
 
 async function closeWindow() {
-  if (asking) return;
-  if (isAnswering()) {
-    asking = true;
-    const agreed = await askConfirm({
-      title: "Close Tribos now?", detail: "An answer is still being written. It stops and is not saved.", confirmLabel: "Close Tribos",
-    });
-    asking = false;
-    await tellShell(!agreed && isAnswering());
+  if (asked !== null) return;
+  const detail = losses();
+  if (detail) {
+    asked = detail;
+    let agreed = false;
+    try {
+      agreed = await askConfirm({ title: "Close Tribos now?", detail, confirmLabel: "Close Tribos" });
+    } finally {
+      asked = null;
+    }
+    await tellShell(!agreed && losses() !== "");
     if (!agreed) return;
   }
   await windowAction("close").catch(() => {});
+}
+
+/** Something started or ended: an open question whose text is no longer true goes away, and nothing is closed. */
+function busyChanged() {
+  if (asked !== null && asked !== losses()) currentConfirm()?.answer(false);
+  void tellShell(losses() !== "");
 }
 
 export function WindowControls() {
@@ -42,10 +60,9 @@ export function WindowControls() {
     update();
     window.addEventListener("resize", update);
     // Alt+F4 and the taskbar reach the shell, not this page. The shell has to know when to ask.
-    const report = () => void tellShell(isAnswering());
-    const observer = new MutationObserver(report);
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-answering"] });
-    report();
+    const observer = new MutationObserver(busyChanged);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: BUSY });
+    busyChanged();
     const asked = () => void closeWindow();
     window.addEventListener("tribos-close-asked", asked);
     return () => {

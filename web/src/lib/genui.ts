@@ -5,6 +5,8 @@
 // Blocks: stats (key quantities), equation (exact solution with its checks), chart (line plot of computed series),
 // table, callout and steps. Anything that does not match the shape is dropped, never rendered half-valid.
 
+import { isFlat, roundTicks } from "./ticks.ts";
+
 export const GENUI_SPEC_VERSION = 1;
 
 export interface StatItem {
@@ -270,16 +272,7 @@ export function equationLatex(block: EquationBlock): { latex: string; split: boo
 
 /** About `count` round tick values covering [lo, hi] (1, 2, 2.5 or 5 times a power of ten). */
 export function niceTicks(lo: number, hi: number, count = 5): number[] {
-  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return [];
-  if (hi === lo) return [lo];
-  const span = hi - lo;
-  const raw = span / Math.max(1, count);
-  const mag = 10 ** Math.floor(Math.log10(raw));
-  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw) ?? 10 * mag;
-  const start = Math.ceil(lo / step - 1e-9) * step;
-  const out: number[] = [];
-  for (let v = start; v <= hi + step * 1e-9; v += step) out.push(Math.abs(v) < step * 1e-9 ? 0 : Number(v.toPrecision(12)));
-  return out;
+  return roundTicks(lo, hi, count, false);
 }
 
 /** The [min, max] of all series values, padded by 6% so lines never touch the frame. */
@@ -291,7 +284,10 @@ export function extent(series: ChartSeries[], axis: 0 | 1, pad = 0.06): [number,
     hi = Math.max(hi, p[axis]);
   }
   if (!Number.isFinite(lo)) return [0, 1];
-  if (lo === hi) return [lo - 1, hi + 1];
+  if (isFlat(lo, hi)) {
+    const d = Math.max(1, Math.abs(hi) * 1e-3); // a flat line in the middle, not its rounding noise at full height
+    return [lo - d, hi + d];
+  }
   const d = (hi - lo) * pad;
   return axis === 0 ? [lo, hi] : [lo - d, hi + d];
 }
@@ -324,6 +320,7 @@ export function directLabelYs(ys: number[], top: number, bottom: number, gap = 1
 
 /** Ticks of a base-10 log axis over [lo, hi] given in log10 units: the integer exponents inside it (at most `max`). */
 export function logTicks(lo: number, hi: number, max = 6): number[] {
+  if (!(Math.abs(lo) < 400 && Math.abs(hi) < 400)) return []; // no number has such a power of ten; -Infinity never ends
   const first = Math.ceil(lo - 1e-9);
   const last = Math.floor(hi + 1e-9);
   const all: number[] = [];

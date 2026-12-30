@@ -66,6 +66,32 @@ export function jobNews(known: ReadonlyMap<string, string>, jobs: JobSummary[]):
   });
 }
 
+/** The jobs of the user that are still going. A step of a research project goes on by itself after a restart. */
+export const activeJobs = (jobs: JobSummary[]): JobSummary[] =>
+  jobs.filter((job) => job.origin !== "campaign" && jobState(job.status).active);
+
+/** One run of a job, to remember that the user has heard of its end. */
+const runKey = (job: JobSummary): string => `${job.job_id}:${job.run_id ?? ""}`;
+
+/**
+ * The jobs that the last close or a restart of the engine cut off, as one alert, and the list to remember (`told`, as
+ * read before): each run is told once, although its job stays interrupted until the user resumes or deletes it.
+ */
+export function interruptedNews(jobs: JobSummary[], told: readonly string[]): { alert: AlertInput | null; told: string[] } {
+  const cut = jobs.filter((j) => j.origin !== "campaign" && j.status === "interrupted" && /^The server (restarted|stopped) while/.test(j.error ?? ""));
+  const news = cut.filter((j) => !told.includes(runKey(j)));
+  const one = news.length === 1;
+  const names = news.slice(0, 3).map((j) => `“${jobTitle(j)}”`).join(", ") + (news.length > 3 ? ` and ${news.length - 3} more` : "");
+  return {
+    alert: news.length === 0 ? null : {
+      tone: "error",
+      title: one ? "A background job was interrupted" : `${news.length} background jobs were interrupted`,
+      detail: `${names}. Tribos was closed or restarted before ${one ? "it was" : "they were"} finished. Resume ${one ? "it" : "them"} from Jobs.`,
+    },
+    told: cut.map(runKey),
+  };
+}
+
 /** For use inside a sentence: "14:05" today, "yesterday 14:05", otherwise the date with the time. */
 export function timeWords(d: Date | null, now: Date = new Date()): string {
   if (!d) return "";
