@@ -17,6 +17,7 @@ import base64
 import io
 import math
 import re
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import numpy as np
@@ -51,6 +52,67 @@ def simulation_of(run: RunContext) -> dict[str, Any] | None:
         if isinstance(data, dict) and isinstance(data.get("trajectories"), dict) and len(data.get("t") or []) > 2:
             return data
     return None
+
+
+_SAME_STATE = 2e-3  # of the largest value of a state: the model copies the end of one run into the next with a few digits
+
+
+def _gap(first: dict[str, Any], second: dict[str, Any]) -> float | None:
+    """How far the start of the second run is from the end of the first one, relative to the size of the states; None when it is
+    no continuation. The second run may count its time from the start again, and one of them may have a state more: the mass of
+    a rocket is a state during the burn and a constant after it."""
+    one, two = first["trajectories"], second["trajectories"]
+    shared = [n for n in two if n in one]
+    if len(shared) < min(len(one), len(two)) or (len(shared) < 2 and len(one) != len(two)):
+        return None
+    units = first.get("units") or {}, second.get("units") or {}
+    if any(units[0].get(n) and units[1].get(n) and units[0][n] != units[1][n] for n in (*shared, "t")):
+        return None
+    if abs(first["t"][-1] - second["t"][0]) > 1e-4 * (second["t"][-1] - first["t"][0]) and second["t"][0] != first["t"][0]:
+        return None
+
+    def apart(at: int) -> float:
+        return max(abs(one[n][at] - two[n][0]) / (max(abs(v) for v in (*one[n], *two[n])) or 1.0) for n in shared)
+
+    # A run that starts where the first one started is the same process again, not its next phase.
+    return gap if (gap := apart(-1)) <= _SAME_STATE and apart(0) > _SAME_STATE else None
+
+
+def phases_of(run: RunContext, data: dict[str, Any]) -> list[dict[str, Any]]:
+    """The runs that together are one process, in order of time: the burn of a rocket and its coast. The run shown with the
+    answer is often only one of them, and its figure then left out how the process began or ended."""
+    def whole(d: Any) -> bool:
+        return (isinstance(d, dict) and isinstance(d.get("trajectories"), dict) and bool(d["trajectories"]) and len(d.get("t") or []) > 2
+                and all(len(v) == len(d["t"]) and np.isfinite(v).all() for v in d["trajectories"].values()))
+
+    others = [r.data for r in reversed(list(run.tool_results.values()))
+              if getattr(r, "success", False) and getattr(r, "tool_name", "") == "dynamis_simulate_ode" and whole(r.data)]
+    found = [data]
+    if not whole(data):
+        return found
+
+    def nearest(gap: Callable[[dict[str, Any]], float | None]) -> dict[str, Any] | None:
+        """Of several runs that fit, the closest: a draft of the coast can start from 6025 m instead of 6025.73 m."""
+        fits = [(g, i) for i, d in enumerate(others) if not any(d is f for f in found) and (g := gap(d)) is not None]
+        return others[min(fits)[1]] if fits else None
+
+    while len(found) < 8 and (before := nearest(lambda d: _gap(d, found[0]))):
+        found.insert(0, before)
+    while len(found) < 8 and (after := nearest(lambda d: _gap(found[-1], d))):
+        found.append(after)
+    return found
+
+
+def joined(phases: list[dict[str, Any]]) -> dict[str, Any]:
+    """The runs as one trajectory of the states that all of them have. It has no equations of its own: each phase has other ones."""
+    names = [n for n in phases[-1]["trajectories"] if all(n in d["trajectories"] for d in phases)]
+    times, joints, units = [float(v) for v in phases[0]["t"]], [], dict(phases[0].get("units") or {})
+    for d in phases[1:]:
+        joints.append(times[-1])
+        times += [joints[-1] + float(v) - float(d["t"][0]) for v in d["t"]]
+        units = {**(d.get("units") or {}), **units}
+    return {"t": times, "trajectories": {n: [v for d in phases for v in d["trajectories"][n]] for n in names},
+            "units": units, "joints": joints, "first": phases[0]}
 
 
 def oscillation(t: np.ndarray, x: np.ndarray) -> dict[str, float] | None:
@@ -161,7 +223,7 @@ def _one_axis(names: list[str], series: dict[str, np.ndarray], units: dict[str, 
 
 
 def _time_courses(t: np.ndarray, series: dict[str, np.ndarray], names: list[str], units: dict[str, str], title: str,
-                  keep: Any, file: str) -> None:
+                  keep: Any, file: str, joints: Sequence[float] = ()) -> None:
     """A panel for each state (in two columns when they are more than three), or one axis for states of one kind."""
     from matplotlib.figure import Figure
 
@@ -176,6 +238,8 @@ def _time_courses(t: np.ndarray, series: dict[str, np.ndarray], names: list[str]
         for j, n in enumerate([state] if state else names[:MAX_CURVES]):
             ax.plot(t, series[n], lw=1.8, color=COLOURS[(k + j) % len(COLOURS)], label=_label(n, {}))
         ax.margins(x=0)
+        for joint in joints:  # where one phase ends and the next begins
+            ax.axvline(joint, color=NOTE, lw=0.9, ls=(0, (2, 3)))
         if k + columns >= len(panels):  # the last panel of its column; the axis is shared, so its numbers are switched on
             ax.set_xlabel(_label("t", units))
             ax.tick_params(labelbottom=True)
@@ -205,7 +269,8 @@ def _draw(data: dict[str, Any]) -> list[dict[str, Any]]:
     if not names:
         return []
     out: list[dict[str, Any]] = []
-    start = opening(data)
+    joints = data.get("joints") or []
+    start = opening(data.get("first") or data)
 
     def keep(fig: Figure, name: str, title: str) -> None:
         FigureCanvasAgg(fig)
@@ -214,13 +279,13 @@ def _draw(data: dict[str, Any]) -> list[dict[str, Any]]:
         fig.savefig(buffer, format="png", dpi=150, facecolor="white")
         out.append({"name": name, "png_base64": base64.b64encode(buffer.getvalue()).decode("ascii"), "axes": [{"title": title}]})
 
-    def courses(t: np.ndarray, series: dict[str, np.ndarray], title: str, file: str) -> None:
-        _time_courses(t, series, names, units, title, keep, file)
+    def courses(t: np.ndarray, series: dict[str, np.ndarray], title: str, file: str, joints: Sequence[float] = ()) -> None:
+        _time_courses(t, series, names, units, title, keep, file, joints)
 
     # 1. Time courses, and the first moments on their own when an extreme lies in them.
     if start is not None:
         courses(*start, "The start", "start.png")
-    courses(t, series, "Time course", "time_course.png")
+    courses(t, series, "Time course", "time_course.png", joints)
 
     # 2. The orbit in state space.
     if len(names) == 2 and len(data["trajectories"]) == 2:
@@ -236,10 +301,13 @@ def _draw(data: dict[str, Any]) -> list[dict[str, Any]]:
         ax.grid(False)
         ax.plot(series[a], series[b], lw=2, color=COLOURS[0], label="trajectory")
         ax.plot(series[a][0], series[b][0], "o", color=COLOURS[2], ms=7, label="start")
+        if joints:
+            at = np.searchsorted(t, joints)
+            ax.plot(series[a][at], series[b][at], "D", color=NOTE, ms=5, label="next phase")
         ax.plot(series[a][-1], series[b][-1], "s", color=COLOURS[1], ms=6, label="end")
         ax.set(xlabel=_label(a, units), ylabel=_label(b, units), xlim=(xs[0], xs[-1]), ylim=(ys[0], ys[-1]))
         ax.set_title("Phase portrait")
-        ax.legend(loc="lower right", bbox_to_anchor=(1, 1), ncols=3, borderaxespad=0.4, handletextpad=0.5, columnspacing=1.4)
+        ax.legend(loc="lower right", bbox_to_anchor=(1, 1), ncols=4 if joints else 3, borderaxespad=0.4, handletextpad=0.5, columnspacing=1.4)
         keep(fig, "phase_portrait.png", "Phase portrait")
     elif len(names) == 3 and len(data["trajectories"]) == 3 and len({str(units.get(n) or "") for n in names}) == 1:  # one kind of quantity
         import mpl_toolkits.mplot3d  # noqa: F401 - registers the projection
@@ -481,8 +549,11 @@ async def run_simulation_figures(run: RunContext) -> None:
     if data is None:
         return
     try:
-        figures = await asyncio.to_thread(draw, data)
-        code, printed = await asyncio.to_thread(script, data), measured(data)
+        phases = phases_of(run, data)
+        whole = joined(phases) if len(phases) > 1 else data
+        figures = await asyncio.to_thread(draw, whole)
+        # A script of the last phase alone would draw another picture than the one shown.
+        code, printed = "" if whole is not data else await asyncio.to_thread(script, data), measured(whole)
     except Exception as exc:  # noqa: BLE001
         logger.warning("Simulation figures not drawn: %s", exc)
         return
