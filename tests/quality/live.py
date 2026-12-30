@@ -15,6 +15,7 @@ import os
 import re
 import sys
 import time
+import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -103,7 +104,14 @@ def main() -> int:
     def one(q: dict[str, Any]) -> None:
         t0 = time.time()
         try:
-            result = ask(args.url, args.model, q["question"] + DATA["ending"])
+            while True:
+                try:
+                    result = ask(args.url, args.model, q["question"] + DATA["ending"])
+                    break
+                except urllib.error.HTTPError as refused:  # the engine's own request limit: not an answer
+                    if refused.code != 429 or time.time() - t0 > 600:
+                        raise
+                    time.sleep(15)
         except Exception as exc:  # noqa: BLE001 - the other questions go on
             result = {"response": "", "error": f"{type(exc).__name__}: {str(exc)[:200]}"}
             print(q["id"], result["error"], flush=True)

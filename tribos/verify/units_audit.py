@@ -85,7 +85,7 @@ def _quantity(text: str) -> Any | None:
             return None
         units = get_unit_registry().parse_units(pint_text(unit.replace("{", "").replace("}", "")))
         return get_unit_registry().Quantity(float(scalar), units)
-    except (ValueError, TypeError, pint.PintError):
+    except (ValueError, TypeError, KeyError, pint.PintError):  # KeyError: Pint, for a unit to the power 0 ("4e^{0}")
         return None
 
 
