@@ -232,3 +232,47 @@ def test_a_small_term_is_compared_where_the_run_has_a_state_for_it():
     vx, vy, speed = (next(s for s in flow.rhs if str(s) == n) for n in ("vx", "vy", "speed"))
     assert flow.same(-9.81 - 0.00202 * speed * vy, -9.81 - 0.00242 * vy * (vx**2 + vy**2)**0.5) is False
     assert flow.same(2.0 * vx * (vy + 1), 2.0 * vx * vy + 2.0 * vx) is True
+
+
+REACTOR = _ran({"rhs": {"CA": "-A*exp(-E/(R*T))*CA", "T": "(15000*A*exp(-E/(R*T))*CA - 4000*(T - 300))/4.0e6"}, "initial_state": {"CA": 2000.0, "T": 320.0},
+                "t_span": [0.0, 60.0], "parameters": {"A": 8.4e9, "E": 68494.0, "R": 8.314}})
+FIRST_ORDER = r"""the rate constant is $k_1=0.0555\ \mathrm{min^{-1}}$ and $k_2=k_1/4$, so
+
+$$\dot C_A=-k_1C_A,\quad \dot C_B=k_1C_A-k_2C_B.$$"""
+
+
+@pytest.mark.parametrize("words, reported", [
+    (r"At constant $320\ \mathrm{K}$ ", False), ("For isothermal operation ", False), (r"With the temperature held at $47\ ^\circ C$ ", False),
+    ("For the reactor above ", True), ("At a constant volume ", True), ("With the pressure kept at 5 bar ", True)])
+def test_a_part_at_a_constant_temperature_is_another_system_than_the_run(words, reported):
+    """A question of ten parts: one simulated the runaway, another asked for the yield at a constant temperature."""
+    answer = words + FIRST_ORDER.replace("so\n\n", "so ")
+    assert bool(other_equations(answer, REACTOR)) is reported
+    assert bool(other_equations(words + FIRST_ORDER, REACTOR)) is reported
+
+
+@pytest.mark.parametrize("above, reported", [
+    ("### f. The reactor is kept at a constant 320 K\n\nWe need the yield. ", False), ("At constant $T$, $k_1=k(320)$. Start with $C_B(0)=0$. ", False),
+    ("The jacket temperature is held at 300 K. We start with $C_B(0)=0$. ", True),
+    ("### e. The reactor at a constant 320 K\n\nDone.\n\n### f. The reactor\n\n", True)])
+def test_the_temperature_can_be_held_in_an_earlier_sentence_of_the_same_part(above, reported):
+    assert bool(other_equations(above + "Here " + FIRST_ORDER, REACTOR)) is reported
+
+
+def test_an_isothermal_system_is_still_compared_with_an_isothermal_run():
+    run = _ran({"rhs": {"CA": "-k*CA"}, "initial_state": {"CA": 1.0}, "t_span": [0.0, 10.0], "parameters": {"k": 0.2}})
+    assert other_equations(r"For isothermal operation $$\dot C_A=-0.3\,C_A.$$", run) and not other_equations(r"For isothermal operation $$\dot C_A=-0.2\,C_A.$$", run)
+
+
+@pytest.mark.parametrize("again, status", [("0.05556", "passed"), ("0.05656", "failed"), ("0.0561", "failed")])
+def test_a_number_that_was_worked_out_and_is_written_again_stands(again, status):
+    """A = 8.4e9 has two digits, so the formula gives 0.05547: the first line was accepted, and "With k_1 = 0.05556" below it was not."""
+    answer = (r"With $A=8.4\times 10^9$, $E_a=68494$ and $R=8.314$ the constant is $k_1=A\exp(-E_a/(R\times 320))\approx 0.05556\ \mathrm{min^{-1}}$." + "\n\n"
+              rf"With $k_1={again}\ \mathrm{{min^{{-1}}}}$ the time is $t=33.27\ \mathrm{{min}}$.")
+    claims = [c for c in audit_answer(answer, "Find the time in minutes for E = 68.494 kJ/mol at 320 K.", {}).claims if c.text.startswith("k_1=")]
+    assert [c.status for c in claims] == ["passed", status]
+
+
+def test_a_symbol_with_a_new_value_in_between_is_not_covered_by_the_old_one():
+    answer = (r"$k_1=2\times 0.02778\approx 0.0556$. " + "\n\n" + r"Later $k_1=3\times 0.02778\approx 0.0556$.")
+    assert [c.status for c in audit_answer(answer, "Compute the constant.", {}).claims][-1] == "failed"

@@ -19,11 +19,18 @@ _SIMULATORS = ("dynamis_simulate", "dynamis_parameter_scan", "dynamis_optimize",
 # Tools that solve an equation or a definite integral numerically, which is no integration in time.
 _SOLVERS = ("axiom", "dynamis", "physis_engineering_calc")
 _MATH_SUMMARY = "agent.math_agent."  # the outcome of the mathematics phase; its own tool calls are recorded separately
-_IN_TIME = re.compile(r"\bRK4\b|\bRK45\b|Runge|solve_ivp|\bsimulat", re.I)
+# Methods that only a program carries out. Not Euler or Heun, whose few steps are also done by hand, nor Rosenbrock's function.
+_BY_NAME = (r"\b(?:RK4|RK23|RK45|DOP853|LSODA|Tsit5|Vern[6-9]|SSP[34]3|ESDIRK43|TR-?BDF2|Rosenbrock23|Rodas(?:4|5P)|PEFRL4?|Yoshida6|"
+            r"BlanesMoan[46]|KahanLi8|GaussLegendre[46])\b|(?<!Gauss[-–\u2010\u2011 ])\bRadau\b(?![- ](?:quadrature|rule|nodes?|points?|weights?|formula)\b)")
+# What is worked out by hand about a method that is named: its tableau, its stability, one step of it, a rule for an integral.
+_ABOUT_A_METHOD = re.compile(r"\bby hand\b|\bquadrature\b|\bstability\b|\btableau\b|\border conditions?\b|"
+                             r"\b(?:one|a single|the first|1|two|2) steps?\b(?! (?:size|control))", re.I)
+_NAMED = re.compile(_BY_NAME, re.I)
+_IN_TIME = re.compile(_BY_NAME + r"|Runge|solve_ivp|\bsimulat", re.I)
 _INTEGRAL = re.compile(r"\bintegrat", re.I)
 _RUN = re.compile(
     r"\bnumerical(?:ly)?[- ](?:integrat|solv|simulat|solution)\w*|\b(?:integrat|solv|simulat)\w*\b[^.!?\n]{0,60}?\bnumerically\b|"
-    r"\bRK4\b|\bRK45\b|\bRunge[-–\u2010\u2011 ]Kutta\b|\bsolve_ivp\b", re.I)
+    + _BY_NAME + r"|\bRunge[-–\u2010\u2011 ]Kutta\b|\bsolve_ivp\b", re.I)
 _RESULT = re.compile(r"\b(?:gives?|gave|yields?|yielded|shows?|results? in|returns?|obtain(?:ed|s)?|we (?:get|find)|produces?)\b", re.I)
 # In the same clause before the run: advice, a method that could be used, or an open admission. No claim of a run.
 _NOT_DONE = re.compile(r"\b(?:can|could|should|would|must|may|might|needs?|requires?|if|not|cannot|without|no)\b|n't\b", re.I)
@@ -117,7 +124,7 @@ def confirmed_values(tool_results: Mapping[str, Any] | None) -> list[tuple[str, 
 _AT_A_POINT = re.compile(r"\$?\b[A-Za-z]\w*\s*=\s*0\b(?![.,]\d)\$?")  # "returns to $y=0$" says where, and is no result
 
 
-_AT_A_MOMENT = re.compile(r"\$?\bt\s*=\s*\$?\s*(?P<value>\d+(?:\.\d+)?)\s*\$?(?:\\[,;: ])*\s*(?:\\(?:mathrm|text)\{\s*)?s\b\}?\$?")
+_AT_A_MOMENT = re.compile(r"(?:\$?\bt\s*=\s*\$?|\b(?i:integrat|simulat|solv)\w*\s+(?:up\s+to|to|until|over|for)\b\s*\$?)\s*(?P<value>\d+(?:\.\d+)?)\s*\$?(?:\\[,;: ])*\s*(?:\\(?:mathrm|text)\{\s*)?s\b\}?\$?")
 
 
 def _without_moments(text: str, tool_results: Mapping[str, Any] | None) -> str:
@@ -134,7 +141,10 @@ def states_confirmed_results(text: str, tool_results: Mapping[str, Any] | None) 
     from .answer_match import convert_unit, results
 
     computed = [(value, unit) for _name, value, unit in confirmed_values(tool_results) if unit]
-    stated = [row for row in results(_AT_A_POINT.sub(" ", _without_moments(text, tool_results))) if row[2]]
+    rest = _without_moments(text, tool_results)
+    stated = [row for row in results(_AT_A_POINT.sub(" ", rest)) if row[2]]
+    if rest != text and not re.search(r"\d", rest):
+        return True  # "Integration to 7200 s gives a single peak": its only figure is where the run ended
     return bool(stated) and all(
         _is_given(digits, power, [x for value, own in computed if (x := value if own == unit else convert_unit(value, own, unit)) is not None])
         for digits, power, unit in stated)
@@ -259,6 +269,8 @@ def unrun_calculations(answer: str, tool_results: Mapping[str, Any] | None) -> l
     for sentence in re.split(r"(?<=[.!?])\s+(?=[A-Z$*])|\n+", text):
         run = _RUN.search(sentence)
         if not run or not _RESULT.search(sentence) or not re.search(r"\d", sentence[run.end():]) or _SOURCE.search(sentence):
+            continue
+        if _NAMED.fullmatch(run[0]) and _ABOUT_A_METHOD.search(sentence) and run[0].upper() not in ("RK4", "RK45"):
             continue
         clause = re.split(r"[;,:]", sentence[:run.start()])[-1]
         if not _NOT_DONE.search(clause) and not _made(sentence, sentence[run.end():], tool_results):

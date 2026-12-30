@@ -1604,6 +1604,7 @@ class _Auditor:
         self.worked_out_for: dict[str, tuple[str, str, str]] = {}  # ("At", "t", "2") of "At t = 2 s: v = 19.6 m/s"
         self.either: dict[str, tuple[sp.Expr, sp.Expr]] = {}  # "W = 9.81 m": the value in metres, and the one with m as a name
         self.picked: set[str] = set()  # symbols whose bound value is a choice ("choose the standard size d = 40 mm")
+        self.written_out: dict[str, list[_Term]] = {}  # the numbers written for a symbol that agreed with its calculation
         self.other_values: dict[str, list[_Term]] = {}  # what a symbol stood for before a choice or in another case
         self.bound_in: dict[str, int] = {}  # the number of the case in which a symbol was bound
         self.bound_in_known: dict[str, int] = {}  # and that of the known case
@@ -3057,6 +3058,9 @@ class _Auditor:
                     status, detail = INCONCLUSIVE, "one of the two values is the question's, the other another setting of it"
             if status == FAILED and i == 1 and defined and defined[0] == "symbol" and rel in ("eq", "approx") and not summed_up:
                 status, detail = self._stated_before(defined[1], b, terms, st) or (status, detail)
+            if status == FAILED and i == 1 and len(terms) == 2 and defined and defined[0] == "symbol" and rel in ("eq", "approx") and self._printed_before(
+                    defined[1], b):
+                status, detail = PASSED, "the number written before, where it agreed with its calculation"
             if status == FAILED and rel in ("eq", "approx") and self._put_in_for_another_case(a, b, st):
                 status, detail = INCONCLUSIVE, "a symbol still stands for the value of another case"
             if status == FAILED and rel != "ne" and not defined and self._solved_again_below(a, b, st):
@@ -3105,6 +3109,8 @@ class _Auditor:
                 if not _ROOT_CUE_RE.search(f"{st.lead[-90:]} {st.after}"):
                     self.failed_unless_solved[(claim.claim_id, len(claim.links) - 1)] = detail
                 continue
+            if status == PASSED and i > 1 and head and head[0] == "symbol" and rel in ("eq", "approx") and self._is_plain(b):
+                self.written_out.setdefault(canonical_name(head[1]), []).append(b)
             claim.links.append(Link(a.text[:120], b.text[:120], rel, status, detail, slight=status == FAILED and self._slight(a, b, rel)))
         if head is not None and calculated is not None and (chosen == OPEN or maybe_a_case):
             why = "a chosen value, not checked against the calculated one" if chosen else "calculated before with another value; the text may mean another case"
@@ -3238,6 +3244,13 @@ class _Auditor:
         if c in self.picked and self._own_calculation(terms) and is_choice(FIRM, value.real, bound.real, name=name, dims=self._dims(terms[-1], st)):
             return INCONCLUSIVE, "one of the two values is chosen, the other calculated"
         return (PASSED, "the part of one phase") if is_of_one_phase(st.words, bound.real, value.real) else None
+
+    def _printed_before(self, name: str, new: _Term) -> bool:
+        """"k_1 = A exp(-E/(R T)) = 0.05556" and later "With k_1 = 0.05556": A was printed with two digits, so the formula gives
+        0.05547 from it. The same number again is no other claim, unless the symbol has got another value in between."""
+        bound, value = self._value(self._snapshot(("symbol", name, ()), new)), self._value(new)
+        return (bound is not None and value is not None and self._is_plain(new) and abs(bound - value) <= 0.01 * abs(value)
+                and any(new.unit == old.unit and self._value(old) == value for old in self.written_out.get(canonical_name(name), ())))
 
     def _put_in_for_another_case(self, a: _Term, b: _Term, st: _Statement) -> bool:
         """"P L^3/(3EI) = 8000 x 3^3/(...)" in part (b), where P was only given a value in part (a): the number put in is another
