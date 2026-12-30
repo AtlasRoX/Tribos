@@ -138,7 +138,21 @@ def names_dynamical_system(ctx: Any, query: str) -> bool:
     from ..writer.nbody_facts import parse_nbody
     from ..writer.system_facts import parse_system
 
-    return parse_nbody(query or "") is not None or parse_system(query or "") is not None
+    if parse_nbody(query or "") is not None or parse_system(query or "") is not None:
+        return True
+    return _describes_system(query or "")
+
+
+# So many quantities with units belong to a system that the question describes, not to a remark beside it.
+_DESCRIBED_BY = 4
+
+
+def _describes_system(query: str) -> bool:
+    """A device or process described in words with its own data ("a jacketed reactor, 2000 mol/m^3, 320 K, 4 kW/K, ..."):
+    whoever solves it writes the equations."""
+    from .engineering_loop import count_quantities, is_engineering_question, is_simulation_question
+
+    return (is_engineering_question(query) or is_simulation_question(query)) and count_quantities(query) >= _DESCRIBED_BY
 
 
 def missing_initial_conditions(query: str) -> list[str]:

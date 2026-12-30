@@ -237,3 +237,13 @@ def test_multi_line_and_single_line_exact_contracts():
     assert c2.exact_lines == 2
     assert validate("Line 1\nLine 2", c2) == []
     assert len(validate("Line 1\nLine 2\nLine 3", c2)) == 1
+
+
+def test_a_limit_inside_one_part_is_not_for_the_whole_answer():
+    """"(c) ... say in one sentence what each contributes" cut the answer to all parts down to one sentence."""
+    c = extract("(a) Find the peak in K.\n(b) Find its time in min.\n(c) Name two papers and say in one sentence what each adds.\n\nState every assumption.")
+    assert c.sentences is None and not c.active and "for one part" in c.inactive[0]
+    assert extract("1. Explain A.\n2. Explain B in at most 50 words.").max_words is None
+    # A rule outside the parts, or a part that is nothing but the rule, is for the whole answer.
+    assert extract("(a) Find x.\n(b) Find y.\n\nAnswer in one sentence.").sentences == 1
+    assert extract("1. Explain A.\n2. Answer in at most 50 words.").max_words == 50

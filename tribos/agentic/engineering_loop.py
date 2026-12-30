@@ -79,6 +79,9 @@ OBSERVATION_CHARS = 3000
 TRANSCRIPT_CHARS = 20_000
 
 CALCULATOR = "physis_engineering_calc"
+LITERATURE_TOOL = "archivon_literature_search"
+PAPERS_ADVICE = (f"\n- Papers that a part asks for are searched with {LITERATURE_TOOL}, never named from memory. They are no value: leave that "
+                 "part out of \"results\" and of \"not_done\" once a search found some.")
 # Always offered when registered and allowed; tool retrieval adds what the question names (FEA, circuits, CFD, CAD).
 CORE_TOOLS = (CALCULATOR, "physis_fluid_properties", "substrate_material_lookup", "physis_units", "axiom_nsolve",
               "dynamis_simulate_ode", "calcula_run_python")
@@ -165,6 +168,11 @@ def is_engineering_question(query: str) -> bool:
     return bool(_ENGINEERING.search(text)) and bool(_QUANTITY.search(text))
 
 
+def count_quantities(query: str) -> int:
+    """How many numbers with a unit the question gives."""
+    return len(_QUANTITY.findall(query or ""))
+
+
 def is_simulation_question(query: str) -> bool:
     """A system that changes in time, with the numbers to integrate it and a value asked for."""
     text = query or ""
@@ -183,9 +191,31 @@ def is_statistics_question(query: str) -> bool:
     return bool(_STATISTICS.search(text)) and len(_NUMBER.findall(text)) >= 5 and bool(_ASKS_VALUE.search(text) or "compare" in text.lower())
 
 
+def is_proof_question(query: str) -> bool:
+    """The question as a whole wants a proof. A proof in one part of several leaves the other parts to be calculated."""
+    from ..verify.formal.prove import wants_proof
+    from ..writer.outline import task_outline
+
+    if not wants_proof(query):
+        return False
+    parts = [text for _label, text in task_outline(query)]
+    return 2 * sum(wants_proof(text) for text in parts) >= len(parts)
+
+
+def literature_is_one_part(query: str) -> bool:
+    """Papers are asked for in fewer than half of the parts, so the others are still to be calculated."""
+    from ..agents.evidence_need import assess_evidence_need
+    from ..writer.outline import task_outline
+
+    parts = [text for _label, text in task_outline(query, with_case=False)]
+    wanted = sum(assess_evidence_need(text).kind == "literature" for text in parts)
+    return 0 < 2 * wanted < len(parts)
+
+
 def loop_tools(state: Any) -> list[Any]:
-    registry = state.registry
-    names = CORE_TOOLS + (("dynamis_solve_pde",) if is_simulation_question(state.clean_query or state.query) else ())
+    registry, query = state.registry, state.clean_query or state.query
+    names = CORE_TOOLS + (("dynamis_solve_pde",) if is_simulation_question(query) else ())
+    names += (LITERATURE_TOOL,) if literature_is_one_part(query) else ()
     entries = [e for name in names if (e := registry.get_entry(name)) is not None and not policy_violation(e, state.ctx)]
     try:
         excluded = [e.name for e in registry.list_tools() if policy_violation(e, state.ctx)]
@@ -321,7 +351,7 @@ def _parts(query: str) -> list[str]:
     return [re.sub(r"[^\w]", "", label) for label, _text in task_outline(query)]
 
 
-_IN_WORDS = re.compile(r"\b(?:explain|why|discuss|comment|interpret|derive|prove|show that|sketch|plot|draw|describe)\b", re.I)
+_IN_WORDS = re.compile(r"\b(?:explain|why|discuss|comment|interpret|derive|prove|show that|sketch|plot|draw|describe|papers|publications)\b", re.I)
 
 
 def open_parts(query: str, finish: dict[str, Any] | None) -> list[dict[str, str]]:
@@ -368,17 +398,16 @@ class EngineeringLoopPhase(AgentPhase):
             return False
         need = getattr(state.ctx, "evidence_need", None)
         kind = getattr(need, "kind", "")
-        if kind in ("literature", "current", "format"):
+        if kind in ("literature", "current", "format") and not (kind == "literature" and literature_is_one_part(query)):
             return False
         # "open" is also the kind of every sizing question (a heat exchanger, a beam) and of whatever has no clearer sign.
         # With two or more given quantities there is something to calculate.
         if kind == "open" and not simulation and not calculated and len(_QUANTITY.findall(query)) < 2:
             return False
         from ..agents.orchestration.presentation import computations_cover_question
-        from ..verify.formal.prove import wants_proof
 
         # Code already computed and checked it, or the question wants a proof: no loop.
-        return not computations_cover_question(getattr(state, "tool_results", None) or {}) and not wants_proof(query)
+        return not computations_cover_question(getattr(state, "tool_results", None) or {}) and not is_proof_question(query)
 
     async def run(self, state: Any) -> PhaseOutcome | None:
         query = state.clean_query or state.query
@@ -390,6 +419,8 @@ class EngineeringLoopPhase(AgentPhase):
         writes = bool(state.bag.get(one_pass.ASKED))
         system = (SYSTEM.replace("@CALLS@", str(CALLS_PER_TURN)).replace("@SPOTLIGHT_RULE@", SPOTLIGHT_RULE)
                   .replace("@WRITER@", "" if writes else ANOTHER_WRITER))
+        if any(e.name == LITERATURE_TOOL for e in tools):
+            system += PAPERS_ADVICE
         if writes:
             from ..skills import skills_prompt
 
@@ -849,4 +880,4 @@ class EngineeringLoopPhase(AgentPhase):
 
 register_phase(EngineeringLoopPhase())
 
-__all__ = ["EngineeringLoopPhase", "calculator_guide", "is_control_question", "is_engineering_question", "is_simulation_question", "is_statistics_question", "loop_tools", "observe", "open_parts"]
+__all__ = ["EngineeringLoopPhase", "calculator_guide", "count_quantities", "literature_is_one_part", "is_control_question", "is_engineering_question", "is_proof_question", "is_simulation_question", "is_statistics_question", "loop_tools", "observe", "open_parts"]

@@ -234,6 +234,27 @@ def _per_item(text: str, start: int, end: int) -> bool:
                 or re.match(r"(?i)\s*(?:each|apiece|per\s+\w+)\b", text[end:]))
 
 
+_PART_RE = re.compile(r"(?m)^[ \t]*(?:\(?([a-z]|\d{1,2})\)|(\d{1,2})\.)[ \t]+(?=\S)")
+_ABOUT_THE_ANSWER_RE = re.compile(r"(?i)\s*(?:please\s+)?(?:(?:answer|reply|respond|write|give|keep|use|return|format|state)\b(?:\s+(?:the|your|a|an|it|all|whole|final|"
+                                  r"entire|answer|reply|response|text|everything))*\s*)?$")
+
+
+def _own_parts(text: str) -> list[tuple[int, int]]:
+    """Where each part of a question with several parts stands: "(a) ...", "2. ..."; a part ends at a blank line."""
+    starts = list(_PART_RE.finditer(text))
+    if len(starts) < 2:
+        return []
+    ends = [m.start() for m in starts[1:]] + [len(text)]
+    return [(m.end(), blank.start() if (blank := re.compile(r"\n[ \t]*\n").search(text, m.end(), end)) else end)
+            for m, end in zip(starts, ends, strict=True)]
+
+
+def _for_one_part(text: str, start: int, parts: list[tuple[int, int]]) -> bool:
+    """"(c) Name two papers and say in one sentence what each adds": the limit is for part (c), not for the answer.
+    A part that is nothing but the rule ("3. Answer in at most 50 words.") is about the whole answer."""
+    return any(a <= start < b and not _ABOUT_THE_ANSWER_RE.fullmatch(text[a:start]) for a, b in parts)
+
+
 def _not_imposed(text: str, start: int, end: int, quoted: list[tuple[int, int]]) -> str | None:
     """Why a limit mentioned at text[start:end] is not a constraint on this answer, or None when it is one."""
     if any(a <= start and end <= b for a, b in quoted):
@@ -274,6 +295,7 @@ def _apply_limits(c: Contract, text: str) -> None:
     for m in _NUMBERED_ITEMS_RE.finditer(text):
         events.append((m.start(), m.end(), "numbered_items", True))
     quoted = [m.span() for m in _QUOTED_RE.finditer(text)]
+    parts = _own_parts(text)
     for start, end, attr, value in sorted(events, key=lambda e: (e[0], -e[1])):
         mention = re.sub(r"\s+", " ", text[start:end].strip())
         reason = "removed by the request" if attr == "no_word_limit" else _not_imposed(text, start, end, quoted)
@@ -281,6 +303,9 @@ def _apply_limits(c: Contract, text: str) -> None:
             c.inactive.append(f"{mention}: quoted, not an instruction for this answer")
             continue
         c.spans.append((start, end))  # its numbers are about the answer's form either way, never problem data
+        if reason is None and _for_one_part(text, start, parts):
+            c.inactive.append(f"{mention}: for one part of the question only")
+            continue
         if reason is not None:
             c.inactive.append(f"{mention}: {reason}")
             if reason != "an example":
