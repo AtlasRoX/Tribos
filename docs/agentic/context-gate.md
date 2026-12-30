@@ -17,7 +17,7 @@ When no sentence matches the question, the passages are excerpted as before, so 
 
 ## 2. The Lumo Admission Gate
 
-`tribos/agents/lumo` is a copy of [Lumo-GATE](https://github.com/AtlasRoX/Lumo-GATE) 1.5; the method, the proofs and all
+`tribos/agents/lumo` is a copy of [Lumo-GATE](https://github.com/AtlasRoX/Lumo-GATE) 1.6; the method, the proofs and all
 measurements are in the paper in that repository. Do not change the copy: change the package, then run
 `python scripts/update_lumo.py <path to Lumo-GATE>`. `tribos/agents/context_gate.py` adds the source classes and the
 tuning of Tribos.
