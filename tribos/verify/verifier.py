@@ -1624,6 +1624,8 @@ _VALUE_ROLE_RES: tuple[tuple[str, re.Pattern], ...] = (
     ("min", re.compile(r"\b(?:minimum|min|lowest|smallest|trough)\b", re.IGNORECASE)),
     ("mean", re.compile(r"\b(?:mean|average|averaged)\b", re.IGNORECASE)),
 )
+# The "min" of "1.39 min", "3 L/min" and "the time in min" is a minute, not a minimum.
+_MINUTES = re.compile(r"(?:\d[\s\\,;~$*]*(?:\\(?:text|mathrm|textrm|mbox|rm)\s*\{?[\s\\,~]*)?|/\s*|\b(?:per|in)\s+)min\b(?!\s*\()")
 # Between a state variable's name and its value: punctuation, markup and words that attach the value ("x reached
 # 0.42", "| x | 0.42 |", "x(10) ≈ **0.42**").
 _STATE_VALUE_GAP = re.compile(
@@ -2609,6 +2611,7 @@ class TribosVerifier:
                     roots.setdefault(str(n), []).append(number)
         passed = failed = 0
         reported: set[tuple[str, float]] = set()
+        role_text = _MINUTES.sub(lambda m: " " * len(m.group(0)), text)
         code_spans = [(m.start(), m.end()) for m in re.finditer(r"```.*?```", text, re.S)]
         # The times of the states that the answer gives, "h(3600)": a run that a condition stopped before the last of
         # them did not reach every state of the answer.
@@ -2683,7 +2686,7 @@ class TribosVerifier:
                         continue  # a prefixed or time unit for a variable whose unit the tool did not state
                 if sign and not _LINKS_VALUE.search(segment[: nm.start(1)]):
                     continue  # the 20 of "[T(t) - 20]" is subtracted
-                context = text[max(line_start, m.start() - 60): m.end() + (nm.end() if nm else 0) + 40]
+                context = role_text[max(line_start, m.start() - 60): m.end() + (nm.end() if nm else 0) + 40]
                 role = "final" if ended else "initial" if arg and arg.group(1).strip() in ("0", "t=0", "t = 0") else next((r for r, pat in _VALUE_ROLE_RES if pat.search(context)), "range")
                 ends = [v.t_end for v in mine if v.t_end is not None]
                 if at is not None and ends and at[0] > max(ends) * (1 + 1e-9):

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
+from tribos.dynamis.engine import dynamis_simulate_ode
 from tribos.verify.math_claims import audit_answer
-from tribos.verify.verifier import _GOES_ON
+from tribos.verify.verifier import _GOES_ON, TribosVerifier
 
 SHAFT = ("A solid round shaft carries a bending moment of 900 N m and a torque of 1400 N m. The yield strength is 350 MPa. Find the "
          "smallest diameter for a safety factor of 2.5 (a) by the von Mises criterion and (b) by the Tresca criterion.")
@@ -67,3 +70,21 @@ def test_the_factor_before_an_exponential_is_no_value_of_the_current(behind, goe
 def test_two_given_values_without_a_comma_stay_two_values(question):
     assert not _failed(r"With $m=1\,\mathrm{kg}$ and $k=16\ \mathrm{N/m}$.", question)
     assert len(_failed(r"With $m=2\,\mathrm{kg}$ the mass is heavy.", question)) == 1
+
+
+CONVERSION = {"d": SimpleNamespace(success=True, tool_name="dynamis_simulate_ode", data=dynamis_simulate_ode(
+    {"X": "1.65*(1 - X)"}, {"X": 0.0}, (0, 1.3895), units={"t": "min"}))}
+
+
+def _state(text):
+    return TribosVerifier()._check_simulation_values(text, CONVERSION, [], [], [], REACTOR)
+
+
+@pytest.mark.parametrize("minutes", ["1.39 min", r"1.39$ min", r"1.39\ \text{min}$", r"1.39\,\mathrm{min}$", "1.39 min with k in 1/min"])
+def test_minutes_are_no_minimum(minutes):
+    assert _state(f"Integration from X = 0 to X = 0.9 gives t = {minutes}.") == (2, 0)
+
+
+@pytest.mark.parametrize("words", ["The minimum of X is", "The min value is X =", "After 5 min the minimum is X ="])
+def test_a_wrong_minimum_is_still_found(words):
+    assert _state(f"{words} 0.9.") == (0, 1)
