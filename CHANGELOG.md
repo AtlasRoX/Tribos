@@ -2,6 +2,30 @@
 
 <!-- version list -->
 
+## v1.6.12 (2026-12-30)
+
+### Bug Fixes
+
+- **answers**: A correction no longer loses parts of an answer, and cut answers say so
+
+- **export**: Formulas, units, tables and result panels arrive whole in every format
+
+- **math**: Formulas, conditions and limits are read as written, and only checked results are called verified
+
+- **research**: Papers, units in papers and citations are read correctly, and withdrawn work is left out
+
+- **server**: Damaged files, full disks and sleep no longer end jobs or projects
+
+- **solvers**: Roots, optima, equilibria and stop conditions are confirmed before they are reported
+
+- **verify**: Wrong final values are caught, and right results raise fewer false alarms
+
+- **web**: No chat or answer is removed without a question, and regenerating keeps the old answer until the new one is there
+
+### Features
+
+- **lumo**: Reports about messages between agents are no longer held back (Lumo 1.6)
+
 ## v1.6.11 (2026-12-29)
 
 ### Bug Fixes
