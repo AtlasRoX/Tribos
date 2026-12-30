@@ -16,6 +16,7 @@ from tribos.agentic.engineering_loop import (
     EngineeringLoopPhase,
     calculator_guide,
     is_control_question,
+    is_statistics_question,
     is_engineering_question,
     observe,
 )
@@ -130,6 +131,10 @@ def test_a_later_call_can_use_an_earlier_result():
     ("Solve dy/dx + 2y = exp(-x) with y(0) = 1.", False),
     ("What is the Euler buckling formula?", False),  # nothing to calculate
     ("A two-section RC ladder low-pass has R = 4.7 kohm and C = 10 nF. Find its -3 dB frequency.", True),
+    ("An ideal Otto cycle has a compression ratio of 9.5 and starts at 300 K. Find the efficiency.", True),
+    ("The reaction A -> B (first order) runs in a stirred tank reactor with 2 mol/L of A for 3 min. Find the outlet.", True),
+    ("A point mass on a rod of 1.2 m is released from rest at 120 degrees. Find the period.", True),
+    ("What is an adiabatic process?", False),
     ("What is the time constant of an RL circuit with 2 mH and 50 ohm?", True),
     ("What power factor does a 5 kW load drawing 25 A at 230 V have?", True),
     ("How often is a C-section planned when the baby weighs 4 kg?", False),
@@ -151,6 +156,16 @@ def test_engineering_questions_are_recognised(question, expected):
 ])
 def test_control_questions_are_recognised(question, expected):
     assert is_control_question(question) is expected
+
+
+@pytest.mark.parametrize(("question", "expected"), [
+    ("Process 1: 5.1, 4.9, 5.6; process 2: 4.4, 4.8, 4.1. Compare the means with Welch's t-test and find the p-value.", True),
+    ("Readings at load 10, 20, 30, 40 are 12.1, 18.0, 25.2, 31.1. Fit a line by least squares and find its slope.", True),
+    ("What does a p-value of 0.05 mean?", False),
+    ("Prove that the variance of a sum of 2 independent variables is the sum of the variances.", False),
+])
+def test_statistics_of_data_in_the_question_are_recognised(question, expected):
+    assert is_statistics_question(question) is expected
 
 
 @pytest.mark.parametrize("question, expected", [

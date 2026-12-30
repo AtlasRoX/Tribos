@@ -94,10 +94,14 @@ _ENGINEERING = re.compile(
     r"(?:rl?c|rl|lc)[- ](?:circuits?|networks?|ladders?|sections?|stages?|time constants?)|amplifiers?|impedances?|"
     r"power factor|conductors?|turbines?|compressors?|refrigerat\w+|"
     r"heat pumps?|engines?|rankine|brayton|carnot|concrete|footings?|foundations?|retaining walls?|soil|dams?|cranes?|"
-    r"hydraulic\w*|pneumatic\w*|actuators?|brakes?|clutch\w*|rotors?|machin(?:e|ing)|steel|alumini?um|titanium)\b", re.I)
+    r"hydraulic\w*|pneumatic\w*|actuators?|brakes?|clutch\w*|rotors?|machin(?:e|ing)|steel|alumini?um|titanium|"
+    r"reactors?|cstr|pfr|residence time|rate constants?|(?:first|second)[- ]order (?:reaction|kinetics)|activation energy|distillation|"
+    r"otto|diesel cycle|compression ratio|isentropic\w*|adiabatic\w*|isothermal\w*|ideal gas|psychrometric\w*|"
+    r"pendulums?|point mass|projectiles?|rigid (?:body|rod|bar)|released from rest|frictionless|moment of inertia|orbits?|"
+    r"wavelengths?|lens(?:es)?|half[- ]life|dop(?:ed|ing)|antennas?|signal[- ]to[- ]noise)\b", re.I)
 _QUANTITY = re.compile(
     r"(?<![\w.])\d+(?:[.,]\d+)?(?:\s*(?:[x×*]|\\times)\s*10\s*\^?\s*\{?[-−]?\d+\}?|[eE][-+]?\d+)?\s*"
-    r"(?:[kMGmµunc]?(?:Pa|N|W|J|V|A|Hz|F|H|m|g|L)|kg|t|bar|psi|ksi|lbf?|in|ft|mil|°\s?[CF]|K|Ω|[kM]?ohms?|k?Wh|rpm|hp|"
+    r"(?:[kMGmµunc]?(?:Pa|N|W|J|V|A|Hz|F|H|m|g|L)|kg|t|bar|psi|ksi|lbf?|in|ft|mil|m?mol|min|m?s|eV|d[Bb]m?|°\s?[CF]|K|Ω|[kM]?ohms?|k?Wh|rpm|hp|"
     r"l/(?:min|s|h)|litres?|liters?|met(?:er|re)s?|deg(?:rees)?|%)(?![A-Za-z])")
 
 # A system that changes in time and has to be integrated: its equation of motion, or a problem that leads to one.
@@ -111,6 +115,11 @@ _CONTROL = re.compile(
     r"\b(?:transfer functions?|(?:open|closed)[- ]loop|(?:unity|negative|state) feedback|feedback (?:loop|control\w*|gain)|pid?[- ]control\w*|"
     r"controllers?|(?:phase|gain) margins?|root locus|bode|nyquist|step response|settling time|overshoot|steady[- ]state error|"
     r"state[- ]space|laplace domain)\b|\b[A-Z][a-z]?\(\s*[sz]\s*\)\s*=", re.I)
+# Statistics of data in the question: a p-value from memory looks like a calculated one.
+_STATISTICS = re.compile(
+    r"\b(?:t[- ]?tests?|z[- ]?tests?|f[- ]?tests?|welch\w*|anova|chi[- ]?squared?|p[- ]?values?|confidence intervals?|prediction intervals?|"
+    r"standard (?:deviations?|errors?)|variances?|regression|least[- ]squares|correlation|mann[- ]whitney|wilcoxon|kolmogorov\w*|"
+    r"control limits?|process capability|c_?pk|weibull|(?:line|curve) (?:fit|of best fit)|calibration)\b", re.I)
 _NUMBER = re.compile(r"(?<![\w.])\d+(?:\.\d+)?")
 _ASKS_VALUE = re.compile(
     r"\b(?:what (?:is|are|was|percentage|fraction|speed|angle|time|temperature)|how (?:far|long|high|fast|many|much|large)|find|determine|"
@@ -141,6 +150,7 @@ How to work:
 - A system that changes in time (an equation of motion, a reaction, a population) is integrated, never estimated: dynamis_simulate_ode takes first-order equations in "rhs" (x'' becomes x: "v", v: "..."), and Abs(v) for |v|. "summary.final" is the value at the end of "t_span", so end it at the time asked for; "extrema" holds the largest and smallest values with their times. A helper quantity such as a speed goes in "definitions": {"speed": "sqrt(vx**2 + vy**2)"}, never in "rhs". For the moment a condition is met (landing, crossing a level) set "stop_when" to the expression that becomes zero there ("y", or "T - 40") with a "t_span" that is long enough: "summary.final" then holds the values at that moment and "stopped.t" the time. No script is needed for this. A run ended by "stop_when" says nothing about later times. A process with phases (a switch, a thermostat, friction that holds a body at rest) is one run with the case written into "rhs" or "definitions", such as "(K*i - T_load)/J if omega > 0 or K*i > T_load else 0", or a second run whose "initial_state" is the final state of the first. Values asked for at several times take one run: list the times in "report_at" ([1.0, 600.0]); "at" in the result holds every state at each of them. "units" holds the unit of t, of every state and of every parameter; an equation whose units do not agree is not solved.
 - Arguments are JSON, so a number stands there worked out. Better: give the given values as "parameters" and write the arithmetic into "rhs", where it is evaluated.
 - Conduction that changes in time is solved by dynamis_solve_pde: "parameters": {"alpha": ...}, the position asked for in "probe_at". A surface cooled by a fluid is "boundary": {"x1": "robin"} with "boundary_values": {"x1": {"h": ..., "k": ..., "u_inf": ...}}; a symmetry plane is "x0": "neumann". It holds for flat walls; a cylinder or sphere needs a script.
+- A statistical test, interval or fit is computed in a script with scipy.stats from the data as given, never from tables or memory.
 - A transfer function is computed in a script: multiply the loop out to one numerator and one denominator in s, then use scipy.signal for the response and the roots of the denominator for the poles, and refine a peak or a crossing between the samples. Written as differential equations it keeps every term of the numerator: (2s + 5)/(s^2 + 3s + 7) contains the derivative of the input as well, so give the integral of a PI controller a state of its own (z' = r - y) instead of dropping that term.
 - Compute only the system the question states, with its numbers. Assume a missing value only when it has a usual one (E of steel), and list it under "assumptions".
 - When a call is refused, read the error, correct the call and send it again. Do not repeat a call that already ran.
@@ -165,6 +175,12 @@ def is_control_question(query: str) -> bool:
     """A control loop or a transfer function, with its numbers and a value asked for."""
     text = query or ""
     return bool(_CONTROL.search(text)) and len(_NUMBER.findall(text)) >= 3 and bool(_ASKS_VALUE.search(text))
+
+
+def is_statistics_question(query: str) -> bool:
+    """A test, an interval or a fit of data that stand in the question, with a value asked for."""
+    text = query or ""
+    return bool(_STATISTICS.search(text)) and len(_NUMBER.findall(text)) >= 5 and bool(_ASKS_VALUE.search(text) or "compare" in text.lower())
 
 
 def loop_tools(state: Any) -> list[Any]:
@@ -347,8 +363,8 @@ class EngineeringLoopPhase(AgentPhase):
             return False
         query = state.clean_query or state.query
         simulation = is_simulation_question(query)
-        control = is_control_question(query)
-        if not simulation and not control and not is_engineering_question(query):
+        calculated = is_control_question(query) or is_statistics_question(query)
+        if not simulation and not calculated and not is_engineering_question(query):
             return False
         need = getattr(state.ctx, "evidence_need", None)
         kind = getattr(need, "kind", "")
@@ -356,7 +372,7 @@ class EngineeringLoopPhase(AgentPhase):
             return False
         # "open" is also the kind of every sizing question (a heat exchanger, a beam) and of whatever has no clearer sign.
         # With two or more given quantities there is something to calculate.
-        if kind == "open" and not simulation and not control and len(_QUANTITY.findall(query)) < 2:
+        if kind == "open" and not simulation and not calculated and len(_QUANTITY.findall(query)) < 2:
             return False
         from ..agents.orchestration.presentation import computations_cover_question
         from ..verify.formal.prove import wants_proof
@@ -833,4 +849,4 @@ class EngineeringLoopPhase(AgentPhase):
 
 register_phase(EngineeringLoopPhase())
 
-__all__ = ["EngineeringLoopPhase", "calculator_guide", "is_control_question", "is_engineering_question", "is_simulation_question", "loop_tools", "observe", "open_parts"]
+__all__ = ["EngineeringLoopPhase", "calculator_guide", "is_control_question", "is_engineering_question", "is_simulation_question", "is_statistics_question", "loop_tools", "observe", "open_parts"]

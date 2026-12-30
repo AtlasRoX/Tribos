@@ -51,6 +51,7 @@ from ..utils.text import (  # noqa: F401
     shorten_blanks,
 )
 from .digit_groups import join_digit_groups
+from .run_claims import states_confirmed_results
 from .statements import role_of_value, without_minutes
 
 logger = logging.getLogger(__name__)
@@ -1635,7 +1636,7 @@ _GOES_ON = re.compile(r"(?:\s|\\[,;:! ])*(?:[/^+×·]|\*\s*[\d\\]|\*[A-Za-z(]|\*
 _DEGREES = re.compile(r"\s*(?:°(?!\s*[CFK])|\^\s*\{?\s*\\circ\s*\}?(?!\s*(?:\\(?:text|mathrm)\s*\{\s*)?[CF]\b)|(?:\\text\s*\{\s*)?deg(?:rees?)?\b)")
 _CELSIUS = re.compile(r"[\s$*]*(?:\\[,;:! ]\s*)*(?:°\s*C\b|\^\s*\{?\s*\\circ\s*\}?\s*\{?\s*(?:\\(?:text|mathrm|rm)\b\s*\{?)?\s*C\b)")
 _RATE_OF = re.compile(r"\\d{1,3}ot\s*(?:\{\s*)?$")
-_ARGUMENT_LIST = re.compile(r"[A-Za-z]\w*\s*\([^()]*,\s*$")
+_ARGUMENT_LIST = re.compile(r"[A-Za-z]\w*\s*\([^()]*,\s*$|(?<![A-Za-z])[A-Za-z](?:_\{?\w+\}?)?\($")
 # What links a name to a negative value: without it, the minus of "[T(t)-20]" subtracts.
 _LINKS_VALUE = re.compile(r"[=≈:|~]|\*\*|[A-Za-z]")
 # The question or the answer has more than one stage: the end of one is the start of the next.
@@ -2644,7 +2645,7 @@ class TribosVerifier:
                 if relative:
                     continue  # percentages, fold changes and ratios are not state values
                 if _ARGUMENT_LIST.search(text[max(line_start, m.start() - 40):m.start()]) and rest.lstrip().startswith(")"):
-                    continue  # the y of "H(x, y) = 0.3 ln x": an argument of another quantity
+                    continue  # the y of "H(x, y) = 0.3 ln x", the T of "k(T(X))(1 - X)": an argument of another quantity
                 following = segment[nm.end():]
                 degrees = unit_raw.lower() in ("°", "deg", "degree", "degrees") or _DEGREES.match(following)
                 if not degrees and _GOES_ON.match(following):
@@ -3547,6 +3548,9 @@ class TribosVerifier:
                 status, reason, doc, pos = self._absence_verdict(text, cited, lit_docs, docs)
             elif kind == "empirical":
                 status, reason, doc = self._empirical_verdict(text, cited, figure_docs, table=from_table)
+                if status == "unsupported" and not cited and states_confirmed_results(text, tool_results):
+                    # "The x value at y = 0 is about 92.24 m": the words differ from the record's, the figure is its result.
+                    status, reason = "not_checked", "the figure is a result that the engineering loop confirmed"
             else:
                 status, reason, doc = self._cited_verdict(text, cited, docs)
 

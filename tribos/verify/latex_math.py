@@ -144,6 +144,9 @@ def tokenize(src: str) -> list[Tok]:
                             # function, not a word: as a word it would split the statement and lose its left side.
                             out.append(Tok("cmd", content))
                         else:
+                            pieces = content.split()
+                            if len(pieces) > 1 and re.match(r"\s*\^", s[i:]) and all(is_unit_word(p) for p in pieces):
+                                content = "·".join(pieces)  # "\\text{N m}^2" is N·m², the power belongs to the last unit
                             # An operator this parser does not know ("\\operatorname{Ei}(x)") stays in the term as a function
                             # nobody defined: left out, its argument alone would be compared with its value.
                             out.append(Tok("word", content, bare=name == "operatorname" and re.fullmatch(r"[A-Za-z]{2,}", content) is not None))

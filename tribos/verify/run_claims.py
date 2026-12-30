@@ -114,6 +114,20 @@ def confirmed_values(tool_results: Mapping[str, Any] | None) -> list[tuple[str, 
     return out
 
 
+_AT_A_POINT = re.compile(r"\$?\b[A-Za-z]\w*\s*=\s*0\b(?![.,]\d)\$?")  # "returns to $y=0$" says where, and is no result
+
+
+def states_confirmed_results(text: str, tool_results: Mapping[str, Any] | None) -> bool:
+    """Every figure with a unit in this sentence is a result that the engineering loop confirmed, in the same unit."""
+    from .answer_match import convert_unit, results
+
+    computed = [(value, unit) for _name, value, unit in confirmed_values(tool_results) if unit]
+    stated = [row for row in results(_AT_A_POINT.sub(" ", text)) if row[2]]
+    return bool(stated) and all(
+        _is_given(digits, power, [x for value, own in computed if (x := value if own == unit else convert_unit(value, own, unit)) is not None])
+        for digits, power, unit in stated)
+
+
 def value_as_given(tool_results: Mapping[str, Any] | None) -> dict[str, Any]:
     """{value, unit, step, words}: the result with a length as the question gives it, where the confirmed one rests on half or
     twice of it against the question's own words; {} otherwise."""
