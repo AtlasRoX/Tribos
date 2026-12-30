@@ -427,6 +427,7 @@ _SETTINGS: Sequence[Setting] = (
     Setting("JAVA_HOME", "path", None, "Java installation that runs OPSIN (compound names to structures) when java is not "
             "on PATH; without Java, names outside the built-in grammar stay unread.", _MATH),
     Setting("TRIBOS_MC_VOTES", "int", 1, "Drafts that vote on a choose-one question's option (self-consistency); 1 is off, 3 or 5 multiply the drafting cost and keep the majority option.", _MATH, min=1, max=9),
+    Setting("TRIBOS_MATH_SECOND_READING", "bool", True, "The model reads a mathematical question too, in a fixed form; an answer is called verified only when both readings agree. off: the pattern reader alone.", _MATH),
     Setting("TRIBOS_MATH_AGENT_MAX_STEPS", "int", 12, "Tool calls one mathematics-agent run may make.", _MATH, min=2, max=40),
     Setting("TRIBOS_MATH_AGENT_MAX_REPAIRS", "int", 4, "Local repairs of one failed step before the agent switches strategy.", _MATH, min=0, max=10),
     Setting("TRIBOS_MATH_TRAJECTORY_DIR", "path", None, "Append every mathematics-agent trajectory here as JSONL (tool calls, observations, verification labels) for evaluation and fine-tuning data.", _MATH),

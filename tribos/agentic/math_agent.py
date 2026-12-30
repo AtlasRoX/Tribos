@@ -3,8 +3,9 @@ Agent phase: the verified mathematics agent (tribos/axiom/agent.py) on mathemati
 
 Runs in the augment stage of every agentic framework when the question parses as a concrete mathematical task
 (an equation to solve, a derivative, integral, limit, series, sum, ODE, matrix operation or identity). The rules
-policy handles the parsed task deterministically at no model cost; the planning model is used only when the rules
-reach no checked answer. Every tool call goes through the run's budget-charged, traced registry.
+policy handles the parsed task deterministically; the planning model chooses steps only when the rules reach no checked
+answer. Beside the calculation the model reads the question once more in a fixed form (tribos/axiom/second_reading.py), and an
+answer stays "verified" only when both readings agree. Every tool call goes through the run's budget-charged, traced registry.
 
 The synthesis receives the answer with its verification status: a verified result is to be reported as the
 result; a partially verified one with its stated gaps; anything else may not be presented as verified.
@@ -12,15 +13,18 @@ result; a partially verified one with its stated gaps; anything else may not be 
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from html import escape
 from typing import Any
 
 from ..agents.evidence_need import is_closed_computation
-from ..axiom.agent import HybridPolicy, MathAgentConfig, MathState, Step, solve_math_problem
+from ..axiom.agent import HybridPolicy, MathAgentConfig, MathRun, MathState, Step, solve_math_problem
 from ..axiom.problem import ProblemSpec, has_math_intent, parse_problem
+from ..axiom.second_reading import Reading, as_problem, compare, described, read_question, same_formula, worth_a_second_reading
 from ..evolve.config import harness
 from .runtime import AgentPhase, PhaseOutcome, register_phase
 from .state import AgentState
@@ -85,6 +89,12 @@ def ordered_policy(policy: HybridPolicy, spec: ProblemSpec) -> HybridPolicy:
     rest = sorted(ladder[1:], key=lambda s: order.get(_fallback_kind(s[0]), len(order)))
     policy.rules._strategies = [*ladder[:1], *rest]
     return policy
+
+
+def _reads_twice(spec: ProblemSpec) -> bool:
+    from ..config.settings import get_bool
+
+    return get_bool("TRIBOS_MATH_SECOND_READING") and worth_a_second_reading(spec)
 
 
 def math_agent_available(state: Any) -> bool:
@@ -186,6 +196,39 @@ def _unmatched(run: Any) -> bool:
     return bool(checks) and not any(c.passed for c in checks if c.level == 1)
 
 
+def _same_answer(first: MathRun, second: MathRun) -> bool:
+    a, b = (str(run.answer.get("text") or "").strip() for run in (first, second))
+    return bool(a and b) and (a == b or same_formula(a, b) is True)
+
+
+async def settle_reading(run: MathRun, spec: ProblemSpec, reading: Reading | None, solve: Callable[[ProblemSpec], Awaitable[MathRun]],
+                         ) -> tuple[MathRun, dict[str, Any] | None]:
+    """The run as far as its reading of the question holds, with the record of the second reading (None without one).
+
+    The checks of a run compare its result with the problem as it was read. Only when the model reads the same problem in the
+    question, or its reading has the same result, does "verified" stand. Otherwise the result is unverified and says why, and
+    the engine works the model's reading too, so that the writer has the results of both."""
+    if reading is None:
+        return run, None
+    found = compare(spec, reading)
+    record: dict[str, Any] = {"reading": described(reading), "agrees": bool(found.same)}
+    if found.same:
+        return run, record
+    record["why"] = found.why
+    other = as_problem(reading, spec.text)
+    if other is not None:
+        second = await solve(other)
+        if _same_answer(run, second):
+            return run, {**record, "agrees": True, "why": "both readings have the same result"}
+        if second.status in ("verified", "partially_verified"):
+            record["answer"] = str(second.answer.get("text") or "")[:1500]
+    if run.status not in ("verified", "partially_verified"):
+        return run, record
+    reason = f"the question was read in two ways: {found.why}"
+    verdict = replace(run.verdict, status="unverified", uncertainty=[reason, *run.verdict.uncertainty]) if run.verdict else None
+    return replace(run, status="unverified", verdict=verdict), record
+
+
 class MathAgentPhase(AgentPhase):
     key = PHASE_KEY
     stage = "augment"
@@ -245,8 +288,24 @@ class MathAgentPhase(AgentPhase):
             await state.step(f"agent_math_{step.index}", title, text[:300], status="done" if step.status == "ok" and step.failure.value == "none" else "error", agent=AGENT_NAME)
 
         llm = state.llm if state.llm.available else None
-        run = await solve_math_problem(spec, executor=execute, policy=ordered_policy(HybridPolicy(llm, cfg), spec), config=cfg, on_step=on_step)
+
+        async def solve(problem: ProblemSpec, model: Any = None) -> MathRun:
+            return await solve_math_problem(problem, executor=execute, policy=ordered_policy(HybridPolicy(model, cfg), problem), config=cfg, on_step=on_step)
+
+        # The model reads the question while the engine works, and does not see how the pattern reader read it.
+        question = state.clean_query or state.query
+        reading = asyncio.create_task(read_question(llm, question)) if llm is not None and _reads_twice(spec) else None
+        try:
+            run = await solve(spec, llm)
+            run, second = await settle_reading(run, spec, await reading if reading is not None else None, solve)
+        finally:
+            if reading is not None and not reading.done():
+                reading.cancel()
         art = run.to_dict()
+        if second is not None:
+            art["second_reading"] = second
+        elif reading is not None:  # as without a model: the checks of the first reading stand, and the record says what is missing
+            art["second_reading"] = {"agrees": None, "why": "the model gave no reading in the fixed form"}
 
         # F09: Invalidate stale verification after revisions and contradictory evidence
         from ..axiom.correspondence import check_task_correspondence
@@ -340,6 +399,14 @@ class MathAgentPhase(AgentPhase):
                 "The mathematics agent's answer (see <math_agent>) is only partially verified. Report it, and state "
                 f"plainly what is not established: {'; '.join(art['uncertainty'][:3])[:500]}."
             )
+        elif second is not None and second["agrees"] is False:
+            state.evidence_sections.append(_evidence_xml(art))
+            state.scope_notes.append(
+                f"The question can be read in two ways ({second['why']}). The result in <math_agent> belongs to the first reading. "
+                f"The other reading is: {second['reading']}"
+                + (f", with the computed result {second['answer']}" if second.get("answer") else "")
+                + ". Decide from the question's own words which one it asks for, answer that one, and say in a sentence how you "
+                "read the question. Do not call the result verified.")
         else:
             state.scope_notes.append(
                 "The mathematics agent found no verified answer; do not present any computed value as verified, and say "
