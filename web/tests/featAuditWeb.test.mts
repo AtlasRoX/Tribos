@@ -18,7 +18,7 @@ test("passed execution checks do not hide a claim that failed", () => {
 });
 
 test("the header helper keeps its identity between renders", () => {
-  assert.match(source("app/page.tsx"), /const authHeaders = useCallback\(/);
+  assert.match(source("hooks/useBackendConnection.ts"), /const authHeaders = useCallback\(/);
 });
 
 test("nothing is loaded before the address and the token are known", () => {
