@@ -25,7 +25,8 @@ Stopping (stop_reason): concluded; stagnation (TRIBOS_RESEARCH_STAGNATION_ROUNDS
 left to run; or a safety ceiling (rounds, hours, test runs). Progress in a round is a deliverable newly done, a
 hypothesis newly decided or decided the other way, or a new verified finding. When the charter has objectives, a
 verified design counts only by what it adds to the Pareto frontier: a sweep that keeps finding equally good designs has
-stopped learning.
+stopped learning. After a follow-up (`Continue`) all of this is counted from there on (`run_since`): the rounds, hours and
+test runs of a project that had already stopped say nothing about the new work.
 """
 
 from __future__ import annotations
@@ -233,23 +234,50 @@ def made_progress(campaign: dict[str, Any], before: dict[str, Any], after: dict[
     return bool(new) or (frontier_gain(ledger, objectives, round_no) or 0.0) >= MIN_FRONTIER_GAIN
 
 
+# The running time is counted in steps of a few seconds (loop.ResearchLoop.tick). A longer gap between two steps is a
+# computer that slept, so no more than this much of it counts.
+MAX_STEP_S = 60.0
+
+
+def active_seconds(loop: dict[str, Any], now: float | None = None) -> float:
+    """Seconds the loop has actually been running: what was counted up to `segment_started`, and the time since then."""
+    now = now or time.time()
+    current = now - float(loop["segment_started"]) if loop.get("segment_started") else 0.0
+    return float(loop.get("active_s") or 0.0) + min(MAX_STEP_S, max(0.0, current))
+
+
+def run_since(campaign: dict[str, Any], now: float | None = None) -> dict[str, Any]:
+    """What the project has used since it was last continued, or since its start: {rounds: the rounds themselves, active_s,
+    test_runs}. `loop.segment` holds the totals at the time of the follow-up."""
+    loop = campaign["loop"]
+    now = now or time.time()
+    start = loop.get("segment") or {}
+    # Active running time (paused periods excluded); records from before active-time tracking use their round times.
+    active = active_seconds(loop, now)
+    if not loop.get("active_s") and not loop.get("segment_started"):
+        active = now - float(loop.get("started_at") or now)
+    return {"rounds": (campaign.get("rounds") or [])[int(start.get("rounds") or 0):],
+            "active_s": max(0.0, active - float(start.get("active_s") or 0.0)),
+            "test_runs": max(0, int(loop.get("test_runs") or 0) - int(start.get("test_runs") or 0))}
+
+
+def open_deliverables(campaign: dict[str, Any]) -> list[str]:
+    return [d["id"] for d in (campaign.get("charter") or {}).get("deliverables") or []
+            if d.get("status") not in ("done", "infeasible")]
+
+
 def stop_reason(campaign: dict[str, Any], *, max_rounds: int, max_hours: float, max_test_runs: int,
                 stagnation: int, ready_tests: int, now: float | None = None) -> str | None:
     """Why the loop stops now, or None to run another round."""
-    loop = campaign["loop"]
-    now = now or time.time()
-    rounds = campaign.get("rounds") or []
-    if rounds and rounds[-1].get("concluded"):
+    used = run_since(campaign, now)
+    rounds = used["rounds"]
+    if rounds and rounds[-1].get("concluded") and not open_deliverables(campaign):
         return "concluded"
     if len(rounds) >= max_rounds:
         return "round ceiling"
-    # Active running time (paused periods excluded); records from before active-time tracking use their round times.
-    active = float(loop.get("active_s") or 0.0) + (now - float(loop["segment_started"]) if loop.get("segment_started") else 0.0)
-    if not loop.get("active_s") and not loop.get("segment_started"):
-        active = now - float(loop.get("started_at") or now)
-    if active > max_hours * 3600:
+    if used["active_s"] > max_hours * 3600:
         return "time ceiling"
-    if int(loop.get("test_runs") or 0) >= max_test_runs:
+    if used["test_runs"] >= max_test_runs:
         return "test-run ceiling"
     recent = rounds[-stagnation:]
     if len(rounds) >= stagnation and recent and not any(r.get("progress") for r in recent):
@@ -269,5 +297,5 @@ STOP_TEXT = {
     "stopped by user": "Stopped by the user.",
 }
 
-__all__ = ["ANALYSIS_SYSTEM", "JUDGE_SYSTEM", "STOP_TEXT", "anchor_text", "apply_judgement", "ask_judge", "judge_context",
-           "made_progress", "progress_snapshot", "stop_reason"]
+__all__ = ["ANALYSIS_SYSTEM", "JUDGE_SYSTEM", "STOP_TEXT", "active_seconds", "anchor_text", "apply_judgement", "ask_judge", "judge_context",
+           "made_progress", "open_deliverables", "progress_snapshot", "run_since", "stop_reason"]

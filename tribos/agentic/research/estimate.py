@@ -11,6 +11,8 @@ import statistics
 import time
 from typing import Any
 
+from .judge import active_seconds
+
 # Seconds, (kind, cost) -> prior when nothing has been measured yet.
 PRIOR = {
     ("compute", "s"): 120, ("compute", "m"): 300, ("compute", "l"): 720,
@@ -54,7 +56,8 @@ def estimate(campaign: dict[str, Any], *, history: dict[tuple, float] | None = N
     # Running tests are partly done.
     for i, t in enumerate(pending):
         if t["status"] == "running" and t.get("started_at"):
-            work[i] = max(30.0, work[i] - (now - float(t["started_at"])))
+            spent = active_seconds(loop, now) - float(t["active_at_start"]) if "active_at_start" in t else now - float(t["started_at"])
+            work[i] = max(30.0, work[i] - spent)
     lanes = max(1, parallel)
     test_time = (sum(work) / lanes + (max(work) if work else 0) * (1 - 1 / lanes)) if work else 0.0
     open_d = sum(1 for d in charter["deliverables"] if d.get("status") not in ("done", "infeasible"))

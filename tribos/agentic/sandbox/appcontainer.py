@@ -35,6 +35,7 @@ import glob
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -803,25 +804,41 @@ print(json.dumps({"reached": reached}))
 
 _probe_lock = threading.Lock()
 _probe_result: tuple[bool, str] | None = None
+_probe_again_at = 0.0  # when a check that did not come to an answer is made again
+
+
+def retry_pause(took_s: float) -> float:
+    """Seconds until a check that failed is made again. A slow one waits longer, so that the checks never take most of the
+    time of a computer on which they always fail."""
+    return max(30.0, 4.0 * took_s)
 
 
 def appcontainer_available(*, refresh: bool = False) -> tuple[bool, str]:
     """Whether model-written code can run isolated on this machine: (available, reason).
 
     The first call grants the container read access to the Python runtime (seconds to a minute, once per machine) and
-    starts a real child; the answer is kept for the life of this process.
+    starts a real child. An answer is kept for the life of this process. A check that did not come to one (too little
+    memory, a slow start) means "not now": it is made again at a later use.
     """
-    global _probe_result
+    global _probe_result, _probe_again_at
     if sys.platform != "win32":
         return False, "AppContainers exist only on Windows"
     with _probe_lock:
-        if _probe_result is None or refresh:
+        if _probe_result is None or refresh or time.monotonic() >= _probe_again_at:
+            started = time.monotonic()
             try:
-                _probe_result = _probe()
+                _probe_result, _probe_again_at = _probe(), math.inf
             except Exception as exc:  # noqa: BLE001 - whatever went wrong, isolation is not confirmed
-                _probe_result = False, f"the AppContainer probe failed: {type(exc).__name__}: {str(exc)[:200]}"
+                reason = str(exc) if isinstance(exc, _NoAnswer) else f"{type(exc).__name__}: {str(exc)[:200]}"
+                _probe_result = False, f"the AppContainer check did not finish and is made again soon: {reason}"
+                now = time.monotonic()
+                _probe_again_at = now + retry_pause(now - started)
             logger.info("Sandbox: AppContainer isolation available=%s: %s", *_probe_result)
         return _probe_result
+
+
+class _NoAnswer(RuntimeError):
+    """The check says nothing about the isolation: its own process did not run to its end."""
 
 
 def _probe() -> tuple[bool, str]:
@@ -852,7 +869,7 @@ def _probe() -> tuple[bool, str]:
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait(_REAP_TIMEOUT_S)
-                    return False, "the AppContainer probe did not finish in time"
+                    raise _NoAnswer("the test process did not finish in time") from None
             listener.setblocking(False)
             try:
                 listener.accept()[0].close()
@@ -861,7 +878,7 @@ def _probe() -> tuple[bool, str]:
                 pass
         if code != 0:
             error = (read_capped(err_path, 2000, tail=True).strip().splitlines() or [f"exit code {code}"])[-1]
-            return False, f"Python does not run in an AppContainer on this machine: {error[:300]}"
+            raise _NoAnswer(f"Python did not run in the AppContainer: {error[:300]}")
         reached = json.loads(read_capped(out_path, 10_000))["reached"]
         if reached:
             return False, "the AppContainer does not isolate on this machine; it reached " + ", ".join(reached)

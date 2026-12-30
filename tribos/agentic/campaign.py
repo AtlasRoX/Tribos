@@ -16,8 +16,11 @@ Running unattended:
   server processes may share one store (two backends on one data dir); a campaign is driven by one owner at a
   time, claimed under a lock file, and only a campaign whose owner process is gone counts as interrupted.
 - Auto-resume (`TRIBOS_CAMPAIGN_AUTO_RESUME`, on by default): at server start, campaigns interrupted by a stopped
-  server continue on their own, at most MAX_AUTO_RESUMES times each (so a campaign that crashes the server
-  cannot loop forever).
+  server continue on their own. One that was left running by a server that crashed does so at most MAX_AUTO_RESUMES
+  times without getting any further (so a campaign that crashes the server cannot loop forever); a server that was
+  closed normally does not count.
+- Saving: a record that cannot be saved when the project ends (the disk is full) is kept in memory, where every read
+  finds it, and saved as soon as that works. A file that cannot be read is listed as such and never written over.
 - Retries (`TRIBOS_CAMPAIGN_STAGE_RETRIES`, default 1): a failed stage is run again before the campaign stops.
 - Queue (`TRIBOS_CAMPAIGN_MAX_ACTIVE`, default 1 per process): further campaigns wait as "queued" and start
   when a slot frees.
@@ -32,6 +35,7 @@ from __future__ import annotations
 import asyncio
 import builtins
 import contextlib
+import copy
 import json
 import logging
 import os
@@ -44,6 +48,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..utils.files import replace_file
+from ..utils.storage import DamagedDatabaseError, disk_full, save_problem
 from .jobs import ACTIVE, JobError, JobManager, default_jobs_dir, get_job_manager
 
 logger = logging.getLogger(__name__)
@@ -58,6 +63,9 @@ STOPPED_BY_SERVER = "The server stopped while the project was running."
 _RETRY_BUSY_S = 20.0  # the user has too many jobs queued: try the stage again after this many seconds
 _POLL_S = 15.0  # how often a driver checks its stage job, refreshes its heartbeat and looks for a cancel
 _CLAIM_STALE_S = 30.0  # a claim lock file older than this was left by a crash
+_TEMP_STALE_S = 600.0  # the same for a half-written record
+_READ_ATTEMPTS = 10  # a virus scanner or a backup holds a file for a moment
+_OWNER_RE = re.compile(rb'"user_id": ("(?:[^"\\]|\\.)*")')
 
 
 def _process_token() -> str:
@@ -233,11 +241,31 @@ def _merge_citations(stages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def readable_thesis(campaign: dict[str, Any]) -> dict[str, Any]:
+    """The thesis there is to read: the finished one or, while a follow-up runs, was stopped or failed, the one from
+    before it, with a note that says so (`outdated`). {} when none was ever written."""
+    thesis = campaign.get("thesis") or {}
+    if thesis.get("status") == "succeeded":
+        return thesis
+    previous = thesis.get("previous") or {}
+    if previous.get("status") != "succeeded":
+        return {}
+    note = "> **Note:** This thesis was written before the last follow-up and does not include it."
+    if thesis.get("status") == "failed":
+        note += " The new thesis could not be written; resume the project to try again."
+    head, _, rest = str(previous.get("markdown") or "").partition("\n")  # the note goes below the title
+    chapters = [dict(c) for c in previous.get("chapters") or []]
+    if chapters:
+        chapters[0]["markdown"] = f"{note}\n\n{chapters[0].get('markdown') or ''}"
+    return {**previous, "markdown": f"{head}\n\n{note}\n{rest}", "chapters": chapters, "outdated": True,
+            "latest": {"status": thesis.get("status"), "error": thesis.get("error")}}
+
+
 def report_markdown(campaign: dict[str, Any]) -> str:
     """The downloadable record: the report stage first, then every earlier stage in full, then the sources."""
     if campaign.get("mode") == "loop":
-        thesis = campaign.get("thesis") or {}
-        if thesis.get("status") == "succeeded" and thesis.get("markdown"):
+        thesis = readable_thesis(campaign)
+        if thesis.get("markdown"):
             return str(thesis["markdown"])
         lines = [f"# {campaign.get('title') or 'Research project'}", "", f"Goal: {campaign['goal']}", "",
                  f"Status: {campaign['status']} · the thesis is not written yet.", ""]
@@ -277,37 +305,92 @@ class CampaignStore:
         self.storage_dir = os.path.abspath(storage_dir or default_campaigns_dir())
         os.makedirs(self.storage_dir, exist_ok=True)
         self._lock = threading.Lock()
+        for name in os.listdir(self.storage_dir):  # left by a crash or a full disk in the middle of a save
+            if name.startswith("cmp_") and name.endswith(".tmp"):
+                with contextlib.suppress(OSError):
+                    path = os.path.join(self.storage_dir, name)
+                    if time.time() - os.path.getmtime(path) > _TEMP_STALE_S:
+                        os.remove(path)
 
     def _path(self, campaign_id: str) -> str:
         if not CAMPAIGN_ID_RE.match(campaign_id or ""):
             raise KeyError(campaign_id)
         return os.path.join(self.storage_dir, f"{campaign_id}.json")
 
+    def _read(self, campaign_id: str) -> dict[str, Any] | None:
+        """The stored record, or None when there is none. OSError or ValueError: it is there and cannot be read."""
+        path = self._path(campaign_id)
+        for attempt in range(1, _READ_ATTEMPTS + 1):
+            try:
+                # Under the lock: on Windows an open file cannot be replaced, so a reader would make save() fail.
+                with self._lock, open(path, encoding="utf-8") as fh:
+                    text = fh.read()
+                break
+            except FileNotFoundError:
+                return None
+            except PermissionError:
+                if attempt == _READ_ATTEMPTS:
+                    raise
+                time.sleep(0.025)
+        data = json.loads(text)
+        if not isinstance(data, dict):
+            raise ValueError("not a research project")
+        return data
+
     def get(self, campaign_id: str, user_id: str | None = None) -> dict[str, Any] | None:
         try:
-            # Under the lock: on Windows an open file cannot be replaced, so a reader would make save() fail.
-            with self._lock, open(self._path(campaign_id), encoding="utf-8") as fh:
-                data = json.load(fh)
+            data = self._read(campaign_id)
         except (KeyError, OSError, ValueError):
             return None
-        if user_id is not None and data.get("user_id") != user_id:
+        if data is None or (user_id is not None and data.get("user_id") != user_id):
             return None
         return data
+
+    def unreadable(self, campaign_id: str, user_id: str) -> dict[str, Any] | None:
+        """What stands in the list for a project whose file is there but cannot be read; None for any other project.
+        Only its owner sees it, or everybody when the file does not even say who that is."""
+        try:
+            self._read(campaign_id)
+            return None
+        except KeyError:
+            return None
+        except (OSError, ValueError) as exc:
+            damaged = isinstance(exc, ValueError)
+        path, changed = self._path(campaign_id), 0.0
+        with contextlib.suppress(OSError, ValueError):
+            changed = os.path.getmtime(path)
+            with open(path, "rb") as fh:
+                owner = _OWNER_RE.search(fh.read(4096))
+            if owner is not None and json.loads(owner.group(1)) != user_id:
+                return None
+        name = os.path.basename(path)
+        error = (f"The file of this project ({name}) is damaged and cannot be read. Nothing was changed in it." if damaged else
+                 f"The file of this project ({name}) cannot be read now; another program may be using it. Try again in a moment.")
+        return {"campaign_id": campaign_id, "user_id": user_id, "goal": "", "title": "A project that cannot be read",
+                "status": "failed", "error": error, "unreadable": True, "damaged": damaged, "stages": [], "note": None,
+                "current_stage": None, "created_at": changed, "updated_at": changed, "finished_at": changed}
 
     def save(self, campaign: dict[str, Any]) -> None:
         campaign["updated_at"] = time.time()
         path = self._path(campaign["campaign_id"])
         tmp = f"{path}.{uuid.uuid4().hex[:6]}.tmp"
         with self._lock:
-            with open(tmp, "w", encoding="utf-8") as fh:
-                json.dump(campaign, fh, ensure_ascii=False, default=str)
-            replace_file(tmp, path)
+            try:
+                with open(tmp, "w", encoding="utf-8") as fh:
+                    json.dump(campaign, fh, ensure_ascii=False, default=str)
+                    fh.flush()
+                    os.fsync(fh.fileno())  # else a power cut can leave the new name on an empty file
+                replace_file(tmp, path)
+            except BaseException:
+                with contextlib.suppress(OSError):  # on a full disk every attempt would leave one more
+                    os.remove(tmp)
+                raise
 
     def list(self, user_id: str, limit: int = 50) -> list[dict[str, Any]]:
         out = []
         for name in os.listdir(self.storage_dir):
             if name.endswith(".json"):
-                c = self.get(name[:-5], user_id)
+                c = self.get(name[:-5], user_id) or self.unreadable(name[:-5], user_id)
                 if c is not None:
                     out.append(c)
         out.sort(key=lambda c: c.get("created_at", 0), reverse=True)
@@ -315,7 +398,13 @@ class CampaignStore:
 
     def delete(self, campaign_id: str, user_id: str) -> bool:
         if self.get(campaign_id, user_id) is None:
-            return False
+            stand_in = self.unreadable(campaign_id, user_id)
+            if stand_in is None or not stand_in["damaged"]:
+                return False
+            # Off the list, but its content may still be worth something to somebody: the file is kept.
+            path = self._path(campaign_id)
+            replace_file(path, f"{path}.damaged-{time.strftime('%Y%m%d-%H%M%S')}")
+            return True
         with contextlib.suppress(OSError):
             os.remove(self._path(campaign_id))
         # A research-loop project's figures live beside it; they go with the project.
@@ -341,7 +430,11 @@ class CampaignStore:
                 for s in c["stages"]:
                     if s.get("status") == "running":
                         s["status"] = "interrupted"
-                self.save(c)
+                try:
+                    self.save(c)
+                except OSError as exc:  # the next start finds it again
+                    logger.warning("Campaign %s could not be marked as interrupted: %s", cid, exc)
+                    continue
                 out.append(cid)
         return out
 
@@ -446,6 +539,8 @@ class CampaignManager:
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._slots: asyncio.Semaphore | None = None
         self._slots_loop: asyncio.AbstractEventLoop | None = None
+        self._unsaved: dict[str, dict[str, Any]] = {}  # how projects ended that could not be saved yet
+        self._savers: set[asyncio.Task[None]] = set()
         self.interrupted = self.store.mark_interrupted()
         self.recovered = len(self.interrupted)
         self.report_writer: Callable[[str, str, str | None], Awaitable[str]] = write_with_model
@@ -485,7 +580,7 @@ class CampaignManager:
             }
             init_loop_state(campaign)
             campaign["estimate"] = rough_estimate(goal)
-            self.store.save(campaign)
+            self._save_or_refuse(campaign)
             return campaign
         keys = [k for k in STAGE_KEYS if not stages or k in stages]
         unknown = sorted(set(stages or []) - set(STAGE_KEYS))
@@ -502,7 +597,7 @@ class CampaignManager:
                         "started_at": None, "finished_at": None, "response": "", "citations": {}, "error": None,
                         "attempts": 0} for k in keys],
         }
-        self.store.save(campaign)
+        self._save_or_refuse(campaign)
         return campaign
 
     def start(self, campaign_id: str) -> None:
@@ -512,8 +607,8 @@ class CampaignManager:
         self._tasks[campaign_id] = asyncio.get_running_loop().create_task(self._drive(campaign_id))
 
     def autostart(self) -> builtins.list[str]:
-        """At server start: continue the campaigns a stopped server interrupted (TRIBOS_CAMPAIGN_AUTO_RESUME),
-        each at most MAX_AUTO_RESUMES times. Call inside the running event loop. Returns the resumed ids."""
+        """At server start: continue the campaigns a stopped server interrupted (TRIBOS_CAMPAIGN_AUTO_RESUME), each at
+        most MAX_AUTO_RESUMES times after a crash. Call inside the running event loop. Returns the resumed ids."""
         if not _auto_resume():
             return []
         resumed = []
@@ -525,12 +620,13 @@ class CampaignManager:
             c = self.store.get(cid)
             if c is None or c.get("status") != "interrupted":
                 continue
-            if int(c.get("auto_resumes") or 0) >= MAX_AUTO_RESUMES:
-                c["note"] = f"Not resumed automatically after {MAX_AUTO_RESUMES} restarts; press Resume to continue."
-                self.store.save(c)
-                continue
+            if cid in self.interrupted:  # its server died with it; one that was closed normally says nothing against it
+                if int(c.get("auto_resumes") or 0) >= MAX_AUTO_RESUMES:
+                    c["note"] = f"Not resumed automatically after {MAX_AUTO_RESUMES} restarts; press Resume to continue."
+                    self.store.save(c)
+                    continue
+                c["auto_resumes"] = int(c.get("auto_resumes") or 0) + 1
             self._reset_for_run(c)
-            c["auto_resumes"] = int(c.get("auto_resumes") or 0) + 1
             c["note"] = "Resumed automatically after a server restart."
             self.store.save(c)
             self.start(cid)
@@ -540,18 +636,25 @@ class CampaignManager:
             logger.info("Research projects resumed after restart: %s", ", ".join(resumed))
         return resumed
 
+    def _driven(self, campaign: dict[str, Any]) -> bool:
+        """Whether somebody works on a project whose record says queued or running: a task here, or another process."""
+        task = self._tasks.get(campaign["campaign_id"])
+        if task is not None and not task.done():
+            return True
+        owner = campaign.get("owner")
+        return owner != PROCESS_TOKEN and owner_alive(owner)
+
     def active_count(self, user_id: str, exclude: str | None = None) -> int:
         """The user's own projects that are queued or running. A record left "running" by a server process that is
-        gone is not counted: it holds no slot and becomes interrupted at the next start."""
+        gone, or by a task here that ended, is not counted: it holds no slot."""
         n = 0
         for cid in self.store.all_ids():
             if cid == exclude:
                 continue
-            c = self.store.get(cid, user_id)
+            c = self._stored(cid, user_id)
             if c is None or c.get("status") not in RUNNING:
                 continue
-            local = cid in self._tasks and not self._tasks[cid].done()
-            if local or not c.get("owner") or owner_alive(c.get("owner")):
+            if not c.get("owner") or self._driven(c):
                 n += 1
         return n
 
@@ -594,7 +697,9 @@ class CampaignManager:
     def _cancelled_elsewhere(self, campaign: dict[str, Any]) -> bool:
         """A cancel made through another server process (or this one) shows up in the stored record."""
         fresh = self.store.get(campaign["campaign_id"])
-        return fresh is None or fresh.get("status") == "cancelled"
+        if fresh is None:  # deleted; a file that is there and cannot be read now stops nothing
+            return self._deleted(campaign)
+        return fresh.get("status") == "cancelled"
 
     def _deleted(self, campaign: dict[str, Any]) -> bool:
         """Whether the project was deleted meanwhile, also by another process: saving it would bring it back."""
@@ -715,12 +820,15 @@ class CampaignManager:
     async def _drive(self, campaign_id: str) -> None:
         from .research.charter import InputNeeded, ProjectStopped
 
-        campaign = self.store.claim(campaign_id)
-        if campaign is None or campaign.get("status") == "cancelled":
-            return  # gone, cancelled, or another live server process is driving it
-        if not await self._wait_for_slot(campaign):
-            return
+        campaign: dict[str, Any] | None = None
+        has_slot = False
         try:
+            campaign = self.store.claim(campaign_id)
+            if campaign is None or campaign.get("status") == "cancelled":
+                return  # gone, cancelled, or another live server process is driving it
+            if not await self._wait_for_slot(campaign):
+                return
+            has_slot = True
             campaign = self.store.get(campaign_id) or campaign
             if campaign.get("status") == "cancelled":
                 return
@@ -733,26 +841,73 @@ class CampaignManager:
             else:
                 campaign = await self._drive_stages(campaign_id, campaign)
         except asyncio.CancelledError:
-            fresh = self.store.get(campaign_id) or campaign
+            fresh = self._stored(campaign_id) or campaign
+            if fresh is None:
+                raise
             if fresh.get("status") != "cancelled":
                 fresh.update(status="interrupted", error=STOPPED_BY_SERVER)
             for s in fresh["stages"]:
                 if s.get("status") == "running":
                     s["status"] = fresh["status"]
             fresh.update(finished_at=time.time(), owner=None)
-            self.store.save(fresh)
+            self._save_end(fresh)
             raise
         except (InputNeeded, ProjectStopped) as exc:
             campaign.update(status="failed", error=str(exc)[:2000])
         except Exception as exc:  # noqa: BLE001
             logger.error("Campaign %s failed", campaign_id, exc_info=True)
-            # The exception's text can hold a path or an address of this server: it is in the log.
-            campaign.update(status="failed", error=f"The project stopped on an internal error ({type(exc).__name__}).")
+            campaign = campaign or self.store.get(campaign_id)
+            if campaign is None:
+                return
+            if disk_full(exc):
+                error = "The project stopped because the disk is full. Free some space, then press Resume."
+            elif isinstance(exc, DamagedDatabaseError):
+                error = f"The project stopped. {exc} Press Resume to continue."
+            else:  # the exception's text can hold a path or an address of this server: it is in the log
+                error = f"The project stopped on an internal error ({type(exc).__name__})."
+            campaign.update(status="failed", error=error)
         finally:
-            self._slot().release()
+            if has_slot:
+                self._slot().release()
         campaign.update(finished_at=time.time(), owner=None)
-        if not self._deleted(campaign):
+        self._save_end(campaign)
+
+    def _save_end(self, campaign: dict[str, Any]) -> None:
+        """Save how a project ended. When that fails, the record on disk still says "running": the right one is kept in
+        memory for every read and saved as soon as that works."""
+        cid = str(campaign["campaign_id"])
+        if self._deleted(campaign):
+            return
+        try:
             self.store.save(campaign)
+            self._unsaved.pop(cid, None)
+        except OSError as exc:
+            logger.error("Campaign %s ended (%s) but could not be saved: %s", cid, campaign.get("status"), exc)
+            self._unsaved[cid] = campaign
+            task = asyncio.get_running_loop().create_task(self._save_later(cid))
+            self._savers.add(task)
+            task.add_done_callback(self._savers.discard)
+
+    async def _save_later(self, campaign_id: str) -> None:
+        pause = 1.0
+        while campaign_id in self._unsaved:
+            await asyncio.sleep(pause)
+            pause = min(60.0, 2 * pause)
+            campaign = self._unsaved.get(campaign_id)  # resumed or saved meanwhile: nothing is left to do
+            if campaign is None or self._deleted(campaign):
+                self._unsaved.pop(campaign_id, None)
+                return
+            with contextlib.suppress(OSError):
+                self.store.save(campaign)
+                self._unsaved.pop(campaign_id, None)
+
+    def _save_or_refuse(self, campaign: dict[str, Any]) -> None:
+        """Save a record that is about to be worked on. Without it nothing starts, and the user hears why."""
+        try:
+            self.store.save(campaign)
+        except OSError as exc:
+            raise JobError(f"The project could not be saved: {save_problem(exc)}. Nothing was started.", 507) from exc
+        self._unsaved.pop(str(campaign["campaign_id"]), None)
 
     async def _drive_stages(self, campaign_id: str, campaign: dict[str, Any]) -> dict[str, Any]:
         """The fixed five-stage pipeline (mode "stages")."""
@@ -768,6 +923,8 @@ class CampaignManager:
                 self._beat(campaign)
                 outcome = await run_once(campaign, i)
             if outcome == "succeeded":
+                if stage is not campaign["stages"][-1]:
+                    campaign["auto_resumes"] = 0  # it got further, so it is not stuck in a crash
                 continue
             if outcome == "cancelled" or self._cancelled_elsewhere(campaign):
                 campaign = self._finish_cancelled(campaign_id, campaign, i)
@@ -790,14 +947,22 @@ class CampaignManager:
         return campaign
 
     # Public lifecycle ---------------------------------------------------------------------------------------
+    def _stored(self, campaign_id: str, user_id: str | None = None) -> dict[str, Any] | None:
+        """The project's record: the one still waiting to be saved, else the file."""
+        kept = self._unsaved.get(campaign_id)
+        if kept is None:
+            return self.store.get(campaign_id, user_id)
+        return copy.deepcopy(kept) if user_id is None or kept.get("user_id") == user_id else None
+
     def get(self, campaign_id: str, user_id: str) -> dict[str, Any] | None:
-        return self.store.get(campaign_id, user_id)
+        return self._stored(campaign_id, user_id) or self.store.unreadable(campaign_id, user_id)
 
     def list(self, user_id: str, limit: int = 50) -> builtins.list[dict[str, Any]]:
-        return self.store.list(user_id, limit)
+        return [self._stored(c["campaign_id"], user_id) or c if c["campaign_id"] in self._unsaved else c
+                for c in self.store.list(user_id, limit)]
 
     async def cancel(self, campaign_id: str, user_id: str) -> dict[str, Any] | None:
-        campaign = self.store.get(campaign_id, user_id)
+        campaign = self.get(campaign_id, user_id)
         if campaign is None:
             return None
         if campaign["status"] not in RUNNING:
@@ -809,14 +974,14 @@ class CampaignManager:
                 if s.get("job_id"):
                     with contextlib.suppress(Exception):
                         await self.jobs.cancel(s["job_id"], user_id, reason="research project cancelled")
-        self.store.save(campaign)
+        self._save_end(campaign)
         task = self._tasks.pop(campaign_id, None)
         if task is not None and not task.done():
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
         # A driver in another server process sees the stored status within one poll and stops its stage job.
-        return self.store.get(campaign_id, user_id)
+        return self.get(campaign_id, user_id)
 
     @staticmethod
     def _reset_for_run(campaign: dict[str, Any]) -> None:
@@ -827,23 +992,25 @@ class CampaignManager:
             for t in (campaign.get("charter") or {}).get("tests") or []:
                 if t.get("status") == "running":
                     t["status"] = "pending"
-            if (campaign.get("thesis") or {}).get("status") == "failed":
-                campaign["thesis"] = {"status": "pending"}
+            thesis = campaign.get("thesis") or {}
+            if thesis.get("status") == "failed":
+                campaign["thesis"] = {"status": "pending", **({"previous": thesis["previous"]} if thesis.get("previous") else {})}
         campaign.update(status="queued", error=None, finished_at=None)
 
     async def resume(self, campaign_id: str, user_id: str) -> dict[str, Any] | None:
-        campaign = self.store.get(campaign_id, user_id)
+        campaign = self.get(campaign_id, user_id)
         if campaign is None:
             return None
-        local = campaign_id in self._tasks and not self._tasks[campaign_id].done()
-        if campaign["status"] in RUNNING and (local or owner_alive(campaign.get("owner"))):
+        if campaign.get("unreadable"):
+            raise JobError(campaign["error"], 409)
+        if campaign["status"] in RUNNING and self._driven(campaign):
             return campaign
         if campaign["status"] == "succeeded":
             raise JobError("This project already finished", 409)
         self._check_quota(user_id, exclude=campaign_id)
         self._reset_for_run(campaign)
-        campaign["note"] = None
-        self.store.save(campaign)
+        campaign.update(note=None, auto_resumes=0)
+        self._save_or_refuse(campaign)
         self.start(campaign_id)
         return campaign
 
@@ -851,10 +1018,12 @@ class CampaignManager:
                         stages: builtins.list[str] | None = None) -> dict[str, Any] | None:
         """Add a round to a finished, failed, cancelled or interrupted project: the chosen stages (default
         experiments -> analysis -> report) run again with a follow-up instruction and everything found so far."""
-        campaign = self.store.get(campaign_id, user_id)
+        campaign = self.get(campaign_id, user_id)
         if campaign is None:
             return None
-        if campaign["status"] in RUNNING:
+        if campaign.get("unreadable"):
+            raise JobError(campaign["error"], 409)
+        if campaign["status"] in RUNNING and self._driven(campaign):
             raise JobError("This project is still running; continue it when it stops", 409)
         instruction = (instruction or "").strip()
         if not instruction:
@@ -879,11 +1048,18 @@ class CampaignManager:
                         s["status"] = "pending"
             else:
                 loop.setdefault("instructions", []).append(instruction)
+                # The new work is measured from here: the rounds, hours and test runs behind it neither end it nor
+                # count against its ceilings (judge.run_since).
+                loop["segment"] = {"rounds": sum(1 for r in campaign.get("rounds") or [] if r.get("finished_at")),
+                                   "active_s": float(loop.get("active_s") or 0.0),
+                                   "test_runs": int(loop.get("test_runs") or 0)}
                 loop.update(replan=True, stop_reason=None, phase="testing")
-            campaign["thesis"] = {"status": "pending"}
+            thesis = campaign.get("thesis") or {}
+            previous = thesis if thesis.get("status") == "succeeded" else thesis.get("previous")
+            campaign["thesis"] = {"status": "pending", **({"previous": previous} if previous else {})}
             self._reset_for_run(campaign)
-            campaign["note"] = None
-            self.store.save(campaign)
+            campaign.update(note=None, auto_resumes=0)
+            self._save_or_refuse(campaign)
             self.start(campaign_id)
             return campaign
         kinds = [k for k in STAGE_KEYS if k in (stages or CONTINUE_STAGES)]
@@ -900,17 +1076,18 @@ class CampaignManager:
                 "title": f"{STAGES_BY_KEY[k].title} (round {rnd})", "status": "pending", "job_id": None,
                 "started_at": None, "finished_at": None, "response": "", "citations": {}, "error": None, "attempts": 0})
         self._reset_for_run(campaign)
-        campaign.update(note=None, rounds=rnd)  # the round row shows its instruction
-        self.store.save(campaign)
+        campaign.update(note=None, auto_resumes=0, rounds=rnd)  # the round row shows its instruction
+        self._save_or_refuse(campaign)
         self.start(campaign_id)
         return campaign
 
     async def delete(self, campaign_id: str, user_id: str) -> bool:
-        campaign = self.store.get(campaign_id, user_id)
+        campaign = self.get(campaign_id, user_id)
         if campaign is None:
             return False
         if campaign["status"] in RUNNING:
             await self.cancel(campaign_id, user_id)
+        self._unsaved.pop(campaign_id, None)
         return self.store.delete(campaign_id, user_id)
 
 
@@ -946,10 +1123,11 @@ def public_campaign(campaign: dict[str, Any], *, full: bool = True) -> dict[str,
     if not full:
         out["stages"] = [{k: v for k, v in s.items() if k not in ("response", "citations")} for s in out["stages"]]
     if out.get("mode") == "loop":
-        thesis = dict(out.get("thesis") or {})
+        thesis = dict(readable_thesis(campaign) or out.get("thesis") or {})
         # The thesis text is served by /thesis; the polled record carries its status, outline and figures.
         thesis["chapters"] = [{"key": c.get("key"), "title": c.get("title")} for c in thesis.get("chapters") or []]
         thesis.pop("markdown", None)
+        thesis.pop("previous", None)
         out["thesis"] = thesis
         if not full:
             charter = out.get("charter") or {}
@@ -971,6 +1149,7 @@ __all__ = [
     "CampaignStore",
     "get_campaign_manager",
     "public_campaign",
+    "readable_thesis",
     "report_markdown",
     "set_campaign_manager",
     "stage_message",

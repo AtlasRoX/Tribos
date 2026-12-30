@@ -5,6 +5,7 @@ Registers `calcula_run_python`, `calcula_describe_dataset`, and the legacy alias
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
@@ -66,9 +67,10 @@ class CalculaDescribeDatasetInput(ToolInput):
         return str(value)
 
 
-def _run_python_impl(
-    tool_name: str, code: str, dataset_ids: list[str] | None = None, timeout_s: int = 60, data: dict[str, Any] | None = None
-) -> Any:
+def _prepare_run(
+    tool_name: str, code: str, dataset_ids: list[str] | None, timeout_s: int, data: dict[str, Any] | None
+) -> tuple[Any, list[Any], Any]:
+    """(the job, its dataset inputs, None), or (None, [], the tool result that says why the code may not run)."""
     from tribos.agentic.sandbox import (
         current_scope,
         resolve_inputs,
@@ -76,11 +78,11 @@ def _run_python_impl(
         sandbox_memory_mb,
         sandbox_timeout_s,
     )
-    from tribos.scientific.worker import ExecutionJobRequest, get_python_worker
+    from tribos.scientific.worker import ExecutionJobRequest
     from tribos.tools.registry import ErrorType, ToolResult
 
     if not sandbox_enabled():
-        return ToolResult(
+        return None, [], ToolResult(
             success=False,
             tool_name=tool_name,
             data={"status": "disabled"},
@@ -90,7 +92,7 @@ def _run_python_impl(
     scope = current_scope()
     inputs, errors = resolve_inputs(scope, dataset_ids or [])
     if errors:
-        return ToolResult(
+        return None, [], ToolResult(
             success=False,
             tool_name=tool_name,
             data={"status": "error", "errors": errors},
@@ -118,7 +120,6 @@ def _run_python_impl(
             input_files[id_name] = i.path
     input_art_ids = [i.dataset_id for i in inputs]
 
-    worker = get_python_worker()
     job_req = ExecutionJobRequest(
         code=code,
         user_id=user_id,
@@ -132,7 +133,12 @@ def _run_python_impl(
         memory_mb=sandbox_memory_mb(),
         allow_repair=True,
     )
-    job_res = worker.execute_job_sync(job_req)
+    return job_req, inputs, None
+
+
+def _tool_result(tool_name: str, code: str, dataset_ids: list[str] | None, data: dict[str, Any] | None,
+                 inputs: list[Any], job_res: Any) -> Any:
+    from tribos.tools.registry import ErrorType, ToolResult
 
     data_key = json.dumps(data, sort_keys=True, default=str) if data is not None else ""
     digest = hashlib.sha256(f"{code}:{dataset_ids}:{data_key}".encode()).hexdigest()[:10]
@@ -154,6 +160,7 @@ def _run_python_impl(
             "runtime_digest": job_res.runtime_digest,
             "isolation": job_res.isolation,
         },
+        "policy": job_res.policy,
         "canonical_id": cid,
         "job_id": job_res.job_id,
         "seconds": job_res.elapsed_seconds,
@@ -191,6 +198,30 @@ def _run_python_impl(
     return ToolResult(success=False, tool_name=tool_name, data=report, error=str(detail)[:600], error_type=error_type)
 
 
+def _run_python_impl(
+    tool_name: str, code: str, dataset_ids: list[str] | None = None, timeout_s: int = 60, data: dict[str, Any] | None = None
+) -> Any:
+    from tribos.scientific.worker import get_python_worker
+
+    job, inputs, refused = _prepare_run(tool_name, code, dataset_ids, timeout_s, data)
+    if refused is not None:
+        return refused
+    return _tool_result(tool_name, code, dataset_ids, data, inputs, get_python_worker().execute_job_sync(job))
+
+
+async def _run_python_async(
+    tool_name: str, code: str, dataset_ids: list[str] | None, timeout_s: int, data: dict[str, Any] | None
+) -> Any:
+    """The same for the tool registry: when the call is cancelled or its time is over, the program stops as well."""
+    from tribos.scientific.worker import get_python_worker
+
+    job, inputs, refused = await asyncio.to_thread(_prepare_run, tool_name, code, dataset_ids, timeout_s, data)
+    if refused is not None:
+        return refused
+    worker = await asyncio.to_thread(get_python_worker)  # the first call looks for a container engine
+    return _tool_result(tool_name, code, dataset_ids, data, inputs, await worker.execute_job(job))
+
+
 def run_analysis(code: str, dataset_ids: list[str] | None = None, timeout_s: int = 60,
                  inputs: dict[str, Any] | None = None) -> Any:
     """Executor for analysis_run_python (and backward-compatible callers)."""
@@ -201,6 +232,16 @@ def run_calcula_python(code: str, dataset_ids: list[str] | None = None, timeout_
                        inputs: dict[str, Any] | None = None) -> Any:
     """Executor for calcula_run_python."""
     return _run_python_impl(CALCULA_RUN_TOOL, code, dataset_ids or [], timeout_s, inputs)
+
+
+async def _registered_analysis(code: str, dataset_ids: list[str] | None = None, timeout_s: int = 60,
+                               inputs: dict[str, Any] | None = None) -> Any:
+    return await _run_python_async(TOOL_NAME, code, dataset_ids or [], timeout_s, inputs)
+
+
+async def _registered_calcula(code: str, dataset_ids: list[str] | None = None, timeout_s: int = 60,
+                              inputs: dict[str, Any] | None = None) -> Any:
+    return await _run_python_async(CALCULA_RUN_TOOL, code, dataset_ids or [], timeout_s, inputs)
 
 
 MAX_WHOLE_FILE_BYTES = 200 * 2**20
@@ -395,7 +436,7 @@ def register_tools(registry: Any) -> None:
             timeout_seconds=120.0,
             tags=run_tags,
         ),
-        executor=run_calcula_python,
+        executor=_registered_calcula,
     )
     registry.register(
         ToolUniverseEntry(
@@ -408,7 +449,7 @@ def register_tools(registry: Any) -> None:
             timeout_seconds=120.0,
             tags=run_tags,
         ),
-        executor=run_analysis,
+        executor=_registered_analysis,
     )
     registry.register(
         ToolUniverseEntry(

@@ -187,7 +187,11 @@ def _load_the_rest(disabled_routers: dict[str, str]) -> None:
         # Modules live as long as the process: keep the collector from walking them again and again.
         gc.freeze()
         gc.enable()
-    warmup.prepare_sandbox()  # last: up to a minute on a computer's first start, and nothing waits for it
+    warmup.prepare_sandbox()  # late: up to a minute on a computer's first start, and nothing waits for it
+    with contextlib.suppress(Exception):
+        from tribos.agentic.sandbox.process import sweep_stale_runs
+
+        sweep_stale_runs()  # folders of code runs, with copies of datasets, that an engine left when it was ended
 
 
 def main() -> int:

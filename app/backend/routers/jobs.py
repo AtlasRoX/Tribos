@@ -17,6 +17,7 @@ app.backend.main imports this router while it is still loading).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import AsyncGenerator
@@ -116,7 +117,9 @@ async def list_jobs(
 ) -> dict[str, Any]:
     if status and status not in STATUSES:
         raise HTTPException(status_code=422, detail=f"status must be one of {', '.join(STATUSES)}")
-    jobs = get_job_manager().list(user_id, limit=limit, status=status, thread_id=thread_id)
+    manager = get_job_manager()
+    # In a thread: the page asks for the list every few seconds, and answers are streaming meanwhile.
+    jobs = await asyncio.to_thread(manager.list, user_id, limit=limit, status=status, thread_id=thread_id)
     return {"jobs": [public_job(j, include_result=False) for j in jobs], "count": len(jobs)}
 
 

@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from tribos.config.settings import SWITCH, get_str
+from tribos.utils.storage import DamagedDatabaseError, replacing_damaged
 
 from .config import AGENTIC_FRAMEWORKS
 
@@ -109,11 +110,15 @@ class RouterStore:
         self.db_path = os.path.join(os.path.abspath(storage_dir or default_router_dir()), "outcomes.db")
         os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
         self._lock = threading.Lock()
-        self._init_db()
+        with contextlib.suppress(DamagedDatabaseError):  # put aside; an empty one is in its place
+            self._init_db()
 
     @contextlib.contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
-        with contextlib.closing(sqlite3.connect(self.db_path, timeout=_BUSY_TIMEOUT_S, check_same_thread=False)) as conn:
+        with (
+            replacing_damaged(self.db_path, "record of past runs", self._init_db),
+            contextlib.closing(sqlite3.connect(self.db_path, timeout=_BUSY_TIMEOUT_S, check_same_thread=False)) as conn,
+        ):
             conn.execute(f"PRAGMA busy_timeout = {int(_BUSY_TIMEOUT_S * 1000)}")
             with conn:
                 yield conn

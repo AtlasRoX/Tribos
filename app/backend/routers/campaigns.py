@@ -34,6 +34,7 @@ from tribos.agentic.campaign import (
     STAGE_KEYS,
     get_campaign_manager,
     public_campaign,
+    readable_thesis,
     report_markdown,
 )
 from tribos.agentic.jobs import JobError
@@ -101,8 +102,12 @@ async def estimate_campaign(req: CampaignEstimate, user_id: str = Depends(get_cu
 @router.get("")
 async def list_campaigns(limit: int = Query(default=50, ge=1, le=200),
                          user_id: str = Depends(get_current_user)) -> dict[str, Any]:
-    items = get_campaign_manager().list(user_id, limit)
-    return {"campaigns": [public_campaign(c, full=False) for c in items], "stages": list(STAGE_KEYS)}
+    manager = get_campaign_manager()
+
+    def shown() -> list[dict[str, Any]]:  # in a thread: it reads every project's file, and answers are streaming meanwhile
+        return [public_campaign(c, full=False) for c in manager.list(user_id, limit)]
+
+    return {"campaigns": await asyncio.to_thread(shown), "stages": list(STAGE_KEYS)}
 
 
 @router.get("/{campaign_id}")
@@ -151,13 +156,15 @@ def _slug(title: str, fallback: str) -> str:
 @router.get("/{campaign_id}/thesis")
 async def campaign_thesis(campaign_id: str = CampaignIdPath, format: str = Query(default="pdf", pattern="^(pdf|docx|md|html|bundle)$"),
                           user_id: str = Depends(get_current_user)) -> Response:
-    """The thesis of a finished (or stopped) research-loop project in the requested format."""
+    """The thesis of a finished (or stopped) research-loop project in the requested format. During and after a follow-up
+    that wrote no new one it is the earlier thesis, with a note that says so."""
     from tribos.export import thesis as thesis_export
 
     campaign = _owned(campaign_id, user_id)
-    thesis = campaign.get("thesis") or {}
-    if campaign.get("mode") != "loop" or thesis.get("status") != "succeeded":
+    thesis = readable_thesis(campaign)
+    if campaign.get("mode") != "loop" or not thesis:
         raise HTTPException(status_code=409, detail="This project has no thesis yet")
+    campaign["thesis"] = thesis
     files = _files_dir(campaign_id)
     mime, ext = _FORMATS[format]
     headers = {"Content-Disposition": f'attachment; filename="{_slug(campaign.get("title") or "", campaign_id)}.{ext}"'}

@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import re
+import sqlite3
 import sys
 import threading
 import time
@@ -24,9 +25,9 @@ from dotenv import load_dotenv
 if os.getenv("TRIBOS_LOAD_DOTENV", "1").strip().lower() not in ("0", "false", "no", "off"):
     load_dotenv()
 
-from fastapi import Depends, FastAPI, HTTPException, Path
+from fastapi import Depends, FastAPI, HTTPException, Path, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 from starlette.background import BackgroundTask
 
@@ -48,6 +49,11 @@ from tribos.utils.llm.llm_factory import (
 )
 from tribos.utils.llm.providers import all_providers, available, bind_key, key_problem
 from tribos.utils.memory import get_research_memory_engine
+from tribos.utils.memory.project_store import DB_NAME as projects_db
+from tribos.utils.memory.project_store import default_projects_dir
+from tribos.utils.memory.research_memory import DB_NAME as memory_db
+from tribos.utils.memory.research_memory import default_memory_dir
+from tribos.utils.storage import DamagedDatabaseError, check_database, damaged_files, save_problem
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("tribos.backend")
@@ -80,12 +86,19 @@ def _check_config() -> list[str]:
     return problems
 
 
+def _check_databases() -> None:
+    """A damaged database is put aside before the first request, so the page can say so when it opens (/api/health)."""
+    for folder, name, what in ((default_projects_dir(), projects_db, "projects"), (default_memory_dir(), memory_db, "research memory")):
+        check_database(os.path.join(folder, name), what)
+
+
 @contextlib.asynccontextmanager
 async def _lifespan(_app: FastAPI):
     _check_config()
     if not warmup.postponed():
         warmup.load_deferred(DISABLED_ROUTERS, strict=True)
     job_manager = None
+    _check_databases()
     try:
         from tribos.agentic.jobs import get_job_manager
 
@@ -107,7 +120,12 @@ async def _lifespan(_app: FastAPI):
 
         threading.Thread(target=_preload_ocr, name="ocr-preload", daemon=True).start()
 
-    def _resume_research() -> None:
+    def _resume_work() -> None:
+        try:
+            if job_manager is not None:
+                job_manager.run_waiting()
+        except Exception as exc:  # noqa: BLE001
+            logging.getLogger("tribos.backend").warning("Waiting jobs not started: %s", exc)
         try:
             from tribos.agentic.campaign import get_campaign_manager
 
@@ -116,13 +134,13 @@ async def _lifespan(_app: FastAPI):
         except Exception as exc:  # noqa: BLE001
             logging.getLogger("tribos.backend").warning("Research projects not resumed: %s", exc)
 
-    async def _resume_research_later() -> None:
+    async def _resume_later() -> None:
         await warmup.finished()
-        _resume_research()
+        _resume_work()
 
-    resume_task = asyncio.create_task(_resume_research_later()) if warmup.postponed() else None
+    resume_task = asyncio.create_task(_resume_later()) if warmup.postponed() else None
     if resume_task is None:
-        _resume_research()
+        _resume_work()
 
     try:
         from tribos.agentic.mem0_adapter import get_mem0_adapter, get_memory_queue
@@ -187,6 +205,16 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type", "MCP-Protocol-Version", "Mcp-Session-Id", "Last-Event-ID"],
     expose_headers=["Content-Disposition"],
 )
+
+
+@app.exception_handler(sqlite3.DatabaseError)
+async def _database_error(_request: Request, exc: sqlite3.DatabaseError) -> JSONResponse:
+    """What is wrong with a store and what was done about it, instead of "Internal Server Error"."""
+    if isinstance(exc, DamagedDatabaseError):
+        return JSONResponse({"detail": f"{exc} Try again now."}, status_code=503)
+    logger.error("A database request failed", exc_info=exc)
+    return JSONResponse({"detail": f"Tribos could not read or save its data: {save_problem(exc)}."}, status_code=503)
+
 
 app.include_router(datasets_router)
 app.include_router(export_router)
@@ -628,7 +656,7 @@ async def health_check() -> dict[str, Any]:
     to authenticated callers by /api/health/details."""
     observed_readiness = await _service_readiness()
     return {
-        "status": "degraded" if DISABLED_ROUTERS else "healthy",
+        "status": "degraded" if DISABLED_ROUTERS or damaged_files() else "healthy",
         "service": "Tribos Engineering R&D API",
         "llm_providers": _provider_flags(),
         "mcp_connectivity": {
@@ -638,6 +666,8 @@ async def health_check() -> dict[str, Any]:
         "auth": {"mode": "disabled" if auth_disabled() else "bearer"},
         # Module name -> exception type only: the message can carry paths or configuration.
         "disabled_routers": dict(DISABLED_ROUTERS),
+        # Files that were damaged and put aside since the start: what they held and their names, never a path.
+        "damaged_files": damaged_files(),
         # Count only: the messages can quote configured values.
         "config_problems": len(validate_environment()),
     }
@@ -649,7 +679,7 @@ async def health_details(user_id: str = Depends(get_current_user)) -> dict[str, 
     credentials, query strings and fragments removed."""
     observed_readiness = await _service_readiness()
     return {
-        "status": "degraded" if DISABLED_ROUTERS else "healthy",
+        "status": "degraded" if DISABLED_ROUTERS or damaged_files() else "healthy",
         "service": "Tribos Engineering R&D API",
         "llm_providers": {
             **{k: {**v} for k, v in _provider_flags().items()},
@@ -657,6 +687,7 @@ async def health_details(user_id: str = Depends(get_current_user)) -> dict[str, 
         },
         "service_readiness": _detailed_readiness(observed_readiness),
         "disabled_routers": dict(DISABLED_ROUTERS),
+        "damaged_files": damaged_files(),
         "config_problems": len(validate_environment()),
         "sandbox": await asyncio.to_thread(_sandbox_isolation),
     }

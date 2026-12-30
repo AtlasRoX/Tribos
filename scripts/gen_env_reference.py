@@ -55,6 +55,7 @@ REQUIRED = ("TAVILY_API_KEY", "NVIDIA_API_KEY", "TRIBOS_DATA_DIR",
 # here, so a new direct read of an unrelated variable is still reported.
 SYSTEM_VARS = {
     "PATH": "the executable search path, needed to launch the container runtime and the sandbox child",
+    "SYSTEMROOT": "the Windows folder, whose fonts an exported PDF borrows for signs its own fonts lack",
 }
 
 SETTINGS_PATH = ROOT / "tribos" / "config" / "settings.py"

@@ -29,6 +29,10 @@ Statuses: queued, running, waiting_approval, succeeded, failed, cancelled, inter
 Location: `TRIBOS_JOBS_DIR`, else `<TRIBOS_RUNS_DIR>/jobs`, else `<TRIBOS_DATA_DIR>/jobs`, else
 `<workspace>/data/jobs`; pytest runs without any of them use a temporary directory.
 
+When the end of a job cannot be written (the disk is full, the database is locked), it is kept in memory, where every
+read finds it, and written as soon as that works: the answer is there and the job gives its place free. An answer that
+still cannot be saved after `_SAVE_PAUSES_S` leaves a failed job behind that says so and can be resumed.
+
 Retention: finished jobs (succeeded, failed, cancelled) older than `TRIBOS_JOB_TTL_DAYS` (default 30; 0
 keeps them forever) are deleted with their event logs when the store opens and by the periodic maintenance
 sweep (`tribos.utils.maintenance`). Interrupted jobs are kept, since they can still be resumed.
@@ -48,10 +52,12 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from ..utils.json_safe import dumps
+from ..utils.storage import DamagedDatabaseError, replacing_damaged, save_problem
 from .config import AGENTIC, env_float, env_int, is_agentic
 from .control import RunControl, create_control, release_control
 
@@ -64,6 +70,9 @@ TERMINAL = ("succeeded", "failed", "cancelled")
 _STREAM_ONLY = ("content_delta", "reasoning_delta")
 
 _BUSY_TIMEOUT_S = 5.0
+_SAVE_PAUSES_S = (1.0, 2.0, 5.0, 15.0, 30.0, 60.0)  # between the attempts to write how a job ended
+_COLUMNS = ("id, user_id, status, run_id, thread_id, framework, title, origin, request_json, error, attempts, created_at, "
+            "updated_at, started_at, finished_at")  # all but result_json, which can be large
 
 Runner = Callable[..., Awaitable[dict[str, Any]]]
 
@@ -123,6 +132,14 @@ def purge_finished_jobs(storage_dir: str | None = None, ttl_days: float | None =
 # Store
 # ---------------------------------------------------------------------------------------------------------
 
+@dataclass(frozen=True)
+class Ending:
+    """How a job ended: the fields of its row and its last events with their numbers."""
+
+    fields: dict[str, Any]
+    events: list[tuple[int, dict[str, Any]]]
+
+
 class JobStore:
     """SQLite job rows and their ordered event log. One connection per operation (thread-safe)."""
 
@@ -130,7 +147,10 @@ class JobStore:
         self.storage_dir = os.path.abspath(storage_dir or default_jobs_dir())
         os.makedirs(self.storage_dir, exist_ok=True)
         self.db_path = os.path.join(self.storage_dir, "jobs.db")
-        self._init_db()
+        # The ends of jobs that could not be written yet: every read shows them in the place of the stored "running".
+        self.unsaved: dict[str, Ending] = {}
+        with contextlib.suppress(DamagedDatabaseError):  # put aside; an empty one is in its place
+            self._init_db()
         try:
             from tribos.utils.maintenance import maintenance_enabled, schedule_maintenance
 
@@ -142,7 +162,10 @@ class JobStore:
 
     @contextlib.contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
-        with contextlib.closing(sqlite3.connect(self.db_path, timeout=_BUSY_TIMEOUT_S, check_same_thread=False)) as conn:
+        with (
+            replacing_damaged(self.db_path, "background jobs", self._init_db),
+            contextlib.closing(sqlite3.connect(self.db_path, timeout=_BUSY_TIMEOUT_S, check_same_thread=False)) as conn,
+        ):
             conn.row_factory = sqlite3.Row
             conn.execute(f"PRAGMA busy_timeout = {int(_BUSY_TIMEOUT_S * 1000)}")
             with conn:
@@ -219,6 +242,16 @@ class JobStore:
                 out["result"] = None
         return out
 
+    @staticmethod
+    def _with_ending(job: dict[str, Any], end: Ending | None, with_result: bool) -> dict[str, Any]:
+        """The job as it ended. `end` is looked up before the row is read, so an end written in between is not missed."""
+        if end is not None:
+            job.update(status=end.fields["status"], error=end.fields.get("error"),
+                       finished_at=_iso(end.fields.get("finished_at")))
+            if with_result:
+                job["result"] = end.fields.get("result")
+        return job
+
     def create(self, user_id: str, request: dict[str, Any], *, origin: str = "api", job_id: str | None = None, run_id: str | None = None) -> dict[str, Any]:
         now = time.time()
         jid = job_id or new_job_id()
@@ -237,15 +270,16 @@ class JobStore:
     def get(self, job_id: str, user_id: str | None = None, with_result: bool = True) -> dict[str, Any] | None:
         if not JOB_ID_RE.match(job_id or ""):
             return None
+        columns, end = _COLUMNS + (", result_json" if with_result else ""), self.unsaved.get(job_id)
         with self._connect() as conn:
             if user_id is None:
-                row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+                row = conn.execute(f"SELECT {columns} FROM jobs WHERE id = ?", (job_id,)).fetchone()
             else:
-                row = conn.execute("SELECT * FROM jobs WHERE id = ? AND user_id = ?", (job_id, user_id)).fetchone()
-        return self._row(row, with_result) if row is not None else None
+                row = conn.execute(f"SELECT {columns} FROM jobs WHERE id = ? AND user_id = ?", (job_id, user_id)).fetchone()
+        return self._with_ending(self._row(row, with_result), end, with_result) if row is not None else None
 
     def list(self, user_id: str, limit: int = 50, status: str | None = None, thread_id: str | None = None) -> builtins.list[dict[str, Any]]:
-        sql, args = "SELECT * FROM jobs WHERE user_id = ?", [user_id]
+        sql, args = f"SELECT {_COLUMNS} FROM jobs WHERE user_id = ?", [user_id]
         if status:
             sql += " AND status = ?"
             args.append(status)
@@ -254,9 +288,11 @@ class JobStore:
             args.append(thread_id)
         sql += " ORDER BY created_at DESC LIMIT ?"
         args.append(max(1, min(500, int(limit))))
+        ends = dict(self.unsaved)
         with self._connect() as conn:
             rows = conn.execute(sql, args).fetchall()
-        return [self._row(r, with_result=False) for r in rows]
+        jobs = [self._with_ending(self._row(r, with_result=False), ends.get(r["id"]), False) for r in rows]
+        return [j for j in jobs if not status or j["status"] == status]
 
     def ids_with_status(self, statuses: builtins.list[str]) -> builtins.list[str]:
         marks = ",".join("?" for _ in statuses)
@@ -265,13 +301,15 @@ class JobStore:
         return [r["id"] for r in rows]
 
     def count_active(self, user_id: str) -> int:
-        marks = ",".join("?" for _ in ACTIVE)
+        marks, ended = ",".join("?" for _ in ACTIVE), set(self.unsaved)
         with self._connect() as conn:
-            row = conn.execute(f"SELECT COUNT(*) AS n FROM jobs WHERE user_id = ? AND status IN ({marks})", (user_id, *ACTIVE)).fetchone()
-        return int(row["n"] or 0)
+            rows = conn.execute(f"SELECT id FROM jobs WHERE user_id = ? AND status IN ({marks})", (user_id, *ACTIVE)).fetchall()
+        return sum(r["id"] not in ended for r in rows)
 
-    def update(self, job_id: str, *, expect: builtins.list[str] | None = None, **fields: Any) -> bool:
-        """Set fields (status, result, error, run_id, started_at, finished_at, attempts_inc); expect guards the old status."""
+    def update(self, job_id: str, *, expect: builtins.list[str] | None = None,
+               events: Sequence[tuple[int, dict[str, Any]]] = (), **fields: Any) -> bool:
+        """Set fields (status, result, error, run_id, started_at, finished_at, attempts_inc); expect guards the old status.
+        `events` (number, event) are added in the same transaction: both are written, or nothing is."""
         sets, args = ["updated_at = ?"], [time.time()]
         for key, value in fields.items():
             if key == "result":
@@ -289,7 +327,11 @@ class JobStore:
             sql += f" AND status IN ({','.join('?' for _ in expect)})"
             args.extend(expect)
         with self._connect() as conn:
-            return conn.execute(sql, args).rowcount > 0
+            changed = conn.execute(sql, args).rowcount > 0
+            if changed:
+                for seq, event in events:
+                    self._insert_event(conn, job_id, seq, event)
+        return changed
 
     def delete(self, job_id: str, user_id: str) -> bool:
         with self._connect() as conn:
@@ -322,8 +364,15 @@ class JobStore:
         return len(ids)
 
     def mark_interrupted(self) -> int:
-        """Startup recovery: jobs a previous process left running cannot still be running."""
+        """Startup recovery: jobs a previous process left running cannot still be running. A step of a research project
+        that was still waiting is dropped, because its project submits a new one when it goes on."""
         with self._connect() as conn:
+            conn.execute(
+                "UPDATE jobs SET status = 'cancelled', updated_at = ?, finished_at = ?, "
+                "error = 'The server restarted before this step began; its research project starts it again.' "
+                "WHERE status = 'queued' AND origin = 'campaign'",
+                (time.time(), time.time()),
+            )
             return conn.execute(
                 "UPDATE jobs SET status = 'interrupted', updated_at = ?, error = COALESCE(error, 'The server restarted while the job was running.') "
                 "WHERE status IN ('running', 'waiting_approval')",
@@ -332,6 +381,9 @@ class JobStore:
 
     # Event log ------------------------------------------------------------------------------------------------
     def last_seq(self, job_id: str) -> int:
+        end = self.unsaved.get(job_id)
+        if end is not None:
+            return end.events[-1][0]
         with self._connect() as conn:
             row = conn.execute("SELECT MAX(seq) AS s FROM job_events WHERE job_id = ?", (job_id,)).fetchone()
         return int(row["s"] or 0)
@@ -345,14 +397,19 @@ class JobStore:
             ).fetchone()
         return int(row["s"] or 0)
 
+    @staticmethod
+    def _insert_event(conn: sqlite3.Connection, job_id: str, seq: int, event: dict[str, Any]) -> None:
+        conn.execute(
+            "INSERT INTO job_events (job_id, seq, type, event_json, created_at) VALUES (?, ?, ?, ?, ?)",
+            (job_id, seq, str(event.get("type", ""))[:40], dumps(event), time.time()),
+        )
+
     def append_event(self, job_id: str, seq: int, event: dict[str, Any]) -> None:
         with self._connect() as conn:
-            conn.execute(
-                "INSERT INTO job_events (job_id, seq, type, event_json, created_at) VALUES (?, ?, ?, ?, ?)",
-                (job_id, seq, str(event.get("type", ""))[:40], dumps(event), time.time()),
-            )
+            self._insert_event(conn, job_id, seq, event)
 
     def events(self, job_id: str, after: int = 0, limit: int = 1000) -> builtins.list[dict[str, Any]]:
+        end = self.unsaved.get(job_id)  # before the read: what is written meanwhile is in one of the two
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT seq, event_json FROM job_events WHERE job_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?",
@@ -366,6 +423,9 @@ class JobStore:
                 continue
             ev["seq"] = int(r["seq"])
             out.append(ev)
+        if end is not None and len(rows) < limit:
+            last = max([int(after), *(ev["seq"] for ev in out)])
+            out += [{**ev, "seq": seq} for seq, ev in end.events if seq > last]
         return out
 
 
@@ -430,6 +490,8 @@ class JobManager:
         self._signals: dict[str, asyncio.Event] = {}
         self._seq: dict[str, int] = {}
         self._secrets: dict[str, dict[str, Any]] = {}
+        self._end_lock = threading.Lock()
+        self._savers: set[asyncio.Task[None]] = set()
         # Jobs deleted while queued or running: their task may still emit events, which are dropped. An id leaves the
         # set when its task ends, so the set holds at most the jobs in flight.
         self._deleted: set = set()
@@ -438,6 +500,11 @@ class JobManager:
             logger.info("Marked %d job(s) interrupted after a restart", self.recovered)
 
     # Workers ------------------------------------------------------------------------------------------------
+    def run_waiting(self) -> None:
+        """After a start of the server: the jobs that were still waiting run now, not with the next one submitted."""
+        if self.store.ids_with_status(["queued"]):
+            self._ensure_started()
+
     def _ensure_started(self) -> None:
         loop = asyncio.get_running_loop()
         if self._loop is loop and self._workers and not all(w.done() for w in self._workers):
@@ -508,7 +575,73 @@ class JobManager:
         return seq
 
     def _status_event(self, job_id: str, status: str, **extra: Any) -> None:
-        self._append(job_id, {"type": "job", "job_id": job_id, "status": status, **extra})
+        self._note(job_id, {"type": "job", "job_id": job_id, "status": status, **extra})
+
+    def _note(self, job_id: str, event: dict[str, Any]) -> None:
+        """An event the job can do without: when it cannot be written, the work goes on."""
+        try:
+            self._append(job_id, event)
+        except (sqlite3.Error, OSError) as exc:
+            logger.warning("Job %s: an event could not be written: %s", job_id, exc)
+
+    # The end of a job ---------------------------------------------------------------------------------------
+    def _end(self, job_id: str, run_id: str, final_event: dict[str, Any], **fields: Any) -> None:
+        """Write how a job ended, its row together with its last events, so a client that stops at "done" reads the final
+        status. When that fails, the end is kept in memory and written later."""
+        if job_id in self._deleted:
+            return
+        events = [{"type": "job", "job_id": job_id, "status": fields["status"], "run_id": run_id}, final_event]
+        with self._lock:
+            seq = self._seq.pop(job_id, None)  # finished: the store knows the last number, and a server runs for months
+        if seq is None:
+            try:
+                seq = self.store.last_seq(job_id)
+            except (sqlite3.Error, OSError):
+                seq = int(time.time())  # any number after the ones that cannot be read
+        self.store.unsaved[job_id] = Ending(fields, [(seq + i, ev) for i, ev in enumerate(events, 1)])
+        problem = self._write_end(job_id)
+        self._notify(job_id)
+        if problem is not None:
+            logger.error("Job %s ended (%s) but could not be saved: %s", job_id, fields["status"], problem)
+            task = asyncio.get_running_loop().create_task(self._save_later(job_id), name=f"tribos-job-save-{job_id}")
+            self._savers.add(task)
+            task.add_done_callback(self._savers.discard)
+
+    def _write_end(self, job_id: str) -> Exception | None:
+        """Write a kept end; what went wrong, or None when nothing is left to write."""
+        with self._end_lock:
+            end = self.store.unsaved.get(job_id)
+            if end is None:
+                return None
+            try:
+                self.store.update(job_id, events=end.events, **end.fields)
+            except Exception as exc:  # noqa: BLE001 - whatever it is, the job must not read "running" for ever
+                return exc
+            self.store.unsaved.pop(job_id, None)
+            return None
+
+    async def _save_later(self, job_id: str) -> None:
+        problem: Exception | None = None
+        for pause in _SAVE_PAUSES_S:
+            await asyncio.sleep(pause)
+            problem = await asyncio.to_thread(self._write_end, job_id)
+            if problem is None:
+                return
+        end = self.store.unsaved.get(job_id)
+        if end is not None and problem is not None and end.fields.get("result") is not None:
+            # The answer may be too large for what is left. A short record fits sooner, and says what to do.
+            status, error = end.fields["status"], end.fields.get("error")
+            if status == "succeeded":
+                status = "failed"
+                error = (f"The answer was ready but could not be saved: {save_problem(problem)}. When that is solved, resume "
+                         "the job to run it again.")
+            (first, note), (last, _) = end.events
+            self.store.unsaved[job_id] = Ending(
+                {**end.fields, "status": status, "error": error, "result": None},
+                [(first, {**note, "status": status}), (last, {"type": "error", "detail": error or "The job was cancelled."})])
+            self._notify(job_id)
+        while await asyncio.to_thread(self._write_end, job_id) is not None:
+            await asyncio.sleep(_SAVE_PAUSES_S[-1])
 
     # Lifecycle ----------------------------------------------------------------------------------------------
     async def submit(self, user_id: str, request: dict[str, Any], *, api_key: str | None = None, origin: str = "api") -> dict[str, Any]:
@@ -528,9 +661,16 @@ class JobManager:
         return job
 
     async def _execute(self, job_id: str) -> None:
-        job = self.store.get(job_id)
-        if job is None or not self.store.update(job_id, expect=["queued"], status="running", started_at=time.time(), attempts_inc=1, error=None):
-            return  # cancelled or deleted while queued, or already picked up
+        try:
+            job = self.store.get(job_id, with_result=False)
+            if job is None or not self.store.update(job_id, expect=["queued"], status="running", started_at=time.time(), attempts_inc=1, error=None):
+                return  # cancelled or deleted while queued, or already picked up
+        except (sqlite3.Error, OSError) as exc:
+            # The row still says "queued" and nothing has been spent: the job takes its turn again.
+            logger.warning("Job %s could not be started now: %s", job_id, exc)
+            assert self._queue is not None
+            asyncio.get_running_loop().call_later(_SAVE_PAUSES_S[2], self._queue.put_nowait, job_id)
+            return
         user_id = job["user_id"]
         control = create_control(user_id, interactive=self._watchers.get(job_id, 0) > 0, run_id=job["run_id"])
         self._controls[job_id] = control
@@ -560,7 +700,8 @@ class JobManager:
         except asyncio.CancelledError:
             if not control.cancelled:
                 status, error = "interrupted", "The server stopped while the job was running."
-                self.store.update(job_id, status=status, error=error)
+                with contextlib.suppress(sqlite3.Error, OSError):  # the next start marks it as well
+                    self.store.update(job_id, status=status, error=error)
                 self._status_event(job_id, status)
                 raise
             status, error = "cancelled", control.cancel_reason or "cancelled"
@@ -574,11 +715,7 @@ class JobManager:
             self._controls.pop(job_id, None)
             release_control(control.run_id)
             self._secrets.pop(job_id, None)
-        # The row is final before the last events go out, so a client that stops at "done" reads the final status.
-        self.store.update(job_id, status=status, error=error, result=result, finished_at=time.time())
-        self._status_event(job_id, status, run_id=control.run_id)
-        self._append(job_id, final_event)
-        self._seq.pop(job_id, None)  # finished: the store knows the last number, and a server runs for months
+        self._end(job_id, control.run_id, final_event, status=status, error=error, result=result, finished_at=time.time())
 
     def get(self, job_id: str, user_id: str, with_result: bool = True) -> dict[str, Any] | None:
         job = self.store.get(job_id, user_id, with_result=with_result)
@@ -596,15 +733,18 @@ class JobManager:
         job = self.store.get(job_id, user_id, with_result=False)
         if job is None:
             return None
-        if job["status"] in ("queued", "interrupted"):
-            if self.store.update(job_id, expect=["queued", "interrupted"], status="cancelled", error=reason, finished_at=time.time()):
+        control = self._controls.get(job_id)
+        task = self._tasks.get(job_id)
+        idle = ["queued", "interrupted"]
+        if control is None and (task is None or task.done()):
+            idle += ["running", "waiting_approval"]  # nothing works on it any more, so nothing else would end it
+        if job["status"] in idle:
+            if self.store.update(job_id, expect=idle, status="cancelled", error=reason, finished_at=time.time()):
                 self._status_event(job_id, "cancelled")
-                self._append(job_id, {"type": "error", "detail": "The job was cancelled.", "cancelled": True})
+                self._note(job_id, {"type": "error", "detail": "The job was cancelled.", "cancelled": True})
         elif job["status"] in ("running", "waiting_approval"):
-            control = self._controls.get(job_id)
             if control is not None:
                 control.cancel(reason)
-            task = self._tasks.get(job_id)
             framework = (job.get("request") or {}).get("framework") or job.get("framework")
             if task is not None and not task.done():
                 if control is None or not is_agentic(framework):
@@ -619,6 +759,8 @@ class JobManager:
             return None
         if job["status"] not in ("interrupted", "failed", "cancelled"):
             raise JobError(f"Only interrupted, failed or cancelled jobs can be resumed (this one is {job['status']}).", 409)
+        if (problem := self._write_end(job_id)) is not None:
+            raise JobError(f"The job cannot be resumed yet: {save_problem(problem)}.", 507)
         self._ensure_started()
         if self.store.count_active(user_id) >= self.max_per_user:
             raise JobError(f"You already have {self.max_per_user} jobs queued or running; wait for one to finish.", 429)
@@ -643,7 +785,10 @@ class JobManager:
             self._deleted.add(job_id)
         self._seq.pop(job_id, None)
         self._secrets.pop(job_id, None)
-        return self.store.delete(job_id, user_id)
+        deleted = self.store.delete(job_id, user_id)
+        if deleted:
+            self.store.unsaved.pop(job_id, None)
+        return deleted
 
     # Watching -----------------------------------------------------------------------------------------------
     def attach_watcher(self, job_id: str) -> None:

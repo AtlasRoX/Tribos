@@ -26,6 +26,7 @@ import re
 import socket
 import tempfile
 import threading
+import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -33,7 +34,9 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from ...config.settings import get_str
+from ..files import replace_file
 from ..paths import WORKSPACE_ROOT, data_root
+from ..storage import put_aside, save_problem
 
 logger = logging.getLogger(__name__)
 
@@ -182,6 +185,7 @@ DEFAULT_ORDER = ("meta", *(p.id for p in BUILTIN if p.id != "meta"))
 # --- What the user set up -----------------------------------------------------------------------------------------
 
 _lock = threading.RLock()
+_READ_ATTEMPTS = 10
 _cache: tuple[Path, tuple[int, int] | None, dict[str, Any]] | None = None
 
 
@@ -190,43 +194,90 @@ def store_path() -> Path:
     return (root if root is not None else WORKSPACE_ROOT / ".tribos_providers") / "providers.json"
 
 
-def _load() -> dict[str, Any]:
-    """The stored choices, re-read when the file changed. An unreadable file counts as empty (and is logged)."""
-    global _cache
-    path = store_path()
+def _stamp(path: Path) -> tuple[int, int] | None:
     try:
         stat = path.stat()
-        stamp: tuple[int, int] | None = (stat.st_mtime_ns, stat.st_size)
-    except OSError:
-        stamp = None
+    except FileNotFoundError:
+        return None
+    return (stat.st_mtime_ns, stat.st_size)
+
+
+def _read(path: Path) -> dict[str, Any]:
+    """The stored choices, {} without a file. OSError when it cannot be read now, ValueError when it is damaged."""
+    global _cache
+    for attempt in range(1, _READ_ATTEMPTS + 1):
+        try:
+            stamp = _stamp(path)
+            if _cache is not None and _cache[:2] == (path, stamp):
+                return _cache[2]
+            text = path.read_text(encoding="utf-8") if stamp is not None else "{}"
+            break
+        except OSError:  # a virus scanner or a backup holds the file for a moment
+            if attempt == _READ_ATTEMPTS:
+                raise
+            time.sleep(0.025)
+    raw = json.loads(text)
+    if not isinstance(raw, dict):
+        raise ValueError("the provider settings are not an object")
+    _cache = (path, stamp, raw)
+    return raw
+
+
+def _load() -> dict[str, Any]:
+    """The stored choices, re-read when the file changed. While the file cannot be read, the last ones that could be
+    are used, or none; that is never remembered, so the next call reads it again."""
+    path = store_path()
     with _lock:
-        if _cache is not None and _cache[0] == path and _cache[1] == stamp:
-            return _cache[2]
-        data: dict[str, Any] = {}
-        if stamp is not None:
-            try:
-                raw = json.loads(path.read_text(encoding="utf-8"))
-                data = raw if isinstance(raw, dict) else {}
-            except (OSError, ValueError) as exc:
-                logger.warning("The provider settings could not be read (%s); only the built-in ones are used",
-                               type(exc).__name__)
-        _cache = (path, stamp, data)
-        return data
+        try:
+            return _read(path)
+        except (OSError, ValueError) as exc:
+            known = _cache[2] if _cache is not None and _cache[0] == path and isinstance(exc, OSError) else None
+            logger.warning("The provider settings could not be read (%s); %s", type(exc).__name__,
+                           "only the built-in ones are used" if known is None else "the last known ones are used")
+            return known or {}
+
+
+def _load_to_change() -> dict[str, Any]:
+    """A copy of the stored choices that may be changed and saved. Choices that could not be read are never saved over: the
+    change is refused, and a damaged file is put aside first."""
+    path = store_path()
+    try:
+        return dict(_read(path))
+    except OSError as exc:
+        raise ProviderError("The provider settings could not be read just now, so nothing was changed. Another program "
+                            "may be using the file; try again in a moment.") from exc
+    except ValueError:
+        try:
+            put_aside(path, "AI provider settings")
+        except OSError as exc:
+            raise ProviderError("The file with the provider settings is damaged and could not be put aside, so nothing "
+                                "was changed. Close other programs that may use it and try again.") from exc
+        return {}
 
 
 def _save(data: dict[str, Any]) -> None:
     global _cache
     path = store_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix="providers-", suffix=".tmp")
+    stored = {"version": 1, **data}
+    tmp = None
     try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix="providers-", suffix=".tmp")
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            json.dump({"version": 1, **data}, handle, indent=2, ensure_ascii=False)
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
+            json.dump(stored, handle, indent=2, ensure_ascii=False)
+            handle.flush()
+            os.fsync(handle.fileno())
+        replace_file(tmp, path)
+    except BaseException as exc:
+        if tmp is not None:
+            Path(tmp).unlink(missing_ok=True)
+        if isinstance(exc, OSError):
+            raise ProviderError(f"The provider settings could not be saved: {save_problem(exc)}.") from exc
         raise
-    _cache = None
+    try:
+        _cache = (path, _stamp(path), stored)
+    except OSError:
+        _cache = None
 
 
 def custom_key_env(provider_id: str) -> str:
@@ -345,7 +396,7 @@ def add_provider(name: str, base_url: str, models: Iterable[str] = (), needs_key
     if not re.match(r"[a-z]", slug) or len(slug) < 2:
         slug = f"ai-{slug}".rstrip("-")
     with _lock:
-        data = dict(_load())
+        data = _load_to_change()
         custom = [e for e in data.get("custom") or [] if _custom(e) is not None]
         if len(custom) >= MAX_CUSTOM_PROVIDERS:
             raise ProviderError("There are too many added providers; remove one first.")
@@ -365,7 +416,7 @@ def set_models(provider_id: str, models: Iterable[str]) -> Provider:
     get_provider(provider_id)
     picked = _clean_models(models)
     with _lock:
-        data = dict(_load())
+        data = _load_to_change()
         chosen = dict(data.get("models") or {})
         chosen.pop(provider_id, None)
         if picked:
@@ -379,7 +430,7 @@ def remove_provider(provider_id: str) -> None:
     if not get_provider(provider_id).custom:
         raise ProviderError("Built-in providers cannot be removed; remove their key instead.")
     with _lock:
-        data = dict(_load())
+        data = _load_to_change()
         data["custom"] = [e for e in data.get("custom") or [] if not (isinstance(e, dict) and e.get("id") == provider_id)]
         data["models"] = {k: v for k, v in (data.get("models") or {}).items() if k != provider_id}
         _save(data)

@@ -213,7 +213,8 @@ The host-to-container channel is split in three, each with its own trust level:
 Only `/out` is writable by the container's uid, and it is a fresh directory inside the run's own temporary
 tree, removed with the run.
 
-In `auto` mode both probes are cached. When the subprocess backend is used because neither kind of isolation was
+In `auto` mode both probes are cached. An AppContainer probe that did not come to an answer (a timeout, too little
+memory) counts as "not available" for now and is made again after a pause of at least 30 seconds. When the subprocess backend is used because neither kind of isolation was
 available, the run is still bounded by the in-process limits — but it is **not** an OS-level boundary, and in
 production it should not be relied on.
 
@@ -255,7 +256,8 @@ What it does not do:
 - The code can read what Windows opens to every app container and to all users: most of `C:\Windows` and
   `C:\Program Files`, and machine-wide settings in `HKEY_LOCAL_MACHINE`. It can list the names of open pipes.
 - It shares the kernel with the user. A hole in the Windows kernel is a way out; a virtual machine is stronger.
-- The write budget is not enforced by Windows. Native code can fill the disk until the run ends.
+- The write budget is not enforced by Windows. Native code can fill the disk until the run ends. The copies of the
+  input files do not count as written.
 - The network block is the work of the Windows Filtering Platform. If a machine does not enforce it, the probe finds the
   network reachable and the backend is unavailable.
 - SageMath does not run in it.
@@ -306,7 +308,7 @@ The server-wide ceilings (all in the `Code sandbox` group of the settings regist
 | `TRIBOS_SANDBOX_MAX_DISK_MB` | 256 | Write budget of one run, MB (16–4096). |
 | `TRIBOS_SANDBOX_MAX_PROCESSES` | 64 | Process-count cap of one run (1–512). |
 | `TRIBOS_SANDBOX_MAX_CONCURRENCY` | 2 | How many sandboxed executions may run at once (1–32). |
-| `TRIBOS_SANDBOX_MAX_RESULT_BYTES` | 3000000 | Aggregate cap on one run's result payload (result, tables, figures), bytes. |
+| `TRIBOS_SANDBOX_MAX_RESULT_BYTES` | 3000000 | Aggregate cap on one run's result payload (result, tables, figures), bytes. Above it, SVG copies are left out first, then figures, then tables, with a note; the run fails only when the result alone is too large. |
 | `TRIBOS_SANDBOX_MAX_FIGURES` | 6 | Maximum number of Matplotlib figures captured from one run. |
 | `TRIBOS_SANDBOX_BACKEND` | `auto` | `auto`, `subprocess`, `container` or `appcontainer`. |
 | `TRIBOS_SANDBOX_IMAGE` | `tribos-sandbox:local` | The container image to run code in. Pin by digest in production. |
