@@ -152,7 +152,7 @@ def _equivalent(a: sp.Expr, b: sp.Expr) -> bool | None:
         x, y = E._num(a, {}), E._num(b, {})
         return None if x is None or y is None else bool(abs(x - y) <= 1e-12 * max(1.0, abs(x)))
     try:
-        ok, method = E._zero_check(a - b, "equivalence")
+        ok, method = E._zero_check(a - b, "equivalence", (a, b))
         if ok:
             return True
         return False if method.startswith("numeric counterexample") or method.startswith("symbolic") else None
@@ -254,10 +254,12 @@ def _verify_solve(spec: ProblemSpec, tool: str, args: dict[str, Any], data: dict
         var = str(data.get("variable") or spec.variable or "x")
         sols = [{var: str(r)} for r in data.get("roots") or []]
     else:
-        sols = [dict(s) for s in data.get("solutions") or []]
+        sols = [dict(s) for s in [*(data.get("solutions") or []), *(data.get("domain_undecided") or [])]]
 
     admissible: list[dict[str, str]] = []
     rejected: list[str] = []
+    open_values: list[str] = []  # whether they lie in the domain depends on the other quantities
+    for_positive: set[str] = set()  # the quantities for whose positive values alone a solution is shown to hold
     all_satisfy = True
     for sol in sols:
         try:
@@ -270,6 +272,12 @@ def _verify_solve(spec: ProblemSpec, tool: str, args: dict[str, Any], data: dict
             scale = 1.0
             by_symbol = _by_name(res, values)
             zero = True if E._is_root_of(res, by_symbol) else _num_zero(res.subs(by_symbol), scale)
+            if zero is not True and res.has(sp.Pow) and (given := res.free_symbols - {*by_symbol}):
+                # L = T^2*g/(4*pi^2) solves T = 2*pi*sqrt(L/g) for the T of a pendulum, and not for a negative one
+                positive = {s: sp.Symbol(s.name, positive=True) for s in given}
+                zero = _num_zero(res.subs(by_symbol).subs(positive), scale)
+                if zero is True:
+                    for_positive.update(s.name for s in given)
             if zero is not True:
                 ok_all = False
         if not ok_all:
@@ -278,7 +286,9 @@ def _verify_solve(spec: ProblemSpec, tool: str, args: dict[str, Any], data: dict
             continue
         reasons = []
         for name, val in values.items():
-            if spec.domain == "real" and not E._is_real_value(val):
+            if val.free_symbols and spec.domain != "complex":
+                open_values.append(f"{name} = {val}")
+            elif spec.domain == "real" and not E._is_real_value(val):
                 reasons.append(f"{name} = {val} is not real")
             flag = spec.assumptions.get(name, "")
             num = E._num(val, {})
@@ -286,6 +296,8 @@ def _verify_solve(spec: ProblemSpec, tool: str, args: dict[str, Any], data: dict
                 reasons.append(f"{name} = {val} violates {name} > 0")
             if num is not None and "nonnegative" in flag and not (abs(num.imag) < 1e-12 and num.real >= 0):
                 reasons.append(f"{name} = {val} violates {name} >= 0")
+            if num is None and ("positive" in flag or "nonnegative" in flag) and _never_positive(val):
+                reasons.append(f"{name} = {val} is never positive")
             if "integer" in flag and val.is_integer is False:
                 reasons.append(f"{name} = {val} is not an integer")
         if reasons:
@@ -338,6 +350,13 @@ def _verify_solve(spec: ProblemSpec, tool: str, args: dict[str, Any], data: dict
         if ok is None:
             complete = False
             unc.append("completeness of the system's solution list could not be established")
+
+    if for_positive:
+        complete = False
+        unc.append(f"shown for positive {', '.join(sorted(for_positive))}")
+    if open_values and complete:
+        complete = False
+        unc.append(f"whether {', '.join(dict.fromkeys(open_values))} meets the stated domain depends on the other quantities")
 
     var_names = sorted(var_names_of(admissible))
     # The answer is the solution set itself (audit I31): an empty list of isolated roots next to an infinite family is
@@ -440,6 +459,19 @@ def _domain_set(spec: ProblemSpec, name: str | None) -> sp.Set | None:
     return sp.S.Reals if spec.domain == "real" else sp.S.Complexes
 
 
+def _never_positive(value: sp.Expr) -> bool:
+    """Whether a value with other quantities in it, such as -sqrt(A/pi), is negative wherever it is real, at sample values."""
+    found = 0
+    for shift, sign in enumerate((1, 1, 1, -1, -1, -1)):
+        point = {s: sign * v for s, v in E._fix_parameters(value.free_symbols).items()}
+        got = E._num(value, {s: v * (1 + shift) for s, v in point.items()})
+        if got is not None and abs(got.imag) < 1e-12:
+            if got.real >= 0:
+                return False
+            found += 1
+    return found > 1
+
+
 def _distinct(values: list[sp.Expr]) -> list[sp.Expr]:
     out: list[sp.Expr] = []
     for v in values:
@@ -486,6 +518,8 @@ def _completeness(res: sp.Expr, spec: ProblemSpec, admissible: list[dict[str, st
             sset = sp.solveset(res.subs(sym, real), real, domain=domain)
         except Exception:  # noqa: BLE001
             return None, "solveset failed", None
+    if isinstance(sset, sp.Complement) and isinstance(sset.args[0], sp.FiniteSet) and res.free_symbols - {sym}:
+        sset = sset.args[0]  # {k/omega^2} without 0: the other quantities decide about the excluded point
     if isinstance(sset, sp.FiniteSet) or sset is sp.S.EmptySet:
         members = list(sset) if isinstance(sset, sp.FiniteSet) else []
         missing = [m for m in members if not any(_equivalent(m, f) for f in found)]
@@ -494,6 +528,8 @@ def _completeness(res: sp.Expr, spec: ProblemSpec, admissible: list[dict[str, st
         return False, f"missing {missing}", None
     if isinstance(sset, sp.ConditionSet):
         return None, "solveset returned a condition set", None
+    if res.free_symbols - {sym} and domain is not sp.S.Complexes:
+        return None, f"whether each solution lies in {domain} depends on the other quantities", None
     # An infinite set is checked without solveset (audit I32): the numerator of the equation over one denominator must
     # vanish identically, and the set must be the domain minus exactly the points where a written denominator is zero.
     ok, detail = _infinite_set_check(res, spec, sym, domain, sset)
@@ -618,7 +654,7 @@ def _verify_calculus(spec: ProblemSpec, args: dict[str, Any], data: dict[str, An
         passed = E._check_derivative(original, result, var, int(args.get("order") or spec.order or 1))
         detail = "numerical derivative of the original expression at sample points"
     elif op == "integrate" and args.get("lower") is None:
-        passed, detail = E._zero_check(sp.diff(result, var) - original, "derivative of the result equals the original integrand")
+        passed, detail = E._zero_check(sp.diff(result, var) - original, "derivative of the result equals the original integrand", (original,))
     elif op == "integrate":
         low, up = _expr(spec.lower or args.get("lower"), None, {var_name: var}), _expr(spec.upper or args.get("upper"), None, {var_name: var})
         params = E._fix_parameters(original.free_symbols | low.free_symbols | up.free_symbols, var)
@@ -632,7 +668,7 @@ def _verify_calculus(spec: ProblemSpec, args: dict[str, Any], data: dict[str, An
         direction = "+-"
         if len(pt_text) > 1 and pt_text.endswith("+"):
             direction, pt_text = "+", pt_text[:-1]
-        elif len(pt_text) > 1 and pt_text.endswith("-") and not pt_text.startswith("-"):
+        elif len(pt_text) > 1 and pt_text.endswith("-"):
             direction, pt_text = "-", pt_text[:-1]
         passed = E._check_limit(original, var, _expr(pt_text, None, {var_name: var}), direction, result)
         detail = "the original expression evaluated ever closer to the limit point"
@@ -644,6 +680,7 @@ def _verify_calculus(spec: ProblemSpec, args: dict[str, Any], data: dict[str, An
     elif op == "sum":
         low, up = _expr(spec.lower or args.get("lower") or "1", None, {var_name: var}), _expr(spec.upper or args.get("upper") or "n", None, {var_name: var})
         passed, detail = E._check_sum(original, var, low, up, result)
+        passed = None if detail == "not checked" else passed
     checks.append(Check(f"independent {op} check", passed, 2, detail))
     answer = {"text": result_text, "latex": sp.latex(result) if condition else data.get("latex", ""), "numeric_value": data.get("numeric_value")}
     if condition:
@@ -838,6 +875,19 @@ def _verify_linalg(spec: ProblemSpec, args: dict[str, Any], data: dict[str, Any]
     return _finish(checks, unc, {"text": text, "latex": data.get("latex", ""), "result": res})
 
 
+def _with_definitions(text: str, spec: ProblemSpec) -> str:
+    """The text with the functions that the question defines replaced by their formulas, or as it is without any."""
+    from .definitions import evaluate, parse_definitions, parse_with_definitions
+
+    defs, _, _ = parse_definitions(spec.text) if spec.text else ([], None, None)
+    if not any(re.search(rf"(?<![\w.]){re.escape(d['name'])}\s*\(", text) for d in defs):
+        return text
+    try:
+        return str(evaluate(parse_with_definitions(text, defs), defs))
+    except Exception:  # noqa: BLE001 - a formula in cases has no single form
+        return text
+
+
 def _verify_identity(spec: ProblemSpec, args: dict[str, Any], data: dict[str, Any]) -> Verdict:
     checks: list[Check] = []
     unc: list[str] = []
@@ -861,10 +911,11 @@ def _verify_identity(spec: ProblemSpec, args: dict[str, Any], data: dict[str, An
         if claim_task and claim_task.get("lhs") is not None and claim_task.get("rhs") is not None:
             lhs_t, rhs_t = str(claim_task.get("lhs")), str(claim_task.get("rhs"))
 
-    defs = None
-    if spec.text:
-        from .definitions import parse_definitions
-        defs, _, _ = parse_definitions(spec.text)
+    # f(x) of the question is its formula, never f times x.
+    stated_as = f"{lhs_t} = {rhs_t}"
+    if lhs_t is not None and rhs_t is not None:
+        lhs_t, rhs_t = _with_definitions(lhs_t, spec), _with_definitions(rhs_t, spec)
+    args = {**args, **{side: _with_definitions(str(args[side]), spec) for side in ("lhs", "rhs") if args.get(side) is not None}}
 
     if lhs_t is not None and rhs_t is not None:
         try:
@@ -872,46 +923,26 @@ def _verify_identity(spec: ProblemSpec, args: dict[str, Any], data: dict[str, An
             orig_diff = _expr(lhs_t) - _expr(rhs_t)
             same = _equivalent(tool_diff, orig_diff)
             same = bool(same) or _proportional(tool_diff, orig_diff)
-            if not same and defs:
-                from .definitions import evaluate, parse_with_definitions
-
-                try:
-                    orig_eval = evaluate(parse_with_definitions(f"({lhs_t}) - ({rhs_t})", defs), defs)
-                    tool_eval = evaluate(parse_with_definitions(f"({args.get('lhs')}) - ({args.get('rhs')})", defs), defs)
-                    same = bool(_equivalent(tool_eval, orig_eval) or sp.simplify(tool_eval - orig_eval) == 0)
-                except Exception:
-                    pass
         except ValueError:
             same = False
         checks.append(Check("identity matches the problem", same, 1))
     else:
         lhs_t, rhs_t = str(args.get("lhs")), str(args.get("rhs"))
+        stated_as = f"{lhs_t} = {rhs_t}"
     claimed = bool(data.get("equivalent"))
     assumptions = spec.assumptions or args.get("assumptions") or None
     if claimed:
-        diff = _expr(lhs_t, spec) - _expr(rhs_t, spec)
-        exact = E._is_symbolic_zero(diff)
+        stated = {n: s for n, s in _letters(spec).items()}
+        exact = E._is_symbolic_zero(E.exact_decimals(lhs_t, assumptions, stated)[0] - E.exact_decimals(rhs_t, assumptions, stated)[0])
         if not exact:
-            tool_diff = _expr(args.get("lhs")) - _expr(args.get("rhs"))
-            exact = E._is_symbolic_zero(tool_diff)
-            if not exact and defs:
-                from .definitions import evaluate, parse_with_definitions
-
-                try:
-                    diff_eval = evaluate(parse_with_definitions(f"({args.get('lhs')}) - ({args.get('rhs')})", defs), defs)
-                    exact = E._is_symbolic_zero(diff_eval)
-                    if not exact:
-                        orig_eval = evaluate(parse_with_definitions(f"({lhs_t}) - ({rhs_t})", defs), defs)
-                        exact = E._is_symbolic_zero(orig_eval)
-                except Exception:
-                    pass
+            exact = E._is_symbolic_zero(E.exact_decimals(args.get("lhs"))[0] - E.exact_decimals(args.get("rhs"))[0])
         if exact:
             checks.append(Check("lhs - rhs simplifies to 0", True, 2, "symbolic proof"))
         else:
             again = E.axiom_verify_identity(lhs_t, rhs_t, assumptions=assumptions, num_points=24)
             checks.append(Check("numerical agreement at 24 fresh points", again["equivalent"], 2, again["evidence"]))
             unc.append("equivalence is supported numerically, not proven symbolically")
-        text = f"{lhs_t} = {rhs_t} is an identity" + (f" (for {assumptions})" if assumptions else "")
+        text = f"{stated_as} is an identity" + (f" (for {assumptions})" if assumptions else "")
     else:
         ce = data.get("counterexample")
         if ce is None:
@@ -944,12 +975,13 @@ def _verify_identity(spec: ProblemSpec, args: dict[str, Any], data: dict[str, An
             else:
                 checks.append(Check("counterexample in problem domain", True, 1))
 
-            lhs_e, rhs_e = _expr(lhs_t, spec), _expr(rhs_t, spec)
-            dl, dr = E._num(lhs_e.subs(_by_name(lhs_e, values)), {}), E._num(rhs_e.subs(_by_name(rhs_e, values)), {})
-            num_ok = dl is not None and dr is not None and abs(dl - dr) > 1e-9 * max(1.0, abs(dl), abs(dr))
+            (lhs_e, lhs_rounded), (rhs_e, rhs_rounded) = (E.exact_decimals(t, spec.assumptions or None, _letters(spec)) for t in (lhs_t, rhs_t))
+            lhs_e, rhs_e = lhs_e.subs(_by_name(lhs_e, values)), rhs_e.subs(_by_name(rhs_e, values))
+            dl, dr = E._num(lhs_e, {}), E._num(rhs_e, {})
+            num_ok = dl is not None and dr is not None and E._is_zero_at(lhs_e - rhs_e, {}, (lhs_e, rhs_e), rounded=lhs_rounded or rhs_rounded)[0] is False
             ok = in_dom and num_ok
             checks.append(Check("counterexample re-evaluated on the original sides", ok, 2, f"at {ce}: {dl} vs {dr}"))
-            text = f"{lhs_t} = {rhs_t} is NOT an identity: fails at {ce}"
+            text = f"{stated_as} is NOT an identity: " + (f"fails at {ce}" if ce else "the two sides are different numbers")
             if data.get("holds_on_positive_reals"):
                 text += " (it does hold for positive real values)"
     return _finish(checks, unc, {"text": text, "equivalent": claimed, "counterexample": data.get("counterexample")})

@@ -50,6 +50,8 @@ _NOTATION_NAMES = frozenset({"P", "E"})
 _REL_OPS = {"<=": sp.Le, ">=": sp.Ge, "!=": sp.Ne, "<": sp.Lt, ">": sp.Gt, "=": sp.Eq}
 _UNICODE_REL = {"≤": "<=", "≥": ">=", "≠": "!=", "⩽": "<=", "⩾": ">="}
 _NUMBER = r"[-+]?\d+(?:\.\d+)?(?:/\d+)?"
+# The same where a sentence gives a name its value: not the 2 of "x = 2*pi", which is another number.
+_WHOLE_NUMBER = rf"{_NUMBER}(?![\w(]|\s*[*/^+]|\s*-\s*[\w(]|\.\d)"
 
 
 class DefinitionError(ValueError):
@@ -232,6 +234,19 @@ def in_domain(value: sp.Expr, domain: str) -> bool | None:
         if any(sp.simplify(value - ex) == 0 for ex in excluded):
             return False
         return True
+    if domain.startswith(("[", "(")):  # a stated interval as the solver reads it, "[0, 2*pi)"
+        from .engine import _parse_interval_domain
+
+        try:
+            interval = _parse_interval_domain(domain)
+        except ValueError:
+            interval = None
+        if interval is None:
+            return None
+        if value.has(sp.Float) and value.is_real:  # a root found in decimals at the edge of a closed interval
+            value = next((e for e in (interval.start, interval.end) if abs(sp.N(value - e)) < 1e-9 * (1 + abs(sp.N(e)))), value)
+        inside = interval.contains(value)
+        return bool(inside) if inside in (sp.true, sp.false) else None
     if domain.startswith("interval:"):
         m = _INTERVAL_RE.match(domain[len("interval:"):])
         if not m:
@@ -314,7 +329,7 @@ def parse_condition(text: str, param: str) -> tuple[str, str | None] | None:
         return "even", dom
     if re.search(r"\bodd\b", low):
         return "odd", dom
-    m = re.search(rf"\b([a-z])\s*(<=|>=|!=|<|>|=)\s*({_NUMBER})\b", low)
+    m = re.search(rf"\b([a-z])\s*(<=|>=|!=|<|>|=)\s*({_WHOLE_NUMBER})", low)
     if m and m.group(1) == param:
         return f"{param} {m.group(2)} {m.group(3)}", dom
     m = re.search(r"\b([a-z])\s+(?:is\s+)?(positive|negative|nonzero|non-zero|zero|nonnegative|non-negative)\b", low)
@@ -616,7 +631,7 @@ def singular_points(expr_text: str, variable: str) -> list[sp.Expr]:
 # Task parsing ----------------------------------------------------------------------------------------------------------
 
 # "Case A: n = 40." / "(b) x = 3, y = 4;" -- inline, because normalisation joins the question into one line.
-_BINDINGS = rf"(?:[A-Za-z]\w*\s*=\s*{_NUMBER}\s*(?:,|and)?\s*)+?"
+_BINDINGS = rf"(?:[A-Za-z]\w*\s*=\s*{_WHOLE_NUMBER}\s*(?:,|and)?\s*)+?"
 _CASE_RE = re.compile(
     rf"(?:\b(?P<word>[Cc]ase)\s+\(?(?P<label>[A-Za-z0-9]{{1,3}})\)?\s*[:.)]|(?:^|(?<=[\s:;]))\((?P<plabel>[A-Za-z0-9]{{1,3}})\))"
     rf"\s*(?P<bindings>{_BINDINGS})(?=\.\s|\.$|;|$|\s*\b[Cc]ase\b|\s*\([A-Za-z0-9]{{1,3}}\))")
@@ -829,7 +844,7 @@ def _independent_case_tasks(text: str, defs: list[dict[str, Any]]) -> list[dict[
     if not sym_names:
         return []
 
-    raw_pairs = re.findall(rf"([A-Za-z]\w*)\s*=\s*({_NUMBER})", text)
+    raw_pairs = re.findall(rf"([A-Za-z]\w*)\s*=\s*({_WHOLE_NUMBER})", text)
     relevant = [(v, val) for v, val in raw_pairs if v in sym_names]
     if len(relevant) < 2:
         return []
@@ -856,11 +871,21 @@ def _independent_case_tasks(text: str, defs: list[dict[str, Any]]) -> list[dict[
     return tasks
 
 
+# A value without a space in it: 3, 1e-3, pi/2, 2*pi, sqrt(2)/2. Whether it is a number is checked where it is used.
+_VALUE = rf"(?:{_WHOLE_NUMBER}|[-+]?[\w.()*/^+-]*[\w)](?!\s*[*/^+(]|\s*-\s*[\w(]))"
 _SUBSTITUTION_RE = re.compile(
     rf"(?i)\b(?:evaluate|compute|calculate|find|determine|work\s+out)\s+(?:the\s+value\s+of\s+)?(?P<expr>[^.?;]+?)\s+"
-    rf"(?:for|at|when|with|if|where|given)\s+(?P<bindings>(?:[A-Za-z]\w*\s*=\s*{_NUMBER}\s*(?:,\s*(?:and\s+)?|\s+and\s+)?)+)"
+    rf"(?:for|at|when|with|if|where|given)\s+(?P<bindings>(?:[A-Za-z]\w*\s*=\s*{_VALUE}\s*(?:,\s*(?:and\s+)?|\s+and\s+)?)+)"
     rf"(?:\s+(?:independently|separately|in\s+each\s+case))?\s*(?:[.?;]|$)"
 )
+
+
+def _is_constant(text: str) -> bool:
+    try:
+        value = safe_parse_expr(text)
+    except Exception:  # noqa: BLE001 - a word
+        return False
+    return isinstance(value, sp.Expr) and not value.free_symbols and value.is_finite is True
 
 
 def _substitution_tasks(text: str, defs: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -868,9 +893,11 @@ def _substitution_tasks(text: str, defs: list[dict[str, Any]]) -> list[dict[str,
     tasks = []
     for m in _SUBSTITUTION_RE.finditer(text):
         expr = m.group("expr").strip(" :,")
-        raw_pairs = re.findall(rf"([A-Za-z]\w*)\s*=\s*({_NUMBER})", m.group("bindings"))
-        if not raw_pairs:
+        raw_pairs = re.findall(rf"([A-Za-z]\w*)\s*=\s*({_VALUE})", m.group("bindings"))
+        if not raw_pairs or not all(re.fullmatch(_NUMBER, val) or _is_constant(val) for _, val in raw_pairs):
             continue
+        if _NOT_A_VALUE_RE.search(expr):
+            continue  # "the derivative of |x|" is not the product the*derivative*of*|x|, which is 0 at x = 0
         try:
             parsed = parse_with_definitions(expr, defs)
         except Exception:  # noqa: BLE001
@@ -909,7 +936,9 @@ def parse_quantifier(text: str, stmt_symbols: set[str], defs: list[dict[str, Any
     ["x != 0"])."""
     q = _ascii_rel(text)
     dom = domain_from_words(q)
-    conds = [f"{v} {op} {num}" for v, op, num in re.findall(rf"\b([a-z])\s*(<=|>=|!=|<|>)\s*({_NUMBER})", q)]
+    conds = [f"{v} {op} {num}" for v, op, num in re.findall(rf"\b([a-z])\s*(<=|>=|!=|<|>)\s*({_WHOLE_NUMBER})", q)]
+    if len(conds) < len(re.findall(r"\b[a-z]\s*(?:<=|>=|!=|<|>)\s*[-+]?[\d.]", q)):
+        return None  # "for all x > 2*pi": a condition that is not read in full would be another claim
     names = [n for n in re.findall(r"\b([a-z])\b", q) if n in stmt_symbols]
     var = names[-1] if names else (next(iter(stmt_symbols)) if len(stmt_symbols) == 1 else None)
     if var is None:

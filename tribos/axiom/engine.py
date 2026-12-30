@@ -21,7 +21,8 @@ import numpy as np
 import sympy as sp
 
 from .safe_expr import SAFE_NAMES as _SAFE_LOCALS
-from .safe_expr import TRANSFORMATIONS, check_math_text, parse_math, quantity_letters
+from .safe_expr import EXACT_DECIMALS, MAX_EXPRESSION_LENGTH, TRANSFORMATIONS, check_math_text, parse_math, quantity_letters, refuse_glued_variable, refuse_hidden_variable
+from .safe_expr import _FUNCTION_LIKE, quantities_note
 from .shapes import UnsupportedShapeError, extract_free_symbols, to_sympy_container
 from .solve_domain import solve_domain, unknown_domain
 
@@ -72,9 +73,16 @@ def _build_assumption_symbols(assumptions: dict[str, str] | None) -> dict[str, s
     return out
 
 
-def _check_safe_string(text: str) -> str:
-    """The NFKC-normalised ASCII text, or ValueError (see safe_expr.check_math_text)."""
-    return check_math_text(text)
+def _check_safe_string(text: str, known: Any = ()) -> str:
+    """The NFKC-normalised ASCII text, or ValueError (see safe_expr.check_math_text). LaTeX is rewritten first."""
+    if isinstance(text, str) and re.search(r"\\|[_^]\{", text) and len(text) <= MAX_EXPRESSION_LENGTH:
+        from .problem import normalize_math_text  # imports this module
+
+        plain = normalize_math_text(text)
+        if left := re.search(r"\\[A-Za-z]*", plain):
+            raise ValueError(f"The LaTeX command {left[0]} cannot be read; write the expression as plain text, such as x^2/2.")
+        text = plain
+    return check_math_text(text, known)
 
 
 def safe_parse_expr(
@@ -98,12 +106,12 @@ def safe_parse_expr(
     if isinstance(expression, dict):
         raise UnsupportedShapeError(f"Dictionary is not a valid mathematical expression: {expression!r}")
 
-    cleaned = _check_safe_string(expression)
     env = dict(_SAFE_LOCALS)
     if assumptions:
         env.update(_build_assumption_symbols(assumptions))
     if local_dict:
         env.update(local_dict)
+    cleaned = _check_safe_string(expression, env)
     try:
         parsed = parse_math(cleaned, env, transformations)
         if isinstance(parsed, (tuple, list)):
@@ -121,7 +129,7 @@ def safe_parse_equation(
     assumptions: dict[str, str] | None = None,
 ) -> tuple[sp.Expr, sp.Expr, sp.Basic]:
     """Parse an equation 'LHS = RHS' or expression 'EXPR' (= 0). Returns (lhs, rhs, Eq(lhs, rhs))."""
-    cleaned = _check_safe_string(equation)
+    cleaned = _check_safe_string(equation, {**(assumptions or {}), **(local_dict or {})})
     # Normalize '==' to '=' if present
     cleaned_eq = cleaned.replace("==", "=")
     if "=" in cleaned_eq and not cleaned_eq.startswith("Eq("):
@@ -271,7 +279,7 @@ def _parse_interval_domain(domain: str) -> sp.Interval | None:
         return None
     lo = safe_parse_expr(m.group(2).replace("π", "pi"))
     hi = safe_parse_expr(m.group(3).replace("π", "pi"))
-    if lo.free_symbols or hi.free_symbols or not (lo.is_real and hi.is_real) or bool(hi < lo):
+    if lo.free_symbols or hi.free_symbols or not (lo.is_extended_real and hi.is_extended_real) or bool(hi < lo):
         raise ValueError(f"Invalid interval domain {domain!r}")
     return sp.Interval(lo, hi, left_open=m.group(1) == "(", right_open=m.group(4) == ")")
 
@@ -286,6 +294,10 @@ def _solve_on_interval(eq_list: list[str], residual_exprs: list[sp.Expr], target
     real_sym = sp.Symbol(sym.name, real=True)
     expr = residual_exprs[0].subs(sym, real_sym)
     found = sp.solveset(expr, real_sym, domain=interval)
+    if found.has(sp.ConditionSet):  # an unsolved rest must not be read as "no solutions"
+        raise ValueError(
+            f"No closed form was found for the solutions on {domain_text}. Locate them numerically with axiom_nsolve, "
+            f"lower={float(max(interval.start, -1000)):g} and upper={float(min(interval.end, 1000)):g}.")
     finite = isinstance(found, sp.FiniteSet)
     values = sorted(found, key=lambda v: float(sp.N(v))) if finite else []
     solutions, latex_parts, residuals, ok = [], [], [], True
@@ -361,6 +373,8 @@ def axiom_solve(
 
     def _clean_var(item: str) -> str:
         raw = str(item).strip().strip("$")
+        if re.fullmatch(r"\\?[^\W\d][\w{}₀-₉ₐ-ₜᵢ-ᵥ]*", raw) and not raw.isascii() or raw.startswith("\\"):  # θ, \theta
+            raw = _check_safe_string(raw)
         raw = re.split(r"\\in|>|<|>=|<=|=", raw)[0].strip()
         m = re.search(r"[A-Za-z_]\w*", raw)
         if not m:
@@ -380,6 +394,12 @@ def axiom_solve(
 
     if not target_syms:
         raise ValueError("No variables found to solve for.")
+    whole: list[str] = []
+    for sym in target_syms:
+        if sym not in all_free:
+            refuse_hidden_variable(all_free, sym.name)
+        else:
+            whole += refuse_glued_variable(all_free, sym.name, " ".join(map(str, eq_list)))
 
     interval = _parse_interval_domain(norm_domain)
     if interval is not None:
@@ -491,6 +511,7 @@ def axiom_solve(
         "complete": complete,
         "solution_set": solution_set,
         **({"domain_undecided": undecided} if undecided else {}),
+        **quantities_note(whole),
         "canonical_id": cid,
     }
 
@@ -633,9 +654,51 @@ def _num(expr: sp.Basic, subs: dict[sp.Symbol, Any]) -> complex | None:
     return val if math.isfinite(val.real) and math.isfinite(val.imag) else None
 
 
+# Without a closed form their value comes from a rule with an error of its own, which more digits do not always reduce.
+_UNEVALUATED = (sp.Integral, sp.Sum, sp.Product, sp.Limit, sp.Derivative)
+_SAME_IN_DECIMALS = 1e-12  # relative: numbers with fifteen digits, computed with
+
+
+def _what_is_left(expr: sp.Expr, point: dict[sp.Symbol, Any]) -> Any | None:
+    """|expr| at a point, or exactly 0 when only rounding is left of it; None when it is not a finite number.
+
+    No fixed limit can tell the two apart: G*m/r^2 - G*m/r is 1e-11 and wrong, exp(pi*sqrt(163)) misses an integer by
+    7e-13. A real difference stays what it is with more digits, rounding shrinks with them."""
+    previous = None
+    for digits in (40, 80, 160):
+        try:
+            with mpmath.workdps(30):
+                value = abs(mpmath.mpmathify(expr.evalf(20, subs=point, maxn=digits)))
+        except Exception:  # noqa: BLE001 - no number there
+            return None
+        if not mpmath.isfinite(value):
+            return None
+        if previous is not None and value != 0 and abs(value - previous) <= 1e-6 * value:
+            return value
+        previous = value
+    return mpmath.mpf(0)
+
+
+def _is_zero_at(expr: sp.Expr, point: dict[sp.Symbol, Any], sizes: tuple[sp.Expr, ...] = (), *, rounded: bool | None = None) -> tuple[bool | None, float]:
+    """(whether expr is 0 at a point, its size there). `rounded`: its numbers are rounded, so that what is left is compared
+    with its terms and with the quantities in `sizes`; by default when it has a decimal or an unevaluated integral."""
+    if rounded is None:
+        rounded = expr.has(sp.Float)
+    left = _what_is_left(expr, point)
+    if left is None:
+        return None, 0.0
+    if left != 0 and (rounded or expr.has(*_UNEVALUATED)):
+        terms = [_num(t, point) for t in (*sp.Add.make_args(expr), *(t for s in sizes for t in sp.Add.make_args(s)))]
+        return bool(left <= _SAME_IN_DECIMALS * max((abs(t) for t in terms if t is not None), default=0.0)), float(left)
+    return left == 0, float(left)
+
+
+_MOST_JUMPS = 200
+
+
 def quadrature_points(integrand: sp.Expr, var_sym: sp.Symbol, low: sp.Expr, up: sp.Expr) -> list[sp.Expr]:
     """The bounds, and between them the places a quadrature rule has to know: the kinks of |x - 1|, the poles, the edges
-    of a case, and a narrow bell-shaped peak with its surroundings."""
+    of a case, the jumps of floor, and a narrow peak with its surroundings, bell-shaped or like 1/(x^2 + 1e-10)."""
     kinks: set[sp.Expr] = {sp.denom(sp.together(integrand))}
     kinks |= {f.args[0] for f in integrand.atoms(sp.Abs, sp.sign, sp.Heaviside)}
     kinks |= {r.lhs - r.rhs for r in integrand.atoms(sp.core.relational.Relational)}
@@ -649,11 +712,25 @@ def quadrature_points(integrand: sp.Expr, var_sym: sp.Symbol, low: sp.Expr, up: 
             base = base.args[0] if isinstance(base, sp.Abs) else base
             if base.has(var_sym) and base.is_polynomial(var_sym):
                 try:
-                    found.extend(r for r in sp.Poly(base, var_sym).nroots(n=30) if r.is_real)
+                    roots = sp.Poly(base, var_sym).nroots(n=30)
+                    found.extend(r for r in roots if r.is_real)
+                    for r in roots:  # a pole next to the interval is a peak in it, as wide as the pole is far
+                        width = abs(sp.im(r))
+                        if 0 < width < 1 and (not (low.is_finite and up.is_finite) or width < (up - low) / 20):
+                            found.extend(sp.re(r) + step * width for step in (-1000, -10, 0, 10, 1000))
                 except (sp.PolynomialError, ValueError, mpmath.NoConvergence):
                     pass
         return found
 
+    for step in integrand.atoms(sp.floor, sp.ceiling, sp.Mod):
+        inside = step.args[0] / step.args[1] if isinstance(step, sp.Mod) else step.args[0]
+        if inside.is_polynomial(var_sym) and low.is_finite and up.is_finite:
+            turns = [low, up, *(r for r in sp.Poly(sp.diff(inside, var_sym), var_sym).nroots(n=30) if r.is_real and low < r < up)]
+            reached = [sp.N(inside.subs(var_sym, t), 30) for t in turns]
+            first, last = int(sp.ceiling(min(reached))), int(sp.floor(max(reached)))
+            if last - first > _MOST_JUMPS:
+                raise ValueError(f"{step} jumps more than {_MOST_JUMPS} times between {low} and {up}; integrate over a shorter interval.")
+            kinks |= {inside - k for k in range(first, last + 1)}
     for kink in kinks:
         zeros(kink)
     for exponent in [f.args[0] for f in integrand.atoms(sp.exp)]:
@@ -663,7 +740,7 @@ def quadrature_points(integrand: sp.Expr, var_sym: sp.Symbol, low: sp.Expr, up: 
                 peak, width = -sp.diff(exponent, var_sym).subs(var_sym, 0) / curve, 1 / sp.sqrt(-curve)
                 found += [peak - 12 * width, peak, peak + 12 * width]
     between = sorted({sp.N(z, 30) for z in found if z.is_number and z.is_real and bool(z > low) and bool(z < up)})
-    return [low, *between[:40], up]
+    return [low, *between[:_MOST_JUMPS + 40], up]
 
 
 def diverges_at(f_mp: Any, points: list[sp.Expr]) -> sp.Expr | None:
@@ -752,8 +829,9 @@ def _quad(integrand: sp.Expr, var_sym: sp.Symbol, low: sp.Expr, up: sp.Expr) -> 
     return val if math.isfinite(val.real) and math.isfinite(val.imag) else None
 
 
-def _zero_check(expr: sp.Expr, what: str) -> tuple[bool, str]:
-    """Is expr identically zero? Cheap symbolic normal forms first, then simplify, then generic sample points."""
+def _zero_check(expr: sp.Expr, what: str, sizes: tuple[sp.Expr, ...] = ()) -> tuple[bool, str]:
+    """Is expr identically zero? Cheap symbolic normal forms first, then simplify, then generic sample points. `sizes`: the
+    quantities expr is the difference of, for the rounding of decimals."""
     try:
         if sp.expand(expr) == 0 or sp.cancel(expr) == 0 or sp.simplify(expr) == 0 or sp.trigsimp(sp.simplify(expr)) == 0:
             return True, f"symbolic: {what}"
@@ -763,10 +841,10 @@ def _zero_check(expr: sp.Expr, what: str) -> tuple[bool, str]:
     evaluated = 0
     for offset in range(4):
         pt = {s: sp.Rational(str(_PARAM_VALUES[(i + offset) % len(_PARAM_VALUES)])) for i, s in enumerate(syms)}
-        val = _num(expr, pt)
-        if val is None:
+        zero, _ = _is_zero_at(expr, pt, sizes)
+        if zero is None:
             continue
-        if abs(val) > 1e-12:
+        if not zero:
             return False, f"numeric counterexample: {what} fails"
         evaluated += 1
     if evaluated >= 2:
@@ -791,8 +869,65 @@ def _check_derivative(expr: sp.Expr, result: sp.Expr, var_sym: sp.Symbol, order:
             continue
         if not (math.isfinite(num_d.real) and math.isfinite(num_d.imag)):
             continue
-        return abs(num_d - sym_d) <= 1e-6 * max(1.0, abs(sym_d))
+        # Against its own size: with a floor of 1 every formula in SI constants passed.
+        size = _num(expr.subs(params), {var_sym: sp.Rational(test_x)})
+        return abs(num_d - sym_d) <= 1e-6 * abs(sym_d) + 1e-12 * abs(size or 0.0)
     return False
+
+
+def _far_out(expr: sp.Expr, var_sym: sp.Symbol, at: int) -> Any | None:
+    """expr at a very large number, in floating point: factorial(10**9) as an exact integer, which SymPy makes of it, keeps
+    the processor busy for minutes and cannot be interrupted. None when two precisions disagree or there is no value."""
+    try:
+        f_mp = sp.lambdify(var_sym, expr, modules="mpmath")
+        values = []
+        for digits in (50, 90):
+            with mpmath.workdps(digits):
+                values.append(mpmath.mpmathify(f_mp(mpmath.mpf(at))))
+        rough, fine = values
+        return fine if mpmath.isfinite(fine) and abs(fine - rough) <= 1e-9 * max(abs(fine), mpmath.mpf(10) ** -30) else None
+    except Exception:  # noqa: BLE001 - a function mpmath does not have, or no value there
+        return None
+
+
+def _grows_as_an_integer(expr: sp.Basic) -> bool:
+    """Whether SymPy computes a part of it exactly at an integer, however large: factorial, binomial, fibonacci, gamma."""
+    return any(type(f).__module__.startswith("sympy.functions.combinatorial") or isinstance(f, sp.gamma) for f in expr.atoms(sp.Function))
+
+
+def _in_decimals(result: sp.Expr, source: sp.Expr) -> sp.Expr:
+    """sp.limit works with fractions, and hands 6.6e-34 back as a fraction of two 45-digit integers."""
+    if not source.has(sp.Float):
+        return result
+    return result.replace(lambda e: e.is_Rational and max(abs(e.p), e.q) > 10**9, lambda e: sp.Float(e, 15))
+
+
+def _limit_by_stirling(expr: sp.Expr, var_sym: sp.Symbol) -> sp.Expr | None:
+    """The limit at infinity of a product or quotient with factorials: Stirling's formula in place of each gamma function has the
+    same limit, and takes a tenth of the time. None when a gamma function is part of a sum, where the errors would count, or its
+    argument does not grow. The caller compares the result with the expression itself."""
+    n = sp.Symbol(var_sym.name, positive=True)
+    try:
+        written = expr.subs(var_sym, n).rewrite(sp.gamma)
+        if not written.has(sp.gamma) or written.has(sp.Sum, sp.Integral):
+            return None
+        log = sp.expand_log(sp.log(written), force=True)
+        if log.has(sp.I) or log.free_symbols != {n}:  # (-1)^n * n! has no limit, and the sign of another letter is not known
+            return None
+        gammas = log.atoms(sp.gamma)
+        for g in gammas:
+            z = g.args[0]
+            if z.free_symbols != {n} or not z.is_polynomial(n) or sp.degree(z, n) != 1 or not sp.LC(z, n).is_positive:
+                return None
+        plain = log.replace(
+            lambda e: isinstance(e, sp.log) and e.args[0] in gammas,
+            lambda e: (e.args[0].args[0] - sp.Rational(1, 2)) * sp.log(e.args[0].args[0]) - e.args[0].args[0] + sp.log(2 * sp.pi) / 2)
+        if plain.has(sp.gamma):
+            return None
+        found = sp.limit(plain, n, sp.oo)
+        return None if found.has(sp.Limit, sp.nan, sp.zoo, sp.AccumBounds) else sp.simplify(sp.exp(found))
+    except Exception:  # noqa: BLE001 - the ordinary way is tried next
+        return None
 
 
 def _check_limit(expr: sp.Expr, var_sym: sp.Symbol, point: sp.Expr, direction: str, result: sp.Expr) -> bool:
@@ -805,22 +940,37 @@ def _check_limit(expr: sp.Expr, var_sym: sp.Symbol, point: sp.Expr, direction: s
         return False
     if point in (sp.oo, -sp.oo):
         sign = 1 if point == sp.oo else -1
-        paths = [[sp.Integer(sign * 10**6), sp.Integer(sign * 10**9)]]
+        # (-1)^n * n! grows at the even numbers only, and every power of ten is even.
+        alternates = any(p.base.is_negative and p.exp.has(var_sym) for p in f.atoms(sp.Pow))
+        values = []
+        for shift in (0, 1) if alternates else (0,):
+            ends = [_far_out(f, var_sym, sign * 10**k + shift) for k in (6, 9, 12)]
+            if None in ends[:2] and not _grows_as_an_integer(f):
+                ends = [_num(f, {var_sym: sp.Integer(sign * 10**k + shift)}) for k in (6, 9, 12)]
+            values.append(ends)
     else:
         x0 = point.subs(params)
         if x0.free_symbols:
             return False
         sides = {"+": [1], "-": [-1]}.get(direction, [1, -1])
-        paths = [[x0 + s * sp.Rational(1, 10**6), x0 + s * sp.Rational(1, 10**9)] for s in sides]
-    for far, near in paths:
-        v_near, v_far = _num(f, {var_sym: near}), _num(f, {var_sym: far})
+        values = [[_num(f, {var_sym: x0 + s * sp.Rational(1, 10**k)}) for k in (6, 9, 12)] for s in sides]
+    for v_far, v_near, v_nearest in values:
         if v_near is None:
             return False
         if infinite:
             sign = 1 if result == sp.oo else -1
-            if not (sign * v_near.real > 1e3 and v_far is not None and abs(v_near) >= abs(v_far)):
+            if v_far is None or abs(v_near) < abs(v_far):
                 return False
-        elif abs(v_near - target) > 1e-3 * max(1.0, abs(target)):
+            if sign * v_near.real > 1e3:
+                continue
+            # ln(x) is only -21 at 1e-9. Growth that slow has to go on at the same pace three decades nearer the point.
+            before = sign * (v_near - v_far).real
+            if v_nearest is None or sign * v_near.real < 1 or before < 1 or sign * (v_nearest - v_near).real < 0.9 * before:
+                return False
+            continue
+        gap, before = abs(v_near - target), abs(v_far - target) if v_far is not None else math.inf
+        # A limit far below 1 (a formula in SI constants) is met relative to its size, or by a value still moving to it.
+        if gap > 1e-3 * abs(target) and (gap > 1e-3 * max(1.0, abs(target)) or gap > max(0.5 * before, 1e-60)):
             return False
     return True
 
@@ -837,7 +987,12 @@ def _check_series(expr: sp.Expr, poly: sp.Expr, var_sym: sp.Symbol, point: sp.Ex
         if fv is None or pv is None:
             return False
         errs.append((abs(fv - pv), max(1.0, abs(fv)), float(h)))
-    return all(err <= 10.0 * scale * h ** (n_terms - 0.5) for err, scale, h in errs)
+    if all(err <= 10.0 * scale * h ** (n_terms - 0.5) for err, scale, h in errs):
+        return True
+    # sqrt(x) about 1/1000: the steps above leave the range where the expansion holds. How fast the error falls says the same.
+    near = min(sp.Integer(1), sp.Abs(sp.nsimplify(point, rational=True) if point.has(sp.Float) else point)) or sp.Integer(1)
+    left = [_what_is_left(f - p, {var_sym: point + near * h}) for h in (sp.Rational(1, 100), sp.Rational(1, 1000))]
+    return None not in left and bool(left[1] * 10 ** (n_terms - 0.5) <= left[0])
 
 
 def _check_sum(expr: sp.Expr, var_sym: sp.Symbol, low: sp.Expr, up: sp.Expr, result: sp.Expr) -> tuple[bool, str]:
@@ -850,6 +1005,8 @@ def _check_sum(expr: sp.Expr, var_sym: sp.Symbol, low: sp.Expr, up: sp.Expr, res
             params.pop(n_sym, None)
             term = expr.subs(params)
             lo = int(low)
+            if lo > 10**4 and _grows_as_an_integer(term):
+                return False, "not checked"
             for big_n in range(lo, lo + 6):
                 direct = sp.Add(*[term.subs(var_sym, k) for k in range(lo, big_n + 1)])
                 diff_val = _num(result.subs(params).subs(n_sym, big_n) - direct, {})
@@ -867,13 +1024,125 @@ def _check_sum(expr: sp.Expr, var_sym: sp.Symbol, low: sp.Expr, up: sp.Expr, res
                 approx = complex(mpmath.nsum(f_mp, [int(low), mpmath.inf]))
             ok = abs(approx - target) <= 1e-8 * max(1.0, abs(target))
             return ok, "mpmath.nsum cross-check" if ok else "mpmath.nsum disagrees with the closed form"
+        if int(up) > 10**3 and _grows_as_an_integer(term):
+            f_mp = sp.lambdify(var_sym, term, modules="mpmath")
+            if int(up) - int(low) > 5000:
+                return False, "not checked"
+            with mpmath.workdps(40):
+                gap = abs(mpmath.fsum(f_mp(mpmath.mpf(k)) for k in range(int(low), int(up) + 1)) - target)
+            ok = bool(gap <= 1e-9 * max(1.0, abs(target)))
+            return ok, "direct summation" if ok else "direct summation disagrees with the closed form"
         if int(up) - int(low) <= 5000:
             direct = _num(sp.Add(*[term.subs(var_sym, k) for k in range(int(low), int(up) + 1)]), {})
             ok = direct is not None and abs(direct - target) <= 1e-9 * max(1.0, abs(target))
             return ok, "direct summation" if ok else "direct summation disagrees with the closed form"
+        added = _added_in_floats(term, var_sym, int(low), int(up))
+        if added is not None:
+            ok = abs(added - target) <= 1e-9 * max(1.0, abs(target))
+            return ok, "direct summation in floating point" if ok else "direct summation disagrees with the closed form"
     except Exception:
         pass
     return False, "not checked"
+
+
+_EXACT_TERMS = 200  # above them the fraction of 1 + 1/2 + 1/3 + ... has more digits than anybody reads
+_ELEMENTARY = (sp.exp, sp.log, sp.sin, sp.cos, sp.tan, sp.sinh, sp.cosh, sp.tanh, sp.Abs)
+
+
+def _long_sum(expr: sp.Expr, var_sym: sp.Symbol, low: sp.Expr, up: sp.Expr) -> tuple[sp.Expr, bool, str] | None:
+    """(value, verified, how) of a sum with many terms: exact where a formula for it is elementary, as for n^2, otherwise in
+    decimals, by adding the terms in 30 digits and once more in floating point. None when it has to be left to SymPy."""
+    if not (low.is_Integer and up.is_Integer) or up - low < _EXACT_TERMS or expr.is_polynomial(var_sym):
+        return None
+    factor, expr = expr.as_independent(var_sym, as_Add=False)
+    if expr.free_symbols - {var_sym}:
+        return None
+    first, last = int(low), int(up)
+    if last <= 1000 and _grows_as_an_integer(expr) and expr.subs(var_sym, last).is_integer:
+        return None
+    if not _grows_as_an_integer(expr):
+        top = sp.Symbol("N_", integer=True, positive=True)
+        try:
+            closed = sp.summation(expr, (var_sym, low, top))
+            plain = not closed.has(sp.Sum, sp.Piecewise) and all(isinstance(f, _ELEMENTARY) for f in closed.atoms(sp.Function))
+            size = mpmath.mag(mpmath.mpmathify(closed.subs(top, up).evalf(20))) if plain else None
+        except Exception:  # noqa: BLE001 - no formula
+            size = None
+        if size is not None and size < 10_000:
+            return None
+    f_mp = sp.lambdify(var_sym, expr, modules="mpmath")
+    try:
+        with mpmath.workdps(30):
+            if last - first < 200_000:
+                value = mpmath.fsum(f_mp(mpmath.mpf(k)) for k in range(first, last + 1))
+            else:  # the first terms, and the rest by the Euler-Maclaurin formula
+                cut = first + 2000
+                value = mpmath.fsum(f_mp(mpmath.mpf(k)) for k in range(first, cut)) + mpmath.sumem(f_mp, [cut, last], tol=mpmath.mpf(10) ** -20)
+            value = mpmath.mpmathify(value)
+    except Exception:  # noqa: BLE001 - a term without a value
+        return None
+    if mpmath.im(value) or not mpmath.isfinite(value):
+        return None
+    result, verified, how = factor * sp.Float(value, 15), False, "added up in 30 digits, without a second method"
+    again = _added_in_floats(expr, var_sym, first, last)
+    if again is not None and abs(again - float(value)) <= 1e-10 * max(abs(float(value)), 1e-300):
+        verified, how = True, "the terms added up in 30 digits, and again in floating point"
+    return result, verified, how
+
+
+def _added_in_floats(expr: sp.Expr, var_sym: sp.Symbol, first: int, last: int) -> float | None:
+    """The terms from first to last added up in floating point, or None for more than five million of them."""
+    if last - first > 5_000_000:
+        return None
+    try:
+        f_np, parts = sp.lambdify(var_sym, expr, modules=["scipy", "numpy"]), []
+        with np.errstate(all="ignore"):
+            for start in range(first, last + 1, 500_000):
+                k = np.arange(start, min(last + 1, start + 500_000), dtype=float)
+                parts.append(math.fsum(np.broadcast_to(np.asarray(f_np(k), dtype=float), k.shape)))
+        total = math.fsum(parts)
+        return total if math.isfinite(total) else None
+    except Exception:  # noqa: BLE001 - a function NumPy does not have
+        return None
+
+
+def _sum_in_numbers(expr: sp.Expr, var_sym: sp.Symbol, low: sp.Expr) -> float | None:
+    """The value of an infinite sum without a closed form, when mpmath's extrapolation and the partial sums up to 2^20 terms
+    agree on it. An extrapolation alone gives a value for a sum that diverges, 320 for log(1 + 1/n)."""
+    if not low.is_Integer or expr.free_symbols - {var_sym}:
+        return None
+    try:
+        f_np, n = sp.lambdify(var_sym, expr, modules=["scipy", "numpy"]), 1 << 20
+        k = np.arange(int(low), int(low) + n, dtype=float)
+        with np.errstate(all="ignore"):
+            terms = np.broadcast_to(np.asarray(f_np(k), dtype=float), k.shape)
+        quarter, half, whole = (math.fsum(terms[:n // d]) for d in (4, 2, 1))
+        before, after = half - quarter, whole - half
+        if abs(after) > 1e-12 * max(1.0, abs(whole)):
+            shrinks = after / before if before else math.inf
+            if not 0 < shrinks < 0.9:
+                return None  # it still grows, or swings
+            whole += after * shrinks / (1 - shrinks)
+        with mpmath.workdps(30):
+            value = complex(mpmath.nsum(sp.lambdify(var_sym, expr, modules="mpmath"), [int(low), mpmath.inf]))
+    except Exception:  # noqa: BLE001 - no value: say that there is none
+        return None
+    return value.real if abs(value - whole) <= 1e-7 * max(1.0, abs(whole)) else None
+
+
+def _integral_in_numbers(expr: sp.Expr, var_sym: sp.Symbol, low: sp.Expr, up: sp.Expr) -> tuple[float | None, str]:
+    """The value of an integral without a closed form when two quadrature rules agree on it, and how it was found."""
+    from .analysis import axiom_nintegrate  # imports this module
+
+    try:
+        found = axiom_nintegrate(str(expr), str(low), str(up), var_sym.name)
+    except ValueError as exc:
+        return None, f"no closed form, and no value: {exc}"
+    except Exception:  # noqa: BLE001 - no value there
+        found = {}
+    if found.get("verified") and isinstance(found.get("value"), float):
+        return found["value"], f"no closed form; the decimal value is from two quadrature rules that agree ({found['verification']})"
+    return None, "no closed form, and two quadrature rules do not agree on a value"
 
 
 def axiom_calculus(
@@ -900,6 +1169,11 @@ def axiom_calculus(
     var_sym = sp.Symbol(_check_safe_string(variable))
     expr = safe_parse_expr(expression, local_dict={**letters, variable: var_sym})
     op = str(operation).strip().lower()
+    whole: list[str] = []
+    if var_sym not in expr.free_symbols:
+        refuse_hidden_variable(expr.free_symbols, var_sym.name)
+    else:
+        whole = refuse_glued_variable(expr.free_symbols, var_sym.name, str(expression))
 
     if isinstance(expr, (sp.Tuple, tuple, list)):
         if op == "diff":
@@ -929,6 +1203,9 @@ def axiom_calculus(
 
     if op == "diff":
         res_expr = sp.diff(expr, var_sym, int(order))
+        if res_expr.has(sp.Derivative) and expr.has(sp.Abs, sp.sign):  # |x| of a complex x has no derivative, only unevaluated parts
+            real = {s: sp.Symbol(s.name, real=True) for s in expr.free_symbols}
+            res_expr = sp.diff(expr.subs(real), real[var_sym], int(order)).subs({r: s for s, r in real.items()})
         result_str = str(res_expr)
         latex_str = sp.latex(res_expr)
         verified = _check_derivative(expr, res_expr, var_sym, int(order))
@@ -948,10 +1225,13 @@ def axiom_calculus(
             # cross-checked against mpmath.quad; numeric_value is only reported for a parameter-free integral.
             params = _fix_parameters(expr.free_symbols | low_expr.free_symbols | up_expr.free_symbols, var_sym)
             pinned = res_expr.subs(params)  # also resolves Piecewise convergence conditions on the parameters
-            sym_val = None if pinned.has(sp.Integral) else _num(pinned, {})
+            open_form = pinned.has(sp.Integral)
+            sym_val = None if open_form else _num(pinned, {})
             if not params and sym_val is not None and abs(sym_val.imag) < 1e-12:
                 numeric_value = float(sym_val.real)
-            quad_val = None if diverges else _quad(expr.subs(params), var_sym, low_expr.subs(params), up_expr.subs(params))
+            if open_form and not params and not diverges:
+                numeric_value, method = _integral_in_numbers(expr, var_sym, low_expr, up_expr)
+            quad_val = None if diverges or open_form else _quad(expr.subs(params), var_sym, low_expr.subs(params), up_expr.subs(params))
             if quad_val is not None:
                 if numeric_value is None and not params and abs(quad_val.imag) < 1e-9:
                     numeric_value = float(quad_val.real)
@@ -965,7 +1245,7 @@ def axiom_calculus(
             # Verify indefinite integral by differentiating back (symbolically, then numerically)
             if not res_expr.has(sp.Integral):
                 back = sp.diff(res_expr, var_sym) - expr
-                verified, method = _zero_check(back, "d/dx of the antiderivative equals the integrand")
+                verified, method = _zero_check(back, "d/dx of the antiderivative equals the integrand", (expr,))
 
     elif op == "limit":
         raw_pt = str(point if point is not None else "0").strip()
@@ -973,12 +1253,14 @@ def axiom_calculus(
         if raw_pt.endswith("+") and len(raw_pt) > 1:
             direction = "+"
             raw_pt = raw_pt[:-1].strip()
-        elif raw_pt.endswith("-") and len(raw_pt) > 1 and not raw_pt.startswith("-"):
+        elif raw_pt.endswith("-") and len(raw_pt) > 1:
             direction = "-"
             raw_pt = raw_pt[:-1].strip()
         pt_expr = safe_parse_expr(raw_pt, local_dict={variable: var_sym})
+        quick = _limit_by_stirling(expr, var_sym) if pt_expr is sp.oo and _grows_as_an_integer(expr) else None
         try:
-            res_expr = sp.limit(expr, var_sym, pt_expr, dir=direction)
+            res_expr = quick if quick is not None and _check_limit(expr, var_sym, pt_expr, direction, quick) else _in_decimals(
+                sp.limit(expr, var_sym, pt_expr, dir=direction), expr)
         except ValueError as exc:  # sympy: "The limit does not exist since left hand limit = ..."
             if direction != "+-" or "does not exist" not in str(exc):
                 raise
@@ -1017,15 +1299,21 @@ def axiom_calculus(
     elif op == "sum":
         low_expr = safe_parse_expr(str(lower if lower is not None else "1"), local_dict={variable: var_sym})
         up_expr = safe_parse_expr(str(upper if upper is not None else "n"), local_dict={variable: var_sym})
-        res_expr = sp.summation(expr, (var_sym, low_expr, up_expr))
-        res_simplified = sp.simplify(res_expr)
+        added = _long_sum(expr, var_sym, low_expr, up_expr)
+        res_simplified = added[0] if added else sp.simplify(sp.summation(expr, (var_sym, low_expr, up_expr)))
         result_str = str(res_simplified)
         latex_str = sp.latex(res_simplified)
-        if not res_simplified.free_symbols:
+        if res_simplified.has(sp.Sum) and up_expr == sp.oo and not res_simplified.free_symbols:
+            numeric_value = _sum_in_numbers(expr, var_sym, low_expr)
+            method = ("no closed form, and no value: the sum may not converge, or two methods do not agree on it" if numeric_value is None
+                      else "no closed form; the decimal value is from an extrapolation and the partial sums, which agree")
+        elif not res_simplified.free_symbols:
             cval = _num(res_simplified, {})
             if cval is not None and abs(cval.imag) < 1e-12:
                 numeric_value = float(cval.real)
-        if not res_simplified.has(sp.Sum):
+        if added:
+            verified, method = added[1:]
+        elif not res_simplified.has(sp.Sum):
             verified, method = _check_sum(expr, var_sym, low_expr, up_expr, res_simplified)
     else:
         raise ValueError(f"Unsupported calculus operation: {operation!r}")
@@ -1053,6 +1341,7 @@ def axiom_calculus(
         "verified": verified,
         "verification": method,
         "one_sided": one_sided,
+        **quantities_note(whole),
         "canonical_id": cid,
     }
 
@@ -1155,8 +1444,42 @@ def axiom_nsolve(
     }
 
 
+_ORDER = r"(?:(?:\^|\*\*)?\s*(?:\(\s*)?([1-9])(?:\s*\))?)?"
+_NAME = r"([A-Za-z](?:[a-z]{2,}|_[A-Za-z0-9]+)?)"
+_BELOW = rf"d\s*{_NAME}{_ORDER}"
+_LEIBNIZ = [re.compile(form) for form in (
+    rf"\(\s*\(\s*d{_ORDER}\s*{_NAME}\s*\)\s*/\s*\(\s*{_BELOW}\s*\)\s*\)",  # \frac{dy}{dx} as it is spelled out
+    rf"\(\s*d{_ORDER}\s*{_NAME}\s*\)\s*/\s*\(\s*{_BELOW}\s*\)",
+    rf"(?<![A-Za-z_])d{_ORDER}\s*{_NAME}(?:\s*\(\s*[A-Za-z]\w*\s*\))?\s*/\s*{_BELOW}(?![A-Za-z_])",
+)]
+_OPERATOR = re.compile(rf"(?<![A-Za-z_])d{_ORDER}\s*/\s*{_BELOW}\s*(?:\(\s*{_NAME}\s*(?:\(\s*[A-Za-z]\w*\s*\)\s*)?\)|{_NAME}(?:\s*\(\s*[A-Za-z]\w*\s*\))?(?![A-Za-z_]))")
+
+
+def leibniz_to_primes(text: str, found: list[tuple[str, str]] | None = None) -> str:
+    """dy/dx, d^2y/dx^2, (dy)/(dx) and d/dx y as y' and y''. `found` receives the (function, variable) of each."""
+    def primes(order: str | None, name: str, var: str, below: str | None, whole: str) -> str:
+        if (order or "1") != (below or "1"):
+            raise ValueError(f"The orders above and below the line differ in {whole}.")
+        if found is not None:
+            found.append((name, var))
+        return name + "'" * int(order or 1)
+
+    for form in _LEIBNIZ:
+        text = form.sub(lambda m: primes(m[1], m[2], m[3], m[4], m[0]), text)
+    # d/dx sin(x) and d/dx x^3 are derivatives of a formula, and no equation for a function named sin or x
+    return _OPERATOR.sub(lambda m: m[0] if (name := m[4] or m[5]) in ("e", m[2]) or _FUNCTION_LIKE.fullmatch(name) else primes(m[1], name, m[2], m[3], m[0]), text)
+
+
 def _normalize_ode_primes(text: str, func_name: str, var_name: str) -> str:
-    """Convert prime notation like y''(x), y'(x), y'', y' into Derivative(y(x), x, n)."""
+    """Convert dy/dx and prime notation like y''(x), y'(x), y'', y' into Derivative(y(x), x, n)."""
+    named: list[tuple[str, str]] = []
+    text = leibniz_to_primes(text, named)
+    for name, var in named:
+        if name != func_name:
+            raise ValueError(f"d{name}/d{var} is the derivative of {name}, but the equation is solved for {func_name}({var_name}). "
+                             f"Give func='{name}({var})', or solve a system of equations with dynamis_simulate_ode.")
+        if var != var_name:
+            raise ValueError(f"d{name}/d{var} has the variable {var}, but the function is given as {func_name}({var_name}). Give func='{name}({var})'.")
     f_esc = re.escape(func_name)
     v_esc = re.escape(var_name)
 
@@ -1190,6 +1513,7 @@ def axiom_dsolve(
     else:
         func_name, var_name = func_clean, "x"
 
+    equation = _check_safe_string(equation, (func_name, var_name))
     var_sym = sp.Symbol(var_name)
     func_cls = sp.Function(func_name)
     y_of_x = func_cls(var_sym)
@@ -1206,6 +1530,8 @@ def axiom_dsolve(
             f"Operation 'dsolve' requires a scalar ODE, got container {type(lhs if isinstance(lhs, (sp.Tuple, tuple, list)) else rhs).__name__}"
         )
 
+    names = {*map(str, eq_obj.free_symbols), func_name, var_name}
+    whole = refuse_glued_variable(names, func_name, equation) + refuse_glued_variable(names, var_name, equation)
     # A decimal in a stated problem ("x(0) = 0.1", "0.3 x'") is exact: solve with rationals so the constants come out
     # as -37/130, not -0.284615384615385.
     if eq_obj.has(sp.Float):
@@ -1271,6 +1597,7 @@ def axiom_dsolve(
         "rhs": rhs_str,
         "latex": latex_str,
         "verified": verified,
+        **quantities_note(whole),
         "canonical_id": cid,
     }
 
@@ -1572,6 +1899,20 @@ def _is_symbolic_zero(diff_expr: sp.Expr) -> bool:
         return False
 
 
+def exact_decimals(text: Any, assumptions: dict[str, str] | None = None, local_dict: dict[str, Any] | None = None) -> tuple[sp.Basic, bool]:
+    """(the expression with its decimals as fractions, whether one of them looks rounded: twelve digits or more, as in a
+    computed 0.333333333333333). As a float "1 + 1e-20" is 1 before anything could be compared."""
+    if isinstance(text, sp.Basic):
+        floats = {f: sp.Rational(str(f)) for f in text.atoms(sp.Float) if f.is_finite and abs(int(sp.log(abs(f), 10)) if f else 0) < 400}
+        return text.xreplace(floats), bool(text.atoms(sp.Float))
+    decimals = re.findall(r"(?<![\w.])(\d+\.\d*|\.\d+|\d+(?=[eE]))(?:[eE][-+]?\d+)?", str(text))
+    rounded = any(len(d.replace(".", "").strip("0")) >= 12 for d in decimals)
+    try:
+        return safe_parse_expr(text, local_dict, assumptions, EXACT_DECIMALS), rounded
+    except Exception:  # noqa: BLE001 - too large as a fraction (1.01^100000): the parser that takes it as a float decides
+        return safe_parse_expr(text, local_dict, assumptions), True
+
+
 def axiom_verify_identity(
     lhs: str,
     rhs: str,
@@ -1628,8 +1969,17 @@ def axiom_verify_identity(
             "canonical_id": _canonical_id("axiom_verify_identity", {"lhs": str(lhs), "rhs": str(rhs)}),
         }
 
-    diff_expr = lhs_expr - rhs_expr
+    (lhs_exact, lhs_rounded), (rhs_exact, rhs_rounded) = exact_decimals(lhs, assumptions), exact_decimals(rhs, assumptions)
+    rounded = lhs_rounded or rhs_rounded
+    diff_expr = lhs_exact - rhs_exact
     symbolic_zero = _is_symbolic_zero(diff_expr)
+
+    def differs(pt: dict[sp.Symbol, Any]) -> tuple[bool | None, float]:
+        """(whether the sides differ at a point, by how much); None when one of them has no value there."""
+        if _num(lhs_exact, pt) is None or _num(rhs_exact, pt) is None:
+            return None, 0.0
+        zero, gap = _is_zero_at(diff_expr, pt, (lhs_exact, rhs_exact), rounded=rounded)
+        return None if zero is None else not zero, gap
 
     by_name = {s.name: s for s in (lhs_expr.free_symbols | rhs_expr.free_symbols) if isinstance(s, sp.Symbol)}
     if variables:
@@ -1650,12 +2000,11 @@ def axiom_verify_identity(
     regimes = ("positive reals", "negative reals", "complex")
 
     if not syms:
-        val_l, val_r = _num(lhs_expr, {}), _num(rhs_expr, {})
-        if val_l is not None and val_r is not None:
-            err = abs(val_l - val_r)
-            max_numeric_error = float(err)
+        apart, err = differs({})
+        if apart is not None:
+            max_numeric_error = err
             tested = 1
-            if err > 1e-8 * max(1.0, abs(val_l), abs(val_r)):
+            if apart:
                 counterexample = {}
                 positive_failure = True
     else:
@@ -1663,13 +2012,12 @@ def axiom_verify_identity(
             regime = attempts % 3
             attempts += 1
             pt = {sym: _sample_value(sym, regime, rng) for sym in syms}
-            val_l, val_r = _num(lhs_expr, pt), _num(rhs_expr, pt)
-            if val_l is None or val_r is None:
+            apart, err = differs(pt)
+            if apart is None:
                 continue
             tested += 1
-            err = abs(val_l - val_r)
-            max_numeric_error = max(max_numeric_error, float(err))
-            if err > 1e-7 * max(1.0, abs(val_l), abs(val_r)):
+            max_numeric_error = max(max_numeric_error, err)
+            if apart:
                 if all(bool(v.is_real) and v > 0 for v in pt.values()):
                     positive_failure = True
                 if counterexample is None:
@@ -1685,7 +2033,7 @@ def axiom_verify_identity(
         equivalent = True
         evidence = "symbolic"
     else:
-        equivalent = bool(tested > 0 and max_numeric_error < 1e-7)
+        equivalent = tested > 0
         evidence = "numerical" if equivalent else "inconclusive"
 
     relation = "=" if equivalent else r"\neq"

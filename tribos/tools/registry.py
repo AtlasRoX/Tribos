@@ -13,8 +13,9 @@ import inspect
 import logging
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime
 from enum import Enum
 from typing import Any
@@ -90,17 +91,88 @@ class ToolUniverseEntry(BaseModel):
     is_async: bool | None = Field(default=None, description="Executor returns an awaitable")
 
 
-# Native solvers (COPASI, Scanpy) run in their own bounded pool: a call that outlives its timeout cannot be
+class _NativeCall:
+    def __init__(self, run: Callable[[], Any]) -> None:
+        self.run = run
+        self.future: Future[Any] = Future()
+        self.state = "waiting"  # running, given_up (its time is over, its thread still runs), ended
+
+
+class _NativeCalls:
+    """Threads for the local tools that run in this process, a bounded number at the same time.
+
+    A thread cannot be stopped. In a pool of fixed size four calls that never ended took every worker, and no local tool
+    answered until the next start. Here the caller gives a call up when its time is over, and the next one gets the place. The
+    threads are daemons: one that is left does not hold up the end of the program."""
+
+    MAX_GIVEN_UP = 16  # beyond this the computer has no time left for another: the place is kept until a thread ends
+
+    def __init__(self, places: int) -> None:
+        self._free = places
+        self._given_up = 0
+        self._waiting: deque[_NativeCall] = deque()
+        self._lock = threading.Lock()
+
+    def submit(self, run: Callable[[], Any]) -> _NativeCall:
+        call = _NativeCall(run)
+        with self._lock:
+            self._waiting.append(call)
+            self._start_next()
+        return call
+
+    def give_up(self, call: _NativeCall) -> bool:
+        """The caller no longer waits for the call. False when it had not started."""
+        with self._lock:
+            if call.state == "waiting":
+                self._waiting.remove(call)
+                call.state = "ended"
+                return False
+            if call.state == "running" and self._given_up < self.MAX_GIVEN_UP:
+                call.state = "given_up"
+                self._given_up += 1
+                self._free += 1
+                self._start_next()
+            return True
+
+    def _start_next(self) -> None:
+        while self._free > 0 and self._waiting:
+            call = self._waiting.popleft()
+            call.state = "running"
+            self._free -= 1
+            threading.Thread(target=self._work, args=(call,), name="tribos-native", daemon=True).start()
+
+    def _work(self, call: _NativeCall) -> None:
+        result, error = None, None
+        wanted = call.future.set_running_or_notify_cancel()
+        try:
+            result = call.run() if wanted else None
+        except BaseException as exc:  # noqa: BLE001 - raised again where the call is awaited
+            error = exc
+        with self._lock:
+            if call.state == "given_up":
+                self._given_up -= 1
+            else:
+                self._free += 1
+            call.state = "ended"
+            self._start_next()
+        if not wanted:
+            return
+        if error is not None:
+            call.future.set_exception(error)
+        else:
+            call.future.set_result(result)
+
+
+# Local tools and native solvers (COPASI, Scanpy) have places of their own: a call that outlives its timeout cannot be
 # interrupted, so it must not be able to exhaust the default executor that everything else shares.
-_NATIVE_POOL: ThreadPoolExecutor | None = None
+_NATIVE_CALLS: _NativeCalls | None = None
 
 
-def _native_pool() -> ThreadPoolExecutor:
-    global _NATIVE_POOL
-    if _NATIVE_POOL is None:
-        workers = int(get_int("TRIBOS_NATIVE_WORKERS"))
-        _NATIVE_POOL = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="tribos-native")
-    return _NATIVE_POOL
+def _native_calls() -> _NativeCalls:
+    global _NATIVE_CALLS
+    if _NATIVE_CALLS is None:
+        _NATIVE_CALLS = _NativeCalls(int(get_int("TRIBOS_NATIVE_WORKERS")))
+    return _NATIVE_CALLS
 
 
 _NETWORK_POOL: ThreadPoolExecutor | None = None
@@ -306,6 +378,7 @@ class ToolRegistry:
 
         # 2. Execute with bounded timeout
         start_t = time.perf_counter()
+        never_started = False
         try:
             is_async = entry.is_async if entry.is_async is not None else _is_async_callable(executor)
             if is_async:
@@ -317,17 +390,22 @@ class ToolRegistry:
                 # Synchronous executors (COPASI/BASICO, Scanpy) run in a worker thread so they neither block
                 # the event loop nor escape the timeout; on cancellation the awaiting task returns promptly
                 # while the native solver call finishes in the background (it cannot be interrupted mid-call).
-                # LOCAL_COMPUTE tools use their own bounded pool so stuck solvers cannot starve other tools.
+                # LOCAL_COMPUTE tools have places of their own so stuck solvers cannot starve other tools.
                 deadline = time.perf_counter() + entry.timeout_seconds
                 if entry.adapter_type == AdapterType.LOCAL_COMPUTE:
                     call = functools.partial(contextvars.copy_context().run, executor, **validated_kwargs)
-                    pending = asyncio.get_running_loop().run_in_executor(_native_pool(), call)
+                    native = _native_calls().submit(call)
+                    try:
+                        call_res = await asyncio.wait_for(asyncio.wrap_future(native.future), timeout=entry.timeout_seconds)
+                    except (TimeoutError, asyncio.CancelledError):
+                        never_started = not _native_calls().give_up(native)
+                        raise
                 else:
                     # Networked sync tools get their own bounded pool: a timed-out call's thread keeps running until
                     # its socket gives up, and must not exhaust the loop's default executor.
                     call = functools.partial(contextvars.copy_context().run, executor, **validated_kwargs)
                     pending = asyncio.get_running_loop().run_in_executor(_network_pool(), call)
-                call_res = await asyncio.wait_for(pending, timeout=entry.timeout_seconds)
+                    call_res = await asyncio.wait_for(pending, timeout=entry.timeout_seconds)
                 if inspect.isawaitable(call_res):
                     raw_out = await asyncio.wait_for(
                         call_res,
@@ -402,7 +480,8 @@ class ToolRegistry:
             return ToolResult(
                 success=False,
                 tool_name=tool_name,
-                error=f"Tool execution exceeded timeout cutoff of {entry.timeout_seconds}s",
+                error=f"Tool execution exceeded timeout cutoff of {entry.timeout_seconds}s"
+                + (": it did not start, because earlier calls still use every place. Try again later." if never_started else ""),
                 error_type=ErrorType.TIMEOUT,
                 execution_time_seconds=elapsed,
                 metadata={"adapter": entry.adapter_type.value},
