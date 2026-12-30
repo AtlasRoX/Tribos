@@ -22,6 +22,7 @@ import httpx
 
 from ..utils.http_limits import get_limiter
 from .identifiers import normalize_doi, split_arxiv_version
+from .integrity import says_withdrawn
 
 logger = logging.getLogger(__name__)
 
@@ -210,6 +211,7 @@ def parse_arxiv_atom(xml_text: str, strict: bool = False) -> list[dict[str, Any]
         doi_raw = (entry.findtext(f"{_ARXIV_NS}doi") or "").strip()
         doi = normalize_doi(doi_raw) if doi_raw else None
         journal_ref = _clean_jats(entry.findtext(f"{_ARXIV_NS}journal_ref") or "")
+        withdrawn = says_withdrawn(summary, _clean_jats(entry.findtext(f"{_ARXIV_NS}comment") or ""))
 
         records.append({
             "source": "arxiv",
@@ -220,6 +222,7 @@ def parse_arxiv_atom(xml_text: str, strict: bool = False) -> list[dict[str, Any]
             "title": title_raw,
             "summary": summary,
             "abstract": summary,
+            **({"withdrawn": True} if withdrawn else {}),
             "published": published,
             "year": year,
             "authors": authors,
@@ -646,7 +649,8 @@ class ArchivonClients:
 
         year = str(item.get("year") or "").strip()
         authors: list[str] = []
-        for a in item.get("authors") or []:
+        contributors = item.get("contributors")
+        for a in item.get("authors") or (contributors.get("authors") if isinstance(contributors, dict) else None) or []:
             if isinstance(a, dict) and a.get("name"):
                 authors.append(str(a["name"]).strip())
             elif isinstance(a, str) and a.strip():

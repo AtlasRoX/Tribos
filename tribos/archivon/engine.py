@@ -12,6 +12,7 @@ import hashlib
 import logging
 import math
 import re
+import unicodedata
 from typing import Any
 
 import httpx
@@ -23,6 +24,7 @@ from .grading import (
     is_integrity_notice,
     is_preprint,
     summarize_grades,
+    title_status,
 )
 from .identifiers import (
     extract_literature_ids,
@@ -77,7 +79,9 @@ _STOPWORDS = frozenset({
 
 
 def _title_hash(title: str) -> str | None:
-    words = re.findall(r"[a-z0-9]+", (title or "").lower())
+    # Greek letters and subscripts count: α-Fe₂O₃ and γ-Fe₂O₃ are two materials.
+    plain = title_status(unicodedata.normalize("NFKC", re.sub(r"</?[A-Za-z][^<>]{0,60}>", "", title or "")))[1].casefold()
+    words = re.findall(r"\w+", plain)
     if len(words) < 4:
         return None
     normalized = " ".join(words)
@@ -110,9 +114,15 @@ def _identity_keys(rec: dict[str, Any]) -> list[str]:
 
 def _merge_article_pair(primary: dict[str, Any], secondary: dict[str, Any]) -> dict[str, Any]:
     merged = dict(primary)
-    # Prefer non-preprint journal venue over preprint
-    if is_preprint(merged) and not is_preprint(secondary) and secondary.get("journal"):
-        merged["journal"] = secondary["journal"]
+    # Prefer the journal's venue over the preprint's, together with its year, address and DOI: "2014, Journal of X" is no
+    # paper when the journal printed it in 2017.
+    if (is_preprint(merged) or not merged.get("journal")) and not is_preprint(secondary) and secondary.get("journal") and (
+            secondary.get("year")):
+        for field in ("journal", "year", "published", "url", "type", "pub_type"):
+            if secondary.get(field) or field == "published":
+                merged[field] = secondary.get(field)
+        if normalize_doi(str(secondary.get("doi") or "")):
+            merged["doi"] = secondary["doi"]
     for field in (
         "doi",
         "arxiv_id",
@@ -159,8 +169,16 @@ def _merge_article_pair(primary: dict[str, Any], secondary: dict[str, Any]) -> d
     )
     if secondary.get("is_retracted") or merged.get("is_retracted"):
         merged["is_retracted"] = True
+    if title_status(secondary.get("title"))[0] and not title_status(merged.get("title"))[0]:
+        merged["title"] = secondary["title"]  # "RETRACTED ARTICLE: ..." may be the only mark
+    # An author can withdraw the preprint of a paper that a journal has printed.
+    if merged.pop("withdrawn", False) or secondary.get("withdrawn"):
+        if is_preprint(merged):
+            merged["withdrawn"] = True
     if secondary.get("updated_by") and not merged.get("updated_by"):
         merged["updated_by"] = secondary["updated_by"]
+    if secondary.get("_pinned_keep"):
+        merged["_pinned_keep"] = True
 
     sources_seen = list(dict.fromkeys([
         *(merged.get("sources") or [merged.get("source")]),
@@ -170,28 +188,57 @@ def _merge_article_pair(primary: dict[str, Any], secondary: dict[str, Any]) -> d
     return merged
 
 
+def _surnames(rec: dict[str, Any]) -> set[str]:
+    """{"doe"} for "Jane Doe", "J. Doe" and "Doe, J."."""
+    names = rec.get("authors") if isinstance(rec.get("authors"), list) else str(rec.get("authors") or "").split(";")
+    words = [[w for w in re.findall(r"\w+", str(n).split(",")[0].casefold()) if len(w) > 1 and not _NAME_SUFFIX_RE.fullmatch(w)] for n in names or []]
+    return {w[-1] for w in words if w}
+
+
+def _same_work_by_title(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Whether two records with the same title may be one work. Two DOIs, or two arXiv numbers, are two works, except a preprint
+    with a DOI of its own (bioRxiv) and the journal's version by the same people; and a retraction is taken over from the other
+    record only when the authors are the same people too."""
+    preprint = (is_preprint(a) or is_preprint(b)) and bool(_surnames(a) & _surnames(b))
+    for prefix in ("arxiv:",) if preprint else ("doi:", "arxiv:"):
+        ids = [{k for k in _identity_keys(rec) if k.startswith(prefix)} for rec in (a, b)]
+        if ids[0] and ids[1] and not ids[0] & ids[1]:
+            return False
+    flagged = [bool(rec.get("is_retracted") or rec.get("updated_by") or rec.get("withdrawn") or title_status(rec.get("title"))[0]) for rec in (a, b)]
+    return flagged[0] == flagged[1] or bool(_surnames(a) & _surnames(b))
+
+
 def deduplicate_articles(articles: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Deduplicate article records across sources by normalized DOI, arXiv ID, Zbl ID, bibcode, or title hash."""
-    deduped: list[dict[str, Any]] = []
-    key_to_idx: dict[str, int] = {}
-
-    for rec in articles:
+    # First by identifier: one record can link two groups that were separate until then (arXiv, DOI, then one with both).
+    groups: list[tuple[set[str], list[tuple[int, dict[str, Any]]]]] = []
+    for position, rec in enumerate(articles):
         if not isinstance(rec, dict) or not (rec.get("title") or rec.get("zbl_id") or rec.get("arxiv_id") or rec.get("doi")):
             continue
-        keys = _identity_keys(rec)
-        existing_idx = next((key_to_idx[k] for k in keys if k in key_to_idx), None)
-        if existing_idx is None:
-            idx = len(deduped)
-            copy_rec = dict(rec)
-            copy_rec.setdefault("sources", [rec.get("source")] if rec.get("source") else [])
-            deduped.append(copy_rec)
-            for k in keys:
-                key_to_idx[k] = idx
+        keys = {k for k in _identity_keys(rec) if not k.startswith("title:")}
+        touched = [g for g in groups if keys & g[0]]
+        groups = [g for g in groups if not keys & g[0]]
+        groups.append((keys.union(*(g[0] for g in touched)), sorted([(position, rec), *(m for g in touched for m in g[1])], key=lambda m: m[0])))
+    groups.sort(key=lambda g: g[1][0][0])
+
+    deduped: list[dict[str, Any]] = []
+    titles: dict[str, list[int]] = {}
+    for _keys, group in groups:
+        merged = dict(group[0][1])
+        merged.setdefault("sources", [merged.get("source")] if merged.get("source") else [])
+        for _, rec in group[1:]:
+            merged = _merge_article_pair(merged, rec)
+        # Then by title, among the works whose identifiers allow it.
+        names = {h for _, rec in group if (h := _title_hash(str(rec.get("title") or "")))}
+        same = next((i for h in names for i in titles.get(h, []) if _same_work_by_title(deduped[i], merged)), None)
+        if same is None:
+            same = len(deduped)
+            deduped.append(merged)
         else:
-            merged = _merge_article_pair(deduped[existing_idx], rec)
-            deduped[existing_idx] = merged
-            for k in _identity_keys(merged):
-                key_to_idx[k] = existing_idx
+            deduped[same] = _merge_article_pair(deduped[same], merged)
+        for h in names:
+            if same not in titles.setdefault(h, []):
+                titles[h].append(same)
     return deduped
 
 
@@ -301,9 +348,26 @@ def score_article_passage(
     return round((0.55 * term_score + 0.25 * grade_weight + cite_bonus + abstract_bonus) * penalty, 4)
 
 
+_NAME_SUFFIX_RE = re.compile(r"(?:jr|sr|ii|iii|iv)\.?", re.I)
+
+
+def _name(author: Any) -> tuple[str, str]:
+    """("N. Rosen", "Rosen") for "Rosen, N." as NASA ADS and zbMATH write it, and for "N. Rosen". A group has its whole name."""
+    parts = [p.strip() for p in str(author or "").split(",") if p.strip()]
+    suffix = [p for p in parts[1:] if _NAME_SUFFIX_RE.fullmatch(p)]
+    given = [p for p in parts[1:] if p not in suffix]
+    if given:
+        return " ".join([*given, parts[0], *suffix]), parts[0]
+    words = parts[0].split() if parts else []
+    if words and words[-1].lower() in ("collaboration", "consortium", "group", "team"):
+        return parts[0], parts[0]
+    family = [w for w in words if len(w) > 1 and not _NAME_SUFFIX_RE.fullmatch(w)] or words  # also "Rosen N"
+    return " ".join([*words, *suffix]), family[-1] if family else ""
+
+
 def _format_authors(authors: Any, fallback: str = "") -> str:
     if isinstance(authors, list):
-        names = [str(a).strip() for a in authors if str(a).strip()]
+        names = [n for a in authors if (n := _name(a)[0])]  # a joined "Einstein, A., Rosen, N." would read as four people
         if not names:
             return fallback or "Unknown"
         return ", ".join(names[:6]) + (" et al." if len(names) > 6 else "")
@@ -342,16 +406,22 @@ def clip_title(title: Any) -> str:
     return text if len(text) <= MAX_TITLE_CHARS else text[:MAX_TITLE_CHARS].rsplit(" ", 1)[0] + "…"
 
 
-def _citation_label(rec: dict[str, Any], authors_str: str) -> str:
-    lead = authors_str.split(",")[0].strip() if authors_str else ""
-    if " " in lead:
-        lead = lead.split()[-1]
+def _citation_label(rec: dict[str, Any], authors: Any) -> str:
+    """"[Shannon, 1948 | DOI:...]", "[Einstein and Rosen, 1935 | ...]", and "et al." from three authors on. A string is taken as
+    the names of a list joined by commas."""
+    given = authors if isinstance(authors, list) else [str(authors or "")]
+    cut = [re.sub(r"[\s,]*\bet al\b.*", "", str(a or ""), flags=re.S) for a in given]  # "B. Abbott et al. (LIGO Collaboration)" is one entry
+    more, authors = cut != [str(a or "") for a in given], cut if isinstance(authors, list) else cut[0]
+    if not isinstance(authors, list):
+        parts = [p.strip() for p in authors.split(",")]
+        surnames_first = len(parts) % 2 == 0 and all(re.fullmatch(r"(?:[A-Z][. -]*){1,3}", p) for p in parts[1::2])  # "Lee, K"
+        authors = [f"{a}, {b}" for a, b in zip(parts[::2], parts[1::2], strict=True)] if surnames_first else parts
+    names = [n for a in authors if (n := _name(a)[1]) and n.lower() not in ("", "unknown", "none", "null", "anonymous")]
+    lead = f"{names[0]} et al." if len(names) > 2 or names and more else " and ".join(names)
     # Sources send a missing year as None, "None" or "", and a missing author as "Unknown": leave them out of the
     # label rather than printing "[Unknown et al., None | ...]".
     year_raw = str(rec.get("year") or "").strip()
     year = year_raw if re.fullmatch(r"\d{4}", year_raw) else ""
-    if lead.lower() in ("", "unknown", "none", "null", "anonymous"):
-        lead = ""
     if rec.get("arxiv_id"):
         ident = f"arXiv:{rec['arxiv_id']}"
     elif rec.get("doi"):
@@ -364,7 +434,7 @@ def _citation_label(rec: dict[str, Any], authors_str: str) -> str:
         ident = rec["openalex_id"]
     else:
         ident = str(rec.get("source") or "Archivon")
-    head = ", ".join(part for part in (f"{lead} et al." if lead else "", year) if part)
+    head = ", ".join(part for part in (lead, year) if part)
     return f"[{head} | {ident}]" if head else f"[{ident}]"
 
 
@@ -745,7 +815,7 @@ class ArchivonEngine:
 
             pid_seed = f"{doi or arxiv_id or zbl_id or ads_bibcode or openalex_id or rec.get('title')}:{rank_idx}"
             passage_id = "arch_" + hashlib.sha1(pid_seed.encode("utf-8"), usedforsecurity=False).hexdigest()[:12]
-            citation = _citation_label(rec, authors_str)
+            citation = _citation_label(rec, rec["authors"] if isinstance(rec.get("authors"), list) and rec["authors"] else authors_str)
 
             year_raw = str(rec.get("year") or "").strip()
             _variant_penalty, variant_terms = model_variant_penalty(rec, topical_q)
@@ -787,7 +857,7 @@ class ArchivonEngine:
 
             articles_out.append({
                 "title": passage_dict["title"],
-                "authors": rec.get("authors") if isinstance(rec.get("authors"), list) else [authors_str],
+                "authors": [_name(a)[0] for a in rec["authors"]] if isinstance(rec.get("authors"), list) else [authors_str],
                 "author_string": authors_str,
                 "year": passage_dict["year"],
                 "journal": passage_dict["journal"],

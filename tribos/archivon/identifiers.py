@@ -10,11 +10,18 @@ MAX_LITERATURE_IDS = 10
 
 # arXiv: new-style YYMM.NNNN(N)(vN) or old-style archive/YYMMNNN(vN)
 _ARXIV_PREFIX_RE = re.compile(
-    r"(?:\barXiv\s*[:=]?\s*|https?://(?:export\.)?arxiv\.org/(?:abs|pdf)/)"
+    r"(?:\barXiv\s*[:=]?\s*|(?:https?://)?(?:\b(?:export|www)\.)?\barxiv\.org/(?:abs|pdf|html)/)"
     r"((?:\d{4}\.\d{4,5}|[a-z\-]+(?:\.[A-Z]{2})?/\d{7})(?:v\d+)?)",
     re.I,
 )
-_ARXIV_BARE_NEW_RE = re.compile(r"\b(\d{2}(?:0[1-9]|1[0-2])\.\d{4,5}(?:v\d+)?)\b")
+_ARXIV_BARE_NEW_RE = re.compile(r"(?<![\w.])(\d{2}(?:0[1-9]|1[0-2])\.\d{4,5}(?:v\d+)?)\b(?!\.\d)")
+# A number with four decimals has the same form: "k = 1204.5678 N/m".
+_PAPER_WORD_RE = re.compile(r"\b(?:arxiv|e-?prints?|preprints?|papers?|articles?|publications?|cit(?:e|es|ed|ing|ations?)|ref(?:s|erences?)?|summari[sz]e|review)\b", re.I)
+# Not at the start of a line, where "+", "*", "-" and ">" mark a list or a quotation, nor "**" around a number in bold.
+_CALCULATED_RE = re.compile(r"[=≈~≤≥±×^]\s*$|\S[ \t]*[<>+/]\s*$|[\w)\]]\*{1,2}\s*$|\S[ \t]+\*{1,2}\s+$|(?:^|[\s(\[])[-−]$")
+_STATED_RE = re.compile(r"(?<!\bwhat )\b(?:is|was|equals?)\s+$", re.I)
+_IN_LINK_RE = re.compile(r"\w(?<!\bdoi)\.[a-z]{2,}/\S*$", re.I)
+_UNIT_AFTER_RE = re.compile(r"[ \t]*(?:[%°Ω±×/^=+]|\*{1,2}[\w(]|(?<=\s)\*{1,2}\s|(?:[kMGTmµμunp]?(?:N|Pa|J|W|V|K|Hz|m|s|g|eV|bar|mol|L|F|H|T|C|rad|ohm)|A(?!\s+[a-z])|[kmµμ]A|[cd]m|hPa|dB|psi|atm|rpm|min|h|EUR|USD|seconds?|minutes?|hours?|days?|years?|degrees?)(?![A-Za-z]))")
 _ARXIV_BARE_OLD_RE = re.compile(
     r"\b((?:math|hep-th|hep-ph|hep-ex|hep-lat|astro-ph|cond-mat|gr-qc|quant-ph|nucl-th|nucl-ex|cs|physics|q-bio|q-fin|stat)/\d{7}(?:v\d+)?)\b",
     re.I,
@@ -22,7 +29,8 @@ _ARXIV_BARE_OLD_RE = re.compile(
 
 # Crossref recommended DOI pattern
 _DOI_RE = re.compile(
-    r"(?:https?://(?:dx\.)?doi\.org/|(?:\bdoi\s*[:=]\s*))?(10\.\d{4,9}/[^\s\"'<>]+)",
+    # Older Wiley DOIs hold "<131::AID-NME726>".
+    r"(?:https?://(?:dx\.)?doi\.org/|(?:\bdoi\s*[:=]\s*))?(10\.\d{4,9}/(?:[^\s\"'<>]|<\w+:[^\s\"'<>]*>(?=\d))+)",
     re.I,
 )
 
@@ -55,10 +63,23 @@ _PMID_RE = re.compile(
 _PMCID_RE = re.compile(r"\b(PMC\d{3,10})\b", re.I)
 
 
+def _bare_arxiv_ids(text: str) -> list[re.Match[str]]:
+    """New-style arXiv numbers without a prefix. One in a link always stands for a paper; elsewhere not in a calculation, before a
+    unit, or as the value of something ("the density is 1204.5678")."""
+    out = []
+    for m in _ARXIV_BARE_NEW_RE.finditer(text):
+        before, after = text[: m.start()], text[m.end():]
+        if not _IN_LINK_RE.search(before[-300:]) and (
+                _CALCULATED_RE.search(before[-80:]) or _UNIT_AFTER_RE.match(after) or _STATED_RE.search(before[-80:]) and not _PAPER_WORD_RE.search(before[-80:])):
+            continue
+        out.append(m)
+    return out
+
+
 def split_arxiv_version(raw: str) -> tuple[str, str]:
     """Return (versionless_id, version_str) for an arXiv identifier."""
     cleaned = re.sub(
-        r"^(?:arxiv\s*[:=]?\s*|https?://(?:export\.)?arxiv\.org/(?:abs|pdf)/)",
+        r"^(?:(?:https?://)?(?:(?:export|www)\.)?arxiv\.org/(?:abs|pdf|html)/|arxiv\s*[:=]?\s*)",
         "",
         (raw or "").strip(),
         flags=re.I,
@@ -74,7 +95,7 @@ def normalize_doi(raw: str) -> str:
     """Normalize a DOI string by stripping URL/prefix and trailing punctuation, lowercased."""
     text = (raw or "").strip()
     text = re.sub(r"^(?:https?://(?:dx\.)?doi\.org/|doi\s*[:=]?\s*)", "", text, flags=re.I).strip()
-    text = text.rstrip(".,;:)]}>\"'")
+    text = re.sub(r"%3c", "<", re.sub(r"%3e", ">", text, flags=re.I), flags=re.I).rstrip(".,;:)]}>\"'")
     return text.lower()
 
 
@@ -91,7 +112,7 @@ def normalize_literature_id(raw: str) -> tuple[str, str | None]:
 
     # arXiv check
     arxiv_cand = re.sub(
-        r"^(?:arxiv\s*[:=]?\s*|https?://(?:export\.)?arxiv\.org/(?:abs|pdf)/)",
+        r"^(?:(?:https?://)?(?:(?:export|www)\.)?arxiv\.org/(?:abs|pdf|html)/|arxiv\s*[:=]?\s*)",
         "",
         text,
         flags=re.I,
@@ -175,7 +196,7 @@ def extract_typed_literature_ids(text: str) -> dict[str, list[str]]:
     for m in _ARXIV_PREFIX_RE.finditer(text):
         vless, _ = split_arxiv_version(m.group(1))
         _add("arxiv_ids", vless)
-    for m in _ARXIV_BARE_NEW_RE.finditer(text):
+    for m in _bare_arxiv_ids(text):
         vless, _ = split_arxiv_version(m.group(1))
         _add("arxiv_ids", vless)
     for m in _ARXIV_BARE_OLD_RE.finditer(text):
@@ -221,7 +242,7 @@ def extract_literature_ids(text: str, limit: int = MAX_LITERATURE_IDS) -> list[s
     for m in _ARXIV_PREFIX_RE.finditer(text):
         vless, _ = split_arxiv_version(m.group(1))
         found.append((m.start(), f"arXiv:{vless}"))
-    for m in _ARXIV_BARE_NEW_RE.finditer(text):
+    for m in _bare_arxiv_ids(text):
         vless, _ = split_arxiv_version(m.group(1))
         found.append((m.start(), f"arXiv:{vless}"))
     for m in _ARXIV_BARE_OLD_RE.finditer(text):
@@ -258,8 +279,12 @@ def strip_literature_ids(text: str) -> str:
     """Return text with explicit scholarly identifiers removed for topical search."""
     if not text:
         return ""
-    cleaned = _ARXIV_PREFIX_RE.sub(" ", text)
-    cleaned = _ARXIV_BARE_NEW_RE.sub(" ", cleaned)
+    prefixed = [m.span() for m in _ARXIV_PREFIX_RE.finditer(text)]
+    cleaned = text
+    for m in reversed(_bare_arxiv_ids(text)):  # while the words around them are still there
+        if not any(start <= m.start() < end for start, end in prefixed):
+            cleaned = f"{cleaned[: m.start()]} {cleaned[m.end():]}"
+    cleaned = _ARXIV_PREFIX_RE.sub(" ", cleaned)
     cleaned = _ARXIV_BARE_OLD_RE.sub(" ", cleaned)
     cleaned = _DOI_RE.sub(" ", cleaned)
     cleaned = _ZBL_RE.sub(" ", cleaned)
