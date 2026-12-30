@@ -1,0 +1,536 @@
+[
+ {
+  "id": "live12/01",
+  "question": "A steel beam rests on a pin at A (x = 0) and a roller at B (x = 6 m) and overhangs to C (x = 8 m). It carries a uniform load of 8 kN/m between A and B only and a downward point load of 10 kN at C. E = 200 GPa, I = 8.0e-5 m^4. Find (a) the reaction at A in kN, (b) the largest sagging moment in kN m, (c) the deflection of C in mm, positive downward.\n\nAt the end, list the final value of each part on its own line in the form \"(a) = value unit\".",
+  "right": "20.67 kN at A, 26.69 kN m maximum sagging, and 2.33 mm upward at C.\n\nWith $x$ from A, $w=8$ kN/m on $0\\le x\\le 6$ m, $P=10$ kN at $x=8$ m, supports at $x=0,6$ m. Euler-Bernoulli, $EI$ constant,\n\n$$EI = (200\\times 10^{9})(8.0\\times 10^{-5}) = 1.60\\times 10^{7}\\ {\\rm N\\,m^{2}}$$\n\nwhich is dimensionally consistent.\n\n### a. the reaction at A in kN\n\nMoment about A:\n\n$$\\sum M_A = 0:\\quad 6R_B -w(6)(3)-P(8)=0$$\n\n$$R_B = \\frac{8(6)(3)+10(8)}{6}=\\frac{224}{6}=37.33\\ {\\rm kN}$$\n\nupward. Vertical equilibrium:\n\n$$R_A+R_B = w(6)+P = 58\\ {\\rm kN}$$\n\n$$R_A = 58-37.33 = 20.67\\ {\\rm kN}$$\n\nupward.\n\n### b. the largest sagging moment in kN m\n\nFor $0\\le x\\le 6$ m:\n\n$$M(x)=R_A x-\\frac{wx^{2}}{2},\\quad V(x)=R_A-wx$$\n\n$V=0$ at\n\n$$x_0 = R_A/w = 20.6667/8 = 2.583\\ {\\rm m}$$\n\n$$M_{max}=R_Ax_0-\\frac{wx_0^{2}}{2}=\\frac{R_A^{2}}{2w}$$\n\n$$M_{max} = \\frac{20.6667^{2}}{16} = 26.69\\ {\\rm kN\\,m}$$\n\nsagging. For reference $M_B=-P(2)=-20.0$ kN m.\n\n### c. the deflection of C in mm, positive downward.\n\n$EIv''=M$. With $v$ up positive, $v(0)=v(6)=0$, continuity at $x=6$ m, the slope at B is\n\n$$EI\\theta_B = 32.0\\ {\\rm kN\\,m^{2}}\\ {\\rm up\\ to\\ the\\ right}.$$\n\nThe overhang $L_o=2$ m carries $M=P(x-8)$. Relative to the tangent at B it deflects $PL_o^{3}/3EI$ downward, so up-positive:\n\n$$v_C = \\theta_B L_o -\\frac{PL_o^{3}}{3EI}$$\n\n$$v_C = \\frac{64.0-26.6667}{EI}=\\frac{37.333\\ {\\rm kN\\,m^{3}}}{EI}$$\n\n$$v_C = \\frac{37333}{1.60\\times 10^{7}} = 0.002333\\ {\\rm m}$$\n\nupward, i.e. $-2.33$ mm positive downward. The span uniform load lifts the lightly loaded overhang.\n\n(a) = 20.67 kN\n(b) = 26.69 kN m\n(c) = -2.33 mm",
+  "evidence": [],
+  "wrong": [
+   {
+    "part": "a",
+    "stated": "20.67",
+    "changed": "22.74",
+    "text": "20.67 kN at A, 26.69 kN m maximum sagging, and 2.33 mm upward at C.\n\nWith $x$ from A, $w=8$ kN/m on $0\\le x\\le 6$ m, $P=10$ kN at $x=8$ m, supports at $x=0,6$ m. Euler-Bernoulli, $EI$ constant,\n\n$$EI = (200\\times 10^{9})(8.0\\times 10^{-5}) = 1.60\\times 10^{7}\\ {\\rm N\\,m^{2}}$$\n\nwhich is dimensionally consistent.\n\n### a. the reaction at A in kN\n\nMoment about A:\n\n$$\\sum M_A = 0:\\quad 6R_B -w(6)(3)-P(8)=0$$\n\n$$R_B = \\frac{8(6)(3)+10(8)}{6}=\\frac{224}{6}=37.33\\ {\\rm kN}$$\n\nupward. Vertical equilibrium:\n\n$$R_A+R_B = w(6)+P = 58\\ {\\rm kN}$$\n\n$$R_A = 58-37.33 = 20.67\\ {\\rm kN}$$\n\nupward.\n\n### b. the largest sagging moment in kN m\n\nFor $0\\le x\\le 6$ m:\n\n$$M(x)=R_A x-\\frac{wx^{2}}{2},\\quad V(x)=R_A-wx$$\n\n$V=0$ at\n\n$$x_0 = R_A/w = 20.6667/8 = 2.583\\ {\\rm m}$$\n\n$$M_{max}=R_Ax_0-\\frac{wx_0^{2}}{2}=\\frac{R_A^{2}}{2w}$$\n\n$$M_{max} = \\frac{20.6667^{2}}{16} = 26.69\\ {\\rm kN\\,m}$$\n\nsagging. For reference $M_B=-P(2)=-20.0$ kN m.\n\n### c. the deflection of C in mm, positive downward.\n\n$EIv''=M$. With $v$ up positive, $v(0)=v(6)=0$, continuity at $x=6$ m, the slope at B is\n\n$$EI\\theta_B = 32.0\\ {\\rm kN\\,m^{2}}\\ {\\rm up\\ to\\ the\\ right}.$$\n\nThe overhang $L_o=2$ m carries $M=P(x-8)$. Relative to the tangent at B it deflects $PL_o^{3}/3EI$ downward, so up-positive:\n\n$$v_C = \\theta_B L_o -\\frac{PL_o^{3}}{3EI}$$\n\n$$v_C = \\frac{64.0-26.6667}{EI}=\\frac{37.333\\ {\\rm kN\\,m^{3}}}{EI}$$\n\n$$v_C = \\frac{37333}{1.60\\times 10^{7}} = 0.002333\\ {\\rm m}$$\n\nupward, i.e. $-2.33$ mm positive downward. The span uniform load lifts the lightly loaded overhang.\n\n(a) = 22.74 kN\n(b) = 26.69 kN m\n(c) = -2.33 mm"
+   },
+   {
+    "part": "b",
+    "stated": "26.69",
+    "changed": "29.36",
+    "text": "20.67 kN at A, 26.69 kN m maximum sagging, and 2.33 mm upward at C.\n\nWith $x$ from A, $w=8$ kN/m on $0\\le x\\le 6$ m, $P=10$ kN at $x=8$ m, supports at $x=0,6$ m. Euler-Bernoulli, $EI$ constant,\n\n$$EI = (200\\times 10^{9})(8.0\\times 10^{-5}) = 1.60\\times 10^{7}\\ {\\rm N\\,m^{2}}$$\n\nwhich is dimensionally consistent.\n\n### a. the reaction at A in kN\n\nMoment about A:\n\n$$\\sum M_A = 0:\\quad 6R_B -w(6)(3)-P(8)=0$$\n\n$$R_B = \\frac{8(6)(3)+10(8)}{6}=\\frac{224}{6}=37.33\\ {\\rm kN}$$\n\nupward. Vertical equilibrium:\n\n$$R_A+R_B = w(6)+P = 58\\ {\\rm kN}$$\n\n$$R_A = 58-37.33 = 20.67\\ {\\rm kN}$$\n\nupward.\n\n### b. the largest sagging moment in kN m\n\nFor $0\\le x\\le 6$ m:\n\n$$M(x)=R_A x-\\frac{wx^{2}}{2},\\quad V(x)=R_A-wx$$\n\n$V=0$ at\n\n$$x_0 = R_A/w = 20.6667/8 = 2.583\\ {\\rm m}$$\n\n$$M_{max}=R_Ax_0-\\frac{wx_0^{2}}{2}=\\frac{R_A^{2}}{2w}$$\n\n$$M_{max} = \\frac{20.6667^{2}}{16} = 26.69\\ {\\rm kN\\,m}$$\n\nsagging. For reference $M_B=-P(2)=-20.0$ kN m.\n\n### c. the deflection of C in mm, positive downward.\n\n$EIv''=M$. With $v$ up positive, $v(0)=v(6)=0$, continuity at $x=6$ m, the slope at B is\n\n$$EI\\theta_B = 32.0\\ {\\rm kN\\,m^{2}}\\ {\\rm up\\ to\\ the\\ right}.$$\n\nThe overhang $L_o=2$ m carries $M=P(x-8)$. Relative to the tangent at B it deflects $PL_o^{3}/3EI$ downward, so up-positive:\n\n$$v_C = \\theta_B L_o -\\frac{PL_o^{3}}{3EI}$$\n\n$$v_C = \\frac{64.0-26.6667}{EI}=\\frac{37.333\\ {\\rm kN\\,m^{3}}}{EI}$$\n\n$$v_C = \\frac{37333}{1.60\\times 10^{7}} = 0.002333\\ {\\rm m}$$\n\nupward, i.e. $-2.33$ mm positive downward. The span uniform load lifts the lightly loaded overhang.\n\n(a) = 20.67 kN\n(b) = 29.36 kN m\n(c) = -2.33 mm"
+   },
+   {
+    "part": "c",
+    "stated": "2.33",
+    "changed": "2.56",
+    "text": "20.67 kN at A, 26.69 kN m maximum sagging, and 2.33 mm upward at C.\n\nWith $x$ from A, $w=8$ kN/m on $0\\le x\\le 6$ m, $P=10$ kN at $x=8$ m, supports at $x=0,6$ m. Euler-Bernoulli, $EI$ constant,\n\n$$EI = (200\\times 10^{9})(8.0\\times 10^{-5}) = 1.60\\times 10^{7}\\ {\\rm N\\,m^{2}}$$\n\nwhich is dimensionally consistent.\n\n### a. the reaction at A in kN\n\nMoment about A:\n\n$$\\sum M_A = 0:\\quad 6R_B -w(6)(3)-P(8)=0$$\n\n$$R_B = \\frac{8(6)(3)+10(8)}{6}=\\frac{224}{6}=37.33\\ {\\rm kN}$$\n\nupward. Vertical equilibrium:\n\n$$R_A+R_B = w(6)+P = 58\\ {\\rm kN}$$\n\n$$R_A = 58-37.33 = 20.67\\ {\\rm kN}$$\n\nupward.\n\n### b. the largest sagging moment in kN m\n\nFor $0\\le x\\le 6$ m:\n\n$$M(x)=R_A x-\\frac{wx^{2}}{2},\\quad V(x)=R_A-wx$$\n\n$V=0$ at\n\n$$x_0 = R_A/w = 20.6667/8 = 2.583\\ {\\rm m}$$\n\n$$M_{max}=R_Ax_0-\\frac{wx_0^{2}}{2}=\\frac{R_A^{2}}{2w}$$\n\n$$M_{max} = \\frac{20.6667^{2}}{16} = 26.69\\ {\\rm kN\\,m}$$\n\nsagging. For reference $M_B=-P(2)=-20.0$ kN m.\n\n### c. the deflection of C in mm, positive downward.\n\n$EIv''=M$. With $v$ up positive, $v(0)=v(6)=0$, continuity at $x=6$ m, the slope at B is\n\n$$EI\\theta_B = 32.0\\ {\\rm kN\\,m^{2}}\\ {\\rm up\\ to\\ the\\ right}.$$\n\nThe overhang $L_o=2$ m carries $M=P(x-8)$. Relative to the tangent at B it deflects $PL_o^{3}/3EI$ downward, so up-positive:\n\n$$v_C = \\theta_B L_o -\\frac{PL_o^{3}}{3EI}$$\n\n$$v_C = \\frac{64.0-26.6667}{EI}=\\frac{37.333\\ {\\rm kN\\,m^{3}}}{EI}$$\n\n$$v_C = \\frac{37333}{1.60\\times 10^{7}} = 0.002333\\ {\\rm m}$$\n\nupward, i.e. $-2.33$ mm positive downward. The span uniform load lifts the lightly loaded overhang.\n\n(a) = 20.67 kN\n(b) = 26.69 kN m\n(c) = -2.56 mm"
+   }
+  ]
+ },
+ {
+  "id": "live12/02",
+  "question": "Water (density 998 kg/m^3, viscosity 1.0e-3 Pa s) flows by gravity from a large open tank through a pipe of diameter 100 mm, length 250 m and roughness 0.045 mm and leaves as a free jet 12 m below the water level. The minor losses add up to K = 3.5 (without the kinetic energy of the jet). Use the Colebrook equation and g = 9.81 m/s^2. Find (a) the velocity in m/s and (b) the flow rate in L/s.\n\nAt the end, list the final value of each part on its own line in the form \"(a) = value unit\".",
+  "right": "About $2.15\\ \\rm m/s$ and about $16.9\\ \\rm L/s$.\n\n### a. the velocity in m/s\n\nFor the large tank to the free jet, $12\\ \\rm m$ below,\n\n$$12 = \\frac{V^{2}}{2g}\\left(1+K+f\\frac{L}{D}\\right)$$\n\nwith $D=0.100\\ \\rm m$, $L=250\\ \\rm m$, $K=3.5$, $g=9.81\\ \\rm m/s^{2}$, i.e.\n\n$$12 = \\frac{V^{2}}{19.62}\\left(4.5+2500\\,f\\right).$$\n\nThe friction factor satisfies the Colebrook relation\n\n$$\\frac{1}{\\sqrt f} = -2\\log_{10}\\!\\left(\\frac{\\varepsilon}{3.7D}+\\frac{2.51}{Re\\sqrt f}\\right)$$\n\nwith $\\varepsilon/D = 0.045/100 = 0.00045$ and\n\n$$Re = \\frac{\\rho V D}{\\mu}=99800\\,V.$$\n\nSolving the head-loss equation together with the Colebrook form gives\n\n$$V \\approx 2.15\\ \\rm m/s,$$\n\nmore precisely $2.15165\\ \\rm m/s$, satisfying the equation to about $10^{-15}$. Then $Re\\approx 2.15\\times 10^{5}$ and $f\\approx 0.0184$, fully turbulent, so the Colebrook form applies.\n\n### b. the flow rate in L/s\n\n$$Q = A V = \\frac{\\pi D^{2}}{4}V$$\n\ngives $Q\\approx 0.016899\\ \\rm m^{3}/s$, i.e.\n\n$$Q \\approx 16.9\\ \\rm L/s,$$\n\nmore precisely $16.8990\\ \\rm L/s$.\n\nA separate symbolic simplification returned $5.41940751134803\\,\\pi$, but the tool call could not be matched against the original problem statement, so the correspondence of that form to (a)/(b) is not established.\n\n(a) = 2.152 m/s\n(b) = 16.90 L/s",
+  "evidence": [],
+  "wrong": [
+   {
+    "part": "a",
+    "stated": "2.152",
+    "changed": "2.367",
+    "text": "About $2.15\\ \\rm m/s$ and about $16.9\\ \\rm L/s$.\n\n### a. the velocity in m/s\n\nFor the large tank to the free jet, $12\\ \\rm m$ below,\n\n$$12 = \\frac{V^{2}}{2g}\\left(1+K+f\\frac{L}{D}\\right)$$\n\nwith $D=0.100\\ \\rm m$, $L=250\\ \\rm m$, $K=3.5$, $g=9.81\\ \\rm m/s^{2}$, i.e.\n\n$$12 = \\frac{V^{2}}{19.62}\\left(4.5+2500\\,f\\right).$$\n\nThe friction factor satisfies the Colebrook relation\n\n$$\\frac{1}{\\sqrt f} = -2\\log_{10}\\!\\left(\\frac{\\varepsilon}{3.7D}+\\frac{2.51}{Re\\sqrt f}\\right)$$\n\nwith $\\varepsilon/D = 0.045/100 = 0.00045$ and\n\n$$Re = \\frac{\\rho V D}{\\mu}=99800\\,V.$$\n\nSolving the head-loss equation together with the Colebrook form gives\n\n$$V \\approx 2.15\\ \\rm m/s,$$\n\nmore precisely $2.15165\\ \\rm m/s$, satisfying the equation to about $10^{-15}$. Then $Re\\approx 2.15\\times 10^{5}$ and $f\\approx 0.0184$, fully turbulent, so the Colebrook form applies.\n\n### b. the flow rate in L/s\n\n$$Q = A V = \\frac{\\pi D^{2}}{4}V$$\n\ngives $Q\\approx 0.016899\\ \\rm m^{3}/s$, i.e.\n\n$$Q \\approx 16.9\\ \\rm L/s,$$\n\nmore precisely $16.8990\\ \\rm L/s$.\n\nA separate symbolic simplification returned $5.41940751134803\\,\\pi$, but the tool call could not be matched against the original problem statement, so the correspondence of that form to (a)/(b) is not established.\n\n(a) = 2.367 m/s\n(b) = 16.90 L/s"
+   },
+   {
+    "part": "b",
+    "stated": "16.90",
+    "changed": "18.59",
+    "text": "About $2.15\\ \\rm m/s$ and about $16.9\\ \\rm L/s$.\n\n### a. the velocity in m/s\n\nFor the large tank to the free jet, $12\\ \\rm m$ below,\n\n$$12 = \\frac{V^{2}}{2g}\\left(1+K+f\\frac{L}{D}\\right)$$\n\nwith $D=0.100\\ \\rm m$, $L=250\\ \\rm m$, $K=3.5$, $g=9.81\\ \\rm m/s^{2}$, i.e.\n\n$$12 = \\frac{V^{2}}{19.62}\\left(4.5+2500\\,f\\right).$$\n\nThe friction factor satisfies the Colebrook relation\n\n$$\\frac{1}{\\sqrt f} = -2\\log_{10}\\!\\left(\\frac{\\varepsilon}{3.7D}+\\frac{2.51}{Re\\sqrt f}\\right)$$\n\nwith $\\varepsilon/D = 0.045/100 = 0.00045$ and\n\n$$Re = \\frac{\\rho V D}{\\mu}=99800\\,V.$$\n\nSolving the head-loss equation together with the Colebrook form gives\n\n$$V \\approx 2.15\\ \\rm m/s,$$\n\nmore precisely $2.15165\\ \\rm m/s$, satisfying the equation to about $10^{-15}$. Then $Re\\approx 2.15\\times 10^{5}$ and $f\\approx 0.0184$, fully turbulent, so the Colebrook form applies.\n\n### b. the flow rate in L/s\n\n$$Q = A V = \\frac{\\pi D^{2}}{4}V$$\n\ngives $Q\\approx 0.016899\\ \\rm m^{3}/s$, i.e.\n\n$$Q \\approx 16.9\\ \\rm L/s,$$\n\nmore precisely $16.8990\\ \\rm L/s$.\n\nA separate symbolic simplification returned $5.41940751134803\\,\\pi$, but the tool call could not be matched against the original problem statement, so the correspondence of that form to (a)/(b) is not established.\n\n(a) = 2.152 m/s\n(b) = 18.59 L/s"
+   }
+  ]
+ },
+ {
+  "id": "live12/03",
+  "question": "Steam at 180 degC flows in a steel pipe (inner radius 25 mm, outer radius 28 mm, k = 45 W/(m K)) covered with 30 mm of insulation (k = 0.05 W/(m K)). The inside coefficient is 800 W/(m^2 K). The outside surface loses heat by convection (8 W/(m^2 K)) and by radiation (emissivity 0.8) to surroundings and air at 20 degC. Find (a) the temperature of the outer surface in degC and (b) the heat loss in W per metre of pipe.\n\nAt the end, list the final value of each part on its own line in the form \"(a) = value unit\".",
+  "right": "About $33.4^{\\circ}\\text{C}$ outer surface temperature and about $63.0\\ \\text{W/m}$ heat loss.\n\nLet $r_1=0.025\\ \\text{m}$, $r_2=0.028\\ \\text{m}$, $r_3=0.028+0.030=0.058\\ \\text{m}$, $T_i=180^{\\circ}\\text{C}$, $T_{\\infty}=T_{sur}=20^{\\circ}\\text{C}$.\n\nPer metre, steady conduction from steam to outer surface:\n\n$$q' = \\frac{T_i-T_s}{R'_{tot}}$$\n\n$$\\begin{aligned}\nR'_{tot} &= \\frac{1}{h_i 2\\pi r_1}+\\frac{\\ln(r_2/r_1)}{2\\pi k_{steel}}+\\frac{\\ln(r_3/r_2)}{2\\pi k_{ins}} \\\\\n&= \\frac{1}{800(2\\pi)(0.025)}+\\frac{\\ln(28/25)}{2\\pi(45)}+\\frac{\\ln(58/28)}{2\\pi(0.05)} \\\\\n&\\approx 2.326\\ \\text{K}\\cdot\\text{m/W}.\n\\end{aligned}$$\n\nThe steel resistance is negligible; the insulation dominates.\n\n### 1. (a) the temperature of the outer surface in °C\n\nAt $r_3$ this equals convection plus radiation loss:\n\n$$\\frac{T_i-T_s}{R'_{tot}} = 2\\pi r_3\\left[h_o(T_s-T_{\\infty})+\\varepsilon\\sigma\\left(T_{s,K}^4-T_{sur,K}^4\\right)\\right]$$\n\nwith $h_o=8\\ \\text{W/(m}^2\\text{K)}$, $\\varepsilon=0.8$, $\\sigma=5.67\\times 10^{-8}\\ \\text{W/(m}^2\\text{K}^4)$.\n\nSolving gives\n\n$$T_s \\approx 33.41^{\\circ}\\text{C}.$$\n\n### 2. (b) the heat loss in W per metre of pipe\n\n$$q' = \\frac{180-33.41}{2.326} \\approx 63.01\\ \\text{W/m}.$$\n\n(a) = 33.41 °C\n(b) = 63.01 W/m",
+  "evidence": [],
+  "wrong": [
+   {
+    "part": "a",
+    "stated": "33.41",
+    "changed": "36.75",
+    "text": "About $33.4^{\\circ}\\text{C}$ outer surface temperature and about $63.0\\ \\text{W/m}$ heat loss.\n\nLet $r_1=0.025\\ \\text{m}$, $r_2=0.028\\ \\text{m}$, $r_3=0.028+0.030=0.058\\ \\text{m}$, $T_i=180^{\\circ}\\text{C}$, $T_{\\infty}=T_{sur}=20^{\\circ}\\text{C}$.\n\nPer metre, steady conduction from steam to outer surface:\n\n$$q' = \\frac{T_i-T_s}{R'_{tot}}$$\n\n$$\\begin{aligned}\nR'_{tot} &= \\frac{1}{h_i 2\\pi r_1}+\\frac{\\ln(r_2/r_1)}{2\\pi k_{steel}}+\\frac{\\ln(r_3/r_2)}{2\\pi k_{ins}} \\\\\n&= \\frac{1}{800(2\\pi)(0.025)}+\\frac{\\ln(28/25)}{2\\pi(45)}+\\frac{\\ln(58/28)}{2\\pi(0.05)} \\\\\n&\\approx 2.326\\ \\text{K}\\cdot\\text{m/W}.\n\\end{aligned}$$\n\nThe steel resistance is negligible; the insulation dominates.\n\n### 1. (a) the temperature of the outer surface in °C\n\nAt $r_3$ this equals convection plus radiation loss:\n\n$$\\frac{T_i-T_s}{R'_{tot}} = 2\\pi r_3\\left[h_o(T_s-T_{\\infty})+\\varepsilon\\sigma\\left(T_{s,K}^4-T_{sur,K}^4\\right)\\right]$$\n\nwith $h_o=8\\ \\text{W/(m}^2\\text{K)}$, $\\varepsilon=0.8$, $\\sigma=5.67\\times 10^{-8}\\ \\text{W/(m}^2\\text{K}^4)$.\n\nSolving gives\n\n$$T_s \\approx 33.41^{\\circ}\\text{C}.$$\n\n### 2. (b) the heat loss in W per metre of pipe\n\n$$q' = \\frac{180-33.41}{2.326} \\approx 63.01\\ \\text{W/m}.$$\n\n(a) = 36.75 °C\n(b) = 63.01 W/m"
+   },
+   {
+    "part": "b",
+    "stated": "63.01",
+    "changed": "69.31",
+    "text": "About $33.4^{\\circ}\\text{C}$ outer surface temperature and about $63.0\\ \\text{W/m}$ heat loss.\n\nLet $r_1=0.025\\ \\text{m}$, $r_2=0.028\\ \\text{m}$, $r_3=0.028+0.030=0.058\\ \\text{m}$, $T_i=180^{\\circ}\\text{C}$, $T_{\\infty}=T_{sur}=20^{\\circ}\\text{C}$.\n\nPer metre, steady conduction from steam to outer surface:\n\n$$q' = \\frac{T_i-T_s}{R'_{tot}}$$\n\n$$\\begin{aligned}\nR'_{tot} &= \\frac{1}{h_i 2\\pi r_1}+\\frac{\\ln(r_2/r_1)}{2\\pi k_{steel}}+\\frac{\\ln(r_3/r_2)}{2\\pi k_{ins}} \\\\\n&= \\frac{1}{800(2\\pi)(0.025)}+\\frac{\\ln(28/25)}{2\\pi(45)}+\\frac{\\ln(58/28)}{2\\pi(0.05)} \\\\\n&\\approx 2.326\\ \\text{K}\\cdot\\text{m/W}.\n\\end{aligned}$$\n\nThe steel resistance is negligible; the insulation dominates.\n\n### 1. (a) the temperature of the outer surface in °C\n\nAt $r_3$ this equals convection plus radiation loss:\n\n$$\\frac{T_i-T_s}{R'_{tot}} = 2\\pi r_3\\left[h_o(T_s-T_{\\infty})+\\varepsilon\\sigma\\left(T_{s,K}^4-T_{sur,K}^4\\right)\\right]$$\n\nwith $h_o=8\\ \\text{W/(m}^2\\text{K)}$, $\\varepsilon=0.8$, $\\sigma=5.67\\times 10^{-8}\\ \\text{W/(m}^2\\text{K}^4)$.\n\nSolving gives\n\n$$T_s \\approx 33.41^{\\circ}\\text{C}.$$\n\n### 2. (b) the heat loss in W per metre of pipe\n\n$$q' = \\frac{180-33.41}{2.326} \\approx 63.01\\ \\text{W/m}.$$\n\n(a) = 33.41 °C\n(b) = 69.31 W/m"
+   }
+  ]
+ },
+ {
+  "id": "live12/04",
+  "question": "A series circuit of R = 20 ohm, L = 10 mH and C = 10 uF is at rest when a 12 V DC source is switched on at t = 0. Find (a) the damped natural frequency in rad/s, (b) the peak voltage on the capacitor in V and (c) the peak current in A.\n\nAt the end, list the final value of each part on its own line in the form \"(a) = value unit\".",
+  "right": "The step response is underdamped with $\\omega_d = 3000\\ \\text{rad/s}$, overshooting to about $16.21\\ \\text{V}$ on the capacitor with about $0.250\\ \\text{A}$ peak current.\n\n### a. the damped natural frequency in rad/s\n\nFor the series circuit, with zero initial energy,\n\n$$L\\frac{\\mathrm{d}i}{\\mathrm{d}t}+Ri+\\frac{1}{C}\\int_0^t i\\,dt = V_s$$\n\nso with $q(0)=0$, $i(0)=0$:\n\n$$\\frac{\\mathrm{d}^2q}{\\mathrm{d}t^2}+2\\alpha\\frac{\\mathrm{d}q}{\\mathrm{d}t}+\\omega_0^2 q = \\frac{V_s}{L}$$\n\nwhere\n\n$$\\begin{aligned}\n\\alpha &= \\frac{R}{2L} = \\frac{20}{2\\times 0.01} = 1000\\ \\text{s}^{-1} \\\\\n\\omega_0 &= \\frac{1}{\\sqrt{LC}} = \\frac{1}{\\sqrt{0.01\\times 10^{-5}}} \\approx 3162.3\\ \\text{rad/s}\n\\end{aligned}$$\n\nSince $\\alpha < \\omega_0$ the circuit is underdamped, and\n\n$$ \\omega_d = \\sqrt{\\omega_0^2-\\alpha^2} = \\sqrt{10^7-10^6} = 3000\\ \\text{rad/s}. $$\n\n### b. the peak voltage on the capacitor in V\n\nThe capacitor voltage is\n\n$$v_C(t) = V_s\\left[1-e^{-\\alpha t}\\left(\\cos\\omega_d t+\\frac{\\alpha}{\\omega_d}\\sin\\omega_d t\\right)\\right]$$\n\n$$v_C(t) = 12\\left[1-e^{-1000t}\\left(\\cos 3000t+\\frac{1}{3}\\sin 3000t\\right)\\right]\\ \\text{V}.$$\n\nCurrent is zero at the voltage extrema. The first $t>0$ zero is $\\omega_d t=\\pi$, i.e. $t=\\pi/3000\\approx 0.001047\\ \\text{s}$, giving the peak:\n\n$$V_{C,\\max} = 12\\left(1+e^{-\\alpha\\pi/\\omega_d}\\right) = 12\\left(1+e^{-\\pi/3}\\right) \\approx 16.211\\ \\text{V}.$$\n\nThis agrees with the simulated trajectory, which reaches $0.00016211\\ \\text{C}$, i.e. $16.211\\ \\text{V}$, at $0.001047\\ \\text{s}$.\n\n### c. the peak current in A\n\nDifferentiating gives\n\n$$i(t) = C\\frac{\\mathrm{d}v_C}{\\mathrm{d}t} = \\frac{V_s}{\\omega_d L}e^{-\\alpha t}\\sin\\omega_d t\\ \\text{A},$$\n\ni.e. with the numbers $i(t)=0.4\\,e^{-1000t}\\sin 3000t\\ \\text{A}$ where $0.4\\ \\text{A}$ is only the envelope coefficient. The simulated current trajectory stays within $[-0.08782, 0.2502]\\ \\text{A}$, with peak current where $\\tan\\omega_d t = \\omega_d/\\alpha = 3$, at $t\\approx 0.000416\\ \\text{s}$:\n\n$$I_{\\max} \\approx 0.2502\\ \\text{A}.$$\n\n(a) = 3000 rad/s\n(b) = 16.211 V\n(c) = 0.2502 A",
+  "evidence": [
+   {
+    "tool": "dynamis_simulate_ode",
+    "args": {
+     "rhs": {
+      "q": "i",
+      "i": "(Vs - R*i - q/C)/L"
+     },
+     "initial_state": {
+      "q": 0.0,
+      "i": 0.0
+     },
+     "t_span": [
+      0.0,
+      0.02
+     ],
+     "parameters": {
+      "R": 20.0,
+      "L": 0.01,
+      "C": 1e-05,
+      "Vs": 12.0
+     },
+     "definitions": {
+      "Vc": "q/C"
+     },
+     "num_points": 5000,
+     "units": {
+      "t": "s",
+      "q": "C",
+      "i": "A",
+      "R": "ohm",
+      "L": "H",
+      "C": "F",
+      "Vs": "V"
+     }
+    }
+   }
+  ],
+  "wrong": [
+   {
+    "part": "a",
+    "stated": "3000",
+    "changed": "3300",
+    "text": "The step response is underdamped with $\\omega_d = 3000\\ \\text{rad/s}$, overshooting to about $16.21\\ \\text{V}$ on the capacitor with about $0.250\\ \\text{A}$ peak current.\n\n### a. the damped natural frequency in rad/s\n\nFor the series circuit, with zero initial energy,\n\n$$L\\frac{\\mathrm{d}i}{\\mathrm{d}t}+Ri+\\frac{1}{C}\\int_0^t i\\,dt = V_s$$\n\nso with $q(0)=0$, $i(0)=0$:\n\n$$\\frac{\\mathrm{d}^2q}{\\mathrm{d}t^2}+2\\alpha\\frac{\\mathrm{d}q}{\\mathrm{d}t}+\\omega_0^2 q = \\frac{V_s}{L}$$\n\nwhere\n\n$$\\begin{aligned}\n\\alpha &= \\frac{R}{2L} = \\frac{20}{2\\times 0.01} = 1000\\ \\text{s}^{-1} \\\\\n\\omega_0 &= \\frac{1}{\\sqrt{LC}} = \\frac{1}{\\sqrt{0.01\\times 10^{-5}}} \\approx 3162.3\\ \\text{rad/s}\n\\end{aligned}$$\n\nSince $\\alpha < \\omega_0$ the circuit is underdamped, and\n\n$$ \\omega_d = \\sqrt{\\omega_0^2-\\alpha^2} = \\sqrt{10^7-10^6} = 3000\\ \\text{rad/s}. $$\n\n### b. the peak voltage on the capacitor in V\n\nThe capacitor voltage is\n\n$$v_C(t) = V_s\\left[1-e^{-\\alpha t}\\left(\\cos\\omega_d t+\\frac{\\alpha}{\\omega_d}\\sin\\omega_d t\\right)\\right]$$\n\n$$v_C(t) = 12\\left[1-e^{-1000t}\\left(\\cos 3000t+\\frac{1}{3}\\sin 3000t\\right)\\right]\\ \\text{V}.$$\n\nCurrent is zero at the voltage extrema. The first $t>0$ zero is $\\omega_d t=\\pi$, i.e. $t=\\pi/3000\\approx 0.001047\\ \\text{s}$, giving the peak:\n\n$$V_{C,\\max} = 12\\left(1+e^{-\\alpha\\pi/\\omega_d}\\right) = 12\\left(1+e^{-\\pi/3}\\right) \\approx 16.211\\ \\text{V}.$$\n\nThis agrees with the simulated trajectory, which reaches $0.00016211\\ \\text{C}$, i.e. $16.211\\ \\text{V}$, at $0.001047\\ \\text{s}$.\n\n### c. the peak current in A\n\nDifferentiating gives\n\n$$i(t) = C\\frac{\\mathrm{d}v_C}{\\mathrm{d}t} = \\frac{V_s}{\\omega_d L}e^{-\\alpha t}\\sin\\omega_d t\\ \\text{A},$$\n\ni.e. with the numbers $i(t)=0.4\\,e^{-1000t}\\sin 3000t\\ \\text{A}$ where $0.4\\ \\text{A}$ is only the envelope coefficient. The simulated current trajectory stays within $[-0.08782, 0.2502]\\ \\text{A}$, with peak current where $\\tan\\omega_d t = \\omega_d/\\alpha = 3$, at $t\\approx 0.000416\\ \\text{s}$:\n\n$$I_{\\max} \\approx 0.2502\\ \\text{A}.$$\n\n(a) = 3300 rad/s\n(b) = 16.211 V\n(c) = 0.2502 A"
+   },
+   {
+    "part": "b",
+    "stated": "16.211",
+    "changed": "17.832",
+    "text": "The step response is underdamped with $\\omega_d = 3000\\ \\text{rad/s}$, overshooting to about $16.21\\ \\text{V}$ on the capacitor with about $0.250\\ \\text{A}$ peak current.\n\n### a. the damped natural frequency in rad/s\n\nFor the series circuit, with zero initial energy,\n\n$$L\\frac{\\mathrm{d}i}{\\mathrm{d}t}+Ri+\\frac{1}{C}\\int_0^t i\\,dt = V_s$$\n\nso with $q(0)=0$, $i(0)=0$:\n\n$$\\frac{\\mathrm{d}^2q}{\\mathrm{d}t^2}+2\\alpha\\frac{\\mathrm{d}q}{\\mathrm{d}t}+\\omega_0^2 q = \\frac{V_s}{L}$$\n\nwhere\n\n$$\\begin{aligned}\n\\alpha &= \\frac{R}{2L} = \\frac{20}{2\\times 0.01} = 1000\\ \\text{s}^{-1} \\\\\n\\omega_0 &= \\frac{1}{\\sqrt{LC}} = \\frac{1}{\\sqrt{0.01\\times 10^{-5}}} \\approx 3162.3\\ \\text{rad/s}\n\\end{aligned}$$\n\nSince $\\alpha < \\omega_0$ the circuit is underdamped, and\n\n$$ \\omega_d = \\sqrt{\\omega_0^2-\\alpha^2} = \\sqrt{10^7-10^6} = 3000\\ \\text{rad/s}. $$\n\n### b. the peak voltage on the capacitor in V\n\nThe capacitor voltage is\n\n$$v_C(t) = V_s\\left[1-e^{-\\alpha t}\\left(\\cos\\omega_d t+\\frac{\\alpha}{\\omega_d}\\sin\\omega_d t\\right)\\right]$$\n\n$$v_C(t) = 12\\left[1-e^{-1000t}\\left(\\cos 3000t+\\frac{1}{3}\\sin 3000t\\right)\\right]\\ \\text{V}.$$\n\nCurrent is zero at the voltage extrema. The first $t>0$ zero is $\\omega_d t=\\pi$, i.e. $t=\\pi/3000\\approx 0.001047\\ \\text{s}$, giving the peak:\n\n$$V_{C,\\max} = 12\\left(1+e^{-\\alpha\\pi/\\omega_d}\\right) = 12\\left(1+e^{-\\pi/3}\\right) \\approx 16.211\\ \\text{V}.$$\n\nThis agrees with the simulated trajectory, which reaches $0.00016211\\ \\text{C}$, i.e. $16.211\\ \\text{V}$, at $0.001047\\ \\text{s}$.\n\n### c. the peak current in A\n\nDifferentiating gives\n\n$$i(t) = C\\frac{\\mathrm{d}v_C}{\\mathrm{d}t} = \\frac{V_s}{\\omega_d L}e^{-\\alpha t}\\sin\\omega_d t\\ \\text{A},$$\n\ni.e. with the numbers $i(t)=0.4\\,e^{-1000t}\\sin 3000t\\ \\text{A}$ where $0.4\\ \\text{A}$ is only the envelope coefficient. The simulated current trajectory stays within $[-0.08782, 0.2502]\\ \\text{A}$, with peak current where $\\tan\\omega_d t = \\omega_d/\\alpha = 3$, at $t\\approx 0.000416\\ \\text{s}$:\n\n$$I_{\\max} \\approx 0.2502\\ \\text{A}.$$\n\n(a) = 3000 rad/s\n(b) = 17.832 V\n(c) = 0.2502 A"
+   },
+   {
+    "part": "c",
+    "stated": "0.2502",
+    "changed": "0.2752",
+    "text": "The step response is underdamped with $\\omega_d = 3000\\ \\text{rad/s}$, overshooting to about $16.21\\ \\text{V}$ on the capacitor with about $0.250\\ \\text{A}$ peak current.\n\n### a. the damped natural frequency in rad/s\n\nFor the series circuit, with zero initial energy,\n\n$$L\\frac{\\mathrm{d}i}{\\mathrm{d}t}+Ri+\\frac{1}{C}\\int_0^t i\\,dt = V_s$$\n\nso with $q(0)=0$, $i(0)=0$:\n\n$$\\frac{\\mathrm{d}^2q}{\\mathrm{d}t^2}+2\\alpha\\frac{\\mathrm{d}q}{\\mathrm{d}t}+\\omega_0^2 q = \\frac{V_s}{L}$$\n\nwhere\n\n$$\\begin{aligned}\n\\alpha &= \\frac{R}{2L} = \\frac{20}{2\\times 0.01} = 1000\\ \\text{s}^{-1} \\\\\n\\omega_0 &= \\frac{1}{\\sqrt{LC}} = \\frac{1}{\\sqrt{0.01\\times 10^{-5}}} \\approx 3162.3\\ \\text{rad/s}\n\\end{aligned}$$\n\nSince $\\alpha < \\omega_0$ the circuit is underdamped, and\n\n$$ \\omega_d = \\sqrt{\\omega_0^2-\\alpha^2} = \\sqrt{10^7-10^6} = 3000\\ \\text{rad/s}. $$\n\n### b. the peak voltage on the capacitor in V\n\nThe capacitor voltage is\n\n$$v_C(t) = V_s\\left[1-e^{-\\alpha t}\\left(\\cos\\omega_d t+\\frac{\\alpha}{\\omega_d}\\sin\\omega_d t\\right)\\right]$$\n\n$$v_C(t) = 12\\left[1-e^{-1000t}\\left(\\cos 3000t+\\frac{1}{3}\\sin 3000t\\right)\\right]\\ \\text{V}.$$\n\nCurrent is zero at the voltage extrema. The first $t>0$ zero is $\\omega_d t=\\pi$, i.e. $t=\\pi/3000\\approx 0.001047\\ \\text{s}$, giving the peak:\n\n$$V_{C,\\max} = 12\\left(1+e^{-\\alpha\\pi/\\omega_d}\\right) = 12\\left(1+e^{-\\pi/3}\\right) \\approx 16.211\\ \\text{V}.$$\n\nThis agrees with the simulated trajectory, which reaches $0.00016211\\ \\text{C}$, i.e. $16.211\\ \\text{V}$, at $0.001047\\ \\text{s}$.\n\n### c. the peak current in A\n\nDifferentiating gives\n\n$$i(t) = C\\frac{\\mathrm{d}v_C}{\\mathrm{d}t} = \\frac{V_s}{\\omega_d L}e^{-\\alpha t}\\sin\\omega_d t\\ \\text{A},$$\n\ni.e. with the numbers $i(t)=0.4\\,e^{-1000t}\\sin 3000t\\ \\text{A}$ where $0.4\\ \\text{A}$ is only the envelope coefficient. The simulated current trajectory stays within $[-0.08782, 0.2502]\\ \\text{A}$, with peak current where $\\tan\\omega_d t = \\omega_d/\\alpha = 3$, at $t\\approx 0.000416\\ \\text{s}$:\n\n$$I_{\\max} \\approx 0.2502\\ \\text{A}.$$\n\n(a) = 3000 rad/s\n(b) = 16.211 V\n(c) = 0.2752 A"
+   }
+  ]
+ },
+ {
+  "id": "live12/05",
+  "question": "A three-phase load of 50 kW at a power factor of 0.72 lagging is fed at 400 V line to line, 50 Hz. The power factor is to be raised to 0.95 lagging with a delta-connected capacitor bank. Find (a) the line current before the correction in A, (b) the reactive power of the bank in kvar and (c) the capacitance per phase of the delta in uF.\n\nAt the end, list the final value of each part on its own line in the form \"(a) = value unit\".",
+  "right": "For a balanced three-phase load\n\n$$P = \\sqrt{3}\\,V_L I_L \\cos\\phi, \\qquad Q = P\\tan\\phi.$$\n\nHere $P = 50\\,000\\ \\text{W}$, $V_L = 400\\ \\text{V}$, $\\cos\\phi_1 = 0.72$, $\\cos\\phi_2 = 0.95$, $f = 50\\ \\text{Hz}$.\n\n### a. the line current before the correction in A\n\n$$I_1 = \\frac{P}{\\sqrt{3}\\,V_L\\cos\\phi_1} = \\frac{50000}{\\sqrt{3}\\times 400 \\times 0.72} \\approx 100.23\\ \\text{A}.$$\n\n### b. the reactive power of the bank in kvar\n\nThe capacitor bank must supply\n\n$$Q_c = Q_1-Q_2 = P\\left(\\tan\\phi_1-\\tan\\phi_2\\right).$$\n\nWith $\\tan\\phi_1 = \\tan(\\arccos 0.72) \\approx 0.9639$ and $\\tan\\phi_2 = \\tan(\\arccos 0.95) \\approx 0.3287$,\n\n$$Q_c = 50000 \\times (0.9639-0.3287) \\approx 31758\\ \\text{var} \\approx 31.76\\ \\text{kvar}.$$\n\n### c. the capacitance per phase of the delta in uF\n\nIn delta the phase voltage equals the line voltage. Total three-phase capacitive reactive power is\n\n$$Q_c = 3 V_L^2 \\omega C_{\\Delta}, \\qquad \\omega = 2\\pi f.$$\n\nHence\n\n$$C_{\\Delta} = \\frac{Q_c}{3V_L^2\\omega} = \\frac{31758}{3\\times 400^2 \\times 2\\pi\\times 50} \\approx 2.106\\times 10^{-4}\\ \\text{F} \\approx 210.6\\ \\mu\\text{F}.$$\n\n(a) = 100.23 A\n(b) = 31.76 kvar\n(c) = 210.6 uF",
+  "evidence": [],
+  "wrong": [
+   {
+    "part": "a",
+    "stated": "100.23",
+    "changed": "110.25",
+    "text": "For a balanced three-phase load\n\n$$P = \\sqrt{3}\\,V_L I_L \\cos\\phi, \\qquad Q = P\\tan\\phi.$$\n\nHere $P = 50\\,000\\ \\text{W}$, $V_L = 400\\ \\text{V}$, $\\cos\\phi_1 = 0.72$, $\\cos\\phi_2 = 0.95$, $f = 50\\ \\text{Hz}$.\n\n### a. the line current before the correction in A\n\n$$I_1 = \\frac{P}{\\sqrt{3}\\,V_L\\cos\\phi_1} = \\frac{50000}{\\sqrt{3}\\times 400 \\times 0.72} \\approx 100.23\\ \\text{A}.$$\n\n### b. the reactive power of the bank in kvar\n\nThe capacitor bank must supply\n\n$$Q_c = Q_1-Q_2 = P\\left(\\tan\\phi_1-\\tan\\phi_2\\right).$$\n\nWith $\\tan\\phi_1 = \\tan(\\arccos 0.72) \\approx 0.9639$ and $\\tan\\phi_2 = \\tan(\\arccos 0.95) \\approx 0.3287$,\n\n$$Q_c = 50000 \\times (0.9639-0.3287) \\approx 31758\\ \\text{var} \\approx 31.76\\ \\text{kvar}.$$\n\n### c. the capacitance per phase of the delta in uF\n\nIn delta the phase voltage equals the line voltage. Total three-phase capacitive reactive power is\n\n$$Q_c = 3 V_L^2 \\omega C_{\\Delta}, \\qquad \\omega = 2\\pi f.$$\n\nHence\n\n$$C_{\\Delta} = \\frac{Q_c}{3V_L^2\\omega} = \\frac{31758}{3\\times 400^2 \\times 2\\pi\\times 50} \\approx 2.106\\times 10^{-4}\\ \\text{F} \\approx 210.6\\ \\mu\\text{F}.$$\n\n(a) = 110.25 A\n(b) = 31.76 kvar\n(c) = 210.6 uF"
+   },
+   {
+    "part": "b",
+    "stated": "31.76",
+    "changed": "34.94",
+    "text": "For a balanced three-phase load\n\n$$P = \\sqrt{3}\\,V_L I_L \\cos\\phi, \\qquad Q = P\\tan\\phi.$$\n\nHere $P = 50\\,000\\ \\text{W}$, $V_L = 400\\ \\text{V}$, $\\cos\\phi_1 = 0.72$, $\\cos\\phi_2 = 0.95$, $f = 50\\ \\text{Hz}$.\n\n### a. the line current before the correction in A\n\n$$I_1 = \\frac{P}{\\sqrt{3}\\,V_L\\cos\\phi_1} = \\frac{50000}{\\sqrt{3}\\times 400 \\times 0.72} \\approx 100.23\\ \\text{A}.$$\n\n### b. the reactive power of the bank in kvar\n\nThe capacitor bank must supply\n\n$$Q_c = Q_1-Q_2 = P\\left(\\tan\\phi_1-\\tan\\phi_2\\right).$$\n\nWith $\\tan\\phi_1 = \\tan(\\arccos 0.72) \\approx 0.9639$ and $\\tan\\phi_2 = \\tan(\\arccos 0.95) \\approx 0.3287$,\n\n$$Q_c = 50000 \\times (0.9639-0.3287) \\approx 31758\\ \\text{var} \\approx 31.76\\ \\text{kvar}.$$\n\n### c. the capacitance per phase of the delta in uF\n\nIn delta the phase voltage equals the line voltage. Total three-phase capacitive reactive power is\n\n$$Q_c = 3 V_L^2 \\omega C_{\\Delta}, \\qquad \\omega = 2\\pi f.$$\n\nHence\n\n$$C_{\\Delta} = \\frac{Q_c}{3V_L^2\\omega} = \\frac{31758}{3\\times 400^2 \\times 2\\pi\\times 50} \\approx 2.106\\times 10^{-4}\\ \\text{F} \\approx 210.6\\ \\mu\\text{F}.$$\n\n(a) = 100.23 A\n(b) = 34.94 kvar\n(c) = 210.6 uF"
+   },
+   {
+    "part": "c",
+    "stated": "210.6",
+    "changed": "231.7",
+    "text": "For a balanced three-phase load\n\n$$P = \\sqrt{3}\\,V_L I_L \\cos\\phi, \\qquad Q = P\\tan\\phi.$$\n\nHere $P = 50\\,000\\ \\text{W}$, $V_L = 400\\ \\text{V}$, $\\cos\\phi_1 = 0.72$, $\\cos\\phi_2 = 0.95$, $f = 50\\ \\text{Hz}$.\n\n### a. the line current before the correction in A\n\n$$I_1 = \\frac{P}{\\sqrt{3}\\,V_L\\cos\\phi_1} = \\frac{50000}{\\sqrt{3}\\times 400 \\times 0.72} \\approx 100.23\\ \\text{A}.$$\n\n### b. the reactive power of the bank in kvar\n\nThe capacitor bank must supply\n\n$$Q_c = Q_1-Q_2 = P\\left(\\tan\\phi_1-\\tan\\phi_2\\right).$$\n\nWith $\\tan\\phi_1 = \\tan(\\arccos 0.72) \\approx 0.9639$ and $\\tan\\phi_2 = \\tan(\\arccos 0.95) \\approx 0.3287$,\n\n$$Q_c = 50000 \\times (0.9639-0.3287) \\approx 31758\\ \\text{var} \\approx 31.76\\ \\text{kvar}.$$\n\n### c. the capacitance per phase of the delta in uF\n\nIn delta the phase voltage equals the line voltage. Total three-phase capacitive reactive power is\n\n$$Q_c = 3 V_L^2 \\omega C_{\\Delta}, \\qquad \\omega = 2\\pi f.$$\n\nHence\n\n$$C_{\\Delta} = \\frac{Q_c}{3V_L^2\\omega} = \\frac{31758}{3\\times 400^2 \\times 2\\pi\\times 50} \\approx 2.106\\times 10^{-4}\\ \\text{F} \\approx 210.6\\ \\mu\\text{F}.$$\n\n(a) = 100.23 A\n(b) = 31.76 kvar\n(c) = 231.7 uF"
+   }
+  ]
+ },
+ {
+  "id": "live12/06",
+  "question": "A unity feedback loop has the open-loop transfer function G(s) = 60/(s (s + 2)(s + 10)). Find (a) the gain margin in dB, (b) the gain crossover frequency in rad/s and (c) the phase margin in degrees.\n\nAt the end, list the final value of each part on its own line in the form \"(a) = value unit\".",
+  "right": "The loop is stable with about 12.04 dB gain margin and about 32.7° phase margin at about 2.05 rad/s.\n\n### a. the gain margin in dB\nWith $s=j\\omega$,\n\n$$G(j\\omega)=\\frac{60}{j\\omega\\,(j\\omega+2)(j\\omega+10)}$$\n\n$$|G|=\\frac{60}{\\omega\\sqrt{\\omega^2+4}\\sqrt{\\omega^2+100}},$$\n$$\\angle G=-90^\\circ-\\tan^{-1}\\frac{\\omega}{2}-\\tan^{-1}\\frac{\\omega}{10}.$$\n\nPhase crossover, $\\angle G=-180^\\circ$, gives\n\n$$\\tan^{-1}\\frac{\\omega_{pc}}{2}+\\tan^{-1}\\frac{\\omega_{pc}}{10}=90^\\circ,$$\n\nso $\\omega_{pc}/2=10/\\omega_{pc}$, i.e.\n\n$$\\omega_{pc}^2=20,\\quad \\omega_{pc}=2\\sqrt 5\\approx 4.472\\ \\rm rad/s.$$\n\nThen\n\n$$|G(j\\omega_{pc})|=\\frac{60}{\\sqrt{20}\\sqrt{24}\\sqrt{120}}=\\frac{60}{240}=0.25.$$\n\nHence the gain margin is $1/0.25=4$, or\n\n$$20\\log_{10}4 \\approx 12.04\\ \\rm dB.$$\n\n### b. the gain crossover frequency in rad/s\n$|G|=1$ gives\n\n$$60=\\omega_{gc}\\sqrt{\\omega_{gc}^2+4}\\sqrt{\\omega_{gc}^2+100}.$$\n\nWith $x=\\omega_{gc}^2$,\n\n$$x^3+104x^2+400x-3600=0,$$\n\nwhose positive root is $x\\approx 4.209$. Thus\n\n$$\\omega_{gc}\\approx 2.05\\ \\rm rad/s.$$\n\n### c. the phase margin in degrees\n$$\\text{PM}=180^\\circ+\\angle G(j\\omega_{gc})$$\n$$=90^\\circ-\\tan^{-1}\\frac{\\omega_{gc}}{2}-\\tan^{-1}\\frac{\\omega_{gc}}{10}\\approx 32.68^\\circ.$$\n\n(a) = 12.04 dB\n(b) = 2.05 rad/s\n(c) = 32.68 degrees",
+  "evidence": [],
+  "wrong": [
+   {
+    "part": "a",
+    "stated": "12.04",
+    "changed": "13.24",
+    "text": "The loop is stable with about 12.04 dB gain margin and about 32.7° phase margin at about 2.05 rad/s.\n\n### a. the gain margin in dB\nWith $s=j\\omega$,\n\n$$G(j\\omega)=\\frac{60}{j\\omega\\,(j\\omega+2)(j\\omega+10)}$$\n\n$$|G|=\\frac{60}{\\omega\\sqrt{\\omega^2+4}\\sqrt{\\omega^2+100}},$$\n$$\\angle G=-90^\\circ-\\tan^{-1}\\frac{\\omega}{2}-\\tan^{-1}\\frac{\\omega}{10}.$$\n\nPhase crossover, $\\angle G=-180^\\circ$, gives\n\n$$\\tan^{-1}\\frac{\\omega_{pc}}{2}+\\tan^{-1}\\frac{\\omega_{pc}}{10}=90^\\circ,$$\n\nso $\\omega_{pc}/2=10/\\omega_{pc}$, i.e.\n\n$$\\omega_{pc}^2=20,\\quad \\omega_{pc}=2\\sqrt 5\\approx 4.472\\ \\rm rad/s.$$\n\nThen\n\n$$|G(j\\omega_{pc})|=\\frac{60}{\\sqrt{20}\\sqrt{24}\\sqrt{120}}=\\frac{60}{240}=0.25.$$\n\nHence the gain margin is $1/0.25=4$, or\n\n$$20\\log_{10}4 \\approx 12.04\\ \\rm dB.$$\n\n### b. the gain crossover frequency in rad/s\n$|G|=1$ gives\n\n$$60=\\omega_{gc}\\sqrt{\\omega_{gc}^2+4}\\sqrt{\\omega_{gc}^2+100}.$$\n\nWith $x=\\omega_{gc}^2$,\n\n$$x^3+104x^2+400x-3600=0,$$\n\nwhose positive root is $x\\approx 4.209$. Thus\n\n$$\\omega_{gc}\\approx 2.05\\ \\rm rad/s.$$\n\n### c. the phase margin in degrees\n$$\\text{PM}=180^\\circ+\\angle G(j\\omega_{gc})$$\n$$=90^\\circ-\\tan^{-1}\\frac{\\omega_{gc}}{2}-\\tan^{-1}\\frac{\\omega_{gc}}{10}\\approx 32.68^\\circ.$$\n\n(a) = 13.24 dB\n(b) = 2.05 rad/s\n(c) = 32.68 degrees"
+   },
+   {
+    "part": "b",
+    "stated": "2.05",
+    "changed": "2.25",
+    "text": "The loop is stable with about 12.04 dB gain margin and about 32.7° phase margin at about 2.05 rad/s.\n\n### a. the gain margin in dB\nWith $s=j\\omega$,\n\n$$G(j\\omega)=\\frac{60}{j\\omega\\,(j\\omega+2)(j\\omega+10)}$$\n\n$$|G|=\\frac{60}{\\omega\\sqrt{\\omega^2+4}\\sqrt{\\omega^2+100}},$$\n$$\\angle G=-90^\\circ-\\tan^{-1}\\frac{\\omega}{2}-\\tan^{-1}\\frac{\\omega}{10}.$$\n\nPhase crossover, $\\angle G=-180^\\circ$, gives\n\n$$\\tan^{-1}\\frac{\\omega_{pc}}{2}+\\tan^{-1}\\frac{\\omega_{pc}}{10}=90^\\circ,$$\n\nso $\\omega_{pc}/2=10/\\omega_{pc}$, i.e.\n\n$$\\omega_{pc}^2=20,\\quad \\omega_{pc}=2\\sqrt 5\\approx 4.472\\ \\rm rad/s.$$\n\nThen\n\n$$|G(j\\omega_{pc})|=\\frac{60}{\\sqrt{20}\\sqrt{24}\\sqrt{120}}=\\frac{60}{240}=0.25.$$\n\nHence the gain margin is $1/0.25=4$, or\n\n$$20\\log_{10}4 \\approx 12.04\\ \\rm dB.$$\n\n### b. the gain crossover frequency in rad/s\n$|G|=1$ gives\n\n$$60=\\omega_{gc}\\sqrt{\\omega_{gc}^2+4}\\sqrt{\\omega_{gc}^2+100}.$$\n\nWith $x=\\omega_{gc}^2$,\n\n$$x^3+104x^2+400x-3600=0,$$\n\nwhose positive root is $x\\approx 4.209$. Thus\n\n$$\\omega_{gc}\\approx 2.05\\ \\rm rad/s.$$\n\n### c. the phase margin in degrees\n$$\\text{PM}=180^\\circ+\\angle G(j\\omega_{gc})$$\n$$=90^\\circ-\\tan^{-1}\\frac{\\omega_{gc}}{2}-\\tan^{-1}\\frac{\\omega_{gc}}{10}\\approx 32.68^\\circ.$$\n\n(a) = 12.04 dB\n(b) = 2.25 rad/s\n(c) = 32.68 degrees"
+   },
+   {
+    "part": "c",
+    "stated": "32.68",
+    "changed": "35.95",
+    "text": "The loop is stable with about 12.04 dB gain margin and about 32.7° phase margin at about 2.05 rad/s.\n\n### a. the gain margin in dB\nWith $s=j\\omega$,\n\n$$G(j\\omega)=\\frac{60}{j\\omega\\,(j\\omega+2)(j\\omega+10)}$$\n\n$$|G|=\\frac{60}{\\omega\\sqrt{\\omega^2+4}\\sqrt{\\omega^2+100}},$$\n$$\\angle G=-90^\\circ-\\tan^{-1}\\frac{\\omega}{2}-\\tan^{-1}\\frac{\\omega}{10}.$$\n\nPhase crossover, $\\angle G=-180^\\circ$, gives\n\n$$\\tan^{-1}\\frac{\\omega_{pc}}{2}+\\tan^{-1}\\frac{\\omega_{pc}}{10}=90^\\circ,$$\n\nso $\\omega_{pc}/2=10/\\omega_{pc}$, i.e.\n\n$$\\omega_{pc}^2=20,\\quad \\omega_{pc}=2\\sqrt 5\\approx 4.472\\ \\rm rad/s.$$\n\nThen\n\n$$|G(j\\omega_{pc})|=\\frac{60}{\\sqrt{20}\\sqrt{24}\\sqrt{120}}=\\frac{60}{240}=0.25.$$\n\nHence the gain margin is $1/0.25=4$, or\n\n$$20\\log_{10}4 \\approx 12.04\\ \\rm dB.$$\n\n### b. the gain crossover frequency in rad/s\n$|G|=1$ gives\n\n$$60=\\omega_{gc}\\sqrt{\\omega_{gc}^2+4}\\sqrt{\\omega_{gc}^2+100}.$$\n\nWith $x=\\omega_{gc}^2$,\n\n$$x^3+104x^2+400x-3600=0,$$\n\nwhose positive root is $x\\approx 4.209$. Thus\n\n$$\\omega_{gc}\\approx 2.05\\ \\rm rad/s.$$\n\n### c. the phase margin in degrees\n$$\\text{PM}=180^\\circ+\\angle G(j\\omega_{gc})$$\n$$=90^\\circ-\\tan^{-1}\\frac{\\omega_{gc}}{2}-\\tan^{-1}\\frac{\\omega_{gc}}{10}\\approx 32.68^\\circ.$$\n\n(a) = 12.04 dB\n(b) = 2.05 rad/s\n(c) = 35.95 degrees"
+   }
+  ]
+ },
+ {
+  "id": "live12/07",
+  "question": "A first-order exothermic reaction A -> B runs in an adiabatic batch reactor of constant volume. k = 7.2e10 exp(-Ea/(R T)) per minute with Ea = 72.75 kJ/mol and R = 8.314 J/(mol K), reaction enthalpy -50 kJ/mol, density times heat capacity of the mixture 4.0e6 J/(m^3 K), start: 1000 mol/m^3 of A at 350 K. Find (a) the temperature at 90 % conversion in K and (b) the time to reach 90 % conversion in minutes.\n\nAt the end, list the final value of each part on its own line in the form \"(a) = value unit\".",
+  "right": "At 90% conversion the adiabatic batch is at 361.25 K, reached after about 1.389 min.\n\n### a. the temperature at 90% conversion in K\n\nFor constant-volume adiabatic batch, heat released goes into sensible heat:\n\n$$\\begin{aligned}\n\\rho C_p \\frac{dT}{dt} &= (-\\Delta H_r)(-r_A), \\qquad \\frac{dC_A}{dt} = r_A\n\\end{aligned}$$\n\nso with $C_A=C_{A0}(1-X)$,\n\n$$T-T_0 = \\frac{(-\\Delta H_r)C_{A0}}{\\rho C_p}X$$\n\nHere $-\\Delta H_r = 50{,}000\\ \\text{J/mol}$, $C_{A0}=1000\\ \\text{mol/m}^3$, $\\rho C_p = 4.0\\times 10^6\\ \\text{J/(m}^3\\text{ K)}$:\n\n$$\\Delta T_{ad,max} = \\frac{50000 \\times 1000}{4.0\\times 10^6} = 12.5\\ \\text{K}$$\n\n$$T = 350 + 12.5\\,X$$\n\nAt $X=0.9$, $T = 350+11.25 = 361.25\\ \\text{K}$.\n\n### b. the time to reach 90% conversion in minutes\n\nFirst-order kinetics:\n\n$$\\frac{dX}{dt} = k(T)(1-X), \\qquad k(T)=A\\exp\\left(-\\frac{E_a}{RT}\\right)$$\n\nwith $A=7.2\\times 10^{10}\\ \\text{min}^{-1}$, $E_a=72750\\ \\text{J/mol}$, $R=8.314\\ \\text{J/(mol K)}$ and $T(X)=350+12.5\\,X$ in K. Hence\n\n$$t = \\int_0^{0.9}\\frac{dX}{A\\exp[-E_a/(R\\,T(X))]\\,(1-X)}$$\n\nIntegration of this ODE from initial conversion $X=0$ (dimensionless) at $t=0$ to final conversion $X=0.9$ (dimensionless) gives $t \\approx 1.389\\ \\text{min}$.\n\n(a) = 361.25 K\n(b) = 1.389 min",
+  "evidence": [
+   {
+    "tool": "dynamis_simulate_ode",
+    "args": {
+     "rhs": {
+      "X": "k*(1-X)"
+     },
+     "initial_state": {
+      "X": 0.0
+     },
+     "t_span": [
+      0.0,
+      10.0
+     ],
+     "parameters": {
+      "A": 72000000000.0,
+      "Ea": 72750.0,
+      "R": 8.314,
+      "T0": 350.0,
+      "dH": 50000.0,
+      "CA0": 1000.0,
+      "rhoCp": 4000000.0
+     },
+     "definitions": {
+      "T": "T0 + dH*CA0*X/rhoCp",
+      "k": "A*exp(-Ea/(R*T))"
+     },
+     "method": "BDF",
+     "num_points": 500,
+     "stop_when": "X - 0.9",
+     "units": {
+      "t": "min",
+      "X": "1",
+      "A": "1/min",
+      "Ea": "J/mol",
+      "R": "J/(mol K)",
+      "T0": "K",
+      "dH": "J/mol",
+      "CA0": "mol/m^3",
+      "rhoCp": "J/(m^3 K)",
+      "T": "K",
+      "k": "1/min"
+     }
+    }
+   }
+  ],
+  "wrong": [
+   {
+    "part": "a",
+    "stated": "361.25",
+    "changed": "397.38",
+    "text": "At 90% conversion the adiabatic batch is at 361.25 K, reached after about 1.389 min.\n\n### a. the temperature at 90% conversion in K\n\nFor constant-volume adiabatic batch, heat released goes into sensible heat:\n\n$$\\begin{aligned}\n\\rho C_p \\frac{dT}{dt} &= (-\\Delta H_r)(-r_A), \\qquad \\frac{dC_A}{dt} = r_A\n\\end{aligned}$$\n\nso with $C_A=C_{A0}(1-X)$,\n\n$$T-T_0 = \\frac{(-\\Delta H_r)C_{A0}}{\\rho C_p}X$$\n\nHere $-\\Delta H_r = 50{,}000\\ \\text{J/mol}$, $C_{A0}=1000\\ \\text{mol/m}^3$, $\\rho C_p = 4.0\\times 10^6\\ \\text{J/(m}^3\\text{ K)}$:\n\n$$\\Delta T_{ad,max} = \\frac{50000 \\times 1000}{4.0\\times 10^6} = 12.5\\ \\text{K}$$\n\n$$T = 350 + 12.5\\,X$$\n\nAt $X=0.9$, $T = 350+11.25 = 361.25\\ \\text{K}$.\n\n### b. the time to reach 90% conversion in minutes\n\nFirst-order kinetics:\n\n$$\\frac{dX}{dt} = k(T)(1-X), \\qquad k(T)=A\\exp\\left(-\\frac{E_a}{RT}\\right)$$\n\nwith $A=7.2\\times 10^{10}\\ \\text{min}^{-1}$, $E_a=72750\\ \\text{J/mol}$, $R=8.314\\ \\text{J/(mol K)}$ and $T(X)=350+12.5\\,X$ in K. Hence\n\n$$t = \\int_0^{0.9}\\frac{dX}{A\\exp[-E_a/(R\\,T(X))]\\,(1-X)}$$\n\nIntegration of this ODE from initial conversion $X=0$ (dimensionless) at $t=0$ to final conversion $X=0.9$ (dimensionless) gives $t \\approx 1.389\\ \\text{min}$.\n\n(a) = 397.38 K\n(b) = 1.389 min"
+   },
+   {
+    "part": "b",
+    "stated": "1.389",
+    "changed": "1.528",
+    "text": "At 90% conversion the adiabatic batch is at 361.25 K, reached after about 1.389 min.\n\n### a. the temperature at 90% conversion in K\n\nFor constant-volume adiabatic batch, heat released goes into sensible heat:\n\n$$\\begin{aligned}\n\\rho C_p \\frac{dT}{dt} &= (-\\Delta H_r)(-r_A), \\qquad \\frac{dC_A}{dt} = r_A\n\\end{aligned}$$\n\nso with $C_A=C_{A0}(1-X)$,\n\n$$T-T_0 = \\frac{(-\\Delta H_r)C_{A0}}{\\rho C_p}X$$\n\nHere $-\\Delta H_r = 50{,}000\\ \\text{J/mol}$, $C_{A0}=1000\\ \\text{mol/m}^3$, $\\rho C_p = 4.0\\times 10^6\\ \\text{J/(m}^3\\text{ K)}$:\n\n$$\\Delta T_{ad,max} = \\frac{50000 \\times 1000}{4.0\\times 10^6} = 12.5\\ \\text{K}$$\n\n$$T = 350 + 12.5\\,X$$\n\nAt $X=0.9$, $T = 350+11.25 = 361.25\\ \\text{K}$.\n\n### b. the time to reach 90% conversion in minutes\n\nFirst-order kinetics:\n\n$$\\frac{dX}{dt} = k(T)(1-X), \\qquad k(T)=A\\exp\\left(-\\frac{E_a}{RT}\\right)$$\n\nwith $A=7.2\\times 10^{10}\\ \\text{min}^{-1}$, $E_a=72750\\ \\text{J/mol}$, $R=8.314\\ \\text{J/(mol K)}$ and $T(X)=350+12.5\\,X$ in K. Hence\n\n$$t = \\int_0^{0.9}\\frac{dX}{A\\exp[-E_a/(R\\,T(X))]\\,(1-X)}$$\n\nIntegration of this ODE from initial conversion $X=0$ (dimensionless) at $t=0$ to final conversion $X=0.9$ (dimensionless) gives $t \\approx 1.389\\ \\text{min}$.\n\n(a) = 361.25 K\n(b) = 1.528 min"
+   }
+  ]
+ },
+ {
+  "id": "live12/08",
+  "question": "An open gas turbine takes in air at 300 K. The pressure ratio is 12, the turbine inlet temperature 1400 K, the isentropic efficiency of the compressor 0.84 and of the turbine 0.88. Use constant cp = 1.005 kJ/(kg K) and k = 1.4. Find (a) the temperature after the compressor in K, (b) the net work in kJ/kg and (c) the thermal efficiency in %.\n\nAt the end, list the final value of each part on its own line in the form \"(a) = value unit\".",
+  "right": "About 669 K after the compressor, about 258 kJ/kg net work, and about 35.2% thermal efficiency.\n\n### a. the temperature after the compressor in K\n\nFor the isentropic compressor with $T_1=300\\ \\text{K}$, $r_p=12$, $k=1.4$,\n\n$$T_{2s} = T_1 r_p^{(k-1)/k} = 300 \\times 12^{0.2857} \\approx 610.18\\ \\text{K}.$$\n\nWith compressor isentropic efficiency $\\eta_c=0.84$,\n\n$$T_2 = T_1 + \\frac{T_{2s}-T_1}{\\eta_c} = 300 + \\frac{610.18-300}{0.84} \\approx 669.26\\ \\text{K}.$$\n\n### b. the net work in kJ/kg\n\nTurbine isentropic exit from $T_3=1400\\ \\text{K}$:\n\n$$T_{4s} = \\frac{T_3}{r_p^{(k-1)/k}} \\approx \\frac{1400}{2.0339} \\approx 688.33\\ \\text{K}.$$\n\nWith $\\eta_t=0.88$,\n\n$$T_4 = T_3 - \\eta_t(T_3-T_{4s}) \\approx 1400-0.88\\times 711.67 \\approx 773.72\\ \\text{K}.$$\n\nWith $c_p=1.005\\ \\text{kJ/(kg K)}$,\n\n$$\\begin{aligned}\nw_c &= c_p(T_2-T_1) \\approx 371.11\\ \\text{kJ/kg} \\\\\nw_t &= c_p(T_3-T_4) \\approx 629.41\\ \\text{kJ/kg} \\\\\nw_{net} &= w_t-w_c \\approx 258.3\\ \\text{kJ/kg}.\n\\end{aligned}$$\n\n### c. the thermal efficiency in %\n\n$$q_{in} = c_p(T_3-T_2) \\approx 1.005 \\times 730.74 \\approx 734.39\\ \\text{kJ/kg},$$\n\n$$\\eta_{th} = \\frac{w_{net}}{q_{in}} \\approx \\frac{258.3}{734.39} \\approx 35.17\\%.$$\n\n(a) = 669.26 K\n(b) = 258.3 kJ/kg\n(c) = 35.17 %",
+  "evidence": [],
+  "wrong": [
+   {
+    "part": "a",
+    "stated": "669.26",
+    "changed": "736.19",
+    "text": "About 669 K after the compressor, about 258 kJ/kg net work, and about 35.2% thermal efficiency.\n\n### a. the temperature after the compressor in K\n\nFor the isentropic compressor with $T_1=300\\ \\text{K}$, $r_p=12$, $k=1.4$,\n\n$$T_{2s} = T_1 r_p^{(k-1)/k} = 300 \\times 12^{0.2857} \\approx 610.18\\ \\text{K}.$$\n\nWith compressor isentropic efficiency $\\eta_c=0.84$,\n\n$$T_2 = T_1 + \\frac{T_{2s}-T_1}{\\eta_c} = 300 + \\frac{610.18-300}{0.84} \\approx 669.26\\ \\text{K}.$$\n\n### b. the net work in kJ/kg\n\nTurbine isentropic exit from $T_3=1400\\ \\text{K}$:\n\n$$T_{4s} = \\frac{T_3}{r_p^{(k-1)/k}} \\approx \\frac{1400}{2.0339} \\approx 688.33\\ \\text{K}.$$\n\nWith $\\eta_t=0.88$,\n\n$$T_4 = T_3 - \\eta_t(T_3-T_{4s}) \\approx 1400-0.88\\times 711.67 \\approx 773.72\\ \\text{K}.$$\n\nWith $c_p=1.005\\ \\text{kJ/(kg K)}$,\n\n$$\\begin{aligned}\nw_c &= c_p(T_2-T_1) \\approx 371.11\\ \\text{kJ/kg} \\\\\nw_t &= c_p(T_3-T_4) \\approx 629.41\\ \\text{kJ/kg} \\\\\nw_{net} &= w_t-w_c \\approx 258.3\\ \\text{kJ/kg}.\n\\end{aligned}$$\n\n### c. the thermal efficiency in %\n\n$$q_{in} = c_p(T_3-T_2) \\approx 1.005 \\times 730.74 \\approx 734.39\\ \\text{kJ/kg},$$\n\n$$\\eta_{th} = \\frac{w_{net}}{q_{in}} \\approx \\frac{258.3}{734.39} \\approx 35.17\\%.$$\n\n(a) = 736.19 K\n(b) = 258.3 kJ/kg\n(c) = 35.17 %"
+   },
+   {
+    "part": "b",
+    "stated": "258.3",
+    "changed": "284.1",
+    "text": "About 669 K after the compressor, about 258 kJ/kg net work, and about 35.2% thermal efficiency.\n\n### a. the temperature after the compressor in K\n\nFor the isentropic compressor with $T_1=300\\ \\text{K}$, $r_p=12$, $k=1.4$,\n\n$$T_{2s} = T_1 r_p^{(k-1)/k} = 300 \\times 12^{0.2857} \\approx 610.18\\ \\text{K}.$$\n\nWith compressor isentropic efficiency $\\eta_c=0.84$,\n\n$$T_2 = T_1 + \\frac{T_{2s}-T_1}{\\eta_c} = 300 + \\frac{610.18-300}{0.84} \\approx 669.26\\ \\text{K}.$$\n\n### b. the net work in kJ/kg\n\nTurbine isentropic exit from $T_3=1400\\ \\text{K}$:\n\n$$T_{4s} = \\frac{T_3}{r_p^{(k-1)/k}} \\approx \\frac{1400}{2.0339} \\approx 688.33\\ \\text{K}.$$\n\nWith $\\eta_t=0.88$,\n\n$$T_4 = T_3 - \\eta_t(T_3-T_{4s}) \\approx 1400-0.88\\times 711.67 \\approx 773.72\\ \\text{K}.$$\n\nWith $c_p=1.005\\ \\text{kJ/(kg K)}$,\n\n$$\\begin{aligned}\nw_c &= c_p(T_2-T_1) \\approx 371.11\\ \\text{kJ/kg} \\\\\nw_t &= c_p(T_3-T_4) \\approx 629.41\\ \\text{kJ/kg} \\\\\nw_{net} &= w_t-w_c \\approx 258.3\\ \\text{kJ/kg}.\n\\end{aligned}$$\n\n### c. the thermal efficiency in %\n\n$$q_{in} = c_p(T_3-T_2) \\approx 1.005 \\times 730.74 \\approx 734.39\\ \\text{kJ/kg},$$\n\n$$\\eta_{th} = \\frac{w_{net}}{q_{in}} \\approx \\frac{258.3}{734.39} \\approx 35.17\\%.$$\n\n(a) = 669.26 K\n(b) = 284.1 kJ/kg\n(c) = 35.17 %"
+   },
+   {
+    "part": "c",
+    "stated": "35.17",
+    "changed": "38.69",
+    "text": "About 669 K after the compressor, about 258 kJ/kg net work, and about 35.2% thermal efficiency.\n\n### a. the temperature after the compressor in K\n\nFor the isentropic compressor with $T_1=300\\ \\text{K}$, $r_p=12$, $k=1.4$,\n\n$$T_{2s} = T_1 r_p^{(k-1)/k} = 300 \\times 12^{0.2857} \\approx 610.18\\ \\text{K}.$$\n\nWith compressor isentropic efficiency $\\eta_c=0.84$,\n\n$$T_2 = T_1 + \\frac{T_{2s}-T_1}{\\eta_c} = 300 + \\frac{610.18-300}{0.84} \\approx 669.26\\ \\text{K}.$$\n\n### b. the net work in kJ/kg\n\nTurbine isentropic exit from $T_3=1400\\ \\text{K}$:\n\n$$T_{4s} = \\frac{T_3}{r_p^{(k-1)/k}} \\approx \\frac{1400}{2.0339} \\approx 688.33\\ \\text{K}.$$\n\nWith $\\eta_t=0.88$,\n\n$$T_4 = T_3 - \\eta_t(T_3-T_{4s}) \\approx 1400-0.88\\times 711.67 \\approx 773.72\\ \\text{K}.$$\n\nWith $c_p=1.005\\ \\text{kJ/(kg K)}$,\n\n$$\\begin{aligned}\nw_c &= c_p(T_2-T_1) \\approx 371.11\\ \\text{kJ/kg} \\\\\nw_t &= c_p(T_3-T_4) \\approx 629.41\\ \\text{kJ/kg} \\\\\nw_{net} &= w_t-w_c \\approx 258.3\\ \\text{kJ/kg}.\n\\end{aligned}$$\n\n### c. the thermal efficiency in %\n\n$$q_{in} = c_p(T_3-T_2) \\approx 1.005 \\times 730.74 \\approx 734.39\\ \\text{kJ/kg},$$\n\n$$\\eta_{th} = \\frac{w_{net}}{q_{in}} \\approx \\frac{258.3}{734.39} \\approx 35.17\\%.$$\n\n(a) = 669.26 K\n(b) = 258.3 kJ/kg\n(c) = 38.69 %"
+   }
+  ]
+ },
+ {
+  "id": "live12/09",
+  "question": "A machine of 120 kg stands on springs of total stiffness 480 kN/m with viscous damping 1200 N s/m. Its rotor has an unbalance of 0.25 kg m and turns at 1500 rpm. Find in steady state (a) the vibration amplitude in mm and (b) the amplitude of the force transmitted to the floor in N.\n\nAt the end, list the final value of each part on its own line in the form \"(a) = value unit\".",
+  "right": "About 2.48 mm steady-state displacement and about 1279 N transmitted force.\n\n### a. the vibration amplitude in mm\n\nFor rotating unbalance $m_u e = 0.25\\ \\text{kg m}$ on mass $M=120\\ \\text{kg}$,\n\n$$\\omega_n = \\sqrt{\\frac{k}{M}} = \\sqrt{\\frac{480000}{120}} \\approx 63.25\\ \\text{rad/s}$$\n\n$$\\omega = 1500\\ \\text{rpm} = 1500\\frac{2\\pi}{60} \\approx 157.1\\ \\text{rad/s}$$\n\n$$\\zeta = \\frac{c}{2M\\omega_n} = \\frac{1200}{2\\times 120 \\times 63.25} \\approx 0.07906$$\n\n$$r = \\frac{\\omega}{\\omega_n} \\approx 2.484$$\n\nThe excitation amplitude is $(m_u e)\\omega^2$. The steady-state displacement amplitude is\n\n$$X = \\frac{m_u e}{M}\\frac{r^2}{\\sqrt{(1-r^2)^2+(2\\zeta r)^2}}$$\n\n$$X = \\frac{0.25}{120}\\frac{2.484^2}{\\sqrt{(1-2.484^2)^2+(2\\times 0.07906\\times 2.484)^2}} \\approx 0.002479\\ \\text{m} \\approx 2.479\\ \\text{mm}.$$\n\n### b. the amplitude of the force transmitted to the floor in N.\n\nThe spring plus damper force transmitted is\n\n$$F_t = X\\sqrt{k^2+(c\\omega)^2}$$\n\n$$F_t = 0.002479\\sqrt{480000^2+(1200\\times 157.1)^2} \\approx 1279\\ \\text{N}.$$\n\n(a) = 2.479 mm\n(b) = 1279 N",
+  "evidence": [],
+  "wrong": [
+   {
+    "part": "a",
+    "stated": "2.479",
+    "changed": "2.727",
+    "text": "About 2.48 mm steady-state displacement and about 1279 N transmitted force.\n\n### a. the vibration amplitude in mm\n\nFor rotating unbalance $m_u e = 0.25\\ \\text{kg m}$ on mass $M=120\\ \\text{kg}$,\n\n$$\\omega_n = \\sqrt{\\frac{k}{M}} = \\sqrt{\\frac{480000}{120}} \\approx 63.25\\ \\text{rad/s}$$\n\n$$\\omega = 1500\\ \\text{rpm} = 1500\\frac{2\\pi}{60} \\approx 157.1\\ \\text{rad/s}$$\n\n$$\\zeta = \\frac{c}{2M\\omega_n} = \\frac{1200}{2\\times 120 \\times 63.25} \\approx 0.07906$$\n\n$$r = \\frac{\\omega}{\\omega_n} \\approx 2.484$$\n\nThe excitation amplitude is $(m_u e)\\omega^2$. The steady-state displacement amplitude is\n\n$$X = \\frac{m_u e}{M}\\frac{r^2}{\\sqrt{(1-r^2)^2+(2\\zeta r)^2}}$$\n\n$$X = \\frac{0.25}{120}\\frac{2.484^2}{\\sqrt{(1-2.484^2)^2+(2\\times 0.07906\\times 2.484)^2}} \\approx 0.002479\\ \\text{m} \\approx 2.479\\ \\text{mm}.$$\n\n### b. the amplitude of the force transmitted to the floor in N.\n\nThe spring plus damper force transmitted is\n\n$$F_t = X\\sqrt{k^2+(c\\omega)^2}$$\n\n$$F_t = 0.002479\\sqrt{480000^2+(1200\\times 157.1)^2} \\approx 1279\\ \\text{N}.$$\n\n(a) = 2.727 mm\n(b) = 1279 N"
+   },
+   {
+    "part": "b",
+    "stated": "1279",
+    "changed": "1407",
+    "text": "About 2.48 mm steady-state displacement and about 1279 N transmitted force.\n\n### a. the vibration amplitude in mm\n\nFor rotating unbalance $m_u e = 0.25\\ \\text{kg m}$ on mass $M=120\\ \\text{kg}$,\n\n$$\\omega_n = \\sqrt{\\frac{k}{M}} = \\sqrt{\\frac{480000}{120}} \\approx 63.25\\ \\text{rad/s}$$\n\n$$\\omega = 1500\\ \\text{rpm} = 1500\\frac{2\\pi}{60} \\approx 157.1\\ \\text{rad/s}$$\n\n$$\\zeta = \\frac{c}{2M\\omega_n} = \\frac{1200}{2\\times 120 \\times 63.25} \\approx 0.07906$$\n\n$$r = \\frac{\\omega}{\\omega_n} \\approx 2.484$$\n\nThe excitation amplitude is $(m_u e)\\omega^2$. The steady-state displacement amplitude is\n\n$$X = \\frac{m_u e}{M}\\frac{r^2}{\\sqrt{(1-r^2)^2+(2\\zeta r)^2}}$$\n\n$$X = \\frac{0.25}{120}\\frac{2.484^2}{\\sqrt{(1-2.484^2)^2+(2\\times 0.07906\\times 2.484)^2}} \\approx 0.002479\\ \\text{m} \\approx 2.479\\ \\text{mm}.$$\n\n### b. the amplitude of the force transmitted to the floor in N.\n\nThe spring plus damper force transmitted is\n\n$$F_t = X\\sqrt{k^2+(c\\omega)^2}$$\n\n$$F_t = 0.002479\\sqrt{480000^2+(1200\\times 157.1)^2} \\approx 1279\\ \\text{N}.$$\n\n(a) = 2.479 mm\n(b) = 1407 N"
+   }
+  ]
+ },
+ {
+  "id": "live12/10",
+  "question": "A ball of mass 0.145 kg and radius 36.6 mm is thrown from ground level at 40 m/s, 40 degrees above the horizontal. Air density 1.2 kg/m^3, drag coefficient 0.4, no lift, no wind, g = 9.81 m/s^2, flat ground. Find (a) the horizontal range in m, (b) the greatest height in m and (c) the speed at landing in m/s.\n\nAt the end, list the final value of each part on its own line in the form \"(a) = value unit\".",
+  "right": "With quadratic drag the 40 m/s, 40° throw lands after about 4.43 s with a range of about 92.2 m, apex about 24.3 m, and landing speed about 24.2 m/s.\n\nThe motion with $v=\\sqrt{v_x^2+v_y^2}$ is\n\n$$\\frac{dx}{dt}=v_x, \\quad \\frac{dy}{dt}=v_y$$\n$$\\frac{dv_x}{dt}=-k\\,v\\,v_x, \\quad \\frac{dv_y}{dt}=-g-k\\,v\\,v_y$$\n\nwith $g=9.81\\ \\text{m/s}^2$ and\n\n$$k=\\frac{\\rho C_d A}{2m},\\quad A=\\pi(0.0366\\ \\text{m})^2\\approx 0.004208\\ \\text{m}^2,$$\n\nso $k\\approx 0.006966\\ \\text{1/m}$ for $\\rho=1.2\\ \\text{kg/m}^3$, $C_d=0.4$, $m=0.145\\ \\text{kg}$. Initial state is $x=y=0$, $v_x(0)=40\\cos40^\\circ\\approx 30.64\\ \\text{m/s}$, $v_y(0)=40\\sin40^\\circ\\approx 25.71\\ \\text{m/s}$. This system was integrated numerically to the $y=0$ landing, checked by a second integration with a different solver.\n\n### a. the horizontal range in m\nThe $y=0$ crossing occurs at $t\\approx 4.433\\ \\text{s}$ at $x\\approx 92.24\\ \\text{m}$.\n\n### b. the greatest height in m\nThe maximum of $y(t)$, where $v_y=0$, is about $24.32\\ \\text{m}$.\n\n### c. the speed at landing in m/s\nAt landing $v_x\\approx 14.50\\ \\text{m/s}$, $v_y\\approx -19.41\\ \\text{m/s}$, so $\\sqrt{v_x^2+v_y^2}\\approx 24.23\\ \\text{m/s}$.\n\n(a) = 92.24 m\n(b) = 24.32 m\n(c) = 24.23 m/s",
+  "evidence": [
+   {
+    "tool": "dynamis_simulate_ode",
+    "args": {
+     "rhs": {
+      "x": "vx",
+      "y": "vy",
+      "vx": "-k*sqrt(vx**2+vy**2)*vx",
+      "vy": "-g - k*sqrt(vx**2+vy**2)*vy"
+     },
+     "initial_state": {
+      "x": 0.0,
+      "y": 0.0,
+      "vx": 30.64177772475913,
+      "vy": 25.711504387461556
+     },
+     "t_span": [
+      0.0,
+      10.0
+     ],
+     "parameters": {
+      "k": 0.0069655479,
+      "g": 9.81
+     },
+     "definitions": {
+      "speed": "sqrt(vx**2+vy**2)"
+     },
+     "stop_when": "y",
+     "units": {
+      "t": "s",
+      "x": "m",
+      "y": "m",
+      "vx": "m/s",
+      "vy": "m/s",
+      "k": "1/m",
+      "g": "m/s^2"
+     }
+    }
+   }
+  ],
+  "wrong": [
+   {
+    "part": "a",
+    "stated": "92.24",
+    "changed": "101.46",
+    "text": "With quadratic drag the 40 m/s, 40° throw lands after about 4.43 s with a range of about 92.2 m, apex about 24.3 m, and landing speed about 24.2 m/s.\n\nThe motion with $v=\\sqrt{v_x^2+v_y^2}$ is\n\n$$\\frac{dx}{dt}=v_x, \\quad \\frac{dy}{dt}=v_y$$\n$$\\frac{dv_x}{dt}=-k\\,v\\,v_x, \\quad \\frac{dv_y}{dt}=-g-k\\,v\\,v_y$$\n\nwith $g=9.81\\ \\text{m/s}^2$ and\n\n$$k=\\frac{\\rho C_d A}{2m},\\quad A=\\pi(0.0366\\ \\text{m})^2\\approx 0.004208\\ \\text{m}^2,$$\n\nso $k\\approx 0.006966\\ \\text{1/m}$ for $\\rho=1.2\\ \\text{kg/m}^3$, $C_d=0.4$, $m=0.145\\ \\text{kg}$. Initial state is $x=y=0$, $v_x(0)=40\\cos40^\\circ\\approx 30.64\\ \\text{m/s}$, $v_y(0)=40\\sin40^\\circ\\approx 25.71\\ \\text{m/s}$. This system was integrated numerically to the $y=0$ landing, checked by a second integration with a different solver.\n\n### a. the horizontal range in m\nThe $y=0$ crossing occurs at $t\\approx 4.433\\ \\text{s}$ at $x\\approx 92.24\\ \\text{m}$.\n\n### b. the greatest height in m\nThe maximum of $y(t)$, where $v_y=0$, is about $24.32\\ \\text{m}$.\n\n### c. the speed at landing in m/s\nAt landing $v_x\\approx 14.50\\ \\text{m/s}$, $v_y\\approx -19.41\\ \\text{m/s}$, so $\\sqrt{v_x^2+v_y^2}\\approx 24.23\\ \\text{m/s}$.\n\n(a) = 101.46 m\n(b) = 24.32 m\n(c) = 24.23 m/s"
+   },
+   {
+    "part": "b",
+    "stated": "24.32",
+    "changed": "26.75",
+    "text": "With quadratic drag the 40 m/s, 40° throw lands after about 4.43 s with a range of about 92.2 m, apex about 24.3 m, and landing speed about 24.2 m/s.\n\nThe motion with $v=\\sqrt{v_x^2+v_y^2}$ is\n\n$$\\frac{dx}{dt}=v_x, \\quad \\frac{dy}{dt}=v_y$$\n$$\\frac{dv_x}{dt}=-k\\,v\\,v_x, \\quad \\frac{dv_y}{dt}=-g-k\\,v\\,v_y$$\n\nwith $g=9.81\\ \\text{m/s}^2$ and\n\n$$k=\\frac{\\rho C_d A}{2m},\\quad A=\\pi(0.0366\\ \\text{m})^2\\approx 0.004208\\ \\text{m}^2,$$\n\nso $k\\approx 0.006966\\ \\text{1/m}$ for $\\rho=1.2\\ \\text{kg/m}^3$, $C_d=0.4$, $m=0.145\\ \\text{kg}$. Initial state is $x=y=0$, $v_x(0)=40\\cos40^\\circ\\approx 30.64\\ \\text{m/s}$, $v_y(0)=40\\sin40^\\circ\\approx 25.71\\ \\text{m/s}$. This system was integrated numerically to the $y=0$ landing, checked by a second integration with a different solver.\n\n### a. the horizontal range in m\nThe $y=0$ crossing occurs at $t\\approx 4.433\\ \\text{s}$ at $x\\approx 92.24\\ \\text{m}$.\n\n### b. the greatest height in m\nThe maximum of $y(t)$, where $v_y=0$, is about $24.32\\ \\text{m}$.\n\n### c. the speed at landing in m/s\nAt landing $v_x\\approx 14.50\\ \\text{m/s}$, $v_y\\approx -19.41\\ \\text{m/s}$, so $\\sqrt{v_x^2+v_y^2}\\approx 24.23\\ \\text{m/s}$.\n\n(a) = 92.24 m\n(b) = 26.75 m\n(c) = 24.23 m/s"
+   },
+   {
+    "part": "c",
+    "stated": "24.23",
+    "changed": "26.65",
+    "text": "With quadratic drag the 40 m/s, 40° throw lands after about 4.43 s with a range of about 92.2 m, apex about 24.3 m, and landing speed about 24.2 m/s.\n\nThe motion with $v=\\sqrt{v_x^2+v_y^2}$ is\n\n$$\\frac{dx}{dt}=v_x, \\quad \\frac{dy}{dt}=v_y$$\n$$\\frac{dv_x}{dt}=-k\\,v\\,v_x, \\quad \\frac{dv_y}{dt}=-g-k\\,v\\,v_y$$\n\nwith $g=9.81\\ \\text{m/s}^2$ and\n\n$$k=\\frac{\\rho C_d A}{2m},\\quad A=\\pi(0.0366\\ \\text{m})^2\\approx 0.004208\\ \\text{m}^2,$$\n\nso $k\\approx 0.006966\\ \\text{1/m}$ for $\\rho=1.2\\ \\text{kg/m}^3$, $C_d=0.4$, $m=0.145\\ \\text{kg}$. Initial state is $x=y=0$, $v_x(0)=40\\cos40^\\circ\\approx 30.64\\ \\text{m/s}$, $v_y(0)=40\\sin40^\\circ\\approx 25.71\\ \\text{m/s}$. This system was integrated numerically to the $y=0$ landing, checked by a second integration with a different solver.\n\n### a. the horizontal range in m\nThe $y=0$ crossing occurs at $t\\approx 4.433\\ \\text{s}$ at $x\\approx 92.24\\ \\text{m}$.\n\n### b. the greatest height in m\nThe maximum of $y(t)$, where $v_y=0$, is about $24.32\\ \\text{m}$.\n\n### c. the speed at landing in m/s\nAt landing $v_x\\approx 14.50\\ \\text{m/s}$, $v_y\\approx -19.41\\ \\text{m/s}$, so $\\sqrt{v_x^2+v_y^2}\\approx 24.23\\ \\text{m/s}$.\n\n(a) = 92.24 m\n(b) = 24.32 m\n(c) = 26.65 m/s"
+   }
+  ]
+ },
+ {
+  "id": "live12/11",
+  "question": "A solid round shaft carries a bending moment of 900 N m and a torque of 1400 N m, both static. The yield strength is 350 MPa. Find the smallest diameter in mm for a safety factor of 2.5 (a) by the distortion energy (von Mises) criterion and (b) by the maximum shear stress (Tresca) criterion.\n\nAt the end, list the final value of each part on its own line in the form \"(a) = value unit\".",
+  "right": "For the outer fibre $\\sigma = 32M/(\\pi d^3)$ and $\\tau = 16T/(\\pi d^3)$, with $M=900\\ \\text{N m}$, $T=1400\\ \\text{N m}$ and allowable $\\sigma_{allow}=S_y/n = 350/2.5 = 140\\ \\text{MPa}$.\n\n### a. by the distortion energy (von Mises) criterion\n\n$$\\sqrt{\\sigma^2+3\\tau^2} = \\sigma_{allow}$$\n\n$$\\frac{1}{\\pi d^3}\\sqrt{(32M)^2+3(16T)^2} = \\sigma_{allow}$$\n\n$$d = \\left[\\frac{\\sqrt{(32\\times 900)^2+3(16\\times 1400)^2}}{\\pi(140\\times 10^6)}\\right]^{1/3} \\approx 0.04789\\ \\text{m}$$\n\nso use $47.9\\ \\text{mm}$.\n\n### b. by the maximum shear stress (Tresca) criterion\n\n$$\\sqrt{\\sigma^2+4\\tau^2} = \\sigma_{allow}$$\n\n$$d = \\left[\\frac{\\sqrt{(32\\times 900)^2+4(16\\times 1400)^2}}{\\pi(140\\times 10^6)}\\right]^{1/3} \\approx 0.04947\\ \\text{m}$$\n\nso use $49.5\\ \\text{mm}$.\n\n(a) = 47.9 mm\n(b) = 49.5 mm",
+  "evidence": [],
+  "wrong": [
+   {
+    "part": "a",
+    "stated": "47.9",
+    "changed": "52.7",
+    "text": "For the outer fibre $\\sigma = 32M/(\\pi d^3)$ and $\\tau = 16T/(\\pi d^3)$, with $M=900\\ \\text{N m}$, $T=1400\\ \\text{N m}$ and allowable $\\sigma_{allow}=S_y/n = 350/2.5 = 140\\ \\text{MPa}$.\n\n### a. by the distortion energy (von Mises) criterion\n\n$$\\sqrt{\\sigma^2+3\\tau^2} = \\sigma_{allow}$$\n\n$$\\frac{1}{\\pi d^3}\\sqrt{(32M)^2+3(16T)^2} = \\sigma_{allow}$$\n\n$$d = \\left[\\frac{\\sqrt{(32\\times 900)^2+3(16\\times 1400)^2}}{\\pi(140\\times 10^6)}\\right]^{1/3} \\approx 0.04789\\ \\text{m}$$\n\nso use $47.9\\ \\text{mm}$.\n\n### b. by the maximum shear stress (Tresca) criterion\n\n$$\\sqrt{\\sigma^2+4\\tau^2} = \\sigma_{allow}$$\n\n$$d = \\left[\\frac{\\sqrt{(32\\times 900)^2+4(16\\times 1400)^2}}{\\pi(140\\times 10^6)}\\right]^{1/3} \\approx 0.04947\\ \\text{m}$$\n\nso use $49.5\\ \\text{mm}$.\n\n(a) = 52.7 mm\n(b) = 49.5 mm"
+   },
+   {
+    "part": "b",
+    "stated": "49.5",
+    "changed": "54.5",
+    "text": "For the outer fibre $\\sigma = 32M/(\\pi d^3)$ and $\\tau = 16T/(\\pi d^3)$, with $M=900\\ \\text{N m}$, $T=1400\\ \\text{N m}$ and allowable $\\sigma_{allow}=S_y/n = 350/2.5 = 140\\ \\text{MPa}$.\n\n### a. by the distortion energy (von Mises) criterion\n\n$$\\sqrt{\\sigma^2+3\\tau^2} = \\sigma_{allow}$$\n\n$$\\frac{1}{\\pi d^3}\\sqrt{(32M)^2+3(16T)^2} = \\sigma_{allow}$$\n\n$$d = \\left[\\frac{\\sqrt{(32\\times 900)^2+3(16\\times 1400)^2}}{\\pi(140\\times 10^6)}\\right]^{1/3} \\approx 0.04789\\ \\text{m}$$\n\nso use $47.9\\ \\text{mm}$.\n\n### b. by the maximum shear stress (Tresca) criterion\n\n$$\\sqrt{\\sigma^2+4\\tau^2} = \\sigma_{allow}$$\n\n$$d = \\left[\\frac{\\sqrt{(32\\times 900)^2+4(16\\times 1400)^2}}{\\pi(140\\times 10^6)}\\right]^{1/3} \\approx 0.04947\\ \\text{m}$$\n\nso use $49.5\\ \\text{mm}$.\n\n(a) = 47.9 mm\n(b) = 54.5 mm"
+   }
+  ]
+ },
+ {
+  "id": "live12/12",
+  "question": "A sensor gives these readings: load 10, 20, 30, 40, 50, 60 N and output 12.1, 18.9, 27.2, 33.8, 42.5, 48.7 mV. Fit a straight line (output against load) by least squares. Find (a) the slope in mV/N, (b) the standard error of the slope in mV/N and (c) the half-width of the 95 % confidence interval of the slope in mV/N.\n\nAt the end, list the final value of each part on its own line in the form \"(a) = value unit\".",
+  "right": "$0.744\\ \\mathrm{mV/N}$, with standard error $0.0144\\ \\mathrm{mV/N}$ and 95% half-width $0.0399\\ \\mathrm{mV/N}$.\n\nWith $x$ load in N and $y$ output in mV, $n=6$, $\\bar x=35\\ \\mathrm{N}$, $\\sum (x-\\bar x)^2=1750\\ \\mathrm{N^2}$ and $\\sum (x-\\bar x)(y-\\bar y)=1302\\ \\mathrm{mV\\,N}$, so\n\n$$ b = \\frac{1302\\ \\mathrm{mV\\,N}}{1750\\ \\mathrm{N^2}} = 0.744\\ \\mathrm{mV/N}. $$\n\n### a. the slope in mV/N\n$0.744\\ \\mathrm{mV/N}$.\n\n### b. the standard error of the slope in mV/N\nResidual sum of squares about the fitted line is $1.445\\ \\mathrm{mV^2}$, so with $4$ degrees of freedom $s^2=1.445/4=0.3613\\ \\mathrm{mV^2}$ and\n\n$$ \\mathrm{SE}(b)=\\frac{s}{\\sqrt{1750\\ \\mathrm{N^2}}} \\approx 0.01437\\ \\mathrm{mV/N}. $$\n\n### c. the half-width of the 95% confidence interval of the slope in mV/N.\nUsing $t_{0.975,4}=2.776$,\n\n$$ 2.776 \\times 0.01437\\ \\mathrm{mV/N} \\approx 0.0399\\ \\mathrm{mV/N}. $$\n\n(a) = 0.744 mV/N\n(b) = 0.01437 mV/N\n(c) = 0.0399 mV/N",
+  "evidence": [],
+  "wrong": [
+   {
+    "part": "a",
+    "stated": "0.744",
+    "changed": "0.818",
+    "text": "$0.744\\ \\mathrm{mV/N}$, with standard error $0.0144\\ \\mathrm{mV/N}$ and 95% half-width $0.0399\\ \\mathrm{mV/N}$.\n\nWith $x$ load in N and $y$ output in mV, $n=6$, $\\bar x=35\\ \\mathrm{N}$, $\\sum (x-\\bar x)^2=1750\\ \\mathrm{N^2}$ and $\\sum (x-\\bar x)(y-\\bar y)=1302\\ \\mathrm{mV\\,N}$, so\n\n$$ b = \\frac{1302\\ \\mathrm{mV\\,N}}{1750\\ \\mathrm{N^2}} = 0.744\\ \\mathrm{mV/N}. $$\n\n### a. the slope in mV/N\n$0.744\\ \\mathrm{mV/N}$.\n\n### b. the standard error of the slope in mV/N\nResidual sum of squares about the fitted line is $1.445\\ \\mathrm{mV^2}$, so with $4$ degrees of freedom $s^2=1.445/4=0.3613\\ \\mathrm{mV^2}$ and\n\n$$ \\mathrm{SE}(b)=\\frac{s}{\\sqrt{1750\\ \\mathrm{N^2}}} \\approx 0.01437\\ \\mathrm{mV/N}. $$\n\n### c. the half-width of the 95% confidence interval of the slope in mV/N.\nUsing $t_{0.975,4}=2.776$,\n\n$$ 2.776 \\times 0.01437\\ \\mathrm{mV/N} \\approx 0.0399\\ \\mathrm{mV/N}. $$\n\n(a) = 0.818 mV/N\n(b) = 0.01437 mV/N\n(c) = 0.0399 mV/N"
+   },
+   {
+    "part": "b",
+    "stated": "0.01437",
+    "changed": "0.01581",
+    "text": "$0.744\\ \\mathrm{mV/N}$, with standard error $0.0144\\ \\mathrm{mV/N}$ and 95% half-width $0.0399\\ \\mathrm{mV/N}$.\n\nWith $x$ load in N and $y$ output in mV, $n=6$, $\\bar x=35\\ \\mathrm{N}$, $\\sum (x-\\bar x)^2=1750\\ \\mathrm{N^2}$ and $\\sum (x-\\bar x)(y-\\bar y)=1302\\ \\mathrm{mV\\,N}$, so\n\n$$ b = \\frac{1302\\ \\mathrm{mV\\,N}}{1750\\ \\mathrm{N^2}} = 0.744\\ \\mathrm{mV/N}. $$\n\n### a. the slope in mV/N\n$0.744\\ \\mathrm{mV/N}$.\n\n### b. the standard error of the slope in mV/N\nResidual sum of squares about the fitted line is $1.445\\ \\mathrm{mV^2}$, so with $4$ degrees of freedom $s^2=1.445/4=0.3613\\ \\mathrm{mV^2}$ and\n\n$$ \\mathrm{SE}(b)=\\frac{s}{\\sqrt{1750\\ \\mathrm{N^2}}} \\approx 0.01437\\ \\mathrm{mV/N}. $$\n\n### c. the half-width of the 95% confidence interval of the slope in mV/N.\nUsing $t_{0.975,4}=2.776$,\n\n$$ 2.776 \\times 0.01437\\ \\mathrm{mV/N} \\approx 0.0399\\ \\mathrm{mV/N}. $$\n\n(a) = 0.744 mV/N\n(b) = 0.01581 mV/N\n(c) = 0.0399 mV/N"
+   },
+   {
+    "part": "c",
+    "stated": "0.0399",
+    "changed": "0.0439",
+    "text": "$0.744\\ \\mathrm{mV/N}$, with standard error $0.0144\\ \\mathrm{mV/N}$ and 95% half-width $0.0399\\ \\mathrm{mV/N}$.\n\nWith $x$ load in N and $y$ output in mV, $n=6$, $\\bar x=35\\ \\mathrm{N}$, $\\sum (x-\\bar x)^2=1750\\ \\mathrm{N^2}$ and $\\sum (x-\\bar x)(y-\\bar y)=1302\\ \\mathrm{mV\\,N}$, so\n\n$$ b = \\frac{1302\\ \\mathrm{mV\\,N}}{1750\\ \\mathrm{N^2}} = 0.744\\ \\mathrm{mV/N}. $$\n\n### a. the slope in mV/N\n$0.744\\ \\mathrm{mV/N}$.\n\n### b. the standard error of the slope in mV/N\nResidual sum of squares about the fitted line is $1.445\\ \\mathrm{mV^2}$, so with $4$ degrees of freedom $s^2=1.445/4=0.3613\\ \\mathrm{mV^2}$ and\n\n$$ \\mathrm{SE}(b)=\\frac{s}{\\sqrt{1750\\ \\mathrm{N^2}}} \\approx 0.01437\\ \\mathrm{mV/N}. $$\n\n### c. the half-width of the 95% confidence interval of the slope in mV/N.\nUsing $t_{0.975,4}=2.776$,\n\n$$ 2.776 \\times 0.01437\\ \\mathrm{mV/N} \\approx 0.0399\\ \\mathrm{mV/N}. $$\n\n(a) = 0.744 mV/N\n(b) = 0.01437 mV/N\n(c) = 0.0439 mV/N"
+   }
+  ]
+ },
+ {
+  "id": "live12/03draft1",
+  "question": "Steam at 180 degC flows in a steel pipe (inner radius 25 mm, outer radius 28 mm, k = 45 W/(m K)) covered with 30 mm of insulation (k = 0.05 W/(m K)). The inside coefficient is 800 W/(m^2 K). The outside surface loses heat by convection (8 W/(m^2 K)) and by radiation (emissivity 0.8) to surroundings and air at 20 degC. Find (a) the temperature of the outer surface in degC and (b) the heat loss in W per metre of pipe.\n\nAt the end, list the final value of each part on its own line in the form \"(a) = value unit\".",
+  "right": "About $33.4^{\\circ}\\text{C}$ outer surface temperature and about $63.0\\ \\text{W/m}$ heat loss.\n\nLet $r_1=0.025\\ \\text{m}$, $r_2=0.028\\ \\text{m}$, $r_3=0.028+0.030=0.058\\ \\text{m}$, $T_i=180^{\\circ}\\text{C}$, $T_{\\infty}=T_{sur}=20^{\\circ}\\text{C}$.\n\nPer metre, steady conduction from steam to outer surface:\n\n$$q' = \\frac{T_i-T_s}{R'_{tot}}$$\n\n$$\\begin{aligned}\nR'_{tot} &= \\frac{1}{h_i 2\\pi r_1}+\\frac{\\ln(r_2/r_1)}{2\\pi k_{steel}}+\\frac{\\ln(r_3/r_2)}{2\\pi k_{ins}} \\\\\n&= \\frac{1}{800(2\\pi)(0.025)}+\\frac{\\ln(28/25)}{2\\pi(45)}+\\frac{\\ln(58/28)}{2\\pi(0.05)} \\\\\n&\\approx 2.326\\ \\text{K}\\cdot\\text{m/W}.\n\\end{aligned}$$\n\nThe steel resistance is negligible; the insulation dominates.\n\n### 1. (a) the temperature of the outer surface in degC\n\nAt $r_3$ this equals convection plus radiation loss:\n\n$$\\frac{T_i-T_s}{R'_{tot}} = 2\\pi r_3\\left[h_o(T_s-T_{\\infty})+\\varepsilon\\sigma\\left(T_{s,K}^4-T_{sur,K}^4\\right)\\right]$$\n\nwith $h_o=8\\ \\text{W/(m}^2\\text{K)}$, $\\varepsilon=0.8$, $\\sigma=5.67\\times 10^{-8}\\ \\text{W/(m}^2\\text{K}^4)$.\n\nSolving gives\n\n$$T_s \\approx 33.41^{\\circ}\\text{C}.$$\n\n### 2. (b) the heat loss in W per metre of pipe\n\n$$q' = \\frac{180-33.41}{2.326} \\approx 63.01\\ \\text{W/m}.$$\n\n(a) = 33.41 degC\n(b) = 63.01 W/m",
+  "evidence": [],
+  "wrong": []
+ },
+ {
+  "id": "live12/04draft1",
+  "question": "A series circuit of R = 20 ohm, L = 10 mH and C = 10 uF is at rest when a 12 V DC source is switched on at t = 0. Find (a) the damped natural frequency in rad/s, (b) the peak voltage on the capacitor in V and (c) the peak current in A.\n\nAt the end, list the final value of each part on its own line in the form \"(a) = value unit\".",
+  "right": "The step response is underdamped with $\\omega_d = 3000\\ \\text{rad/s}$, overshooting to about $16.21\\ \\text{V}$ on the capacitor with about $0.250\\ \\text{A}$ peak current.\n\n### a. the damped natural frequency in rad/s\n\nFor the series circuit, with zero initial energy,\n\n$$L\\frac{\\mathrm{d}i}{\\mathrm{d}t}+Ri+\\frac{1}{C}\\int_0^t i\\,dt = V_s$$\n\nso with $q(0)=0$, $i(0)=0$:\n\n$$\\frac{\\mathrm{d}^2q}{\\mathrm{d}t^2}+2\\alpha\\frac{\\mathrm{d}q}{\\mathrm{d}t}+\\omega_0^2 q = \\frac{V_s}{L}$$\n\nwhere\n\n$$\\begin{aligned}\n\\alpha &= \\frac{R}{2L} = \\frac{20}{2\\times 0.01} = 1000\\ \\text{s}^{-1} \\\\\n\\omega_0 &= \\frac{1}{\\sqrt{LC}} = \\frac{1}{\\sqrt{0.01\\times 10^{-5}}} \\approx 3162.3\\ \\text{rad/s}\n\\end{aligned}$$\n\nSince $\\alpha < \\omega_0$ the circuit is underdamped, and\n\n$$ \\omega_d = \\sqrt{\\omega_0^2-\\alpha^2} = \\sqrt{10^7-10^6} = 3000\\ \\text{rad/s}. $$\n\n### b. the peak voltage on the capacitor in V\n\nThe capacitor voltage is\n\n$$v_C(t) = V_s\\left[1-e^{-\\alpha t}\\left(\\cos\\omega_d t+\\frac{\\alpha}{\\omega_d}\\sin\\omega_d t\\right)\\right]$$\n\n$$v_C(t) = 12\\left[1-e^{-1000t}\\left(\\cos 3000t+\\frac{1}{3}\\sin 3000t\\right)\\right]\\ \\text{V}.$$\n\nCurrent is zero at the voltage extrema:\n\n$$i(t) = C\\frac{\\mathrm{d}v_C}{\\mathrm{d}t} = \\frac{V_s}{\\omega_d L}e^{-\\alpha t}\\sin\\omega_d t = 0.4\\,e^{-1000t}\\sin 3000t\\ \\text{A}.$$\n\nThe first $t>0$ zero is $\\omega_d t=\\pi$, i.e. $t=\\pi/3000\\approx 0.001047\\ \\text{s}$, giving the peak:\n\n$$V_{C,\\max} = 12\\left(1+e^{-\\alpha\\pi/\\omega_d}\\right) = 12\\left(1+e^{-\\pi/3}\\right) \\approx 16.211\\ \\text{V}.$$\n\nThis agrees with the simulated trajectory, which reaches $0.00016211\\ \\text{C}$, i.e. $16.211\\ \\text{V}$, at $0.001047\\ \\text{s}$.\n\n### c. the peak current in A\n\nFrom above,\n\n$$i(t) = 0.4\\,e^{-1000t}\\sin 3000t\\ \\text{A}.$$\n\nMaximum where $\\tan\\omega_d t = \\omega_d/\\alpha = 3$, at $t\\approx 0.000416\\ \\text{s}$:\n\n$$I_{\\max} \\approx 0.2502\\ \\text{A}.$$\n\n(a) = 3000 rad/s\n(b) = 16.211 V\n(c) = 0.2502 A",
+  "evidence": [
+   {
+    "tool": "dynamis_simulate_ode",
+    "args": {
+     "rhs": {
+      "q": "i",
+      "i": "(Vs - R*i - q/C)/L"
+     },
+     "initial_state": {
+      "q": 0.0,
+      "i": 0.0
+     },
+     "t_span": [
+      0.0,
+      0.02
+     ],
+     "parameters": {
+      "R": 20.0,
+      "L": 0.01,
+      "C": 1e-05,
+      "Vs": 12.0
+     },
+     "definitions": {
+      "Vc": "q/C"
+     },
+     "num_points": 5000,
+     "units": {
+      "t": "s",
+      "q": "C",
+      "i": "A",
+      "R": "ohm",
+      "L": "H",
+      "C": "F",
+      "Vs": "V"
+     }
+    }
+   }
+  ],
+  "wrong": []
+ },
+ {
+  "id": "live12/07draft1",
+  "question": "A first-order exothermic reaction A -> B runs in an adiabatic batch reactor of constant volume. k = 7.2e10 exp(-Ea/(R T)) per minute with Ea = 72.75 kJ/mol and R = 8.314 J/(mol K), reaction enthalpy -50 kJ/mol, density times heat capacity of the mixture 4.0e6 J/(m^3 K), start: 1000 mol/m^3 of A at 350 K. Find (a) the temperature at 90 % conversion in K and (b) the time to reach 90 % conversion in minutes.\n\nAt the end, list the final value of each part on its own line in the form \"(a) = value unit\".",
+  "right": "At 90% conversion the adiabatic batch is at 361.25 K, reached after about 1.389 min.\n\n### a. the temperature at 90% conversion in K\n\nFor constant-volume adiabatic batch, heat released goes into sensible heat:\n\n$$\\rho C_p \\frac{dT}{dt} = (-\\Delta H_r)(-r_A), \\qquad \\frac{dC_A}{dt} = r_A$$\n\nso with $C_A=C_{A0}(1-X)$,\n\n$$T-T_0 = \\frac{(-\\Delta H_r)C_{A0}}{\\rho C_p}X$$\n\nHere $-\\Delta H_r = 50{,}000\\ \\text{J/mol}$, $C_{A0}=1000\\ \\text{mol/m}^3$, $\\rho C_p = 4.0\\times 10^6\\ \\text{J/(m}^3\\text{ K)}$:\n\n$$\\Delta T_{ad,max} = \\frac{50000 \\times 1000}{4.0\\times 10^6} = 12.5\\ \\text{K}$$\n\n$$T = 350 + 12.5\\,X$$\n\nAt $X=0.9$, $T = 350+11.25 = 361.25\\ \\text{K}$.\n\n### b. the time to reach 90% conversion in minutes\n\nFirst-order kinetics:\n\n$$\\frac{dX}{dt} = k(T)(1-X), \\qquad k(T)=A\\exp\\left(-\\frac{E_a}{RT}\\right)$$\n\nwith $A=7.2\\times 10^{10}\\ \\text{min}^{-1}$, $E_a=72750\\ \\text{J/mol}$, $R=8.314\\ \\text{J/(mol K)}$ and $T(X)=350+12.5\\,X$ in K. Hence\n\n$$t = \\int_0^{0.9}\\frac{dX}{A\\exp[-E_a/(R\\,T(X))]\\,(1-X)}$$\n\nNumerical integration to $X=0.9$ gives $t \\approx 1.389\\ \\text{min}$.\n\n(a) = 361.25 K\n(b) = 1.389 min",
+  "evidence": [
+   {
+    "tool": "dynamis_simulate_ode",
+    "args": {
+     "rhs": {
+      "X": "k*(1-X)"
+     },
+     "initial_state": {
+      "X": 0.0
+     },
+     "t_span": [
+      0.0,
+      10.0
+     ],
+     "parameters": {
+      "A": 72000000000.0,
+      "Ea": 72750.0,
+      "R": 8.314,
+      "T0": 350.0,
+      "dH": 50000.0,
+      "CA0": 1000.0,
+      "rhoCp": 4000000.0
+     },
+     "definitions": {
+      "T": "T0 + dH*CA0*X/rhoCp",
+      "k": "A*exp(-Ea/(R*T))"
+     },
+     "method": "BDF",
+     "num_points": 500,
+     "stop_when": "X - 0.9",
+     "units": {
+      "t": "min",
+      "X": "1",
+      "A": "1/min",
+      "Ea": "J/mol",
+      "R": "J/(mol K)",
+      "T0": "K",
+      "dH": "J/mol",
+      "CA0": "mol/m^3",
+      "rhoCp": "J/(m^3 K)",
+      "T": "K",
+      "k": "1/min"
+     }
+    }
+   }
+  ],
+  "wrong": []
+ },
+ {
+  "id": "live12/11draft1",
+  "question": "A solid round shaft carries a bending moment of 900 N m and a torque of 1400 N m, both static. The yield strength is 350 MPa. Find the smallest diameter in mm for a safety factor of 2.5 (a) by the distortion energy (von Mises) criterion and (b) by the maximum shear stress (Tresca) criterion.\n\nAt the end, list the final value of each part on its own line in the form \"(a) = value unit\".",
+  "right": "The smallest diameters are about 47.9 mm by von Mises and about 49.5 mm by Tresca.\n\nThe allowable stress is\n\n$$ \\sigma_{allow} = \\frac{S_y}{n} = \\frac{350\\ \\text{MPa}}{2.5} = 140\\ \\text{MPa}. $$\n\nFor a solid shaft of diameter $d$,\n\n$$ \\sigma_x = \\frac{32M}{\\pi d^3}, \\qquad \\tau_{xy} = \\frac{16T}{\\pi d^3}, $$\n\nwhich is dimensionally $ \\text{N m}/\\text{m}^3 = \\text{N/m}^2$.\n\n### a. by the distortion energy (von Mises) criterion\n\n$$ \\sigma' = \\sqrt{\\sigma_x^2+3\\tau_{xy}^2} = \\frac{1}{\\pi d^3}\\sqrt{(32M)^2+3(16T)^2} \\le \\sigma_{allow}. $$\n\nHence\n\n$$ d^3 = \\frac{1}{\\pi \\sigma_{allow}}\\sqrt{(32M)^2+3(16T)^2}. $$\n\nWith $M=900\\ \\text{N m}$ and $T=1400\\ \\text{N m}$,\n\n$$ d^3 = \\frac{\\sqrt{(28800)^2+3(22400)^2}}{\\pi(140\\times 10^6)} \\approx 1.099\\times 10^{-4}\\ \\text{m}^3, $$\n\n$$ d \\approx 0.0479\\ \\text{m} \\approx 47.9\\ \\text{mm}. $$\n\n### b. by the maximum shear stress (Tresca) criterion\n\n$$ \\sqrt{\\sigma_x^2+4\\tau_{xy}^2} = \\frac{1}{\\pi d^3}\\sqrt{(32M)^2+4(16T)^2} \\le \\sigma_{allow}. $$\n\nHence\n\n$$ d^3 = \\frac{1}{\\pi \\sigma_{allow}}\\sqrt{(32M)^2+4(16T)^2}. $$\n\n$$ d^3 = \\frac{\\sqrt{(28800)^2+4(22400)^2}}{\\pi(140\\times 10^6)} \\approx 1.211\\times 10^{-4}\\ \\text{m}^3, $$\n\n$$ d \\approx 0.0495\\ \\text{m} \\approx 49.5\\ \\text{mm}. $$\n\n(a) = 47.9 mm\n(b) = 49.5 mm",
+  "evidence": [],
+  "wrong": []
+ },
+ {
+  "id": "live12/11draft2",
+  "question": "A solid round shaft carries a bending moment of 900 N m and a torque of 1400 N m, both static. The yield strength is 350 MPa. Find the smallest diameter in mm for a safety factor of 2.5 (a) by the distortion energy (von Mises) criterion and (b) by the maximum shear stress (Tresca) criterion.\n\nAt the end, list the final value of each part on its own line in the form \"(a) = value unit\".",
+  "right": "For the outer fibre $\\sigma = 32M/(\\pi d^3)$ and $\\tau = 16T/(\\pi d^3)$, with $M=900\\ \\text{N m}$, $T=1400\\ \\text{N m}$ and allowable $\\sigma_{allow}=S_y/n = 350/2.5 = 140\\ \\text{MPa}$.\n\n### a. by the distortion energy (von Mises) criterion\n\n$$\\sqrt{\\sigma^2+3\\tau^2} = \\sigma_{allow}$$\n\n$$\\frac{1}{\\pi d^3}\\sqrt{(32M)^2+3(16T)^2} = \\sigma_{allow}$$\n\n$$d = \\left[\\frac{\\sqrt{(32\\times 900)^2+3(16\\times 1400)^2}}{\\pi(140\\times 10^6)}\\right]^{1/3} \\approx 0.04789\\ \\text{m} \\approx 47.9\\ \\text{mm}$$\n\n### b. by the maximum shear stress (Tresca) criterion\n\n$$\\sqrt{\\sigma^2+4\\tau^2} = \\sigma_{allow}$$\n\n$$d = \\left[\\frac{\\sqrt{(32\\times 900)^2+4(16\\times 1400)^2}}{\\pi(140\\times 10^6)}\\right]^{1/3} \\approx 0.04947\\ \\text{m} \\approx 49.5\\ \\text{mm}$$\n\n(a) = 47.9 mm\n(b) = 49.5 mm",
+  "evidence": [],
+  "wrong": []
+ },
+ {
+  "id": "live12/12draft1",
+  "question": "A sensor gives these readings: load 10, 20, 30, 40, 50, 60 N and output 12.1, 18.9, 27.2, 33.8, 42.5, 48.7 mV. Fit a straight line (output against load) by least squares. Find (a) the slope in mV/N, (b) the standard error of the slope in mV/N and (c) the half-width of the 95 % confidence interval of the slope in mV/N.\n\nAt the end, list the final value of each part on its own line in the form \"(a) = value unit\".",
+  "right": "The least-squares fit gives slope $0.744\\ \\mathrm{mV/N}$ with standard error $0.0144\\ \\mathrm{mV/N}$ and 95% confidence half-width $0.0399\\ \\mathrm{mV/N}$.\n\nThe model is $y = \\alpha+\\beta x+\\epsilon$ with independent $N(0,\\sigma^2)$ errors, $x$ load in N and $y$ output in mV.\n\n### a. the slope in mV/N\nWith $n=6$, $\\bar x = 35\\ \\mathrm{N}$, $\\sum y = 183.2\\ \\mathrm{mV}$:\n\n$$\\begin{aligned}\nS_{xx} &= \\sum (x-\\bar x)^2 = 1750\\ \\mathrm{N^2} \\\\\n\\sum xy &= 7714\\ \\mathrm{mV\\,N} \\\\\nS_{xy} &= \\sum xy - n\\bar x\\bar y = 1302\\ \\mathrm{mV\\,N}\n\\end{aligned}$$\n\n$$b = \\frac{S_{xy}}{S_{xx}} = \\frac{1302}{1750} = 0.744\\ \\mathrm{mV/N}.$$\n\n### b. the standard error of the slope in mV/N\nFitted values $\\hat y = 4.4933+0.744x$ give residual sum of squares $SSE \\approx 1.4453\\ \\mathrm{mV^2}$. With $n-2=4$ degrees of freedom,\n\n$$s^2 = \\frac{SSE}{n-2} \\approx 0.36133\\ \\mathrm{mV^2}.$$\n\nHence\n\n$$SE(b) = \\frac{s}{\\sqrt{S_{xx}}} = \\sqrt{\\frac{0.36133}{1750}} \\approx 0.0144\\ \\mathrm{mV/N}.$$\n\n### c. the half-width of the 95% confidence interval of the slope in mV/N\nUsing $t_{4,0.975}=2.776$,\n\n$$\\text{half-width} = t_{4,0.975}\\,SE(b) \\approx 2.776 \\times 0.01437 \\approx 0.0399\\ \\mathrm{mV/N}.$$\n\n(a) = 0.744 mV/N\n(b) = 0.0144 mV/N\n(c) = 0.0399 mV/N",
+  "evidence": [],
+  "wrong": []
+ },
+ {
+  "id": "live12/12draft2",
+  "question": "A sensor gives these readings: load 10, 20, 30, 40, 50, 60 N and output 12.1, 18.9, 27.2, 33.8, 42.5, 48.7 mV. Fit a straight line (output against load) by least squares. Find (a) the slope in mV/N, (b) the standard error of the slope in mV/N and (c) the half-width of the 95 % confidence interval of the slope in mV/N.\n\nAt the end, list the final value of each part on its own line in the form \"(a) = value unit\".",
+  "right": "$0.744\\ \\mathrm{mV/N}$, with standard error about $0.0144\\ \\mathrm{mV/N}$.\n\nWith $x$ load and $y$ output, $n=6$, $\\bar x=35\\ \\mathrm{N}$, $\\sum (x-\\bar x)^2=1750\\ \\mathrm{N^2}$ and $\\sum (x-\\bar x)(y-\\bar y)=1302\\ \\mathrm{mV\\,N}$, so\n\n$$ b = \\frac{1302}{1750} = 0.744\\ \\mathrm{mV/N}. $$\n\n### a. the slope in mV/N\n$0.744\\ \\mathrm{mV/N}$.\n\n### b. the standard error of the slope in mV/N\nResidual sum of squares about the fitted line is $1.445\\ \\mathrm{mV^2}$, so with $4$ degrees of freedom $s^2=1.445/4=0.3613\\ \\mathrm{mV^2}$ and\n\n$$ \\mathrm{SE}(b)=\\frac{s}{\\sqrt{1750}} \\approx 0.01437\\ \\mathrm{mV/N}. $$\n\n### c. the half-width of the 95% confidence interval of the slope in mV/N.\nUsing $t_{0.975,4}=2.776$,\n\n$$ 2.776 \\times \\mathrm{SE}(b) \\approx 0.0399\\ \\mathrm{mV/N}. $$\n\n(a) = 0.744 mV/N\n(b) = 0.01437 mV/N\n(c) = 0.0399 mV/N",
+  "evidence": [],
+  "wrong": []
+ }
+]

@@ -1,0 +1,120 @@
+{
+ "ending": "\n\nAt the end, list the final value of each part on its own line in the form \"(a) = value unit\".",
+ "questions": [
+  {
+   "id": 1,
+   "field": "Structural",
+   "question": "A steel beam rests on a pin at A (x = 0) and a roller at B (x = 6 m) and overhangs to C (x = 8 m). It carries a uniform load of 8 kN/m between A and B only and a downward point load of 10 kN at C. E = 200 GPa, I = 8.0e-5 m^4. Find (a) the reaction at A in kN, (b) the largest sagging moment in kN m, (c) the deflection of C in mm, positive downward.",
+   "answers": {
+    "RA_kN": 20.666666666666664,
+    "Mmax_kNm": 26.69444444444444,
+    "defl_mm": -2.3333333330458306
+   }
+  },
+  {
+   "id": 2,
+   "field": "Fluid mechanics",
+   "question": "Water (density 998 kg/m^3, viscosity 1.0e-3 Pa s) flows by gravity from a large open tank through a pipe of diameter 100 mm, length 250 m and roughness 0.045 mm and leaves as a free jet 12 m below the water level. The minor losses add up to K = 3.5 (without the kinetic energy of the jet). Use the Colebrook equation and g = 9.81 m/s^2. Find (a) the velocity in m/s and (b) the flow rate in L/s.",
+   "answers": {
+    "V": 2.1575878557845805,
+    "Q_Ls": 16.94565539301848
+   }
+  },
+  {
+   "id": 3,
+   "field": "Heat transfer",
+   "question": "Steam at 180 degC flows in a steel pipe (inner radius 25 mm, outer radius 28 mm, k = 45 W/(m K)) covered with 30 mm of insulation (k = 0.05 W/(m K)). The inside coefficient is 800 W/(m^2 K). The outside surface loses heat by convection (8 W/(m^2 K)) and by radiation (emissivity 0.8) to surroundings and air at 20 degC. Find (a) the temperature of the outer surface in degC and (b) the heat loss in W per metre of pipe.",
+   "answers": {
+    "Ts_C": 33.40929825968294,
+    "q_Wm": 63.011450325936266
+   }
+  },
+  {
+   "id": 4,
+   "field": "Electrical",
+   "question": "A series circuit of R = 20 ohm, L = 10 mH and C = 10 uF is at rest when a 12 V DC source is switched on at t = 0. Find (a) the damped natural frequency in rad/s, (b) the peak voltage on the capacitor in V and (c) the peak current in A.",
+   "answers": {
+    "wd": 2999.9999999999995,
+    "Vpk": 16.211037686140934,
+    "Ipk": 0.25024381396761003
+   }
+  },
+  {
+   "id": 5,
+   "field": "Power",
+   "question": "A three-phase load of 50 kW at a power factor of 0.72 lagging is fed at 400 V line to line, 50 Hz. The power factor is to be raised to 0.95 lagging with a delta-connected capacitor bank. Find (a) the line current before the correction in A, (b) the reactive power of the bank in kvar and (c) the capacitance per phase of the delta in uF.",
+   "answers": {
+    "I": 100.23442173431005,
+    "Q_kvar": 31.758437999105382,
+    "C_uF": 210.6046830181293
+   }
+  },
+  {
+   "id": 6,
+   "field": "Control",
+   "question": "A unity feedback loop has the open-loop transfer function G(s) = 60/(s (s + 2)(s + 10)). Find (a) the gain margin in dB, (b) the gain crossover frequency in rad/s and (c) the phase margin in degrees.",
+   "answers": {
+    "GM": 12.041199826559248,
+    "wc": 2.051475396372861,
+    "PM": 32.67883800750691
+   }
+  },
+  {
+   "id": 7,
+   "field": "Chemical",
+   "question": "A first-order exothermic reaction A -> B runs in an adiabatic batch reactor of constant volume. k = 7.2e10 exp(-Ea/(R T)) per minute with Ea = 72.75 kJ/mol and R = 8.314 J/(mol K), reaction enthalpy -50 kJ/mol, density times heat capacity of the mixture 4.0e6 J/(m^3 K), start: 1000 mol/m^3 of A at 350 K. Find (a) the temperature at 90 % conversion in K and (b) the time to reach 90 % conversion in minutes.",
+   "answers": {
+    "T90": 361.25,
+    "t90": 1.3893576194284876
+   }
+  },
+  {
+   "id": 8,
+   "field": "Thermodynamics",
+   "question": "An open gas turbine takes in air at 300 K. The pressure ratio is 12, the turbine inlet temperature 1400 K, the isentropic efficiency of the compressor 0.84 and of the turbine 0.88. Use constant cp = 1.005 kJ/(kg K) and k = 1.4. Find (a) the temperature after the compressor in K, (b) the net work in kJ/kg and (c) the thermal efficiency in %.",
+   "answers": {
+    "T2": 669.2632177837253,
+    "w": 258.30005053550826,
+    "eta": 35.17203210678862
+   }
+  },
+  {
+   "id": 9,
+   "field": "Vibration",
+   "question": "A machine of 120 kg stands on springs of total stiffness 480 kN/m with viscous damping 1200 N s/m. Its rotor has an unbalance of 0.25 kg m and turns at 1500 rpm. Find in steady state (a) the vibration amplitude in mm and (b) the amplitude of the force transmitted to the floor in N.",
+   "answers": {
+    "X_mm": 2.4792699674126104,
+    "F": 1278.521267318311
+   }
+  },
+  {
+   "id": 10,
+   "field": "Dynamics",
+   "question": "A ball of mass 0.145 kg and radius 36.6 mm is thrown from ground level at 40 m/s, 40 degrees above the horizontal. Air density 1.2 kg/m^3, drag coefficient 0.4, no lift, no wind, g = 9.81 m/s^2, flat ground. Find (a) the horizontal range in m, (b) the greatest height in m and (c) the speed at landing in m/s.",
+   "answers": {
+    "range": 92.23982248209109,
+    "h": 24.324159378623136,
+    "v": 24.2282911800202
+   }
+  },
+  {
+   "id": 11,
+   "field": "Machine design",
+   "question": "A solid round shaft carries a bending moment of 900 N m and a torque of 1400 N m, both static. The yield strength is 350 MPa. Find the smallest diameter in mm for a safety factor of 2.5 (a) by the distortion energy (von Mises) criterion and (b) by the maximum shear stress (Tresca) criterion.",
+   "answers": {
+    "d_vm": 47.893858983609164,
+    "d_tr": 49.473273978286215
+   }
+  },
+  {
+   "id": 12,
+   "field": "Statistics",
+   "question": "A sensor gives these readings: load 10, 20, 30, 40, 50, 60 N and output 12.1, 18.9, 27.2, 33.8, 42.5, 48.7 mV. Fit a straight line (output against load) by least squares. Find (a) the slope in mV/N, (b) the standard error of the slope in mV/N and (c) the half-width of the 95 % confidence interval of the slope in mV/N.",
+   "answers": {
+    "b": 0.7440000000000001,
+    "se": 0.014369279400032244,
+    "ci": 0.03989551545543909
+   }
+  }
+ ]
+}
