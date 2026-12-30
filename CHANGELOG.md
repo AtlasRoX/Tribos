@@ -2,6 +2,32 @@
 
 <!-- version list -->
 
+## v1.7.0 (2026-12-30)
+
+### Bug Fixes
+
+- **agentic**: Control questions are calculated step by step, and a forgotten bracket no longer costs a model call
+
+- **agentic**: Statistics, reactors, cycles and pendulums are calculated instead of answered from memory
+
+- **answers**: A constant with two values is sent back, numbers of the question count as values, and one-step writing is off by default
+
+- **settings**: Shorten the description of TRIBOS_ONE_PASS to the allowed length
+
+- **verify**: Minutes are no longer read as a minimum
+
+- **verify**: The fourth derivative is no fourth power, and a unit to the power 0 no longer stops the check
+
+- **verify**: Values in minutes, ranges, places and the value at infinity no longer make a right answer wrong
+
+- **verify**: A name inside a calculation and the place of an extremum are no stated values
+
+### Features
+
+- **axiom**: The model reads a mathematical question a second time, and only two equal readings are called verified
+
+- **verify**: The checks share one reading of the answer and compare the closing list with the working
+
 ## v1.6.12 (2026-12-30)
 
 ### Bug Fixes
