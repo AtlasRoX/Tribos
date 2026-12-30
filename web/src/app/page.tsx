@@ -3,19 +3,13 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
   Clock,
-  Cpu,
-  GitBranch,
   Hourglass,
   Globe,
   Info,
   Loader2,
-  MessagesSquare,
-  Network,
-  Workflow,
   RefreshCw,
   Navigation,
   Send,
-  Route,
   Square,
   SquarePen,
   Sun,
@@ -36,7 +30,7 @@ import { ComposerAddMenu } from "@/components/ComposerAddMenu";
 import { ComposerAttachmentChips } from "@/components/ComposerAttachmentChips";
 import { MessageAttachmentChips } from "@/components/MessageAttachmentChips";
 import { ComposerImages, MessageImages } from "@/components/ComposerImages";
-import { expectedSeconds, recordDuration, remainingText } from "@/lib/routeTiming";
+import { recordDuration } from "@/lib/routeTiming";
 import { linkedValuesFrom } from "@/lib/mathInteractions";
 import { mentionsMissingFile } from "@/lib/missingFile";
 import { emitUi, isTypingTarget, onUi } from "@/lib/uiEvents";
@@ -60,6 +54,7 @@ import {
   MAX_IMAGES,
   imageContext,
   isAcceptedImage,
+  isPdf,
   makeThumbnail,
   precheckImage,
   readImage,
@@ -85,7 +80,7 @@ import { MemoryDialog } from "@/components/settings/MemoryDialog";
 import { Segmented, SettingRow, SettingsDialog, SwitchRow, type SettingsSection } from "@/components/settings/SettingsDialog";
 import settingsStyles from "@/components/settings/Settings.module.css";
 import { jobQuestion } from "@/lib/jobs";
-import { JOB_NOTE_AGENT, finishedJobAnswer, jobAnswer, jobPlace, keepsJobAnswer, mayReplace, quoted, replacedTurns, replacesTurns, withJobMessage } from "@/lib/chatTurns";
+import { JOB_NOTE_AGENT, finishedJobAnswer, jobAnswer, jobPlace, keepsJobAnswer, mayReplace, plainNote, quoted, replacedTurns, replacesTurns, withJobMessage } from "@/lib/chatTurns";
 import { changeHistory } from "@/lib/historyChange";
 import { pushAlert } from "@/lib/alerts";
 import { damagedFileAlerts } from "@/lib/healthNotices";
@@ -108,12 +103,15 @@ import {
   type InvestigationItem,
   type StorageNotice,
 } from "@/services/localStorageService";
-import { JobFailedError, cancelRun, createJob, fetchConversationTitle, fetchFrameworks, getJob, normalizeAgentOptions, skipRunStep, steerRun, streamJobEvents, toAgentOptions } from "@/services/agentService";
+import { JobFailedError, StreamServerError, cancelRun, createJob, fetchConversationTitle, fetchFrameworks, getJob, normalizeAgentOptions, skipRunStep, steerRun, streamJobEvents, toAgentOptions } from "@/services/agentService";
 import { ApiContext } from "@/components/ApiContext";
 import { ApiError, apiFetch, errorMessage, errorStatus, jsonInit, readSseEvents, requestJson, type RequestOptions } from "@/services/apiClient";
 import { ArtifactRenderFallback, ErrorBoundary, MessageRenderFallback } from "@/components/ErrorBoundary";
 import { useFocusTrap } from "@/lib/useFocusTrap";
-import { stepAfterDraft } from "@/lib/liveStep";
+import { liveRemaining, searchRunning, stepAfterDraft } from "@/lib/liveStep";
+import { AUTH_TOKEN_STORAGE_KEY, BACKEND_URL_STORAGE_KEY, ENGINE_STARTING, backendPort, parseBackendUrl } from "@/lib/backendAddress";
+import { FALLBACK_DEFAULT_FRAMEWORK, FRAMEWORK_LABEL, FRAMEWORK_OPTIONS, ORCHESTRATION_FRAMEWORK } from "@/lib/frameworkOptions";
+import { readModels } from "@/services/modelService";
 import { generateDynamicTitle, plainMath } from "@/lib/dynamicTitle";
 import { normalizeThoughtAgents } from "@/lib/legacyNames";
 import { DEFAULT_MODEL_ID, migrateSavedModel } from "@/lib/modelMigration";
@@ -136,151 +134,11 @@ import type {
   MemorySearchResult,
   MemoryStats,
   ModelInfo,
-  ModelsResponse,
   StreamEvent,
 } from "@/types/api";
 
-const ORCHESTRATION_FRAMEWORK = "authoritative-react-compiler";
-// The API's default when TRIBOS_DEFAULT_FRAMEWORK is unset: Auto routing (docs/agentic/auto-routing.md).
-const FALLBACK_DEFAULT_FRAMEWORK = "auto";
-
-// Every framework the backend implements; descriptions are replaced by /api/frameworks when it answers.
-const FRAMEWORK_OPTIONS: FrameworkOption[] = [
-  {
-    id: "auto",
-    title: "Auto",
-    thinkingBadge: "Auto routing",
-    badgeColor: "var(--domain-sky)",
-    icon: Route,
-    description:
-      "Reads each question and picks the best architecture for it, then brings in critics to debate the draft when the evidence conflicts or the question is safety-critical.",
-    available: true,
-    recommended: true,
-  },
-  {
-    id: "agentic-plan-execute",
-    title: "Plan & Execute",
-    thinkingBadge: "Agentic Planner",
-    badgeColor: "var(--domain-violet)",
-    icon: Workflow,
-    description:
-      "Breaks complex questions into steps, runs search & analysis tools in parallel, and double-checks claims against counter-evidence for maximum accuracy.",
-    available: true,
-  },
-  {
-    id: "multi-agent-supervisor",
-    title: "Supervisor",
-    thinkingBadge: "Supervisor",
-    badgeColor: "var(--domain-sky)",
-    icon: Network,
-    description:
-      "A central manager coordinates and delegates tasks to domain specialists (symbolic math, computation, simulation, reference data, literature).",
-    available: true,
-  },
-  {
-    id: "multi-agent-swarm",
-    title: "Swarm",
-    thinkingBadge: "Decentralized Swarm",
-    badgeColor: "var(--nvidia-green)",
-    icon: GitBranch,
-    description:
-      "Specialist agents collaborate peer-to-peer, handing control directly to each other until the question is answered.",
-    available: true,
-  },
-  {
-    id: "multi-agent-debate",
-    title: "Debate",
-    thinkingBadge: "Debate",
-    badgeColor: "var(--domain-s2)",
-    icon: MessagesSquare,
-    description:
-      "Multiple agents cross-examine and challenge each other's reasoning and evidence to eliminate bias and ensure rigorous conclusions.",
-    available: true,
-  },
-  {
-    id: "authoritative-react-compiler",
-    title: "Classic Pipeline",
-    thinkingBadge: "Authoritative Supervisor",
-    badgeColor: "var(--accent-strong)",
-    icon: Cpu,
-    description:
-      "A fixed, predictable 6-stage workflow that systematically gathers evidence, runs simulations, and audits findings.",
-    available: true,
-  },
-];
-
-const FRAMEWORK_LABEL: Record<string, string> = {
-  auto: "Auto",
-  "authoritative-react-compiler": "Classic pipeline",
-  "agentic-plan-execute": "Plan & execute",
-  "multi-agent-supervisor": "Multi-agent supervisor",
-  "multi-agent-swarm": "Multi-agent swarm",
-  "multi-agent-debate": "Multi-agent debate",
-  "conversational-direct": "Direct reply",
-};
-
-const AUTH_TOKEN_STORAGE_KEY = "tribos-auth-token";
-const BACKEND_URL_STORAGE_KEY = "tribos-backend-url";
 const SHOW_DETAILS_KEY = "tribos-show-research-details";
-const ENGINE_STARTING = "The Tribos engine is still starting. After an update this can take a few minutes.";
-
-/** The port of a backend URL, for the "start it with uvicorn --port N" hint (8000 when the URL names none). */
-function backendPort(url: string): string {
-  try {
-    const u = new URL(url);
-    return u.port || (u.protocol === "https:" ? "443" : "80");
-  } catch {
-    return "8000";
-  }
-}
 const DEFAULT_MODEL = process.env.NEXT_PUBLIC_DEFAULT_MODEL || DEFAULT_MODEL_ID;
-
-/** The models on offer and the one the server uses by default. */
-async function readModels(backendUrl: string, signal?: AbortSignal): Promise<{ models: ModelInfo[]; fallback: string }> {
-  const data = await requestJson<ModelsResponse | null>(`${backendUrl}/api/models`, { signal });
-  const models = Array.isArray(data?.models) ? data.models : [];
-  return {
-    models: models.filter((m): m is ModelInfo => !!m && typeof m === "object" && typeof (m as { id?: unknown }).id === "string"),
-    fallback: typeof data?.default === "string" ? data.default : "",
-  };
-}
-
-/** A note or an answer as one line of plain text for an alert. */
-function plainNote(note: string): string {
-  const text = note.replace(/^>[ \t]?/gm, "").replace(/⚠️|\*\*|`/g, "").replace(/\s+/g, " ").trim();
-  return text.length > 400 ? `${text.slice(0, 400).trimEnd()}…` : text;
-}
-
-/** A backend base URL the user typed, normalized, or null when it is not an http(s) URL. */
-function parseBackendUrl(value: string): string | null {
-  try {
-    const url = new URL(value.trim());
-    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-    return url.origin + url.pathname.replace(/\/+$/, "");
-  } catch {
-    return null;
-  }
-}
-
-/** "about 2 min left" for a live run, from the approach its route step names ("Chose Direct workflow"). */
-/** True while the literature or web search step of a live run is still running. */
-const isPdf = (f: File) => f.type === "application/pdf" || /\.pdf$/i.test(f.name);
-
-/** The server's own "error" event in a chat stream: its reason for ending the answer, not a dropped connection. */
-class StreamServerError extends Error {
-  name = "StreamServerError";
-}
-
-function searchRunning(thoughts: ThoughtStep[]): boolean {
-  return thoughts.some(
-    (t) => t.status === "running" && /archivon|websurfer|web search|literature/i.test(`${t.agent || ""} ${t.id || ""} ${t.title || ""}`)
-  );
-}
-
-function liveRemaining(thoughts: ThoughtStep[], elapsed: number): string | null {
-  const route = thoughts.find((t) => typeof t.title === "string" && t.title.startsWith("Chose "));
-  return route ? remainingText(expectedSeconds(String(route.title).slice(6)), elapsed) : null;
-}
 
 export default function TribosAssistant() {
   const [messages, setMessages] = useState<Message[]>([]);

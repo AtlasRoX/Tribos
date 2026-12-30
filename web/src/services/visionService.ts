@@ -205,3 +205,5 @@ export function imageContext(images: ComposerImage[]): { name: string; text: str
   const ready = images.filter((i) => i.status === "ready" && i.text.trim());
   return ready.length ? ready.map((i) => ({ name: i.name.slice(0, 120), text: i.text.trim().slice(0, 8000) })) : undefined;
 }
+
+export const isPdf = (f: File) => f.type === "application/pdf" || /\.pdf$/i.test(f.name);
