@@ -37,8 +37,20 @@ _THINK_RE = re.compile(r"<think>.*?</think>", re.S | re.I)
 _FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)```", re.S | re.I)
 
 
+_ANSWER_RE = re.compile(r"<answer>(.*?)(</answer>|\Z)", re.S | re.I)
+
+
 class AgentLLMUnavailable(RuntimeError):
     pass
+
+
+def cut_answer(text: str) -> tuple[str, str]:
+    """(the reply without its <answer> block, the block's text). The text is "" when there is none or it was cut off.
+    Text stands beside the JSON object, not in it: LaTeX does not survive a model's JSON escapes."""
+    found = _ANSWER_RE.search(text or "")
+    if found is None:
+        return text, ""
+    return text[:found.start()] + text[found.end():], found.group(1).strip() if found.group(2) else ""
 
 
 def strip_reasoning(text: str) -> str:
@@ -551,13 +563,20 @@ class AgentLLM:
         schema: type[T] | None = None,
         phase: str = "agent",
         retries: int = 1,
+        max_output: int | None = None,
+        answer: list[str] | None = None,
     ) -> Any:
-        """A parsed JSON reply, validated against schema when given; one repair retry on a malformed reply."""
+        """A parsed JSON reply, validated against schema when given; one repair retry on a malformed reply. With
+        `answer`, the text of an <answer> block beside the object is added to that list."""
         prompt = user
         last_err: Exception | None = None
         text = ""
         for _ in range(retries + 1):
-            text = await self.complete(system, prompt, phase=phase)
+            text = await self.complete(system, prompt, phase=phase, max_output=max_output)
+            if answer is not None:
+                text, written = cut_answer(text)
+                if written:
+                    answer.append(written)
             try:
                 value = extract_json(text)
                 return schema.model_validate(value) if schema is not None else value

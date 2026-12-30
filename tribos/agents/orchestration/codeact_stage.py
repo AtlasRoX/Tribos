@@ -104,6 +104,7 @@ def parts_open(run: RunContext) -> list[dict[str, str]]:
 
 def wants_codeact(run: RunContext) -> bool:
     from ...agentic.codeact import session_available
+    from ...agentic.one_pass import answer_stands
     from ...axiom.problem import has_math_intent
     from ..query_planner import PYTHON_REQUEST_RE
     from .presentation import computations_cover_question
@@ -120,6 +121,10 @@ def wants_codeact(run: RunContext) -> bool:
     if not forced and str((run.agent_options or {}).get("effort_level") or "medium") == "low":
         return False
     if not forced and computations_cover_question(run.tool_results):
+        return False
+    if not forced and answer_stands(run):
+        # Every value was computed and confirmed, and the answer is written. "Calculate the deflection" started a session of
+        # two or more calls here, "Find the deflection" did not: the wording is no reason to solve the problem again.
         return False
     # A dataset question is worked by the analyst phase's own code loop; Python another tool already ran is reused.
     if run.execution_artifacts.get("sandbox_analysis") or getattr(run.ctx, "dataset_attachment", None) is not None:

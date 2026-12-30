@@ -57,6 +57,7 @@ from .budget import BudgetExhausted
 from .codeact import session_available
 from .config import AGENTIC, DEBATE, env_flag, env_int
 from .executor import PlanExecutor
+from . import one_pass
 from .guardrails import SPOTLIGHT_RULE, spotlight
 from .llm import AgentLLMUnavailable
 from .plan_execute import link_recoveries, prior_calls, request_dag_approval
@@ -112,8 +113,9 @@ _ASKS_VALUE = re.compile(
 INPUT_ADVICE = (" Read that part of the question again, word by word. If the number was misread or left out, correct the call and run it "
                 "again. If it is not needed, or enters in another form, say how under \"assumptions\".")
 
+ANOTHER_WRITER = " Another writer turns your confirmed results into the answer."
 SYSTEM = """[phase:engineering_loop]
-You are the working loop of an engineering and science assistant. You solve the question by calling tools, reading what they return, and deciding the next step. Another writer turns your confirmed results into the answer.
+You are the working loop of an engineering and science assistant. You solve the question by calling tools, reading what they return, and deciding the next step.@WRITER@
 
 Each turn, reply with only one JSON object, in one of two forms.
 
@@ -204,6 +206,16 @@ def observe(node: PlanNode, result: Any) -> str:
         return head + json.dumps(_compact(getattr(result, "data", None)), ensure_ascii=False, default=str)
     error = str(getattr(result, "error", "") or node.error or "did not run")
     return head + f"{node.status.upper()}: {error[:1200]}"
+
+
+def _lifted(call: Any) -> Any:
+    """The call with its own fields taken out of its arguments. A bracket in the wrong place put "purpose" there in every
+    second run of the twelve questions of tests/quality; each time the call was refused and a turn was lost, and two runs
+    ended without a result for no other reason."""
+    args = call.get("args") if isinstance(call, dict) else None
+    if not isinstance(args, dict) or "purpose" not in args or not set(args) - {"purpose", "depends_on"}:
+        return call
+    return {"purpose": args["purpose"], **call, "args": {k: v for k, v in args.items() if k != "purpose"}}
 
 
 class _Transcript:
@@ -304,7 +316,14 @@ class EngineeringLoopPhase(AgentPhase):
             limit = min(limit, 4)
         simulation = is_simulation_question(query)
         tools, parts = loop_tools(state), _parts(query)
-        system = SYSTEM.replace("@CALLS@", str(CALLS_PER_TURN)).replace("@SPOTLIGHT_RULE@", SPOTLIGHT_RULE)
+        writes = bool(state.bag.get(one_pass.ASKED))
+        system = (SYSTEM.replace("@CALLS@", str(CALLS_PER_TURN)).replace("@SPOTLIGHT_RULE@", SPOTLIGHT_RULE)
+                  .replace("@WRITER@", "" if writes else ANOTHER_WRITER))
+        if writes:
+            from ..skills import skills_prompt
+
+            system += "\n\n" + one_pass.WRITE_THE_ANSWER + skills_prompt(query)  # the procedures that the writer gets
+        asked: dict[str, Any] = {"answer": [], "max_output": one_pass.MAX_OUTPUT_TOKENS} if writes else {}
         head = self._question(state, tools)
         log = _Transcript()
         nodes: list[PlanNode] = []
@@ -347,8 +366,15 @@ class EngineeringLoopPhase(AgentPhase):
                     else f"Your next id is n{len(nodes) + 1}. Turns left after this one: {left}. Reply with one JSON object.",
                 ) if p)
                 try:
-                    reply = await state.llm.json(system, user, phase=PHASE_KEY)
+                    reply = await state.llm.json(system, user, phase=PHASE_KEY, **asked)
                 except (ValueError, BudgetExhausted, AgentLLMUnavailable) as exc:
+                    if not nodes and isinstance(exc, ValueError) and not idle and left:
+                        # One sentence of prose instead of a first call: asked once more before the problem goes to the
+                        # general tool plan, which costs several times as much.
+                        idle += 1
+                        artifact["turns"] = turn
+                        log.add("Your last reply held no JSON object, so nothing ran. Reply with the calls themselves.")
+                        continue
                     if not nodes:
                         raise
                     # What the finished steps computed still reaches the writer.
@@ -434,6 +460,8 @@ class EngineeringLoopPhase(AgentPhase):
             artifact["stopped"] = artifact["stopped"] or "the time of the run was used up"
             raise
         finally:
+            if asked.get("answer"):
+                state.bag[one_pass.TEXT] = asked["answer"][-1]  # the last one: a corrected finish may leave it as it was
             if best is not None and not (finish or {}).get("results"):
                 finish, disputed, artifact["second_run"], artifact["doubts"] = best
             done = self._done(nodes, results)
@@ -505,7 +533,7 @@ class EngineeringLoopPhase(AgentPhase):
                          failed: set[str], tools: list[Any]) -> tuple[list[PlanNode], list[dict[str, Any]]]:
         if not isinstance(calls, list) or not calls:
             return [], [{"node": "-", "reason": "the reply had neither calls nor a finish"}]
-        graph = parse_plan({"nodes": calls[:CALLS_PER_TURN]}, round_no=turn, taken_ids={n.id for n in nodes})
+        graph = parse_plan({"nodes": [_lifted(c) for c in calls[:CALLS_PER_TURN]]}, round_no=turn, taken_ids={n.id for n in nodes})
         offered = {e.name for e in tools}
         validate_plan(graph, state.registry, state.ctx, max_nodes=CALLS_PER_TURN, prior_calls=prior_calls(state, nodes),
                       external_ids=set(results))

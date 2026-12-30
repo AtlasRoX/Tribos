@@ -11,6 +11,7 @@ from typing import Any
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from tribos.config.settings import get_int
+from ...agentic import one_pass
 from ...agentic.budget import Allocation, BudgetExhausted, RunDeadlineExceeded, estimate_tokens
 from ...agentic.control import RunCancelled
 from . import draft as draft_stage
@@ -215,6 +216,9 @@ async def augment(run: RunContext) -> None:
     agent_rt, agent_state = run.agent_rt, run.agent_state
     if agent_rt is not None and agent_state is not None:
         agent_state.control.checkpoint()
+        why = one_pass.refused_before(run)
+        agent_state.bag[one_pass.ASKED] = not why
+        agent_state.bag["one_pass_refused"] = why
         await agent_rt.run_stage("augment")
         agent_state.control.checkpoint()
 
