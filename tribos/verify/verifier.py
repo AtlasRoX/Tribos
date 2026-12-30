@@ -51,6 +51,7 @@ from ..utils.text import (  # noqa: F401
     shorten_blanks,
 )
 from .digit_groups import join_digit_groups
+from .statements import role_of_value, without_minutes
 
 logger = logging.getLogger(__name__)
 
@@ -1615,17 +1616,6 @@ def simulation_variables(tool_results: dict[str, Any]) -> tuple[list[_SimVariabl
     return out, time_course, equilibrium, t_final
 
 
-# What the answer says a value is: the run's final, initial, extreme or mean value, or an equilibrium.
-_VALUE_ROLE_RES: tuple[tuple[str, re.Pattern], ...] = (
-    ("equilibrium", re.compile(r"\b(?:steady[\s\-]*state|equilibri(?:um|a)|fixed\s+point)\b", re.IGNORECASE)),
-    ("final", re.compile(r"\b(?:final(?:ly)?|at\s+the\s+end|end\s+of|ends?\b|ended|settles?\s+(?:at|to)|after\s+the\s+run)\b", re.IGNORECASE)),
-    ("initial", re.compile(r"\b(?:initial(?:ly)?|starts?\s+(?:at|from)|starting|at\s+t\s*=\s*0\b)", re.IGNORECASE)),
-    ("max", re.compile(r"\b(?:peak|peaks|maximum|max|highest|largest)\b", re.IGNORECASE)),
-    ("min", re.compile(r"\b(?:minimum|min|lowest|smallest|trough)\b", re.IGNORECASE)),
-    ("mean", re.compile(r"\b(?:mean|average|averaged)\b", re.IGNORECASE)),
-)
-# The "min" of "1.39 min", "3 L/min" and "the time in min" is a minute, not a minimum.
-_MINUTES = re.compile(r"(?:\d[\s\\,;~$*]*(?:\\(?:text|mathrm|textrm|mbox|rm)\s*\{?[\s\\,~]*)?|/\s*|\b(?:per|in)\s+)min\b(?!\s*\()")
 # Between a state variable's name and its value: punctuation, markup and words that attach the value ("x reached
 # 0.42", "| x | 0.42 |", "x(10) ≈ **0.42**").
 _STATE_VALUE_GAP = re.compile(
@@ -2611,7 +2601,7 @@ class TribosVerifier:
                     roots.setdefault(str(n), []).append(number)
         passed = failed = 0
         reported: set[tuple[str, float]] = set()
-        role_text = _MINUTES.sub(lambda m: " " * len(m.group(0)), text)
+        role_text = without_minutes(text)
         code_spans = [(m.start(), m.end()) for m in re.finditer(r"```.*?```", text, re.S)]
         # The times of the states that the answer gives, "h(3600)": a run that a condition stopped before the last of
         # them did not reach every state of the answer.
@@ -2686,8 +2676,9 @@ class TribosVerifier:
                         continue  # a prefixed or time unit for a variable whose unit the tool did not state
                 if sign and not _LINKS_VALUE.search(segment[: nm.start(1)]):
                     continue  # the 20 of "[T(t) - 20]" is subtracted
-                context = role_text[max(line_start, m.start() - 60): m.end() + (nm.end() if nm else 0) + 40]
-                role = "final" if ended else "initial" if arg and arg.group(1).strip() in ("0", "t=0", "t = 0") else next((r for r, pat in _VALUE_ROLE_RES if pat.search(context)), "range")
+                said = m.end() + (arg.end() if arg else 0)  # where `rest` begins
+                role = "final" if ended else "initial" if arg and arg.group(1).strip() in ("0", "t=0", "t = 0") else role_of_value(
+                    role_text[max(line_start, m.start() - 60):said + nm.start()], role_text[said + nm.end():said + len(rest)][:40])
                 ends = [v.t_end for v in mine if v.t_end is not None]
                 if at is not None and ends and at[0] > max(ends) * (1 + 1e-9):
                     continue  # after the end of every run: neither wrong nor confirmed

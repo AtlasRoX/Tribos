@@ -27,9 +27,9 @@ from .second_values import (
     is_choice,
     is_of_one_phase,
     mark,
-    without_label_equations,
 )
 from .stated_units import pint_text
+from .statements import as_read
 
 _CODE = re.compile(r"```.*?```|`[^`\n]*`", re.S)
 # The units a quantity can have by its name alone: a speed is also one of rotation, an energy also one per volume, mass, mole
@@ -433,7 +433,7 @@ _IN_TEXT = re.compile(r"(?<![\w.^])\d+(?:\.\d+)?(?:[eE][+\-]?\d+)?\s*[A-Za-zµ°
 
 def audit_units(answer: str, question: str = "", changing: frozenset[str] | None = None) -> dict[str, Any]:
     """`changing`: names whose value differs from one instant to the next, when the caller knows the whole answer."""
-    answer = without_label_equations(answer)
+    answer = as_read(answer)
     if changing is None:
         changing = frozenset(changing_names(answer, question) | places(question))
     events = event_times(answer)
@@ -565,6 +565,9 @@ def audit_units(answer: str, question: str = "", changing: frozenset[str] | None
                     # It holds for the calculated diameter, and the chosen one is the last that was stated.
                     report.update(checked=checked["checked"], consistent=checked["consistent"], not_evaluated=checked["not_evaluated"] + 1)
             except pint.DimensionalityError as exc:
+                if any(_has_a_value_without_unit(side, bindings) for side in (left, right)):
+                    report["not_evaluated"] += 1  # "y = 4.4933 + 0.744 x": a fitted line, whose coefficients have units that are not written
+                    continue
                 report["checked"] += 1
                 report["inconsistent"].append({"statement": statement, "lhs_dim": str(exc.dim1),
                     "rhs_dim": str(exc.dim2), "reason": "Inconsistent units within the expression."})

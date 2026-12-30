@@ -46,7 +46,7 @@ import sympy as sp
 from sympy.core.function import AppliedUndef
 
 from .agreement import false_agreements
-from .conclusions import number_conflicts, phase_conflicts, value_conflicts
+from .conclusions import list_conflicts, listed_values, number_conflicts, phase_conflicts, value_conflicts
 from .digit_groups import decimal_commas_as_points
 from .given_values import Printed, assignments, is_given, printed_numbers, stated_values
 from .latex_math import (
@@ -81,8 +81,8 @@ from .second_values import (
     is_of_one_phase,
     part_labels,
     sentence,
-    without_label_equations,
 )
+from .statements import as_read
 from .stated_units import (
     CELSIUS,
     CELSIUS_OFFSET,
@@ -1616,6 +1616,7 @@ class _Auditor:
         self.failed_unless_solved: dict[tuple[str, int], str] = {}  # what a pending equation that failed is guilty of
         self.case = self.known_case = 0  # the number of the case of the statement at hand
         self.part = ""  # and the label of its part
+        self.listed: dict[str, float] = {}  # part -> its value in the list at the end, in base units
         self._n = 0
 
     # -- parsing --------------------------------------------------------------------------------------------------------
@@ -3055,7 +3056,7 @@ class _Auditor:
                 status, detail = self._stated_before(defined[1], b, terms, st) or (status, detail)
             if status == FAILED and rel in ("eq", "approx") and self._put_in_for_another_case(a, b, st):
                 status, detail = INCONCLUSIVE, "a symbol still stands for the value of another case"
-            if status == FAILED and rel in ("eq", "approx") and not defined and self._solved_again_below(a, b, st):
+            if status == FAILED and rel != "ne" and not defined and self._solved_again_below(a, b, st):
                 status, detail = INCONCLUSIVE, "this part of the answer works out a new value for one of the symbols"
             if status == FAILED and i == 1 and len(terms) == 2 and rel in ("eq", "approx") and self._gives_the_start(a, b):
                 status, detail = INCONCLUSIVE, _ANOTHER_MOMENT
@@ -3207,7 +3208,16 @@ class _Auditor:
         if self.compare(self._snapshot(head, terms[0]), terms[-1], "eq")[0] == PASSED:
             return False  # the same value again
         return self._own_calculation(terms) or (len(terms) == 2 and self._is_plain(terms[1]) and (
-            in_a_label(st.lead, st.after) or self._of_the_question(self._value(terms[1]))))
+            in_a_label(st.lead, st.after) or self._of_the_question(self._value(terms[1])))) or self._listed_for_two_parts(c, terms, st)
+
+    def _listed_for_two_parts(self, c: str, terms: list[_Term], st: _Statement) -> bool:
+        """"d = 47.9 mm" of part (a) and "d = 49.5 mm" of part (b), where the list at the end gives each part its own."""
+        old, new = _as_complex(self.env.values[c]), terms[-1].size
+        mine = self.listed.get(st.part)
+        if old is None or new is None or mine is None or not mine:
+            return False
+        return math.isclose(float(new[0]), mine, rel_tol=5e-3) and any(
+            math.isclose(old.real, value, rel_tol=5e-3) for part, value in self.listed.items() if part != st.part)
 
     def _stated_before(self, name: str, new: _Term, terms: list[_Term], st: _Statement) -> tuple[str, str] | None:
         """The verdict on a symbol stated with another value than the bound one, where the text explains it: the calculated value
@@ -4181,6 +4191,12 @@ def _word_behind(tokens: list[Tok], piece: list[Tok]) -> str:
 _OF_A_LETTER_RE = re.compile(r"(?<![\\\w])([A-Za-z])\(([A-Za-z])\)")
 
 
+def _conclusion_claims(conflicts: list[dict[str, Any]]) -> list[MathClaim]:
+    return [MathClaim(claim_id=f"conclusion-{i}", text=issue["statement"], context="Conclusion", kind="conclusion", status=issue["status"],
+                      detail=issue["reason"], source_text=issue["statement"], position=issue["position"])
+            for i, issue in enumerate(conflicts)]
+
+
 def audit_answer(
     response: str,
     query: str = "",
@@ -4193,7 +4209,10 @@ def audit_answer(
     from ..utils.text import shorten_blanks
     from .result_record import build_result_record
 
-    response, query = without_label_equations(shorten_blanks(response)), shorten_blanks(query)
+    response, query = shorten_blanks(response), shorten_blanks(query)
+    listed = list_conflicts(response, query) if changing is None else []  # once for the whole answer, not for each section
+    by_part = listed_values(response)
+    response = as_read(response)
     tool_results = tool_results or {}
     if record is None:
         record = build_result_record(query, tool_results)
@@ -4220,6 +4239,7 @@ def audit_answer(
                     merged.units[key] = merged.units.get(key, 0) + value
                 elif isinstance(value, list):
                     merged.units.setdefault(key, []).extend(value)
+        merged.claims.extend(_conclusion_claims(listed))
         return merged
     md = decimal_commas_as_points(response or "")
 
@@ -4229,7 +4249,7 @@ def audit_answer(
     p_defs = tuple(sorted((str(d.get("name", "")), str(d.get("parameter", "")), str(d.get("domain", ""))) for d in problem.get("definitions") or [] if isinstance(d, dict)))
     p_bind = tuple(sorted((str(k), str(v)) for k, v in (problem.get("bindings") or {}).items()))
     math_hash = _math_content_hash(md)
-    cache_key = (record.revision, q_canon, p_dom, p_defs, p_bind, math_hash, changing)
+    cache_key = (record.revision, q_canon, p_dom, p_defs, p_bind, math_hash, changing, tuple(issue["statement"] for issue in listed), tuple(by_part.items()))
     if cache_key in _AUDIT_CACHE:
         import copy
 
@@ -4254,6 +4274,7 @@ def audit_answer(
     auditor.changing = {canonical_name(name) for name in changing}
     for name in places(query or ""):
         auditor.env.params.pop(canonical_name(name), None)  # "the ground is at y = 0" gives y no value
+    auditor.listed = by_part
     auditor.riemann_zeta = _zeta_is_the_function(f"{query}\n{md}")
     auditor.constants = _named_constants(f"{query}\n{md}")
     auditor.document = md  # statements' positions index into it (their sentences state domains, AUDIT-111)
@@ -4395,11 +4416,8 @@ def audit_answer(
             kind="agreement", status=FAILED, detail=issue["reason"], source_text=issue["statement"],
             position=issue["position"]))
     segments = [*_segments(md), *_plain_segments(md)]
-    conflicts = [*value_conflicts(md, segments, query or ""), *number_conflicts(md, segments, query or ""), *phase_conflicts(md, query or "")]
-    for i, issue in enumerate(conflicts):
-        auditor.claims.append(MathClaim(claim_id=f"conclusion-{i}", text=issue["statement"], context="Conclusion",
-            kind="conclusion", status=issue["status"], detail=issue["reason"], source_text=issue["statement"],
-            position=issue["position"]))
+    conflicts = [*value_conflicts(md, segments, query or ""), *number_conflicts(md, segments, query or ""), *phase_conflicts(md, query or ""), *listed]
+    auditor.claims.extend(_conclusion_claims(conflicts))
     question_norm = re.sub(r"[\s$\\{}]", "", query or "")
     for claim in auditor.claims:
         text = re.sub(r"[\s$\\{}]", "", claim.text or "")

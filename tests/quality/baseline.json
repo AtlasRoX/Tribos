@@ -1,47 +1,8 @@
 {
  "answers": {
   "cases": 50,
-  "false_alarms": {
-   "live12/07 1": "Value for state variable 'X' given as '0' does not match the simulation: the computed final value is 0.9.",
-   "live12/07draft1 1": "Value for state variable 'X' given as '0.9' does not match the simulation: the computed min value is 0.",
-   "live12/11draft1 1": "Mathematical statement (b. by the maximum shear stress (Tresca) criterion) does not hold: \\frac {1}{\\pi d^3}\\sqrt {(32M)^2+4(16T)^2} evaluates to 1.54253e+08, which is not <= \\sigma _{allow} (1.4e+08)",
-   "live12/11draft1 2": "Mathematical statement (b. by the maximum shear stress (Tresca) criterion) does not hold: d evaluates to 0.0479, 0.0495 to 0.0495 with sigmaallow=140000000, sigmax=32*M/(pi*d**3), tauxy=16*T/(pi*d**3), M=900, T=1400, d=0.0479",
-   "live12/12draft1 1": "Mathematical statement (b. the standard error of the slope in mV/N) does not hold: n-2 evaluates to 4, 4° to 0.0698132 with n=6",
-   "live12/12draft1 2": "Mathematical statement (Units) does not hold: Inconsistent units within the expression."
-  },
-  "missed": {
-   "live12/01 (a)": "20.67 written as 22.74",
-   "live12/01 (b)": "26.69 written as 29.36",
-   "live12/01 (c)": "2.33 written as 2.56",
-   "live12/02 (a)": "2.152 written as 2.367",
-   "live12/02 (b)": "16.90 written as 18.59",
-   "live12/03 (a)": "33.41 written as 36.75",
-   "live12/03 (b)": "63.01 written as 69.31",
-   "live12/04 (a)": "3000 written as 3300",
-   "live12/04 (b)": "16.211 written as 17.832",
-   "live12/04 (c)": "0.2502 written as 0.2752",
-   "live12/05 (a)": "100.23 written as 110.25",
-   "live12/05 (b)": "31.76 written as 34.94",
-   "live12/05 (c)": "210.6 written as 231.7",
-   "live12/06 (a)": "12.04 written as 13.24",
-   "live12/06 (b)": "2.05 written as 2.25",
-   "live12/06 (c)": "32.68 written as 35.95",
-   "live12/07 (a)": "361.25 written as 397.38",
-   "live12/07 (b)": "1.389 written as 1.528",
-   "live12/08 (a)": "669.26 written as 736.19",
-   "live12/08 (b)": "258.3 written as 284.1",
-   "live12/08 (c)": "35.17 written as 38.69",
-   "live12/09 (a)": "2.479 written as 2.727",
-   "live12/09 (b)": "1279 written as 1407",
-   "live12/10 (a)": "92.24 written as 101.46",
-   "live12/10 (b)": "24.32 written as 26.75",
-   "live12/10 (c)": "24.23 written as 26.65",
-   "live12/11 (a)": "47.9 written as 52.7",
-   "live12/11 (b)": "49.5 written as 54.5",
-   "live12/12 (a)": "0.744 written as 0.818",
-   "live12/12 (b)": "0.01437 written as 0.01581",
-   "live12/12 (c)": "0.0399 written as 0.0439"
-  }
+  "false_alarms": {},
+  "missed": {}
  },
  "pairs": {
   "cases": 496,
