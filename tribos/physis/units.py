@@ -66,7 +66,45 @@ _DEFINITIONS = (
     "lbm = pound",
     "RPM = revolutions_per_minute",
     "ton_refrigeration = 12000 * Btu / hour",
+    "reactive_volt_ampere = volt * ampere = var = VAr = VAR",
+    # Pint's own gauss is the one of the Gaussian system, which is no part of a tesla.
+    "gauss_of_tesla = 1e-4 * tesla",
+    "oersted_of_ampere = 1000 / (4 * pi) * ampere / meter",
 )
+
+ATMOSPHERE = 101325.0  # Pa; between a gauge pressure and an absolute one
+_PRESSURE_KIND = re.compile(
+    r"(?P<number>\s*(?:[-+]?[\d.,]+(?:[eE][-+]?\d+)?)?\s*)"
+    r"(?P<unit>[mkM]?bar|psi|ksi|atm|[kMGh]?Pa|PSI|Psi|KSI|BAR|Bar|ATM|kgf?\s?/\s?cm\s?(?:\^|\*\*)?\s?[2²])"
+    r"(?:\s?\(\s*(?P<bracket>[A-Za-z]+)\.?\s*\)|\s?(?P<letter>[gGaA]|(?<!\s)[dD])|\s(?P<word>gauge|gage|abs\.?|absolute|differential))\s*")
+_KINDS = {"g": "gauge", "ga": "gauge", "gauge": "gauge", "gage": "gauge", "a": "absolute", "abs": "absolute", "absolute": "absolute",
+          "d": "difference", "diff": "difference", "differential": "difference"}
+
+
+def pressure_kind(text: str) -> tuple[str, str]:
+    """("20 bar", "gauge") for "20 barg" or "20 bar(g)"; the kind is "gauge", "absolute" or "difference", and "" for a unit
+    without such a suffix. Pint reads bar(g) as bar times gram."""
+    m = _PRESSURE_KIND.fullmatch(text)
+    kind = _KINDS.get((m["bracket"] or m["letter"] or m["word"]).lower().rstrip("."), "") if m else ""
+    if m is None or not kind:
+        return text, ""
+    unit = m["unit"].lower() if m["unit"] in ("PSI", "Psi", "KSI", "BAR", "Bar", "ATM") else m["unit"]
+    return m["number"] + ("kgf/cm**2" if unit.startswith("kg") else unit), kind
+
+
+_MIL = re.compile(r"(?<![A-Za-z_])mils?(?![A-Za-z_])")
+_MAGNETIC = re.compile(r"(?<![A-Za-z_])(kilo|milli|micro|[kmuµμ])?(?:(G|[Gg]auss)|Oe|[Oo]ersteds?)(?![A-Za-z_])")
+_PREFIXES = {"k": "kilo", "m": "milli", "u": "micro", "µ": "micro", "μ": "micro"}
+
+
+def mil_as_length(text: str) -> str:
+    """The mil of a circuit board is 0.001 inch; Pint's mil is an angle."""
+    return _MIL.sub("thou", text)
+
+
+def _magnetic_in_si(text: str) -> str:
+    """Pint's own gauss and oersted belong to the Gaussian system, where a field has no ampere, and convert to nothing here."""
+    return _MAGNETIC.sub(lambda m: _PREFIXES.get(m[1] or "", m[1] or "") + ("gauss_of_tesla" if m[2] else "oersted_of_ampere"), text)
 
 
 def read_unit_text(text: str) -> str:
@@ -235,6 +273,35 @@ def _turns(source: pint.Unit, target: pint.Unit, ureg: pint.UnitRegistry) -> flo
     return 2.0 * math.pi if cycles(source) and angle(target) else 1.0
 
 
+def _agree(ureg: pint.UnitRegistry, source: str, target: str) -> bool:
+    """Whether the two units have the same dimensions, and without a target, whether the unit is one of the SI."""
+    try:
+        unit = ureg.parse_units(source).dimensionality
+        return unit == ureg.parse_units(target).dimensionality if target else all(float(p).is_integer() for p in unit.values())
+    except Exception:  # noqa: BLE001 - text that is no unit; the conversion itself says so
+        return False
+
+
+def _pressure(qty: pint.Quantity, source: str, target: str) -> tuple[pint.Quantity, float, str]:
+    """(the absolute pressure, what to take off it for the target, a note). A difference stays as it is."""
+    if "difference" in (source, target):
+        if {source, target} & {"gauge", "absolute"}:
+            raise ValueError("A pressure difference is neither a gauge nor an absolute pressure. Convert it to a unit without a suffix, such as kPa.")
+        return qty, 0.0, "This is a pressure difference, so no atmosphere was added."
+    added = ATMOSPHERE if source == "gauge" else 0.0
+    absolute = qty.to("Pa") + added * qty._REGISTRY.pascal
+    if absolute.magnitude < 0:
+        raise ValueError(f"{qty:~P} ({source or 'absolute'}) is below a perfect vacuum.")
+    if source == target:
+        return (absolute if source == "gauge" else qty), added, ""
+    if "gauge" not in (source, target):
+        return qty, 0.0, "" if source else "The input was read as an absolute pressure."
+    note = f"An atmosphere of {ATMOSPHERE / 1000:g} kPa was assumed between gauge and absolute pressure."
+    if source == "gauge":
+        return absolute, 0.0, note + f" The result is an absolute pressure; as a gauge pressure the input is {qty.to('kPa').magnitude:.6g} kPa."
+    return qty, ATMOSPHERE if target == "gauge" else 0.0, note + ("" if source else " The input was read as an absolute pressure.")
+
+
 def convert_units(
     value: float = 1.0,
     from_unit: str = "",
@@ -273,11 +340,27 @@ def convert_units(
         src_unit_str, to_unit = (e if e == "K" else f"deg{e}" for e in ends)
         note = "C and F were read as degrees Celsius and Fahrenheit (Pint's own C and F are coulomb and farad)."
 
+    target_str = (to_unit or "").strip()
+    written = (src_unit_str, target_str)
+    src_unit_str, source_kind = pressure_kind(src_unit_str)
+    target_str, target_kind = pressure_kind(target_str)
+    if not _agree(ureg, src_unit_str, target_str):
+        # Units that Pint knows with another meaning: the mil as an angle, the gauss without an ampere.
+        for reading, said in ((mil_as_length, "mil was read as 0.001 inch"), (_magnetic_in_si, "")):
+            other = (reading(src_unit_str), reading(target_str))
+            if other != (src_unit_str, target_str) and _agree(ureg, *other):
+                (src_unit_str, target_str), note = other, said
+    if not target_str and _MIL.search(src_unit_str):
+        note = "mil was read as the angle; for 0.001 inch give a length as the target unit, or write thou."
+
     try:
         qty = ureg.Quantity(float(value), src_unit_str)
     except (pint.UndefinedUnitError, pint.DefinitionSyntaxError) as exc:
         raise ValueError(f"Undefined or invalid source unit '{src_unit_str}': {exc}") from exc
 
+    to_gauge = 0.0
+    if (source_kind or target_kind) and _agree(ureg, src_unit_str, target_str or "Pa"):
+        qty, to_gauge, note = _pressure(qty, source_kind, target_kind)
     base_qty = qty.to_base_units()
     base_val = float(base_qty.magnitude)
     base_unit = f"{base_qty.units:~}" or "dimensionless"
@@ -285,16 +368,18 @@ def convert_units(
 
     compatible = True
     error_msg: str | None = None
-    if to_unit and to_unit.strip():
-        target_str = to_unit.strip()
+    if target_str:
         try:
             turns = _turns(qty.units, ureg.parse_units(target_str), ureg)
             if turns != 1.0:
                 note = "One turn is one cycle: 1 Hz = 60 rpm = 2 pi rad/s."
-            target_qty = ureg.Quantity(qty.magnitude * turns, qty.units).to(target_str)
+            target_qty = ureg.Quantity(qty.magnitude * turns, qty.units)
+            target_qty = (target_qty - to_gauge * ureg.pascal if to_gauge else target_qty).to(target_str)
             conv_val = float(target_qty.magnitude)
             conv_unit = f"{target_qty.units:~}" or target_str
             latex_str = f"{target_qty:~L}"
+            if target_str != written[1]:  # as it was asked for: "barg", "G"
+                conv_unit, latex_str = written[1], rf"{conv_val:.10g}\ \mathrm{{{written[1]}}}"
         except pint.DimensionalityError as exc:
             compatible = False
             conv_val = base_val
@@ -310,7 +395,7 @@ def convert_units(
 
     result: dict[str, Any] = {
         "input_value": float(value),
-        "input_unit": src_unit_str,
+        "input_unit": written[0] if (source_kind or src_unit_str != written[0]) else src_unit_str,
         "converted_value": conv_val,
         "converted_unit": conv_unit,
         "base_si_value": base_val,
@@ -332,10 +417,13 @@ def convert_units(
 
 
 __all__ = [
+    "ATMOSPHERE",
     "PHYSICAL_VAR_SUBS",
     "check_dimensional_homogeneity",
     "check_equation_set",
     "convert_units",
     "get_unit_registry",
+    "mil_as_length",
+    "pressure_kind",
     "read_unit_text",
 ]

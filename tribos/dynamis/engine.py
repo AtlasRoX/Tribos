@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 import re
+from collections.abc import Iterable
 from typing import Any
 
 import numpy as np
@@ -185,26 +186,6 @@ def _as_zero(condition: str) -> str:
     """ "T = 40" and "h <= 0" as the expression that is zero at that moment."""
     parts = re.split(r"<=|>=|==|=|<|>", condition)
     return f"({parts[0]}) - ({parts[1]})" if len(parts) == 2 and all(p.strip() for p in parts) else condition
-
-
-def _first_crossing(solution: Any, function: Any, t0: float, tf: float) -> float | None:
-    """The first time after the start at which function(state) changes its sign; a zero at the start itself is none."""
-    times = np.linspace(t0, tf, 20_001)
-    values = np.array([float(function(*column)) for column in solution.sol(times).T])
-    if not np.isfinite(values).all():
-        raise ValueError("stop_when has no real value along the whole trajectory.")
-    size = float(np.max(np.abs(values)))
-    away = np.flatnonzero(np.abs(values) > 1e-9 * size) if size else np.array([], dtype=int)
-    if not len(away):
-        return None
-    start = int(away[0])
-    change = np.flatnonzero(np.sign(values[start + 1:]) != np.sign(values[start]))
-    if not len(change):
-        return None
-    at = start + 1 + int(change[0])
-    if values[at] == 0.0:
-        return float(times[at])
-    return float(optimize.brentq(lambda t: float(function(*solution.sol(t))), times[at - 1], times[at], xtol=1e-13, rtol=1e-13))
 
 
 def _dense_times(dense: Any, t0: float, tf: float, count: int) -> np.ndarray:
@@ -471,19 +452,22 @@ def _simulate_ode(
             raise ValueError(f"stop_when {stop_when!r} must be an expression of the states, such as \"y\" for the moment y is zero again.")
         slope = sp.lambdify((t_symbol, symbols), derivatives, modules=ARRAY_MODULES)
         try:
-            found, equations_end = run_until(lambda t, y: np.asarray(slope(t, y), dtype=float).ravel(), sp.lambdify(symbols, condition, modules=ARRAY_MODULES),
-                              _first_crossing, [float(initial_state[n]) for n in state_names], (t0, tf), str(method), state_names,
+            found, how = run_until(lambda t, y: np.asarray(slope(t, y), dtype=float).ravel(), sp.lambdify(symbols, condition, modules=ARRAY_MODULES),
+                              [float(initial_state[n]) for n in state_names], (t0, tf), str(method), state_names,
                               rtol=1e-8, switches=switch_times(derivatives, t_symbol, (t0, tf)))
+            equations_end = how == "ends"
         except RuntimeError as stall:
             if isinstance(stall, IntegrationStopped) and not isinstance(stall, StandsStill):
                 raise  # out of time
             return on_the_switch(stall)
         if found is None:
             raise ValueError(f"{'The condition ' + reached + ' is not met' if related else str(stop_when) + ' does not become zero'} between t = "
-                             f"{t0:g} and {tf:g}. Give a longer t_span.")
+                             f"{t0:g} and {tf:g}. " + ("It comes nearer to zero than the solver can tell. Give a higher level, a longer t_span, or the "
+                                                       "equation for the logarithm of the state." if how == "fades" else "Give a longer t_span."))
         stopped = {"when": reached, "t": found, "requested_t_end": tf,
                    "note": f"the final values are those at this moment. The run ended here: it gives no value for any later time, "
-                           f"also not for t = {tf:g}. For what happens after it, start another run from these final values"}
+                           f"also not for t = {tf:g}. For what happens after it, start another run from these final values"
+                           + (". The condition only touches zero here and turns back; that it reaches zero is known to 1e-6 of its size" if how == "touches" else "")}
         tf = found
         t_eval = np.linspace(t0, tf, n_pts)
     blow_up: dict[str, Any] | None = None
@@ -659,23 +643,101 @@ def _simulate_ode(
     return result
 
 
-def _classify_stability(eigenvalues: np.ndarray, tol: float = 1e-7) -> str:
+_UNDECIDED = "undecided_by_linearisation"
+
+
+def _eigenvalues(jacobian: list[list[Any]]) -> np.ndarray:
+    """Eigenvalues worked out to 50 digits: at double precision a zero real part of a repeated pair comes out as 1e-8."""
+    import mpmath
+
+    size = len(jacobian)
+    if size == 1:
+        return np.array([complex(float(jacobian[0][0]))])
+    if size > 12:
+        return np.linalg.eigvals(np.array([[float(v) for v in row] for row in jacobian]))
+    with mpmath.workdps(50):
+        values = mpmath.eig(mpmath.matrix(jacobian), left=False, right=False)
+        noise = max([abs(v) for v in values], default=0) * mpmath.mpf(10) ** -20
+        return np.array([complex(v.real if abs(v.real) > noise else 0, v.imag if abs(v.imag) > noise else 0) for v in values])
+
+
+_LAST_DIGITS = 1e-14  # relative: how exactly a coefficient such as 0.2 + 0.1 - 0.3 is known
+_POSITION = 1e-12  # relative: how exactly a double root is known, where the slope is zero only at the root itself
+
+
+def _neutral(jacobian: list[list[Any]], sizes: list[list[Any]], eigenvalues: np.ndarray, beside: Iterable[list[list[Any]]] = ()) -> np.ndarray:
+    """Which eigenvalues have a real part of zero: those whose sign the last digits of the coefficients decide.
+
+    A share of the largest eigenvalue cannot tell that. A time constant of an hour beside one of 1e-10 s is slow, not zero.
+    sizes holds how large the terms of each coefficient are, beside the Jacobian at points as near as the position is known."""
+    reals = np.real(eigenvalues)
+    if len(reals) > 12:
+        return np.abs(reals) <= 1e-9 * float(np.max(np.abs(eigenvalues), initial=0.0))
+    order, shift, rng = np.argsort(reals), np.zeros(len(reals)), np.random.default_rng(0)
+    changed = list(beside)
+    for _ in range(3):
+        signs = rng.choice([-1.0, 1.0], (len(reals), len(reals)))
+        changed.append([[v + _LAST_DIGITS * float(s) * size for v, s, size in zip(*row, strict=True)] for row in zip(jacobian, signs, sizes, strict=True)])
+    for moved in changed:
+        shift[order] = np.maximum(shift[order], np.abs(np.sort(np.real(_eigenvalues(moved))) - reals[order]))
+    return np.abs(reals) <= 2 * shift
+
+
+def _classify_stability(eigenvalues: np.ndarray, neutral: np.ndarray, jacobian: np.ndarray | None = None, linear: bool = True) -> str:
+    """The type of the fixed point. neutral says which eigenvalues have a real part of zero."""
     reals = np.real(eigenvalues)
     imags = np.imag(eigenvalues)
-    has_pos = bool(np.any(reals > tol))
-    has_neg = bool(np.any(reals < -tol))
-    has_zero = bool(np.any(np.abs(reals) <= tol))
-    has_imag = bool(np.any(np.abs(imags) > tol))
+    largest = float(np.max(np.abs(eigenvalues), initial=0.0))
+    has_pos = bool(np.any(reals[~neutral] > 0))
+    has_neg = bool(np.any(reals[~neutral] < 0))
+    has_zero = bool(np.any(neutral))
+    turning = np.abs(imags) > 1e-7 * np.abs(eigenvalues)
 
     if has_pos and has_neg:
         return "saddle"
-    if has_neg and not has_pos and not has_zero:
-        return "stable_spiral" if has_imag else "stable_node"
-    if has_pos and not has_neg and not has_zero:
-        return "unstable_spiral" if has_imag else "unstable_node"
-    if has_zero and not has_pos and not has_neg and has_imag:
-        return "center"
-    return "marginally_stable"
+    if has_pos and has_zero:
+        return "unstable"
+    if has_neg and not has_zero:
+        return "stable_spiral" if turning.any() else "stable_node"
+    if has_pos:
+        return "unstable_spiral" if turning.any() else "unstable_node"
+    if not linear:
+        return _UNDECIDED  # the terms that the linearisation leaves out decide
+    if jacobian is not None and _grows(jacobian, eigenvalues[neutral], largest):
+        return "unstable"
+    return "center" if turning.all() and not has_neg else "marginally_stable"
+
+
+def _grows(jacobian: np.ndarray, neutral: np.ndarray, largest: float) -> bool:
+    """Whether a linear system without a growing exponential grows like t: x' = v, v' = 0. It does when an eigenvalue with a
+    zero real part has fewer eigenvectors than its multiplicity."""
+    if largest == 0:
+        return bool(np.any(jacobian))
+    from scipy.linalg import matrix_balance
+
+    with np.errstate(all="ignore"):
+        balanced = np.asarray(matrix_balance(jacobian, permute=False)[0], dtype=float)  # x' = v, v' = -1e-20 x is an oscillator too
+    size = float(np.max(np.abs(balanced)))
+    scaled, values = balanced / size, neutral / size
+    for value in values:
+        same = int(np.sum(np.abs(values - value) <= 1e-9))
+        free = int(np.sum(np.linalg.svd(scaled - value * np.eye(len(scaled)), compute_uv=False) <= 1e-9))
+        if 0 < free < same:
+            return True
+    return False
+
+
+def _sizes_of_terms(rhs: dict[str, str], names: list[str], parameters: dict[str, float] | None, point: list[Any]) -> list[list[Any]] | None:
+    """How large the terms of each entry of the Jacobian are at the point: 2e8 for a - b with a = b = 1e8."""
+    from .roots import term_sizes
+
+    given = {str(k): float(v) for k, v in (parameters or {}).items()}
+    try:  # with the parameters as names, because numbers are added up at once
+        _t, symbols, exprs = _build_ode_exprs({**dict.fromkeys(given, "0"), **rhs}, [*names, *given])
+        jacobian = sp.Matrix(exprs[:len(names)]).jacobian(symbols[:len(names)])
+        return term_sizes(jacobian.tolist(), symbols, [*point, *given.values()])
+    except Exception:  # noqa: BLE001 - no derivative, or one without a value: the entries themselves are taken
+        return None
 
 
 def dynamis_equilibrium(
@@ -697,28 +759,52 @@ def dynamis_equilibrium(
                          "time-dependent term out, or give its value at one time as a number.")
     sym_jac = sp.Matrix(exprs).jacobian(state_syms)
 
-    f_vec = sp.lambdify(state_syms, exprs, modules=ARRAY_MODULES)
-    j_mat = sp.lambdify(state_syms, sym_jac, modules=ARRAY_MODULES)
-
-    def _func(x_arr: np.ndarray) -> np.ndarray:
-        return np.asarray(f_vec(*x_arr), dtype=float).ravel()
-
-    def _jac(x_arr: np.ndarray) -> np.ndarray:
-        return np.asarray(j_mat(*x_arr), dtype=float)
+    from .roots import find_root, with_the_same_totals
 
     x0 = np.array([float(guess[n]) for n in state_names], dtype=float)
-    root_res = optimize.root(_func, x0, jac=_jac, method="hybr", tol=1e-11)
-    x_star = root_res.x
-    residual_vec = _func(x_star)
-    res_norm = float(np.linalg.norm(residual_vec))
-    converged = bool(root_res.success or res_norm < 1e-8)
+    found = find_root(exprs, state_syms, x0)
+    x_star, converged = found["x"], bool(found["found"])
+    res_norm = float(np.linalg.norm(found["residuals"]))
+    notes = [found["note"].replace("No root", "No equilibrium").replace("no root", "no equilibrium")] if found["note"] else []
 
-    J_num = _jac(x_star)
-    eigvals = np.linalg.eigvals(J_num)
-    stability = _classify_stability(eigvals)
+    try:
+        J_exact = found["system"].jacobian_at(found["exact"])
+        J_num = np.array([[float(v) for v in row] for row in J_exact])
+        eigvals = _eigenvalues(J_exact)
+        beside = []
+        for k, value in enumerate(found["exact"] if sym_jac.free_symbols & set(state_syms) else ()):
+            for side in (1, -1):
+                near = [*found["exact"][:k], value * (1 + side * _POSITION), *found["exact"][k + 1:]]
+                try:
+                    beside.append(found["system"].jacobian_at(near))
+                except (ValueError, ArithmeticError, TypeError):
+                    continue
+        neutral = _neutral(J_exact, _sizes_of_terms(rhs, state_names, parameters, found["exact"]) or J_exact, eigvals, beside)
+    except (ValueError, ArithmeticError, TypeError):  # sqrt(x) has no derivative at 0
+        J_num, eigvals = np.full((len(state_names), len(state_names)), np.nan), np.array([], dtype=complex)
+        if converged:
+            notes.append("The equations have no finite derivative at this point, so the linearisation says nothing about its stability.")
+    linear = not sym_jac.free_symbols & set(state_syms)
+    line = int(np.sum(neutral & (np.abs(np.imag(eigvals)) <= 1e-9 * np.max(np.abs(eigvals), initial=0.0)))) if linear and converged and len(eigvals) else 0
+    if line:
+        same = with_the_same_totals(found["system"], J_exact, x0, line) if len(x0) <= 12 else None
+        if same is not None:
+            x_star = np.array([float(v) for v in same])
+            res_norm = float(np.linalg.norm(found["system"].residual(x_star)))
+        notes = ["This equilibrium is not the only one: every point of a line fulfils the equations, and a conserved quantity such as the total "
+                 "decides which one is reached. " + ("The values are those for the total of the guess; for another total give its start values as the guess."
+                                                    if same is not None else "Give the total as an equation in dynamis_root_find, or simulate from the start values.")]
+    if not converged:
+        stability = "unknown"
+    else:
+        stability = _classify_stability(eigvals, neutral, J_num, linear) if len(eigvals) else _UNDECIDED
+        if len(eigvals) and stability == _UNDECIDED:
+            notes.append("An eigenvalue has a zero real part and the system is not linear, so the terms that the linearisation leaves out "
+                         "decide whether the point is stable. Check it with a Lyapunov function, a conserved quantity or a simulation.")
 
+    largest = float(np.max(np.abs(eigvals), initial=0.0))
     eig_out = [
-        {"real": float(np.real(ev)), "imag": float(np.imag(ev)), "str": f"{np.real(ev):.6g}{np.imag(ev):+.6g}j" if abs(np.imag(ev)) > 1e-12 else f"{np.real(ev):.6g}"}
+        {"real": float(np.real(ev)), "imag": float(np.imag(ev)), "str": f"{np.real(ev):.6g}{np.imag(ev):+.6g}j" if abs(np.imag(ev)) > 1e-12 * largest else f"{np.real(ev):.6g}"}
         for ev in eigvals
     ]
     fixed_point = {name: float(val) for name, val in zip(state_names, x_star, strict=False)}
@@ -728,13 +814,14 @@ def dynamis_equilibrium(
     )
     return {
         "fixed_point": fixed_point,
-        "jacobian": [[float(J_num[i, j]) for j in range(len(state_names))] for i in range(len(state_names))],
+        "jacobian": [[float(J_num[i, j]) for j in range(len(state_names))] for i in range(len(state_names))] if np.isfinite(J_num).all() else None,
         "jacobian_symbolic": [[str(sym_jac[i, j]) for j in range(len(state_names))] for i in range(len(state_names))],
         "eigenvalues": eig_out,
         "stability": stability,
+        **({"note": " ".join(notes)} if notes else {}),
         "residual_norm": res_norm,
         "converged": converged,
-        "verified": bool(converged and res_norm < 1e-6),
+        "verified": converged,
         "canonical_id": cid,
     }
 
@@ -898,7 +985,8 @@ def dynamis_optimize(
 
     from .minimum import minimise
 
-    res = minimise(_fun, _jac, x0, method=method, bounds=scipy_bounds, constraints=scipy_constraints, options=opts)
+    res = minimise(_fun, _jac, x0, method=method, bounds=scipy_bounds, constraints=scipy_constraints, options=opts,
+                   exact=sp.lambdify(var_syms, obj_expr if minimize else -obj_expr, modules="mpmath"))
     x_opt = res["x"]
     opt_val = float(f_obj(*x_opt))
     grad_at_opt = np.asarray(f_grad(*x_opt), dtype=float).ravel()
@@ -919,7 +1007,9 @@ def dynamis_optimize(
         "iterations": res["iterations"],
         "message": res["message"],
         **({"note": res["note"]} if res["note"] else {}),
-        "verified": res["found"],
+        **({"optimum_kind": res["kind"]} if res["found"] else {}),
+        # A valley floor is not the answer to "the minimum": that needs searches of the whole range that agree.
+        "verified": bool(res["found"] and res["kind"] != "local"),
         "canonical_id": cid,
     }
 
@@ -1045,7 +1135,7 @@ def dynamis_root_find(
     initial_guess: dict[str, float],
     parameters: dict[str, float] | None = None,
 ) -> dict[str, Any]:
-    """Find numerical roots of a single nonlinear equation or system of equations via scipy.optimize.root."""
+    """Find a numerical root of a nonlinear equation or system of equations (scipy.optimize, checked in tribos/dynamis/roots.py)."""
     eq_list = [equations] if isinstance(equations, str) else list(equations)
     if not eq_list:
         raise ValueError("equations must not be empty.")
@@ -1092,23 +1182,13 @@ def dynamis_root_find(
     if len(res_exprs) < len(var_names):
         raise ValueError(f"{len(res_exprs)} equations cannot fix {len(var_names)} unknowns ({', '.join(var_names)}). Add the missing "
                          "equation, or give one of them as a parameter instead of a guess.")
-    sym_jac = sp.Matrix(res_exprs).jacobian(var_syms)
-    f_vec = sp.lambdify(var_syms, res_exprs, modules=ARRAY_MODULES)
-    j_mat = sp.lambdify(var_syms, sym_jac, modules=ARRAY_MODULES)
-
-    def _func(x_arr: np.ndarray) -> np.ndarray:
-        return np.asarray(f_vec(*x_arr), dtype=float).ravel()
-
-    def _jac(x_arr: np.ndarray) -> np.ndarray:
-        return np.asarray(j_mat(*x_arr), dtype=float)
+    from .roots import find_root
 
     x0 = np.array([float(initial_guess[n]) for n in var_names], dtype=float)
-    method = "hybr" if len(res_exprs) == len(var_names) else "lm"
-    sol = optimize.root(_func, x0, jac=_jac, method=method, tol=1e-11)
-    residuals = _func(sol.x)
+    found = find_root(res_exprs, var_syms, x0)
+    residuals = found["residuals"]
     res_norm = float(np.linalg.norm(residuals))
-    converged = bool(sol.success or res_norm < 1e-8)
-    roots = {name: float(val) for name, val in zip(var_names, sol.x, strict=False)}
+    roots = {name: float(val) for name, val in zip(var_names, found["x"], strict=False)}
 
     cid = _canonical_id(
         "dynamis_root_find",
@@ -1119,8 +1199,9 @@ def dynamis_root_find(
         "roots": roots,
         "residuals": [float(r) for r in residuals],
         "residual_norm": res_norm,
-        "converged": converged,
-        "verified": bool(converged and res_norm < 1e-6),
+        **({"note": found["note"]} if found["note"] else {}),
+        "converged": found["found"],
+        "verified": found["found"],
         "canonical_id": cid,
     }
 

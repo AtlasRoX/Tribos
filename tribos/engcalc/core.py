@@ -9,6 +9,7 @@ like the uncertainty tool (T3): value +/- U with k = 2.
 
 from __future__ import annotations
 
+import contextlib
 import math
 import re
 from collections.abc import Callable
@@ -16,7 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from tribos.physis.uncertainty import format_uncertainty_result
-from tribos.physis.units import get_unit_registry
+from tribos.physis.units import ATMOSPHERE, get_unit_registry, mil_as_length, pressure_kind
 
 from .materials import MATERIALS_NOTE, find_material
 
@@ -137,6 +138,14 @@ def _quantity(param: Param, raw: Any) -> tuple[float, float | None, str]:
     else:
         value_raw = raw
     shown = value_raw.strip() if isinstance(value_raw, str) else f"{value_raw} {unit_text}".strip()
+    # "20 barg", "300 psia": the suffix says from where the pressure is counted, which no unit can.
+    unit_text, kind = pressure_kind(unit_text)
+    if not unit_text and isinstance(value_raw, str):
+        value_raw, kind = pressure_kind(value_raw)
+    gauge = "(gauge)" in param.description
+    if kind in ("gauge", "absolute") and not gauge:
+        raise ValueError(f"Input {param.name!r} = {shown} is a{'n' if kind == 'absolute' else ''} {kind} pressure, but it needs "
+                         f"a stress or a pressure difference (for example {param.unit}).")
 
     def convert(number: Any, text: str) -> float:
         if isinstance(number, (int, float)) and not isinstance(number, bool):
@@ -149,6 +158,10 @@ def _quantity(param: Param, raw: Any) -> tuple[float, float | None, str]:
         else:
             raise ValueError(f"Input {param.name!r} must be a number, a quantity such as '250 MPa' or {{value, unit}}, "
                              f"got {number!r}.")
+        if q.dimensionality != expected and mil_as_length(shown) != shown:
+            with contextlib.suppress(Exception):  # the mil of a circuit board; the error below is about the unit as written
+                in_thou = ureg.Quantity(float(number), mil_as_length(text)) if text else ureg.Quantity(mil_as_length(body))
+                q = in_thou if in_thou.dimensionality == expected else q
         if q.dimensionality != expected:
             raise ValueError(
                 f"Input {param.name!r} = {shown} has the dimensions {q.dimensionality}, but it needs {expected} "
@@ -161,6 +174,9 @@ def _quantity(param: Param, raw: Any) -> tuple[float, float | None, str]:
 
     try:
         value = convert(value_raw, unit_text)
+        if kind == "absolute":
+            value -= ATMOSPHERE
+            shown += f" (as a gauge pressure {value / 1000:.6g} kPa, with an atmosphere of {ATMOSPHERE / 1000:g} kPa)"
         uncertainty = None
         if uncertainty_raw not in (None, "", 0, 0.0):
             if param.unit == "degC":
@@ -238,7 +254,7 @@ def _split_unit_suffix(key: str, known: set[str], choice_params: set[str]) -> tu
         if target not in known or target in choice_params:
             continue
         try:
-            get_unit_registry().parse_units(_normalise_unit_text(unit))
+            get_unit_registry().parse_units(pressure_kind(_normalise_unit_text(unit))[0])
         except Exception:  # noqa: BLE001 - not a unit: try the next split
             continue
         return target, unit

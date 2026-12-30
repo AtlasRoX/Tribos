@@ -10,13 +10,14 @@ stopped with the time it reached and the quantity that is nearly zero there, whi
 from __future__ import annotations
 
 import time
+from bisect import bisect_right
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
 
 import numpy as np
-from scipy import integrate
+from scipy import integrate, optimize
 
 from tribos.config.settings import get_float
 
@@ -28,7 +29,11 @@ BLOCK = 5_000  # accepted steps between two looks at the pace
 MAX_STEPS = 1_000_000  # every step keeps its interpolant, about 1 kB
 MAX_STEPS_AHEAD = 10_000_000  # at the pace of the last block; ten times the limit, since a run can get faster again
 _VANISHED = 1e-8  # of the largest value of a state
-_ARRIVED = 1e-6  # of the largest value of a condition: where the run cannot go on, this is its zero
+_ARRIVED = 1e-6  # of the largest value of a condition: where the run cannot go on, or turns back, this is its zero
+_CLEAR = 3e-5  # of it: this far from zero before and after, a condition has touched zero and does not only fade away
+_ROUNDED_OFF = 1e-8  # of it: below this the sign of a condition is that of the error of the solver
+_LOOKS = 8  # within each step: a condition can dip through zero and be back before the step ends
+_SHARES = np.linspace(0.0, 1.0, _LOOKS + 1)
 
 STEPS_AHEAD_ON_A_SWITCH = 100_000  # with switches in the equations: at this pace it is worth trying another way to solve them
 
@@ -163,41 +168,36 @@ def sized_tolerances(run: Callable[[Any, Callable[[Any], Any]], tuple[Any, np.nd
 
 
 def run_until(
-    function: Callable[[float, np.ndarray], np.ndarray], condition: Callable[..., Any],
-    first_crossing: Callable[[Any, Any, float, float], float | None], initial: Sequence[float], t_span: tuple[float, float],
+    function: Callable[[float, np.ndarray], np.ndarray], condition: Callable[..., Any], initial: Sequence[float], t_span: tuple[float, float],
     method: str, names: Sequence[str], *, rtol: float, switches: Sequence[float] = (),
-) -> tuple[float | None, bool]:
-    """The first time after the start at which condition(*state) changes its sign, or None. Nothing is integrated beyond the
-    step in which that happens: the equations need not hold there. The second value is True when they end at that time."""
-    def run(atol: Any, counted: Callable[[Any], Any]) -> tuple[tuple[float | None, bool], np.ndarray]:
+) -> tuple[float | None, str]:
+    """The first time after the start at which condition(*state) is zero, or None. Nothing is integrated beyond the step in
+    which it changes its sign: the equations need not hold there. A zero that is only touched (1 + cos(t) at pi) counts when the
+    condition has moved away from it again. The second value says how: "crosses", "touches", or "ends" when the equations do;
+    without a time "fades" when the condition came nearer to zero than the solver can tell."""
+    def run(atol: Any, counted: Callable[[Any], Any]) -> tuple[tuple[float | None, str], np.ndarray]:
         with lsoda_turn(method):
-            return _run_until(counted(function), condition, first_crossing, initial, t_span, method, names, rtol, atol, switches)
+            return _run_until(counted(function), condition, initial, t_span, method, names, rtol, atol, switches)
 
     return sized_tolerances(run)[0]
 
 
 def _run_until(
-    function: Callable[[float, np.ndarray], np.ndarray], condition: Callable[..., Any],
-    first_crossing: Callable[[Any, Any, float, float], float | None], initial: Sequence[float], t_span: tuple[float, float],
+    function: Callable[[float, np.ndarray], np.ndarray], condition: Callable[..., Any], initial: Sequence[float], t_span: tuple[float, float],
     method: str, names: Sequence[str], rtol: float, atol: Any, switches: Sequence[float],
-) -> tuple[tuple[float | None, bool], np.ndarray]:
+) -> tuple[tuple[float | None, str], np.ndarray]:
     kind = next((v for k, v in SOLVERS.items() if k.upper() == method.upper()), None)
     if kind is None:
         raise ValueError(f"Unknown method {method!r}. Available: {', '.join(SOLVERS)}.")
     t0, tf = float(t_span[0]), float(t_span[1])
     refuse_undefined_start(function(t0, np.asarray(initial, dtype=float)), names)
-    watch, times, side = Watch(names, t_span), [t0], 0.0
+    watch, reached = Watch(names, t_span), t0
     watch.largest = np.abs(np.asarray(initial, dtype=float))
-    largest = abs(float(condition(*np.asarray(initial, dtype=float))))
-    pieces: list[Any] = []
-
-    def crossing() -> float | None:
-        path = integrate.OdeSolution(times, pieces, alt_segment=kind in (integrate.BDF, integrate.LSODA))
-        return first_crossing(_Path(path), condition, t0, times[-1])
+    zeros = _Zeros(condition, abs(float(condition(*np.asarray(initial, dtype=float)))))
 
     def arrived() -> bool:
         """Whether the condition is zero where the run cannot go on: a tank that drains by sqrt(h) has no equation below h = 0."""
-        return watch.y is not None and abs(float(condition(*watch.y))) <= _ARRIVED * largest
+        return watch.y is not None and abs(float(condition(*watch.y))) <= _ARRIVED * zeros.largest
 
     state, pieces_of_t = np.asarray(initial, dtype=float), bounds_of_pieces((t0, tf), switches)
     for k, (start, end) in enumerate(pieces_of_t):
@@ -206,31 +206,135 @@ def _run_until(
         while solver.status == "running":
             message = solver.step()
             if solver.status == "failed":
+                if zeros.touched is not None:
+                    return (zeros.touched, "touches"), watch.largest
                 if arrived():
-                    return (times[-1], True), watch.largest
+                    return (reached, "ends"), watch.largest
                 raise RuntimeError(f"ODE integration failed ({message}) {watch.where()}, before the condition was met. {watch.advice()}")
-            if solver.t != times[-1]:  # at a switch LSODA can return without having moved
-                times.append(solver.t)
-                pieces.append(solver.dense_output())
+            before, reached = reached, solver.t
             try:
                 watch(solver.t, solver.y)
             except StandsStill:
                 if arrived():
-                    return (times[-1], True), watch.largest
+                    return (reached, "ends"), watch.largest
                 raise
-            now = float(condition(*solver.y))
-            largest = max(largest, abs(now)) if np.isfinite(now) else largest
-            now = float(np.sign(now))
-            if side and now != side and (found := crossing()) is not None:
-                return (found, False), watch.largest
-            side = now or side
+            # At a switch LSODA can return without having moved.
+            if reached != before and (found := zeros.look(before, reached, solver.dense_output())) is not None:
+                return found, watch.largest
         state = solver.y
-    return (crossing(), False), watch.largest
+    if not np.isfinite(zeros.values).all():
+        raise ValueError("stop_when has no real value along the whole trajectory.")
+    late = zeros.settled(np.asarray(state, dtype=float), 10 * rtol, atol)
+    if late is None and zeros.doubtful is not None:
+        return (None, "fades"), watch.largest
+    return (reached if late is None and zeros.entry and zeros.values[-1] == 0 else late, "crosses"), watch.largest
 
 
-class _Path:
-    def __init__(self, sol: Any) -> None:
-        self.sol = sol
+class _Zeros:
+    """Where the condition is zero, looked for within every step: the signs at the ends of the steps do not show a zero that is
+    only touched, nor two within one step."""
+
+    def __init__(self, condition: Callable[..., Any], start: float) -> None:
+        self.condition = condition
+        self.t, self.values, self.largest = np.empty(0), np.empty(0), start
+        self.pieces: list[tuple[float, float, Any]] = []
+        self.entry: tuple[float, float] | None = None  # the last time that was clear of zero, and how fast it went down there
+        self.touched: float | None = None
+        self.doubtful: tuple[float, float] | None = None  # a change of sign that may be the rounding of a value that fades away
+
+    def at(self, t: float) -> float:
+        """The condition at this time, which lies in the last two steps or since the entry."""
+        k = max(0, bisect_right(self.pieces, t, key=lambda p: p[0]) - 1)
+        return float(self.condition(*self.pieces[k][2](t)))
+
+    def look(self, start: float, end: float, piece: Any) -> tuple[float, str] | None:
+        """After a step: the time of the first zero, and whether the condition "crosses" or only "touches" it, or None."""
+        if self.entry is None or len(self.pieces) > 1 and self.pieces[1][1] <= self.entry[0]:
+            since = self.entry[0] if self.entry else end
+            self.pieces = [p for p in self.pieces[:-1] if p[1] >= since] + self.pieces[-1:]
+        self.pieces.append((start, end, piece))
+        inner = start + (end - start) * _SHARES[1 if len(self.t) else 0:]
+        inner[-1] = end
+        there = np.empty(len(inner))
+        there[:] = self.condition(*piece(inner))
+        self.t, self.values = np.concatenate((self.t[-2:], inner)), np.concatenate((self.values[-2:], there))
+        size, sides = np.abs(self.values), np.sign(self.values)
+        least, most = float(size.min()), float(size.max())
+        self.largest = max(self.largest, most if np.isfinite(most) else float(np.max(size[np.isfinite(size)], initial=0.0)))
+        clear, last = _CLEAR * self.largest, len(size) - 1
+        if (self.entry is not None and self.touched is None and self.doubtful is None and clear < least and most < 4 * least
+                and abs(float(sides.sum())) == last + 1):  # far from zero all the time: only the entry has to be kept up to date
+            if len(rising := np.flatnonzero(size[1:-1] <= size[2:])):
+                self._enter(int(rising[-1]) + 1)
+            return None
+        for k in range(1, last + 1):
+            before, here = float(self.t[k - 1]), float(self.t[k])
+            if size[k - 1] > clear and (self.entry is None or size[k] <= clear or sides[k] != sides[k - 1] or k < last and size[k] <= size[k + 1]):
+                self._enter(k)
+            if self.entry is None:
+                continue  # still at the zero it started from
+            if self.touched is not None and size[k] > clear:
+                return self.touched, "touches"
+            if self.doubtful is not None and size[k] > _ROUNDED_OFF * self.largest:
+                if sides[k] == self.doubtful[1]:
+                    return self.doubtful[0], "crosses"
+                self.doubtful = None
+            if sides[k - 1] * sides[k] < 0:
+                if self.doubtful is None and (found := self._crossing(before, here, sides[k])):
+                    return found
+                continue
+            if k == last or self.touched is not None or self.doubtful is not None or not size[k] <= min(size[k - 1], size[k + 1]):
+                continue
+            if size[k] == 0 and sides[k - 1] != 0:
+                if sides[k - 1] != sides[k + 1]:
+                    return here, "crosses"
+                self.touched = here
+            elif sides[k - 1] == sides[k + 1] and size[k - 1] + size[k + 1] > 2 * size[k]:
+                side, after = sides[k], float(self.t[k + 1])
+                low = optimize.minimize_scalar(lambda t, s=side: s * self.at(t), bounds=(before, after), method="bounded", options={"xatol": 1e-9 * (after - before)})
+                if low.fun < -_ARRIVED * self.largest:
+                    if found := self._crossing(before, float(low.x), -side):
+                        return found
+                elif low.fun <= _ARRIVED * self.largest and self._turns(float(low.x)):
+                    self.touched = float(low.x)
+        return None
+
+    def _enter(self, k: int) -> None:
+        before, width = float(self.t[k - 1]), 1e-4 * float(self.t[k] - self.t[k - 1])
+        self.entry = (before, abs(self.at(before + width) / self.values[k - 1] - 1) / width)
+
+    def settled(self, state: np.ndarray, rtol: float, atol: Any) -> float | None:
+        """At the end of the run: the time of a doubtful change of sign that proved to be one, or None. N - 1 for N = 1e12*exp(-t)
+        ends at -1, far more than the error of N there, but x itself for exp(-t) ends within the error of the solver."""
+        end = float(self.values[-1]) if len(self.values) else 0.0
+        if self.doubtful is None or np.sign(end) != self.doubtful[1]:
+            return None
+
+        def error(widths: np.ndarray) -> float:
+            return float(sum(abs(float(self.condition(*(state + step))) - end) for step in np.diag(widths)))
+
+        if not abs(end) > error(rtol * np.abs(state)):
+            return None
+        later = [self.at(t) for t in np.linspace((self.doubtful[0] + float(self.t[-1])) / 2, float(self.t[-1]), _LOOKS)]
+        rests = all(abs(v - end) <= 0.5 * abs(end) for v in later)
+        return self.doubtful[0] if abs(end) > (3 if rests else 10) * error(np.broadcast_to(atol, state.shape)) else None
+
+    def _turns(self, t: float) -> bool:
+        """exp(-t) comes as near to zero as one likes without reaching it. A curve that reaches zero goes down at 1/(time left)
+        before it, and one that turns there at 2/(time left). With 4/(time left), as (1 + cos(t))^2 has it, the way down tells:
+        a zero has lost all but 1/4^4 at three quarters of it, a decay all but exp(-3)."""
+        if self.entry is None:
+            return False
+        left = t - self.entry[0]
+        order = left * self.entry[1]
+        return order <= 3 or abs(self.at(t - left / 4)) <= abs(self.at(self.entry[0])) * np.exp(-1.07 * order)
+
+    def _crossing(self, left: float, right: float, side: float) -> tuple[float, str] | None:
+        time = float(optimize.brentq(self.at, left, right, xtol=1e-13, rtol=1e-13, maxiter=10_000))
+        if self._turns(time):
+            return time, "crosses"
+        self.doubtful = (time, float(side))
+        return None
 
 
 __all__ = ["MAX_STEPS_AHEAD", "STEPS_AHEAD_ON_A_SWITCH", "IntegrationStopped", "StandsStill", "Watch", "one_time_limit", "patience", "refuse_undefined_start", "run_until", "sized_tolerances", "time_limit"]

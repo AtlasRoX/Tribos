@@ -268,7 +268,9 @@ def propagate_uncertainty(
 
     for k in var_symbols:
         sym = sp.Symbol(k)
-        deriv = sp.diff(expr, sym)
+        # The derivative of |x| has a value only for a variable that is known to be real.
+        real = {s: sp.Symbol(s.name, real=True) for s in expr.free_symbols}
+        deriv = sp.diff(expr.xreplace(real), real.get(sym, sym)).xreplace({v: s for s, v in real.items()})
         deriv_val = float(deriv.subs(nominal_vals).evalf())
         sensitivities[k] = deriv_val
         u_k = std_uncs[k]
@@ -304,7 +306,8 @@ def propagate_uncertainty(
                 u1, u2 = std_uncs[v1], std_uncs[v2]
                 total_var += 2.0 * c1 * c2 * u1 * u2 * r
 
-    total_var = max(0.0, total_var)
+    # Terms that cancel (a - b or a/b with r = 1) leave rounding errors, whose root would look like an uncertainty.
+    total_var = total_var if total_var > 1e-14 * sum(var_contributions.values()) else 0.0
     linear_std_unc = math.sqrt(total_var)
 
     # From here on the results are in the unit they are shown in.
@@ -344,10 +347,13 @@ def propagate_uncertainty(
         "budget": budget,
     }
 
-    # 2. Monte Carlo Propagation
+    # 2. Monte Carlo Propagation. It also runs for method="linear", as the check whether the first order says anything here:
+    # at a maximum or a balance point every sensitivity is zero, and "0 ± 0" would call the result exact.
     mc_result: dict[str, Any] | None = None
+    first_order_fails = False
+    asked_warnings, warnings = warnings, []
 
-    if method in ("monte_carlo", "both"):
+    if any(std_uncs.values()) or method != "linear":
         rng = np.random.default_rng(seed)
         n = max(1000, min(n_samples, 500000))
 
@@ -425,8 +431,13 @@ def propagate_uncertainty(
                 "histogram": hist_data,
             }
 
+            # Half the width that holds 68% of the samples: unlike the standard deviation, a few far samples do not move it.
+            spread = float(np.diff(np.percentile(samples_y, [15.87, 84.13]))[0]) / 2.0
+            rounding = 1e-6 * sum(contributions.values()) + 1e-13 * abs(nominal_val)  # a - b with r = 1 is 0 to these digits
+            first_order_fails = bool(linear_std_unc < 0.2 * spread and spread > rounding)
+
             # Check nonlinearity
-            if method == "both" and linear_std_unc > 0:
+            if method == "both" and linear_std_unc > 0 and not first_order_fails:
                 std_diff_pct = abs(mc_std - linear_std_unc) / linear_std_unc
                 mean_diff_pct = abs(mc_mean - nominal_val) / linear_std_unc
                 if std_diff_pct > 0.05 or mean_diff_pct > 0.1 or abs(mc_skew) > 0.25:
@@ -435,9 +446,20 @@ def propagate_uncertainty(
                         f"Monte Carlo (std={mc_std:.4g}, skewness={mc_skew:.2f}) disagree by {std_diff_pct * 100:.1f}%."
                     )
 
+    if method == "linear" and not first_order_fails:
+        mc_result, warnings = None, []
+    warnings = asked_warnings + warnings
+    if first_order_fails and mc_result:
+        low, high = mc_result["interval_95"]
+        warnings.append(
+            f"The first-order standard uncertainty ({linear_std_unc:.3g}) says nothing here: the expression is at a maximum, a minimum or a "
+            f"balance point. The result given is the Monte Carlo mean and standard deviation; {100 * confidence:g}% of the samples lie "
+            f"between {low:.4g} and {high:.4g}. The expression at the given values is {nominal_val:.6g}.")
+
     # Primary values
-    primary_val = nominal_val if method != "monte_carlo" else (mc_result["mean"] if mc_result else nominal_val)
-    primary_unc = linear_std_unc if method != "monte_carlo" else (mc_result["std"] if mc_result else linear_std_unc)
+    sampled = mc_result if method == "monte_carlo" or first_order_fails else None
+    primary_val = sampled["mean"] if sampled else nominal_val
+    primary_unc = sampled["std"] if sampled else linear_std_unc
     primary_exp = 2.0 * primary_unc
 
     formatted_str = format_uncertainty_result(primary_val, primary_unc, unit=resulting_unit_str, k=2.0)
@@ -452,6 +474,7 @@ def propagate_uncertainty(
         "unit_compatible": unit_compatible,
         "formatted": formatted_str,
         "method": method,
+        **({"result_from": "monte_carlo"} if first_order_fails else {}),
         "budget": budget,
         "linear": linear_result,
         "monte_carlo": mc_result,

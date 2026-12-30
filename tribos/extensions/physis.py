@@ -33,7 +33,7 @@ class PhysisUnitsInput(ToolInput):
     value: float = Field(default=1.0, description="Numerical magnitude of the physical quantity.")
     from_unit: str = Field(
         default="",
-        description="Source unit expression only (e.g. 'eV', 'kcal/mol', 'GPa', 'N * m'); never a value, variable or equation.",
+        description="Source unit expression only (e.g. 'eV', 'kcal/mol', 'GPa', 'N * m'; 'psig' or 'barg' for a gauge pressure, 'psia' or 'bara' for an absolute one); never a value, variable or equation.",
     )
     to_unit: str | None = Field(default=None, description="Target unit expression (e.g. 'J', 'kJ/mol', 'Pa'). Omit to reduce to base SI units.")
     check_equation: str | None = Field(
@@ -343,7 +343,7 @@ class PhysisFluidInput(ToolInput):
     temperature: str | float | None = Field(
         default=None, description="Temperature with its unit ('50 degC', '323.15 K', '77 degF'); a bare number is kelvin.")
     pressure: str | float | None = Field(
-        default=None, description="Pressure with its unit ('1.5 bar', '101.325 kPa', '2 atm', '30 psi'); a bare number is Pa.")
+        default=None, description="Pressure with its unit ('1.5 bar', '101.325 kPa', '2 atm', '30 psi'), absolute unless it is written as gauge ('20 barg', '100 psig'); a bare number is Pa.")
     final_pressure: str | float | None = Field(
         default=None, description="End pressure of a 'throttle' or 'isentropic' process, with its unit.")
     quality: float | None = Field(default=None, ge=0.0, le=1.0, description="Vapour quality 0..1 for a two-phase state.")
