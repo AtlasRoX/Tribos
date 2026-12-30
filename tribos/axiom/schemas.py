@@ -160,7 +160,7 @@ class AxiomVectorCalculusInput(ToolInput):
     operation: Literal["gradient", "divergence", "curl", "laplacian", "hessian", "jacobian"] = Field(..., description="Operation")
     expression: str | None = Field(default=None, max_length=4000, description="Scalar field (gradient, laplacian, hessian)")
     components: list[str] | None = Field(default=None, max_length=6, description="Vector field components (divergence, curl, jacobian)")
-    variables: list[str] | None = Field(default=None, max_length=6, description="Coordinates, default ['x', 'y', 'z']")
+    variables: list[str] | None = Field(default=None, max_length=6, description="Coordinates, default ['x', 'y', 'z']. ['r', 'theta', 'z'] is cylindrical and ['r', 'theta', 'phi'] spherical, with theta from the z axis")
 
 
 class AxiomTransformInput(ToolInput):

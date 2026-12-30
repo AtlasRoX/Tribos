@@ -67,8 +67,10 @@ from .schemas import (
     AxiomVerifyIdentityInput,
     CalculaStatisticsInput,
 )
-from .verifier import Verdict, alignment_failed, answers_problem, verify
+from .verifier import Verdict, alignment_failed, answers_problem
 from .verifier_ext import EXT_TOOLS, expected_call
+from .worker import WorkerFailure, run_verify
+from .worker import run_tool as run_in_worker
 
 logger = logging.getLogger(__name__)
 
@@ -125,7 +127,7 @@ TOOL_CARDS: dict[str, str] = {
     "axiom_optimize": "global max/min of f(x) on an interval. {expression: str, variable?: 'x', lower?: str, upper?: str, lower_open?: bool, upper_open?: bool}",
     "axiom_inequality": "real solution set of one inequality. {inequality: 'x^2 - 4 > 0', variable?: str}",
     "axiom_tangent": "slope, tangent and normal line at x = a. {expression: str, point: str, variable?: 'x'}",
-    "axiom_vector_calculus": "gradient/divergence/curl/laplacian/hessian/jacobian. {operation: str, expression?: scalar, components?: [str], variables?: ['x','y','z']}",
+    "axiom_vector_calculus": "gradient/divergence/curl/laplacian/hessian/jacobian. {operation: str, expression?: scalar, components?: [str], variables?: ['x','y','z'] | ['r','theta','z'] | ['r','theta','phi']}",
     "axiom_transform": "laplace / inverse_laplace / fourier transform. {expression: str, transform: 'laplace'|'inverse_laplace'|'fourier'}",
     "axiom_nintegrate": "numeric definite integral (no closed form). {expression: str, lower: str, upper: str, variable?: 'x'}",
     "axiom_number_theory": "integer arithmetic. {operation: 'factorize'|'isprime'|'gcd'|'lcm'|'divisors'|'totient'|'mod_pow'|'mod_inverse'|'crt'|'next_prime'|'diophantine', numbers: [int], modulus?: int | [int]}",
@@ -275,7 +277,7 @@ Executor = Callable[[str, dict[str, Any]], Awaitable[Any]]  # (tool, arguments) 
 
 
 def local_executor(timeout_s: float = 30.0) -> Executor:
-    """Run the Axiom engine functions in-process (worker thread, bounded wait). Used by the axiom_solve_problem
+    """Run the Axiom engine functions in a worker process, which is ended at the time limit. Used by the axiom_solve_problem
     tool and tests; the agent phase executes through the run's budget-charged, traced tool registry instead."""
 
     async def run(tool: str, args: dict[str, Any]) -> Any:
@@ -289,11 +291,13 @@ def local_executor(timeout_s: float = 30.0) -> Executor:
         except ValidationError as exc:
             return ToolResult(success=False, tool_name=tool, error=f"Input validation error: {exc}", error_type=ErrorType.VALIDATION_ERROR)
         try:
-            data = await asyncio.wait_for(asyncio.to_thread(TOOL_FUNCS[tool], **kwargs), timeout=timeout_s)
+            data = await run_in_worker(tool, kwargs, timeout_s)
         except TimeoutError:
             return ToolResult(success=False, tool_name=tool, error=f"{tool} exceeded {timeout_s:.0f}s", error_type=ErrorType.TIMEOUT)
         except (ValueError, TypeError) as exc:
             return ToolResult(success=False, tool_name=tool, error=str(exc), error_type=ErrorType.VALIDATION_ERROR)
+        except WorkerFailure as exc:
+            return ToolResult(success=False, tool_name=tool, error=str(exc), error_type=ErrorType.INTERNAL_ERROR)
         except Exception as exc:  # noqa: BLE001
             return ToolResult(success=False, tool_name=tool, error=f"{type(exc).__name__}: {exc}", error_type=ErrorType.INTERNAL_ERROR)
         return ToolResult(success=True, tool_name=tool, data=data, execution_time_seconds=time.perf_counter() - t0)
@@ -404,7 +408,18 @@ def _rule_strategies(spec: ProblemSpec) -> list[tuple[str, list[Builder]]]:
                         can_numeric = len(free) == 1
             except Exception:
                 can_numeric = False
-        if can_numeric:
+        stated = E._parse_interval_domain(str(spec.domain)) if can_numeric and str(spec.domain).startswith(("[", "(")) else None
+        if stated is not None:
+            # Roots outside the interval of the question are no answer to it.
+            for name, reach in (("numeric scan", 10), ("wide numeric scan", 1000)):
+                low, high = (float(b) if b.is_finite else None for b in (stated.start, stated.end))
+                if name.startswith("wide") and None not in (low, high):
+                    break
+                strategies.append((name, [lambda st, prev, name=name, low=low, high=high, reach=reach: _act(
+                    "axiom_nsolve", name, "no usable closed form: locate the real roots on the stated interval numerically",
+                    equation=ex, variable=var, lower=(min(high or 0, 0) - reach) if low is None else low,
+                    upper=(max(low or 0, 0) + reach) if high is None else high, samples=2000)]))
+        elif can_numeric:
             strategies.append(("numeric scan", [lambda st, prev: _act(
                 "axiom_nsolve", "numeric scan", "no usable closed form: locate real roots numerically",
                 equation=ex, variable=var, lower=0.0 if positive else -10.0, upper=10.0, samples=800)]))
@@ -777,9 +792,12 @@ async def _run_step(state: MathState, action: MathAction, run_tool: Executor, po
         return step
 
     try:
-        verdict = await asyncio.wait_for(asyncio.to_thread(verify, state.spec, tool, args, data), timeout=cfg.tool_timeout_s)
+        verdict = await run_verify(state.spec, tool, args, data, cfg.tool_timeout_s)
     except TimeoutError:
         verdict = Verdict("unverified", 0, [], ["the independent verifier timed out"], {"text": _short(step.output)})
+    except (WorkerFailure, ValueError, TypeError) as exc:
+        logger.warning("The independent verifier did not finish: %s", exc)
+        verdict = Verdict("unverified", 0, [], ["the independent verifier could not check this result"], {"text": _short(step.output)})
     step.verdict = verdict.to_dict()
     aligned = [c.passed for c in verdict.checks if c.level == 1]
     step.labels.semantic_alignment = aligned[0] if aligned else None

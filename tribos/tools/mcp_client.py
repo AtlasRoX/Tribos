@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
 PROTOCOL_VERSION = "2025-06-18"
+MAX_REPLY_BYTES = 16 * 1024 * 1024  # one reply is one line; asyncio's own limit is 64 KB
 
 
 _SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL|DATABASE_URL|DSN", re.I)
@@ -77,7 +78,13 @@ class StdioMCPClient:
         rid = self._next_id
         await self._send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params or {}})
         while True:
-            line = await asyncio.wait_for(self._proc.stdout.readline(), self.timeout_s)
+            try:
+                line = await asyncio.wait_for(self._proc.stdout.readline(), self.timeout_s)
+            except ValueError:  # longer than the limit
+                # The rest of it is still in the pipe and would be read as the reply to the next call. The tool is not
+                # called again: its answer would be as long.
+                await self.close()
+                raise RuntimeError(f"the reply was larger than {MAX_REPLY_BYTES // (1024 * 1024)} MB; ask for less at once") from None
             if not line:
                 raise ConnectionError(f"MCP server {self.name} closed its output")
             try:
@@ -93,7 +100,7 @@ class StdioMCPClient:
     async def _start(self) -> None:
         self._proc = await asyncio.create_subprocess_exec(
             *self.command, cwd=self.cwd, env=self.env, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL)
+            stderr=asyncio.subprocess.DEVNULL, limit=MAX_REPLY_BYTES)
         await self._request("initialize", {"protocolVersion": PROTOCOL_VERSION, "capabilities": {},
                                            "clientInfo": {"name": "tribos", "version": "1.0"}})
         await self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})

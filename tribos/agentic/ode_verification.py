@@ -7,7 +7,6 @@ reports these numbers and the reproduction script instead of estimating them.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import math
 import re
@@ -16,7 +15,7 @@ from typing import Any
 
 from ..agents.query_planner import parse_duration
 from ..axiom.problem import parse_problem
-from ..dynamis.verification import verify_ode_solution
+from ..axiom.worker import run_ode_check
 from ..extensions.hooks import register_verification_check
 from ..tools.registry import ToolResult
 from .runtime import AgentPhase, PhaseOutcome, register_phase
@@ -26,6 +25,7 @@ logger = logging.getLogger(__name__)
 
 PHASE_KEY = "ode_verification"
 DEFAULT_WINDOW_S = 10.0
+CHECK_SECONDS = 60.0
 _ASKS_FOR_CHECKS_RE = re.compile(
     r"\b(?:simulat\w*|numerical\w*|compar\w*|converg\w*|step[\s-]?size|errors?|residuals?|energy|verif\w*|validat\w*)\b",
     re.IGNORECASE,
@@ -118,10 +118,7 @@ class ODEVerificationPhase(AgentPhase):
                          agent="Dynamis")
         answer = str(state.artifacts["math_agent"]["answer"]["text"])
         try:
-            rep = await asyncio.wait_for(
-                asyncio.to_thread(verify_ode_solution, spec.expression, spec.func or "", spec.ics, answer, float(window)),
-                timeout=60.0,
-            )
+            rep = await run_ode_check(spec.expression, spec.func or "", spec.ics, answer, float(window), CHECK_SECONDS)
         except Exception as exc:  # noqa: BLE001 - verification is additive; the answer stands without it
             logger.warning("ODE verification failed: %s", exc)
             rep = None

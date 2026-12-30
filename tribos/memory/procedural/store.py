@@ -16,9 +16,11 @@ import sqlite3
 import threading
 import time
 from collections.abc import Generator, Sequence
-from contextlib import contextmanager
+from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 from typing import Any, Literal
+
+from tribos.utils.storage import DamagedDatabaseError, replacing_damaged
 
 from .models import Provenance, ReviewStatus, Skill, SkillDraft, SkillStats, SkillStatus, SourceRef
 
@@ -73,19 +75,23 @@ class SkillStore:
     def __init__(self, storage_dir: str | Path) -> None:
         self.path = Path(storage_dir) / DB_NAME
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        with suppress(DamagedDatabaseError):  # put aside; an empty one is in its place
+            self._init_db()
+
+    def _init_db(self) -> None:
         with self._connect() as conn:
             conn.executescript(_SCHEMA)
 
     @contextmanager
     def _connect(self) -> Generator[sqlite3.Connection]:
-        conn = sqlite3.connect(self.path, timeout=15)
-        conn.row_factory = sqlite3.Row
-        try:
+        with (
+            replacing_damaged(self.path, "learned methods", self._init_db),
+            closing(sqlite3.connect(self.path, timeout=15)) as conn,
+        ):
+            conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA journal_mode=WAL")
             with conn:
                 yield conn
-        finally:
-            conn.close()
 
     @staticmethod
     def _log(

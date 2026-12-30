@@ -6,6 +6,7 @@
 import React, { useEffect, useId, useMemo, useState } from "react";
 import { styles as ui } from "../agentic/ui";
 import { type SimSpec, arrows, curvePath, phasePath } from "@/lib/simulationExplore";
+import { isFlat } from "@/lib/ticks";
 import { type SimulateApi, shownError, vectorField } from "@/services/simulateService";
 import { Axes, BOX, MAX_WIDTH, scales } from "./Axes";
 import styles from "./Simulation.module.css";
@@ -31,7 +32,7 @@ export function PhasePortrait({ api, spec, course, original, states }: {
     const xs = all.map((p) => p[0]);
     const ys = all.map((p) => p[1]);
     const pad = (lo: number, hi: number): [number, number] => {
-      const d = (hi - lo) * 0.08 || 1;
+      const d = isFlat(lo, hi) ? Math.max(1, Math.abs(hi) * 1e-3) : (hi - lo) * 0.08;
       return [lo - d, hi + d];
     };
     return { x: pad(Math.min(...xs), Math.max(...xs)), y: pad(Math.min(...ys), Math.max(...ys)) };

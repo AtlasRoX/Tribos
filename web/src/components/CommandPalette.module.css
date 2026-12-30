@@ -55,6 +55,12 @@
   box-shadow: none;
 }
 
+/* They take the focus on a click, so that Esc still reaches the palette; there is nothing to do in them by key. */
+.palette:focus,
+.list:focus {
+  outline: none;
+}
+
 .list {
   margin: 0;
   padding: 6px;

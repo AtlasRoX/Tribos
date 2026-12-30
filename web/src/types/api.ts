@@ -9,6 +9,8 @@ export interface BackendHealth {
   status?: string;
   auth?: { mode?: string; [k: string]: unknown };
   llm_providers?: Record<string, { available?: boolean; [k: string]: unknown } | undefined>;
+  /** Files that were damaged and put aside since the server started: what they held, and their old and new names. */
+  damaged_files?: { what: string; file: string; kept_as: string }[];
   [k: string]: unknown;
 }
 

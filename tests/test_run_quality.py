@@ -209,8 +209,8 @@ def test_literature_keeps_papers_and_drops_datasets_figures_and_data_products():
 
 def test_citation_labels_never_print_unknown_or_none():
     assert _citation_label({"year": "None", "doi": "10.7554/elife.12613.018"}, "Unknown") == "[DOI:10.7554/elife.12613.018]"
-    assert _citation_label({"year": 2024, "doi": "10.1/x"}, "Asha Mishra, B. Rao") == "[Mishra et al., 2024 | DOI:10.1/x]"
-    assert _citation_label({"year": None, "arxiv_id": "2401.00001"}, "Lee, K") == "[Lee et al. | arXiv:2401.00001]"
+    assert _citation_label({"year": 2024, "doi": "10.1/x"}, "Asha Mishra, B. Rao") == "[Mishra and Rao, 2024 | DOI:10.1/x]"
+    assert _citation_label({"year": None, "arxiv_id": "2401.00001"}, "Lee, K") == "[Lee | arXiv:2401.00001]"
 
 
 def test_characteristic_parameters_are_computed_not_left_to_the_writer():

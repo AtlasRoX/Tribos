@@ -15,6 +15,7 @@ from ...config.settings import get_bool
 from ...utils.output_contract import writer_rule
 from ...verify.verifier import VerificationReport
 from .context import CutOffError, RunContext, logger, mark_layer, orchestrator_module
+from .whole_answer import IncompleteRevision, cut_off_note, lost_from, settle_cut_off
 
 
 # A sentence that throws a witness out because it lies outside the claim's domain. Only words about the domain count:
@@ -393,6 +394,10 @@ async def check_and_correct(run: RunContext) -> None:
                 # flattened (every indent one space), so the script it produced would not run.
                 revised = preserve_code_blocks(candidate_response, revised)
                 mark_layer(run, "revision", worked=bool(revised.strip()))
+                # A revision that holds only the corrected line, or a remark about it, has nothing left to find fault
+                # with: it is refused before it is checked.
+                if lost := lost_from(candidate_response, revised, verification_report.defects, query or ""):
+                    raise IncompleteRevision(lost)
                 await before_verification(revised)
                 revised_report = orch.verifier.verify_response(
                     query=query,
@@ -428,6 +433,7 @@ async def check_and_correct(run: RunContext) -> None:
                             status="done",
                         )
                     else:
+                        settle_cut_off(run, candidate_response, revised)
                         candidate_response, verification_report = revised, revised_report
                         run.candidate_response = candidate_response
                         reconcile_math_artifacts_with_answer(run)
@@ -457,12 +463,16 @@ async def check_and_correct(run: RunContext) -> None:
                     raise
                 correction_error = f"{type(corr_err).__name__}: {str(corr_err)[:240]}"
                 logger.warning("Correction attempt failed: %s", corr_err)
-                await emit(
-                    "revision",
-                    title="Revision failed; keeping the first draft",
-                    text=f"{type(corr_err).__name__}: {str(corr_err)[:240]}",
-                    status="error",
-                )
+                if isinstance(corr_err, IncompleteRevision):
+                    await emit("revision", title="Revision was not complete; keeping the first draft",
+                               text=str(corr_err)[:240], status="error")
+                else:
+                    await emit(
+                        "revision",
+                        title="Revision failed; keeping the first draft",
+                        text=f"{type(corr_err).__name__}: {str(corr_err)[:240]}",
+                        status="error",
+                    )
 
     # A contradicted claim or a figure from another population must not survive correction: remove its sentence
     # deterministically, note the removal under "Evidence limitations", and check the result again.
@@ -547,6 +557,7 @@ async def report_result(run: RunContext) -> None:
     from ...verify import verifier as verifier_mod
 
     await reconcile_confidence(run)
+    run.candidate_response = cut_off_note(run)
     thought_index, emit = run.thought_index, run.emit
     verification_report, candidate_response = run.verification_report, run.candidate_response
 

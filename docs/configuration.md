@@ -103,7 +103,7 @@ neither set, every store keeps its historical location under the workspace.
 | `TRIBOS_RESEARCH_CROSS_CHECK` | bool | `true` | `tribos/agentic/research/loop.py` | Re-implement each numeric research result independently and compare (the 'replicated' verification tier). |
 | `TRIBOS_RESEARCH_DUPLICATE_DISTANCE` | float (0 to 0.2) | `0.01` | `tribos/agentic/research/loop.py` | How close a new configuration may lie to one that already ran, as a share of each parameter's range, before the earlier result is returned instead; 0 stops exact repeats only. |
 | `TRIBOS_RESEARCH_INSPECT_TURNS` | int (0 to 5) | `2` | `tribos/agentic/research/loop.py` | Times the research judge may ask to see artifacts (3 at a time, 1500 tokens each) before it judges a round. |
-| `TRIBOS_RESEARCH_MAX_HOURS` | int (1 to 72) | `8` | `tribos/agentic/research/loop.py` | Safety ceiling on a research project's wall-clock hours before it writes its thesis with what it has. |
+| `TRIBOS_RESEARCH_MAX_HOURS` | int (1 to 72) | `8` | `tribos/agentic/research/loop.py` | Safety ceiling on the hours a research project runs before it writes its thesis with what it has. Hours it is stopped or the computer sleeps do not count. |
 | `TRIBOS_RESEARCH_MAX_ROUNDS` | int (1 to 40) | `12` | `tribos/agentic/research/loop.py` | Safety ceiling on research-loop rounds; a project normally stops earlier, when it reaches a conclusion or stops making progress. |
 | `TRIBOS_RESEARCH_MAX_TEST_RUNS` | int (5 to 1000) | `120` | `tribos/agentic/research/loop.py` | Safety ceiling on test runs (experiments, proofs, literature checks) in one research project. |
 | `TRIBOS_RESEARCH_PARALLEL_TESTS` | int (1 to 8) | `2` | `tribos/agentic/research/loop.py` | Research-project tests run at once. |
@@ -239,7 +239,7 @@ neither set, every store keeps its historical location under the workspace.
 | --- | --- | --- | --- | --- |
 | `TRIBOS_BREAKER_COOLDOWN_S` | float (0 to 3600) | `60.0` | `tribos/tools/reliability.py` | Seconds an open circuit breaker waits before a trial call. |
 | `TRIBOS_BREAKER_THRESHOLD` | int (1 to 100) | `5` | `tribos/tools/reliability.py` | Consecutive failures that open an adapter's circuit breaker. |
-| `TRIBOS_NATIVE_WORKERS` | int (>= 1) | `4` | `tribos/tools/registry.py` | Thread pool size for CPU-bound native tools. |
+| `TRIBOS_NATIVE_WORKERS` | int (>= 1) | `4` | `tribos/tools/registry.py`<br>`tribos/writer/fact_worker.py` | Thread pool size for CPU-bound native tools. |
 | `TRIBOS_NETWORK_WORKERS` | int (>= 1) | `16` | `tribos/tools/registry.py` | Thread pool size for synchronous networked tools. |
 | `TRIBOS_RELIABILITY` | off \| auto \| on | `auto` | `tribos/tools/reliability.py` | Tool retry/breaker/cache policies: off, auto (off under pytest) or on. |
 | `TRIBOS_TOOL_CACHE` | off \| auto \| on | `auto` | `tribos/tools/reliability.py` | Tool-result cache (needs TRIBOS_RELIABILITY): off, auto (off under pytest) or on. |

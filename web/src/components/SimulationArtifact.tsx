@@ -61,6 +61,8 @@ export function SimulationArtifact({ data, scan, figuresShown = false }: Simulat
   const givenUnits = (data?.units as Record<string, string> | undefined) || {};
   const timeUnit = givenUnits.t && givenUnits.t !== "1" ? givenUnits.t : data?.units ? "" : "s";
   const inTime = (text: string) => (timeUnit ? `${text} ${timeUnit}` : text);
+  // The end of the run as a point in time: a run from 5 h to 24 h ends at 24 h, not at its duration of 19 h.
+  const end = duration !== null ? inTime(fmt(t0 + duration)) : "";
   const explorable = Boolean(api && data?.spec && typeof data.spec === "object" && data.spec.rhs);
   const adaptive = /^(?:RK45|RK23|DOP853|Radau|BDF|LSODA)$/i.test(backend);
   const tolerance = isNum(data?.rtol) ? `rtol ${data.rtol.toExponential(0)}` : "";
@@ -203,7 +205,7 @@ export function SimulationArtifact({ data, scan, figuresShown = false }: Simulat
                   label: "Equilibrium",
                   value: ssReached ? "Reached" : ssUnknown ? "Incomplete" : "Not reached",
                   sub: ssReached
-                    ? `at ${inTime(fmt(duration))}`
+                    ? end ? `at ${end}` : undefined
                     : ssUnknown
                       ? `(${ssCheck.unmatched.length} missing)`
                       : `(${ssCheck.notReached.length} still changing)`,
@@ -229,7 +231,7 @@ export function SimulationArtifact({ data, scan, figuresShown = false }: Simulat
       />
 
       {plot ? (
-        <Section title="Trajectory" meta={duration !== null ? inTime(`0–${fmt(duration)}`) : undefined}>
+        <Section title="Trajectory" meta={duration !== null ? inTime(`${fmt(t0)}–${fmt(t0 + duration)}`) : undefined}>
           {/* eslint-disable-next-line @next/next/no-img-element -- data: URL from the solver */}
           <img
             src={plot}
@@ -269,7 +271,7 @@ export function SimulationArtifact({ data, scan, figuresShown = false }: Simulat
               : ssCheck && !ssReached
               ? ssUnknown
                 ? `End or equilibrium values were not reported for ${ssCheck.unmatched.slice(0, 4).join(", ")}${ssCheck.unmatched.length > 4 ? ` and ${ssCheck.unmatched.length - 4} more` : ""}, so convergence could not be checked across all variables.`
-                : `${ssCheck.notReached.slice(0, 4).join(", ")}${ssCheck.notReached.length > 4 ? ` and ${ssCheck.notReached.length - 4} more` : ""} had not reached the solver's equilibrium by ${fmt(duration)} s.`
+                : `${ssCheck.notReached.slice(0, 4).join(", ")}${ssCheck.notReached.length > 4 ? ` and ${ssCheck.notReached.length - 4} more` : ""} had not reached the solver's equilibrium by ${end || "the end of the run"}.`
               : undefined
           }
         >
@@ -279,7 +281,7 @@ export function SimulationArtifact({ data, scan, figuresShown = false }: Simulat
                 <tr>
                   <th scope="col">Variable</th>
                   <th scope="col" className={ui.num}>Initial</th>
-                  <th scope="col" className={ui.num}>Final{duration !== null ? ` (${fmt(duration)} s)` : ""}</th>
+                  <th scope="col" className={ui.num}>Final{end && ` (${end})`}</th>
                   {hasSteady && <th scope="col" className={ui.num}>Equilibrium</th>}
                   {ranges ? (
                     <>
@@ -322,10 +324,10 @@ export function SimulationArtifact({ data, scan, figuresShown = false }: Simulat
                           <td className={ui.num}>{fmt(summary[sp].max, 4)}</td>
                           {hasDense && (
                             <>
-                              <td className={ui.num} title={isNum(extrema[sp]?.t_dense_min) ? `at t = ${fmt(extrema[sp].t_dense_min, 4)} s` : undefined}>
+                              <td className={ui.num} title={isNum(extrema[sp]?.t_dense_min) ? `at t = ${inTime(fmt(extrema[sp].t_dense_min, 4))}` : undefined}>
                                 {fmt(extrema[sp]?.dense_min, 5)}
                               </td>
-                              <td className={ui.num} title={isNum(extrema[sp]?.t_dense_max) ? `at t = ${fmt(extrema[sp].t_dense_max, 4)} s` : undefined}>
+                              <td className={ui.num} title={isNum(extrema[sp]?.t_dense_max) ? `at t = ${inTime(fmt(extrema[sp].t_dense_max, 4))}` : undefined}>
                                 {fmt(extrema[sp]?.dense_max, 5)}
                               </td>
                             </>

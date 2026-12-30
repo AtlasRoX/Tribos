@@ -188,15 +188,24 @@ def _ext_check(spec: ProblemSpec, tool: str, data: dict[str, Any]) -> tuple[Chec
         # Solved again for the set as an object: the tool's text is compared with it, never evaluated.
         sol = sp.solveset(rel, x, sp.S.Reals)
         ok = str(sol) == str(data["solution_set"]) and A.check_inequality(rel, x, sol)
-        return Check("solution set matches the inequality at sampled points", ok, 2), {"text": _pretty_set(sol), "solution_set": str(sol), "latex": sp.latex(sol)}, unc
+        text = A.set_in_words(sol, x.name) or _pretty_set(sol)
+        return Check("solution set matches the inequality at sampled points", ok, 2), {"text": text, "solution_set": str(sol), "latex": sp.latex(sol)}, unc
     if k == "tangent":
         x = sp.Symbol(spec.variable or "x", real=True)
         f = E.safe_parse_expr(spec.expression or "", local_dict={x.name: x})
         a = E.safe_parse_expr(str(p.get("point") or spec.point))
+        want = p.get("want", "line")
+        sides = data.get("one_sided_slopes")
+        corner = A.corner_slopes(f, x, a)
+        if sides or corner:
+            ok = bool(sides and corner) and all(
+                abs(complex(E.safe_parse_expr(str(sides[side])).evalf(20)) - complex(number)) <= 1e-6 * max(abs(complex(number)), 1e-9)
+                for side, number in zip(("left", "right"), corner, strict=True))
+            return Check("the slopes on the two sides of the point differ, re-computed from the original function", ok, 2), {
+                "text": str(data.get("result") or ""), "exists": False, "one_sided_slopes": sides}, unc
         slope = E.safe_parse_expr(str(data["slope"]))
         line = E.safe_parse_expr(str(data["tangent_line"]).split("=", 1)[1], local_dict={x.name: x})
         ok = A.check_tangent(f, x, a, slope) and sp.simplify(line - (f.subs(x, a) + slope * (x - a))) == 0
-        want = p.get("want", "line")
         text = {"slope": f"{data['slope']}", "normal": data["normal_line"]}.get(want, f"{data['tangent_line']} (slope {data['slope']})")
         return Check("slope matches a numerical derivative of the original function", ok, 2), {"text": text, "slope": data["slope"], "tangent_line": data["tangent_line"], "latex": data.get("latex", "")}, unc
     if k == "number_theory":
@@ -215,7 +224,7 @@ def _ext_check(spec: ProblemSpec, tool: str, data: dict[str, Any]) -> tuple[Chec
     if k == "transform":
         kind = p["transform"]
         if kind in ("laplace", "inverse_laplace"):
-            t, s = sp.Symbol("t", positive=True), sp.Symbol("s")
+            t, s = sp.Symbol("t", real=True), sp.Symbol("s")
             if kind == "laplace":
                 f, F = E.safe_parse_expr(spec.expression or "", local_dict={"t": t}), E.safe_parse_expr(str(data["result"]), local_dict={"s": s})
             else:
@@ -235,6 +244,8 @@ def _ext_check(spec: ProblemSpec, tool: str, data: dict[str, Any]) -> tuple[Chec
         res_expr: Any = sp.Matrix([[E.safe_parse_expr(c, local_dict=local) for c in row] for row in res]) if isinstance(res, list) and res and isinstance(res[0], list) else (
             sp.Matrix([E.safe_parse_expr(c, local_dict=local) for c in res]) if isinstance(res, list) else E.safe_parse_expr(str(res), local_dict=local))
         ok = A.check_vector_calculus(op, field_in, syms, res_expr)
+        if data.get("coordinates") == "spherical":
+            unc.append("theta is read as the angle from the z axis")
         return Check("every partial derivative matches finite differences of the original field", ok, 2), {"text": str(res), "result": res, "latex": data.get("latex", "")}, unc
     if k == "probability":
         params = [float(E.safe_parse_expr(str(v))) for v in p["parameters"]]

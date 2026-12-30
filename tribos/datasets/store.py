@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import asyncio
 import builtins
-import csv
 import hashlib
 import json
 import logging
@@ -329,7 +328,7 @@ class DatasetStore:
                     summary = await asyncio.to_thread(validate_pdf, part)
                 elif kind == DatasetKind.TABLE:
                     out_h5ad = (ds_dir / _ANALYSIS) if ext in (".csv", ".tsv") else None
-                    notes = await asyncio.to_thread(self._plain, part, ds_dir / _PLAIN, ext) if out_h5ad else []
+                    notes = await asyncio.to_thread(self._plain, part, ds_dir / _PLAIN, ext) if ext in (".csv", ".tsv", ".xlsx") else []
                     if notes:
                         plain = ds_dir / _PLAIN
                     summary, derived_sha = await asyncio.to_thread(
@@ -365,13 +364,13 @@ class DatasetStore:
 
     @staticmethod
     def _plain(part: Path, target: Path, ext: str) -> list[str]:
-        """Write a table with other separators, decimal commas, remarks or another encoding as a plain one; what differed."""
+        """Write a table with other separators, decimal commas, remarks, units or another encoding as a plain one; what differed."""
         try:
             return write_plain_table(part, target, ext)
         except AmbiguousTable as exc:
             raise ValidationFailure("ambiguous_separator", f"This table cannot be read reliably. {exc}") from exc
-        except (UnicodeError, csv.Error, OSError, IndexError) as exc:
-            logger.info("A table was left as uploaded: %s", exc)
+        except Exception as exc:  # noqa: BLE001 - openpyxl has many errors for a damaged file, which the validation then names
+            logger.info("A table was left as uploaded: %s: %s", type(exc).__name__, exc)
             return []
 
     def _commit(self, user_id: str, ds_dir: Path, part: Path, final: Path, record: DatasetRecord, plain: Path | None = None) -> None:

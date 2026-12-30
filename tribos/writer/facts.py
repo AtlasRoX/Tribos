@@ -11,7 +11,7 @@ question itself, and returns:
 - for a linear constant-coefficient second-order equation: natural frequency, damping ratio, damped frequency and,
   for sinusoidal forcing, the steady-state amplitude and phase lag, each exact and as a decimal; the transient and
   steady-state parts of the solution;
-- the solution at the requested points;
+- the solution at the requested points, "x(1)" and "at t = 20 ms", and the time at which it reaches a requested value;
 - a classical fixed-step RK4 integration compared with the exact solution (or, for a nonlinear equation without a
   closed form, with a tight-tolerance DOP853 reference), with the maximum absolute error over every RK4 step.
 
@@ -30,6 +30,7 @@ import numpy as np
 import sympy as sp
 
 from ..axiom.engine import safe_parse_expr
+from ..verify.stated_units import factor, unit_behind
 from .analysis import convergence_study, physics_checks
 
 _NUM = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
@@ -45,6 +46,13 @@ _SOLVE_TIMEOUT_S = 20.0
 MAX_TABLE_POINTS = 201
 CURVE_POINTS = 241
 MAX_RK4_STEPS = 200_000
+MAX_CROSSING_STEPS = 20_000
+# Units of time in seconds, by the name that a question may write.
+_TIME_UNITS = {**dict.fromkeys(("s", "sec", "second", "seconds"), 1.0), **dict.fromkeys(("ms", "millisecond", "milliseconds"), 1e-3),
+               **dict.fromkeys(("us", "µs", "μs", "microseconds"), 1e-6), **dict.fromkeys(("ns", "nanoseconds"), 1e-9),
+               **dict.fromkeys(("min", "minute", "minutes"), 60.0), **dict.fromkeys(("h", "hr", "hour", "hours"), 3600.0),
+               **dict.fromkeys(("day", "days"), 86400.0)}
+_TIME_UNIT = "(?:" + "|".join(sorted(_TIME_UNITS, key=len, reverse=True)) + ")(?![A-Za-z])"
 
 
 @dataclass
@@ -63,10 +71,15 @@ class OdeProblem:
     t_unit: str = ""
     x_unit: str = ""
     span_end: float | None = None  # "on [0, 10] s": the end of the interval the question names
+    levels: list[float] = field(default_factory=list)  # "the time when T reaches 40"
+    unread: bool = False  # the question asks for a value or a time that could not be read
+    single_values: bool = False  # "find T(30)": the points are no list, over which the solution is to be shown
 
     def end_time(self, t0: float) -> float:
         """Where computations stop: the interval the question names or the last requested point, else t0 + 10."""
         ends = [e for e in (self.span_end, max(self.points) if self.points else None) if e is not None and e > t0]
+        if self.single_values and ends and max(ends) - t0 >= 1.0:
+            ends.append(t0 + 10.0)  # "x(1) and x(2)" are two values, and the chart still shows what comes after them
         return max(ends) if ends else t0 + 10.0
 
 
@@ -137,23 +150,36 @@ def _strip_prose(text: str) -> str:
     return " ".join(words).rstrip(".,;:")
 
 
+def _plain(question: str) -> str:
+    """The question without the LaTeX around its numbers and units: "$t = 5\\ \\text{s}$" as " t = 5 s "."""
+    text = re.sub(r"\\(?:text|mathrm|textrm)\s*\{([^{}]*)\}", r"\1", question)
+    return re.sub(r"\\[,;:! ]|[$~]", " ", text)
+
+
+def _unit_after(text: str, end: int) -> str:
+    """The unit behind a number that ends at `end`, or "": "x(0) = 0.1 and" and "T(0) = 90. Find" have none."""
+    if text[:end].endswith("."):
+        return ""  # the sentence ended
+    return unit_behind(_plain(text[end:end + 60]))[0]
+
+
 def _initial_conditions(question: str, dep: str) -> list[tuple[int, sp.Rational, sp.Rational, str]]:
     """(order, t0, value, unit) for x(0)=.., x'(0)=.., ẋ(0)=.., \\dot{x}(0)=.., dx/dt(0)=..."""
     out: list[tuple[int, sp.Rational, sp.Rational, str]] = []
     d = re.escape(dep)
     forms = [
-        (rf"(?<![A-Za-z]){d}\s*('{{0,4}})\s*\(\s*({_NUM})\s*\)\s*=\s*({_NUM})\s*([a-zA-Z/]+)?", None),
-        (rf"\\dot\{{?\s*{d}\s*\}}?\s*\(\s*({_NUM})\s*\)\s*=\s*({_NUM})\s*([a-zA-Z/]+)?", 1),
-        (rf"ẋ\s*\(\s*({_NUM})\s*\)\s*=\s*({_NUM})\s*([a-zA-Z/]+)?", 1),
-        (rf"d{d}\s*/\s*dt\s*\(\s*({_NUM})\s*\)\s*=\s*({_NUM})\s*([a-zA-Z/]+)?", 1),
+        (rf"(?<![A-Za-z]){d}\s*('{{0,4}})\s*\(\s*({_NUM})\s*\)\s*=\s*({_NUM})", None),
+        (rf"\\dot\{{?\s*{d}\s*\}}?\s*\(\s*({_NUM})\s*\)\s*=\s*({_NUM})", 1),
+        (rf"ẋ\s*\(\s*({_NUM})\s*\)\s*=\s*({_NUM})", 1),
+        (rf"d{d}\s*/\s*dt\s*\(\s*({_NUM})\s*\)\s*=\s*({_NUM})", 1),
     ]
     for pat, fixed in forms:
         for m in re.finditer(pat, question):
             if fixed is None:
-                k, t0, v, unit = len(m.group(1)), m.group(2), m.group(3), m.group(4) or ""
+                k, t0, v = len(m.group(1)), m.group(2), m.group(3)
             else:
-                k, t0, v, unit = fixed, m.group(1), m.group(2), m.group(3) or ""
-            out.append((k, sp.Rational(t0), sp.Rational(v), unit))
+                k, t0, v = fixed, m.group(1), m.group(2)
+            out.append((k, sp.Rational(t0), sp.Rational(v), _unit_after(question, m.end())))
     seen: dict[int, tuple[int, sp.Rational, sp.Rational, str]] = {}
     for ic in out:
         seen.setdefault(ic[0], ic)
@@ -182,6 +208,111 @@ def _time_points(question: str, ind: str) -> list[float]:
         vals = [float(x) for x in re.findall(_NUM, m.group(1))]
         return vals[:MAX_TABLE_POINTS]
     return []
+
+
+def _equation_time_unit(question: str) -> str:
+    """The unit in which the question's equation counts time: "t in minutes", "0.05 per minute", "0.1 min^-1". "" when it names none
+    or several."""
+    text = _plain(question)
+    found = re.findall(rf"\bt\s*,?\s*(?:is\s+)?(?:measured\s+|given\s+)?(?:in|\()\s*({_TIME_UNIT})", text)
+    found = found or re.findall(rf"\btime\s+(?:is\s+)?(?:measured\s+|given\s+)?in\s+({_TIME_UNIT})", text)
+    found = found or [a or b for a, b in re.findall(rf"(?:\bper\s+|(?<!km)/\s*)({_TIME_UNIT})|({_TIME_UNIT})\s*(?:\^\{{?\s*-\s*1|⁻¹)", text)]
+    sizes = {_TIME_UNITS[u] for u in found}
+    return next(u for u, size in _TIME_UNITS.items() if size in sizes) if len(sizes) == 1 else ""
+
+
+def _asked_values(question: str, dep: str, ind: str, t0: float, start: str, start_unit: str, order: int = 1) -> dict[str, Any]:
+    """What the question asks for besides the solution: `points` ("T(30)", "at t = 20 ms", "after 30 s"), `levels` ("the time when
+    T reaches 40"), `t_unit` where the points name one, and `unread`: whether something is asked that is not read here."""
+    text, d, v = _plain(question), re.escape(dep), re.escape(ind)
+    listed = _time_points(text, ind)
+    base = _equation_time_unit(question)
+    item = rf"{_NUM}(?:\s*{_TIME_UNIT})?(?![\w']|\.\d)"
+    asked: list[tuple[str, str]] = []  # (number, unit) as printed
+    several = bool(listed)
+    if listed:
+        # The unit behind the last number of a list holds for all of them: "at t = 5, 10 and 20 ms".
+        last = re.search(rf"\b{v}\s*=\s*{_NUM}[^=;:]*?(?<![\d.]){re.escape(_sig(listed[-1], 12))}0*\s*({_TIME_UNIT})", text)
+        asked += [(repr(p), last[1] if last else "") for p in listed]
+    for m in re.finditer(rf"\b(?:at|for|when|where)\s+(?:(?:the\s+)?times?\s+)?{v}\s*=\s*({item}(?:\s*(?:,\s*(?:and\s+)?|and\s+){v}\s*=\s*{item})*)"
+                         r"(?!\s*(?:,\s*[-+\d]|and\s+[-+\d]|to\b|until\b|\.\.|…|-|–))", text):
+        found = re.findall(rf"({_NUM})\s*({_TIME_UNIT})?", m[1])
+        several = several or len(found) > 1
+        asked += found
+    asked += re.findall(rf"(?<![A-Za-z'′_\\}}]){d}\s*\(\s*(?:{v}\s*=\s*)?({_NUM})\s*({_TIME_UNIT})?\s*\)(?!\s*=\s*[-+]?[\d.])", text)
+    if ind == "t":
+        asked += re.findall(rf"\bafter\s+({_NUM})\s*({_TIME_UNIT})", text)
+    unread = bool(re.search(r"\bafter\s+\S+\s+(?:time\s+constants?|half-li(?:fe|ves)|periods?|cycles?|oscillations?)\b", text, re.I))
+    # "x'(2)": the derivative at a moment is in no table here.
+    unread = unread or any(float(at) != t0 for at in re.findall(rf"(?<![A-Za-z]){d}\s*['′]+\s*\(\s*({_NUM})\s*\)(?!\s*=\s*[-+]?[\d.])", text))
+
+    # "y(ln 2)": no number that is read here. And quantities that the table and the parameters do not hold.
+    unread = unread or any(re.search(r"\d|\bpi\b|π", at) and not re.fullmatch(rf"\s*(?:{v}\s*=\s*)?{_NUM}\s*(?:{_TIME_UNIT})?\s*", at)
+                           for at in re.findall(rf"\b(?:find|compute|calculate|evaluate|determine|give|is|and)\s+{d}\s*\(((?:[^()=]|\([^()=]*\))*)\)(?!\s*=)", text, re.I))
+    asks_for = (r"\b(?:(?:(?:find|compute|calculate|determine|give|what\s+(?:is|are)|state|report)\s+(?:the\s+|its\s+)?|and\s+(?:the|its)\s+)"
+                r"(?:(?!initial|zero|no\b)\w+\s+)?|and\s+(?=\w+\s+(?:at|after|when)\b))")
+    unread = unread or bool(re.search(asks_for + r"(?:half-li(?:fe|ves)|terminal\s+(?:velocity|speed|value))\b", text, re.I))
+    unread = unread or (order > 1 and bool(re.search(asks_for + r"(?:velocit(?:y|ies)|speeds?|accelerations?)\b", text, re.I)))
+
+    points: list[float] = []
+    t_unit = ""
+    for number, unit in asked:
+        size = _TIME_UNITS.get(unit)
+        if size is None:
+            points.append(float(number))
+        elif base or size <= 1.0:  # an equation that names no unit of time is in seconds
+            t_unit = base or "s"
+            points.append(float(f"{float(number) * size / _TIME_UNITS[t_unit]:.12g}"))
+        else:
+            unread = True  # "after 30 minutes", and whether the equation counts minutes or seconds is not said
+    points = sorted({p for p in points if several or p != t0})[:MAX_TABLE_POINTS]
+
+    levels: list[float] = []
+    verb = (r"(?:reach(?:es)?|hits?|falls?\s+(?:to|below)|drops?\s+(?:to|below)|decays?\s+to|cools?\s+to|rises?\s+(?:to|above)|exceeds?|equals?|"
+            r"becomes?|is(?:\s+equal\s+to)?)")
+    cue = r"\b(?:when|until|time|before|how\s+long|instant|moment)\b"
+    for m in re.finditer(rf"{cue}(?:(?!{cue})[^.;?!=]){{0,80}}?(?<![A-Za-z\\]){d}(?:\s*\(\s*{v}\s*\))?\s*(?:(?:(?:will|to|does|first)\s+)*{verb}\s+|=\s*)({_NUM})",
+                         text, re.I):
+        level, unit = float(m[1]), _unit_after(text, m.end())
+        if start and level == float(start):
+            continue  # "at the time t = 0, T = 90": the initial value
+        if unit in ("", start_unit) or (not start_unit and factor(unit) == 1.0):
+            levels.append(level)
+        else:
+            unread = True
+    asks_when = re.search(r"\bhow\s+long\b|\b(?:when|at\s+what\s+time)\s+(?:does|do|will|is|would)\b|"
+                          r"\btime\s+(?:when|at\s+which|until|needed|required|taken|it\s+takes|(?:(?:for|taken\s+by)\s+[\w\s]{1,30}\s)?to\s+"
+                          r"(?:reach|fall|cool|decay|rise|drop|charge|discharge|settle|double|halve))\b", text, re.I)
+    return {"points": points, "levels": sorted(set(levels)), "t_unit": t_unit, "single_values": not several,
+            "unread": unread or bool(asks_when and not levels)}
+
+
+def _first_time_at(exact: sp.Expr, t: sp.Symbol, exact_fn: Any, level: float, t0: float) -> float | None:
+    """When the solution first has the value `level`, None when that is not found. The steps are a small part of its fastest decay
+    or oscillation, so that no crossing is passed over."""
+    rates = []
+    for part in exact.atoms(sp.exp, sp.cos, sp.sin, sp.cosh, sp.sinh, sp.tanh):
+        rate = part.args[0].diff(t)
+        if rate.free_symbols:
+            return None
+        rates.append(abs(complex(rate)))
+    step = 0.05 / max(rates) if rates and max(rates) > 0 else 0.05
+    before, value = t0, float(exact_fn(t0)) - level
+    if value == 0:
+        return None
+    for i in range(1, MAX_CROSSING_STEPS + 1):
+        now = t0 + i * step
+        new = float(exact_fn(now)) - level
+        if not math.isfinite(new):
+            return None
+        if new == 0:
+            return now
+        if (new > 0) != (value > 0):
+            from scipy.optimize import brentq
+
+            return float(brentq(lambda x: float(exact_fn(x)) - level, before, now, xtol=1e-14 * max(1.0, abs(now)), rtol=1e-13))
+        before = now
+    return None
 
 
 def _span_end(question: str, ind: str) -> float | None:
@@ -237,12 +368,14 @@ def parse_ode_problem(question: str) -> OdeProblem | None:
             ics = []
         t_unit = "s" if re.search(r"\bseconds?\b|\bs\b(?=[\s,.)])", question) else ""
         x_unit = next((u for k, _, _, u in ics_raw if k == 0 and u and u.isalpha()), "")
+        start = next(((str(float(v)), u) for k, _, v, u in ics_raw if k == 0), ("", ""))
+        asked = _asked_values(question, dep, ind, float(ics[0][1]) if ics else 0.0, *start, order)
         return OdeProblem(
             equation_text=cand, dependent=dep, independent=ind, order=order, expr=expr, ics=ics,
             lhs=sp.nsimplify(lhs, rational=True), rhs=sp.nsimplify(rhs, rational=True),
-            points=_time_points(question, ind), rk4=bool(_RK4_RE.search(question)), rk4_step=_rk4_step(question),
+            points=asked["points"], levels=asked["levels"], unread=asked["unread"], single_values=asked["single_values"], rk4=bool(_RK4_RE.search(question)), rk4_step=_rk4_step(question),
             span_end=_span_end(question, ind),
-            t_unit=t_unit, x_unit=x_unit,
+            t_unit=asked["t_unit"] or t_unit, x_unit=x_unit,
         )
     return None
 
@@ -433,7 +566,7 @@ def compute_ode_facts(question: str) -> dict[str, Any] | None:
         ],
         "notes": [],
         "checks": [],
-        "requested": {"points": bool(prob.points), "rk4": prob.rk4},
+        "requested": {"points": bool(prob.points), "rk4": prob.rk4, "unread": prob.unread},
     }
     if len(prob.ics) != prob.order:
         data["notes"].append("the initial conditions could not all be read, so no particular solution was computed")
@@ -492,10 +625,23 @@ def compute_ode_facts(question: str) -> dict[str, Any] | None:
     exact_fn = sp.lambdify(t, exact, modules="mpmath") if exact is not None else None
     if prob.points and exact_fn is not None:
         data["table"] = [{prob.independent: _sig(p, 6), prob.dependent: _sig(float(exact_fn(p)), 7)} for p in prob.points]
+    reached: list[float] = []
+    for level in prob.levels:
+        at = _first_time_at(exact, t, exact_fn, level, float(t0)) if exact is not None else None
+        if at is None:
+            data["requested"]["unread"] = True
+            data["notes"].append(f"the time at which {prob.dependent} is {_sig(level)} was not found")
+            continue
+        reached.append(at)
+        data.setdefault("parameters", []).append(
+            {"name": f"time when {prob.dependent} first reaches {_sig(level)}", "symbol": prob.independent, "exact_latex": "",
+             "value": _sig(at, 6), "unit": prob.t_unit})
+    if prob.unread:
+        data["notes"].append("the question may ask for more values than the ones computed here")
     if exact_fn is not None:
         # A dense sample of the exact solution (and its steady-state part) over the requested span, for plotting.
         t_start = float(t0)
-        t_stop = prob.end_time(t_start)
+        t_stop = max(prob.end_time(t_start), *reached) if reached else prob.end_time(t_start)
         if t_stop > t_start:
             grid = np.linspace(t_start, t_stop, CURVE_POINTS)
             curve: dict[str, Any] = {"t": [round(float(v), 6) for v in grid],

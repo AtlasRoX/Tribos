@@ -31,6 +31,7 @@ from pydantic import BaseModel, Field
 
 from ...extensions.hooks import apply_serialization_filters
 from ...extensions.id_families import extract_family_ids, family_names
+from ..storage import DamagedDatabaseError, replacing_damaged
 
 logger = logging.getLogger(__name__)
 
@@ -471,6 +472,22 @@ def _sources_of(row: sqlite3.Row) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+DB_NAME = "research_memory_v2.db"
+
+
+def default_memory_dir() -> str:
+    env = os.getenv("TRIBOS_MEMORY_DIR")
+    if env:
+        return env
+    from tribos.utils.paths import data_dir
+
+    root = data_dir("memory")
+    if root is not None:
+        return str(root)
+    workspace_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+    return os.path.join(workspace_root, ".tribos_memory")
+
+
 class ResearchMemoryEngine:
     """
     Durable, isolated, Mem0-grade memory vault for Tribos.
@@ -480,26 +497,19 @@ class ResearchMemoryEngine:
     """
 
     def __init__(self, storage_dir: str | None = None) -> None:
-        if storage_dir is None:
-            storage_dir = os.getenv("TRIBOS_MEMORY_DIR") or None
-        if storage_dir is None:
-            from tribos.utils.paths import data_dir
-
-            root = data_dir("memory")
-            storage_dir = str(root) if root is not None else None
-        if storage_dir is None:
-            workspace_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
-            storage_dir = os.path.join(workspace_root, ".tribos_memory")
-
-        self.storage_dir = storage_dir
+        self.storage_dir = storage_dir if storage_dir is not None else default_memory_dir()
         os.makedirs(self.storage_dir, exist_ok=True)
-        self.db_path = os.path.join(self.storage_dir, "research_memory_v2.db")
-        self._init_sqlite_db()
+        self.db_path = os.path.join(self.storage_dir, DB_NAME)
+        with contextlib.suppress(DamagedDatabaseError):  # put aside; an empty one is in its place
+            self._init_sqlite_db()
 
     @contextlib.contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
         """One connection per operation: committed on success, rolled back on error, always closed."""
-        with contextlib.closing(sqlite3.connect(self.db_path, timeout=_BUSY_TIMEOUT_S, check_same_thread=False)) as conn:
+        with (
+            replacing_damaged(self.db_path, "research memory", self._init_sqlite_db),
+            contextlib.closing(sqlite3.connect(self.db_path, timeout=_BUSY_TIMEOUT_S, check_same_thread=False)) as conn,
+        ):
             conn.row_factory = sqlite3.Row
             conn.execute(f"PRAGMA busy_timeout = {int(_BUSY_TIMEOUT_S * 1000)}")
             with conn:

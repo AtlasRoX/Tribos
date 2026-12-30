@@ -138,7 +138,7 @@ def _given_quantities(text: str) -> int:
         if _DATA_UNIT_RE.match(m.group(1)):
             count += 1
             continue
-        if not is_unit_word(unit_word):
+        if not is_unit_word(unit_word) or unit_word == "pm":  # "at 3 pm" is a time, and picometres are rare in a question
             continue
         if len(unit_word) == 1 and unit_word.isalpha():
             if unit_word in declared or unit_word.lower() in {d.lower() for d in declared}:

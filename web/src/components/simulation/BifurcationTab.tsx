@@ -7,6 +7,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { fmt, styles as ui } from "../agentic/ui";
 import { type SimSpec, bifurcationScatter, firstDoubling, sweepRange, sweepWords } from "@/lib/simulationExplore";
+import { isFlat } from "@/lib/ticks";
 import { type SimulateApi, bifurcation, shownError } from "@/services/simulateService";
 import { NumberField } from "./NumberField";
 import { Axes, BOX, MAX_WIDTH, scales } from "./Axes";
@@ -55,7 +56,7 @@ export function BifurcationTab({ api, spec }: { api: SimulateApi; spec: SimSpec 
   const hi = ys.length ? Math.max(...ys) : 1;
   const from = sweep?.start ?? 0;
   const to = sweep?.stop ?? 1;
-  const room = 0.04 * (hi - lo || Math.abs(hi) || 1);
+  const room = 0.04 * ((isFlat(lo, hi) ? Math.abs(hi) : hi - lo) || 1);
   const range = { x: [from, to] as [number, number], y: [lo - room, hi + room] as [number, number] };
   const { sx, sy } = scales(range);
   const truncated = !!(result && typeof result === "object" && (result as { truncated?: boolean }).truncated);

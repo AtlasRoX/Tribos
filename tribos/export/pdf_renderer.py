@@ -2,7 +2,8 @@
 PDF renderer for the investigation report (owned by EXPORT, feature 9).
 
 Google Sans and Google Sans Code (bundled under fonts/, SIL OFL) with DejaVu as the per-glyph fallback, so the PDF
-uses the web app's typeface. The title block, section headings and rules are drawn directly; body content is
+uses the web app's typeface. Letters that neither has, Chinese for example, come from the fonts of the computer; a notice
+names those that no font has. The title block, section headings and rules are drawn directly; body content is
 fpdf2's write_html on markdown-it HTML with explicit line heights and paragraph spacing. Characters no font can
 draw, such as astral-plane emoji, are stripped first.
 """
@@ -20,12 +21,16 @@ from .answer_blocks import figure_title, split_figures
 from .equation_renderer import replace_equations_in_html
 from .markdown_blocks import (
     dejavu_font_dir,
+    font_cmap,
     render_html,
     report_cmap,
     report_font_path,
     strip_unsupported_glyphs,
+    system_fallback_fonts,
+    unprintable_notice,
 )
 from .math_text import math_as_plain_text, normalize_math
+from .pdf_tables import fit_tables, tables_as_lists
 from .report_model import (
     ReportCitation,
     ReportModel,
@@ -43,8 +48,9 @@ _ASSETS = os.path.join(os.path.dirname(__file__), "assets")
 BRAND_MARK = os.path.join(_ASSETS, "tribos-mark.png")
 BRAND_WORDMARK = os.path.join(_ASSETS, "tribos-wordmark.png")
 
-# fpdf2 subsets fonts through fontTools, which logs every glyph table at INFO.
-logging.getLogger("fontTools").setLevel(logging.WARNING)
+# fpdf2 subsets fonts through fontTools, which logs every glyph table at INFO and each one it leaves out as a warning.
+logging.getLogger("fontTools").setLevel(logging.ERROR)
+logger = logging.getLogger(__name__)
 
 _SANS = "GoogleSans"
 _SANS_MEDIUM = "GoogleSansMedium"
@@ -117,7 +123,10 @@ def _spaced(markup: str) -> str:
     markup = re.sub(r"<(ul|ol)(\s[^>]*)?>", lambda m: f'<{m.group(1)}{m.group(2) or ""} line-height="{_LINE}">', markup)
     markup = markup.replace("<table>", _TABLE_SPACER + _TABLE_OPEN)
     markup = re.sub(r"<thead>(\s*)<tr>", lambda m: f'<thead>{m.group(1)}<tr bgcolor="{_TINT}">', markup)
-    return re.sub(r"<th(?=[\s>])(?![^>]*\balign=)", '<th align="left"', markup)
+    markup = re.sub(r'(<t[hd]) style="text-align:(\w+)"', r'\1 align="\2"', markup)
+    # A cell without a style of its own is drawn in the font that was last on the page, the bold of a title for example.
+    markup = re.sub(r"<td(?=[\s>])", '<td bgcolor="#FFFFFF"', markup)
+    return re.sub(r"<(t[hd])(?=[\s>])(?![^>]*\balign=)", r'<\1 align="left"', markup)
 
 
 def _items(lines: list[str]) -> str:
@@ -145,22 +154,27 @@ def _items(lines: list[str]) -> str:
 Part = tuple[str, Any]
 
 
+def _notice(text: str) -> Part:
+    return "html", f"<blockquote><b>Notice.</b> {_esc(text)}</blockquote>"
+
+
 def _parts(report: ReportModel, *, question_in_title: bool) -> list[Part]:
-    parts: list[Part] = []
-    for notice in report.notices:
-        parts.append(("html", f"<blockquote><b>Notice.</b> {_esc(notice)}</blockquote>"))
+    parts: list[Part] = [_notice(notice) for notice in report.notices]
     if not question_in_title:
         parts.append(("heading", "Question"))
         parts.append(("html", _spaced(f"<p>{_esc(normalize_math(report.question) or 'No question was supplied.')}</p>")))
     if report.task:
         parts.append(("heading", "Task status"))
         parts.append(("html", _items(task_lines(report.task))))
-    parts.append(("heading", "Answer"))
-    for kind, value in split_figures(_demote_headings(report.answer_markdown or "_No answer text._"), report.figures):
-        if kind == "figure":
-            parts.append(("figure", (report.figures[value], figure_title(report.answer_markdown, value))))
-        else:
-            parts.append(("html", _spaced(render_html(value))))
+    for title, text in ((report.results_title, report.results_markdown), ("Answer", report.answer_markdown or "_No answer text._")):
+        if not text:
+            continue
+        parts.append(("heading", title))
+        for kind, value in split_figures(_demote_headings(text), report.figures):
+            if kind == "figure":
+                parts.append(("figure", (report.figures[value], figure_title(text, value))))
+            else:
+                parts.append(("html", _spaced(render_html(value))))
 
     sim = report.simulation
     if sim and (sim.rows or report.plot_png):
@@ -267,12 +281,23 @@ def _figure(pdf: Any, png: bytes, caption: str, *, write: Any) -> None:
 
 def render_pdf(report: ReportModel) -> bytes:
     from fpdf import FPDF
+    from fpdf.errors import FPDFException
     from fpdf.fonts import FontFace, TextStyle
 
     fallback_dir = dejavu_font_dir()
     if not report_font_path("regular") and not fallback_dir:
         raise FontsUnavailable("Neither the bundled Google Sans fonts nor DejaVu (matplotlib) were found")
+    question = (report.question or "").strip()
+    question_in_title = question_is_title(report)
+    title = math_as_plain_text(question) if question_in_title else report.title
+    parts = _parts(report, question_in_title=question_in_title)
+    text = "\n".join([title, *(html.unescape(v if isinstance(v, str) else v[1]) for _kind, v in parts if v)])
     cmap = report_cmap()
+    system_fonts = system_fallback_fonts(text, cmap or ())
+    if cmap is not None:
+        cmap.update(*(font_cmap(path) for path in system_fonts))
+    if unprintable := unprintable_notice(text, cmap):
+        parts.insert(0, _notice(unprintable))
     run_label = f"Run {report.run_id}" if report.run_id else "No stored run"
     kind_label = report_kind(report)
     clean = lambda text: strip_unsupported_glyphs(text, cmap)  # noqa: E731
@@ -329,7 +354,9 @@ def render_pdf(report: ReportModel) -> bytes:
         # Glyphs Google Sans lacks (superscript minus, some arrows) come from DejaVu instead of being dropped.
         pdf.add_font(_FALLBACK, "", os.path.join(fallback_dir, "DejaVuSans.ttf"))
         pdf.add_font(_FALLBACK, "B", os.path.join(fallback_dir, "DejaVuSans-Bold.ttf"))
-        pdf.set_fallback_fonts([_FALLBACK], exact_match=False)
+        for n, path in enumerate(system_fonts):
+            pdf.add_font(f"System{n}", "", path)
+        pdf.set_fallback_fonts([_FALLBACK, *(f"System{n}" for n in range(len(system_fonts)))], exact_match=False)
 
     pdf.alias_nb_pages()
     pdf.set_margins(_MARGIN_X, _MARGIN_TOP, _MARGIN_X)
@@ -337,8 +364,6 @@ def render_pdf(report: ReportModel) -> bytes:
     pdf.add_page()
 
     # -- title block ---------------------------------------------------------------------------------------------
-    question = (report.question or "").strip()
-    question_in_title = question_is_title(report)
     top = pdf.get_y()
     if os.path.isfile(BRAND_MARK) and os.path.isfile(BRAND_WORDMARK):
         pdf.image(BRAND_MARK, x=pdf.l_margin, y=top, h=9)
@@ -360,7 +385,6 @@ def render_pdf(report: ReportModel) -> bytes:
     pdf.ln(7)
     pdf.set_font(_SANS_MEDIUM, "", 17)
     pdf.set_text_color(*_NAVY)
-    title = math_as_plain_text(question) if question_in_title else report.title
     pdf.multi_cell(0, 17 * 0.3528 * 1.3, clean(title[:1].upper() + title[1:]), align="L", new_x="LMARGIN", new_y="NEXT")
     pdf.ln(4)
 
@@ -394,6 +418,8 @@ def render_pdf(report: ReportModel) -> bytes:
     tag_styles = {
         "p": TextStyle(t_margin=0, b_margin=2.4),
         "li": TextStyle(t_margin=1.2, l_margin=5),
+        "dd": TextStyle(l_margin=5, t_margin=1.2),  # text of a list item after a formula (equation_renderer)
+        "dt": TextStyle(l_margin=10, t_margin=1.2),
         "ul": TextStyle(t_margin=0.5, b_margin=2.4),
         "ol": TextStyle(t_margin=0.5, b_margin=2.4),
         "code": FontFace(family=_MONO, size_pt=8.5, color=_NAVY),
@@ -409,17 +435,25 @@ def render_pdf(report: ReportModel) -> bytes:
     }
 
     def write(markup: str, size: float = _BODY_PT) -> None:
-        pdf.set_font(_SANS, "", size)
-        pdf.set_text_color(*_INK)
-        processed = replace_equations_in_html(markup)
-        pdf.write_html(
-            clean(processed),
-            font_family=_SANS,
-            tag_styles=tag_styles,
-            table_line_separators=True,
-            ul_bullet_char="•",
-            li_prefix_color=_FAINT,
-        )
+        processed = clean(replace_equations_in_html(markup))
+        fitted = fit_tables(pdf, processed, _SANS, size)
+
+        def put(text: str) -> None:
+            pdf.set_font(_SANS, "", size)
+            pdf.set_text_color(*_INK)
+            pdf.write_html(text, font_family=_SANS, tag_styles=tag_styles, table_line_separators=True, ul_bullet_char="•",
+                           li_prefix_color=_FAINT)
+
+        try:
+            put(fitted)
+        except (ValueError, FPDFException) as exc:
+            if "<table" not in fitted:
+                raise
+            # Part of it may stand on the page already: twice is better than a report that ends here.
+            logger.warning("A table could not be set in the PDF and is written as a list: %s", exc)
+            pdf.set_left_margin(_MARGIN_X)
+            pdf.ln()
+            put(tables_as_lists(processed))
 
     def heading(text: str) -> None:
         if pdf.get_y() > pdf.page_break_trigger - 24:  # keep a heading with at least a few lines of its section
@@ -434,7 +468,6 @@ def render_pdf(report: ReportModel) -> bytes:
         pdf.ln(1.6)
         pdf.set_text_color(*_INK)
 
-    parts = _parts(report, question_in_title=question_in_title)
     for idx, (kind, value) in enumerate(parts):
         if kind == "heading":
             # A heading never ends a page: a following table or plot needs a block of room, not just a line.

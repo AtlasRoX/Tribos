@@ -13,12 +13,14 @@ untrusted code like any other:
 from __future__ import annotations
 
 import logging
+import math
 import os
 import re
 import subprocess  # nosec B404 - only the configured Lean toolchain, with a list argv and no shell
 import sys
 import tempfile
 import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -86,6 +88,7 @@ class Isolation:
 
 _LOCK = threading.Lock()
 _PREPARED: dict[tuple[str, ...], tuple[Isolation | None, str]] = {}
+_AGAIN_AT: dict[tuple[str, ...], float] = {}  # when a checker that could not be prepared is tried again
 
 
 def choose(command: dict[str, Any]) -> Isolation:
@@ -106,20 +109,25 @@ def choose(command: dict[str, Any]) -> Isolation:
 
 
 def _appcontainer(command: dict[str, Any]) -> tuple[Isolation | None, str]:
-    """Lean in the AppContainer, or (None, why not). Prepared once per checker command and process."""
-    from tribos.agentic.sandbox.appcontainer import appcontainer_available
+    """Lean in the AppContainer, or (None, why not). Prepared once per checker command and process; a failure can pass (too
+    little memory, a slow start), so it is tried again after a pause."""
+    from tribos.agentic.sandbox.appcontainer import appcontainer_available, retry_pause
 
     available, reason = appcontainer_available()
     if not available:
         return None, reason
     key = (*command["argv"], str(command["cwd"]))
     with _LOCK:
-        if key not in _PREPARED:
+        if key not in _PREPARED or time.monotonic() >= _AGAIN_AT.get(key, math.inf):
+            started = time.monotonic()
+            _AGAIN_AT.pop(key, None)
             try:
                 _PREPARED[key] = _prepare(command)
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 _PREPARED[key] = None, f"{type(exc).__name__}: {str(exc)[:200]}"
             if _PREPARED[key][0] is None:
+                now = time.monotonic()
+                _AGAIN_AT[key] = now + retry_pause(now - started)
                 logger.warning("Lean: it does not run in the AppContainer (%s); without strict isolation it runs as a "
                                "plain subprocess with an allowlisted environment.", _PREPARED[key][1])
         return _PREPARED[key]
@@ -210,6 +218,7 @@ def forget() -> None:
     """Prepare every checker again at its next use (tests, or a changed toolchain)."""
     with _LOCK:
         _PREPARED.clear()
+        _AGAIN_AT.clear()
 
 
 __all__ = ["Isolation", "LEAN_ENV_ALLOWLIST", "choose", "forget", "lean_env", "run_isolated", "runs_code"]

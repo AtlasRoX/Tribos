@@ -256,6 +256,19 @@ def apply_deliverables(task_status: dict[str, Any], items: list[dict[str, Any]])
     return status
 
 
+def apply_cut_off(task_status: dict[str, Any], why: str) -> dict[str, Any]:
+    """An answer without its end is partial, whatever was computed for it, and may be asked for again."""
+    status = dict(task_status)
+    note = f"{why[:1].upper()}{why[1:]}."
+    status["incomplete_reasons"] = [*(status.get("incomplete_reasons") or []), note]
+    if status.get("task_status") in ("completed", "completed_fallback", "partial"):
+        status["task_status"] = "partial"
+        reason = str(status.get("reason") or "")
+        status["reason"] = note if reason in ("", "Evidence gathered and synthesized.") else f"{note} {reason}"
+    status["can_retry"] = True
+    return status
+
+
 # Wall time per kind of work, from the pipeline stages and agent phases (phase key -> kind). Planned tool calls
 # (plan_execute) include the planner's own model calls; they are counted as execution.
 _STAGE_KIND = {
@@ -392,6 +405,8 @@ async def assemble_result(run: RunContext) -> Any:
                                              f"Requested format not met: {'; '.join(violations)}."]
         if task_status.get("task_status") in ("completed", "completed_fallback"):
             task_status["task_status"] = "partial"
+    if run.cut_off:
+        task_status = apply_cut_off(task_status, run.cut_off)
     merge_pipeline_phases(run)
     record("note_step", "task_status", {}, task_status)
     await close_open_steps()

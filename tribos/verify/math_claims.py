@@ -48,15 +48,17 @@ from sympy.core.function import AppliedUndef
 from .agreement import false_agreements
 from .conclusions import number_conflicts, phase_conflicts, value_conflicts
 from .digit_groups import decimal_commas_as_points
-from .given_values import Printed, assignments, printed_numbers, stated_values
+from .given_values import Printed, assignments, is_given, printed_numbers, stated_values
 from .latex_math import (
     FUNCTIONS,
     INEQUALITIES,
     RELATIONS,
     SEPARATORS,
+    UNIT_LETTERS,
     ParseContext,
     Tok,
     Unsupported,
+    is_unit_in_italics,
     is_unit_word,
     parse_tokens,
     split_deriv,
@@ -65,18 +67,38 @@ from .latex_math import (
 from .moments import changing_names, instant, places
 from .quantity_names import mark_names, name_tokens, quantity_names
 from .result_record import ResultRecord, canonical_name
+from .second_values import (
+    CASE,
+    FIRM,
+    MAYBE_CASE,
+    OPEN,
+    YES,
+    case_at,
+    case_marks,
+    in_a_label,
+    choice,
+    is_choice,
+    is_of_one_phase,
+    part_labels,
+    sentence,
+    without_label_equations,
+)
 from .stated_units import (
     CELSIUS,
     CELSIUS_OFFSET,
+    DIMENSION,
     Quantity,
     celsius_tokens,
+    cycles_in_radians,
     dimensions,
     factor,
     off_by_conversion,
+    pint_text,
     same_dimensions,
     same_quantity,
     states_every_unit,
     unit_after,
+    unit_behind,
     unit_expr,
 )
 
@@ -84,8 +106,6 @@ logger = logging.getLogger(__name__)
 
 PASSED, FAILED, INCONCLUSIVE, UNSUPPORTED, DEFINITION = "passed", "failed", "inconclusive", "unsupported", "definition"
 CONDITION = "condition"  # "x > 2" for a free x: it says where the next statements hold, and can be neither true nor false
-# "= 216$ MJ": the word behind a formula. `_Statement.after` can still begin with the formula's last characters.
-_UNIT_BEHIND_RE = re.compile(r"[^$\n]{0,3}\$+[ \t]*([A-Za-zµμΩ]+(?:[/·][A-Za-zµμΩ]+)*)(?![\w^])")
 _ANOTHER_MOMENT = "the value is the question's; the function was only stated at another moment"
 MAX_STATEMENTS = 400
 MAX_TOOL_NUMBERS = 50_000
@@ -213,6 +233,12 @@ class _Statement:
     quantifiers: list[str] = field(default_factory=list)
     case_id: str = ""
     unit: str = ""  # the unit written after the last value ("8.2765 hp"), known to the parser or not
+    word: str = ""  # the word that ended the statement, a unit or not
+    words: str = ""  # the words of its own sentence before and after the math
+    cue: str = ""  # how they say that the value was chosen (second_values.py)
+    case: int = 0  # the number of the case it belongs to: part (a), "### Steel"
+    known_case: int = 0  # the same, of the cases whose label is known to name one
+    part: str = ""  # the label of its part: "a"
 
 
 def _heading_before(md: str, pos: int) -> str:
@@ -513,6 +539,34 @@ def _ohms(tokens: list[Tok]) -> list[Tok]:
             for k, t in enumerate(tokens)]
 
 
+_MICRO_OR_KILO_RE = re.compile(r"[kMGmµμunp]")
+
+
+def _joined_units(tokens: list[Tok]) -> list[Tok]:
+    r"""Units typeset in pieces as one word: "20\,\mu\text{F}", "10\,\text{k}\Omega", "\mathrm{\mu F}". Only behind a number,
+    where \mu is micro and no friction coefficient."""
+    out: list[Tok] = []
+    i = 0
+    while i < len(tokens):
+        tok, after = tokens[i], tokens[i + 1] if i + 1 < len(tokens) else None
+        behind = bool(out) and (out[-1].kind == "num" or out[-1].value == "}")
+        word = ""
+        if tok.kind == "word" and "\\" in tok.value:
+            word = re.sub(r"\\mu(?![A-Za-z])\s*", "µ", re.sub(r"\\Omega(?![A-Za-z])", "Ω", tok.value)).replace("\\cdot", "·").replace(" ", "")
+            used = 1
+        elif behind and after is not None and tok.kind == "cmd" and tok.value == "mu" and after.kind == "word":
+            word, used = "µ" + after.value.strip(), 2
+        elif behind and after is not None and tok.kind == "word" and _MICRO_OR_KILO_RE.fullmatch(tok.value.strip()) and after.value == "Omega":
+            word, used = tok.value.strip() + "Ω", 2
+        if word and is_unit_word(word):
+            out.append(Tok("word", word))
+            i += used
+        else:
+            out.append(tok)
+            i += 1
+    return out
+
+
 def _split_pmod(tokens: list[Tok]) -> tuple[list[Tok], list[Tok] | None]:
     for idx, tok in enumerate(tokens):
         if tok.kind == "cmd" and tok.value in ("pmod", "pod"):
@@ -604,7 +658,18 @@ def _unpack_tuple_tokens(tokens: list[Tok]) -> list[list[Tok]] | None:
     return None
 
 
-def _strip_unit(term: list[Tok]) -> tuple[list[Tok], str]:
+def _is_unit_behind(toks: list[Tok], names: frozenset[str]) -> bool:
+    r"""Whether the last token is a unit behind a value. A capital alone ("0.5 \text{T}") is one right behind a number only,
+    a subscript ("P_\mathrm{hp}") and a name of the answer never."""
+    word = toks[-1].value.strip()
+    if toks[-1].kind != "word" or word in names or (len(toks) > 1 and toks[-2].value == "_"):
+        return False
+    if word in UNIT_LETTERS:
+        return len(toks) > 1 and toks[0].kind == "num" and (toks[-2].kind == "num" or toks[-2].value == "}")
+    return is_unit_word(word)
+
+
+def _strip_unit(term: list[Tok], names: frozenset[str] = frozenset()) -> tuple[list[Tok], str]:
     """A trailing unit ("0.1\\,\\mathrm{m}", "5 rad/s", "33.7^\\circ") is removed from a term."""
     unit = ""
     toks = list(term)
@@ -629,7 +694,7 @@ def _strip_unit(term: list[Tok]) -> tuple[list[Tok], str]:
             and is_unit_word(toks[-2].value) and toks[-3].kind == "sym" and toks[-3].value == "{"):
         unit = toks[-2].value.strip()
         toks = toks[:-3]
-    while toks and toks[-1].kind == "word" and is_unit_word(toks[-1].value):
+    while toks and _is_unit_behind(toks, names):
         unit = toks.pop().value.strip() + (" " + unit if unit else "")
     if len(toks) >= 2 and toks[-1].kind == "cmd" and toks[-1].value == "circ" and toks[-2].kind == "sym" and toks[-2].value == "^":
         toks = toks[:-2]
@@ -669,7 +734,7 @@ def _strip_unit(term: list[Tok]) -> tuple[list[Tok], str]:
             # A lone italic capital after a number ("12A = 3", "3B") is an undetermined coefficient times the number;
             # a unit of that letter is written upright (\mathrm{A}), which tokenizes as a word, not a letter.
             lone_capital = len(core) == 1 and core[0].value.isupper()
-            if core and is_unit_word(text) and core[0].kind == "letter" and not lone_capital:
+            if core and is_unit_in_italics(text) and core[0].kind == "letter" and not lone_capital:
                 return toks[:k], (text + (" " + unit if unit else "")).strip()
     return toks, unit
 
@@ -693,6 +758,14 @@ def _is_percentage(toks: list[Tok]) -> bool:
     return len(plain) == 2 and plain[0].kind == "num" and plain[1].value == "%"
 
 
+def _is_whole_percentage(toks: list[Tok]) -> bool:
+    return _is_percentage(toks) and not any(t.kind == "num" and "." in t.value for t in toks)
+
+
+# What stands right behind the 100 of "100\\sqrt{...}" and "100|x - 10|/10", products without a sign.
+_STARTS_A_FACTOR = frozenset({"(", "[", "|", "frac", "dfrac", "tfrac", "sqrt", "exp", "lvert"})
+
+
 def _factor_hundred(toks: list[Tok]) -> int | None:
     """Where a factor 100 stands in a product of the outermost level that has no percent sign yet."""
     if any(t.value == "%" for t in toks):
@@ -709,16 +782,24 @@ def _factor_hundred(toks: list[Tok]) -> int | None:
             before, after = toks[i - 1] if i else None, toks[i + 1] if i + 1 < len(toks) else None
             product = any(n is not None and n.value in ("times", "cdot", "*", "×", "·") for n in (before, after))
             # "100(3.36/216)", "100\\frac{3.36}{216}" and "(3.36/216)100" are products without a sign.
-            product = product or (after is not None and after.value in ("(", "[", "frac", "dfrac", "tfrac")) or (
+            product = product or (after is not None and after.value in _STARTS_A_FACTOR) or (
                 before is not None and before.value in (")", "]"))
+            product = product or [n.value for n in toks[i + 1:i + 3]] == ["e", "^"]
             if product and (after is None or after.value not in ("^", ".")):
+                return i
+        elif depth == 1 and t.kind == "num" and t.value in ("100", "100.0") and 0 < i < len(toks) - 1:
+            # "\\frac{0.5}{10}(100)": the factor in brackets of its own.
+            before, after = toks[i - 2] if i > 1 else None, toks[i + 2] if i + 2 < len(toks) else None
+            if (toks[i - 1].value == "(" and toks[i + 1].value == ")" and (before is not None or after is not None)
+                    and not (before is not None and before.value in ("^", "+", "-", "/")) and not (after is not None and after.value == "^")):
                 return i
     return None
 
 
 def _literal_ulp(term: list[Tok]) -> float | None:
     """For a term that is only a number (optionally signed, optionally x 10^n): one unit in its last printed place. A
-    percentage with decimals ("1.57%") is as precise as its decimals; a whole one is read as exact, like an integer."""
+    percentage with decimals ("1.57%") is as precise as its decimals; a whole one is rounded to the nearest, which
+    `_number_tolerance` allows for."""
     toks = [t for t in term if not (t.kind == "sym" and t.value in ("{", "}"))]
     if toks and toks[0].kind == "sym" and toks[0].value in ("-", "+"):
         toks = toks[1:]
@@ -785,20 +866,54 @@ _BRANCH_WORDS_RE = re.compile(
     r"\b(?:even|odd|otherwise)\b|\\text\s*\{\s*(?:if|for|when|otherwise)|"
     r"\b(?:if|when|for)\s+\$?\s*[A-Za-z]\s*\$?\s*(?:is\b|[<>≤≥]|\\(?:le|ge|lt|gt|leq|geq|neq)\b)", re.I)
 
-_PLAIN_ATOM = (r"(?:[A-Za-z]\w{0,3}\s*\([^()\n=$]{1,30}\)|[-−]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?|(?<![A-Za-z])[A-Za-z]{1,4}(?![A-Za-z(])"
-               r"|\((?:[^()\n=$]|\([^()\n=$]*\)){1,60}\))")
-_PLAIN_EXPR = rf"[-−]?[^\S\r\n]*{_PLAIN_ATOM}(?:[^\S\r\n]*(?:\*\*|[-+*/^×·−])[^\S\r\n]*{_PLAIN_ATOM})*"
-_PLAIN_RUN_RE = re.compile(rf"(?<![\w$\\^.}}_]){_PLAIN_EXPR}(?:[^\S\r\n]*(?:=|≈)[^\S\r\n]*{_PLAIN_EXPR})+(?![\w(])")
+# A number with its groups of digits: "1,200", "17 320" with a thin space, "3 000".
+_PLAIN_NUMBER = r"(?:\d{1,3}(?:[,\u00a0\u2009\u202f]\d{3})+(?!\d)(?:\.\d+)?|\d{1,3}(?: 000)+(?!\d)|\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)"
+_PLAIN_GROUP = r"\((?:[^()\n=$]|\([^()\n=$]*\)){1,60}\)"
+_PLAIN_ROOT = rf"(?:√\s?(?:{_PLAIN_NUMBER}|{_PLAIN_GROUP})|(?<![A-Za-z])sqrt\s?{_PLAIN_NUMBER})"
+_PLAIN_PI = r"(?:π|(?<![A-Za-z])pi(?![A-Za-z(]))"
+_RAISED = "⁰¹²³⁴⁵⁶⁷⁸⁹"
+# "2π√(0.5/9.81)", "2(3 + 4)", "2π(60)(0.05)": factors without a sign between them.
+_PLAIN_FACTORS = rf"(?:\s?(?:{_PLAIN_ROOT}|{_PLAIN_PI})){{0,2}}(?:\([-−+*/^×·.,\d ]+\))*"
+_PLAIN_ATOM = (rf"(?:[A-Za-z]\w{{0,3}}\s*\([^()\n=$]{{1,30}}\)|(?:[-−]?{_PLAIN_NUMBER}|{_PLAIN_ROOT}|{_PLAIN_PI}){_PLAIN_FACTORS}|[½¼¾]"
+               rf"|(?<![A-Za-z])[A-Za-z]{{1,4}}(?![A-Za-z(])|{_PLAIN_GROUP})(?:⁻?[{_RAISED}]+)?")
+# "3 x 400" and "48x10": the letter as a sign of multiplication, between two factors ("the position is x(0)" has none).
+_TIMES_X = (rf"(?:(?:(?<=[\d)π{_RAISED}½])|(?<=[\d)π{_RAISED}½]\s)|(?<=\b[A-Za-z]\s)|(?<=\bpi\s)|(?<=\dpi\s))(?<!\b0)"
+            r"x(?=\s?(?:\d|√|π|½|sqrt|pi\b)|\s\(\d))")
+_PLAIN_EXPR = rf"[-−]?[^\S\r\n]*{_PLAIN_ATOM}(?:[^\S\r\n]*(?:\*\*|[-+*/^×·⋅÷−]|{_TIMES_X})[^\S\r\n]*{_PLAIN_ATOM})*"
+_PLAIN_RUN_RE = re.compile(rf"(?<![\w$\\^.}}_√π½¼¾{_RAISED}])(?>{_PLAIN_EXPR}(?:[^\S\r\n]*(?:=|≈)[^\S\r\n]*{_PLAIN_EXPR})+)")
+_PLAIN_LATEX = (("×", r" \cdot "), ("·", r" \cdot "), ("⋅", r" \cdot "), ("÷", "/"), ("−", "-"), ("**", "^"), ("≈", r" \approx "),
+                ("½", r"\frac{1}{2}"), ("¼", r"\frac{1}{4}"), ("¾", r"\frac{3}{4}"), ("π", r"\pi "))
+_LETTER = r"(?!(?:a|A|I)\b)[A-Za-zα-ωΑ-Ω]"
+# What stands next to a run that is only a piece of a formula: a sign, a root, more digits, another factor.
+_CUT_BEFORE_RE = re.compile(
+    rf"(?:(?<=[\w)]\s)\*{{1,2}}|(?<=[\w)])\*{{1,2}}|[+/^×·⋅÷√π½¼¾±°{_RAISED}]|(?<![A-Za-z]{{3}} )(?<!^)[-−–]|(?<![A-Za-z])(?:pi|sqrt))\s*$|\d,$|[)\]]$"
+    rf"|(?:(?<![\w.])\d(?:[\d.,]*\d)?|(?<![A-Za-z'’]){_LETTER})(?:\s+[AI])?\s+$")
+_CUT_AFTER_RE = re.compile(
+    rf"\s*(?:\*{{1,2}}\s?(?=[\w(√])|[+/^×·⋅÷√π½¼¾±{_RAISED}]|[-−]\s*[^\sA-Za-z\d]|x\s?[\d(√])|[,.]\d|\s+\d|[\w(]"
+    rf"|\s+{_LETTER}(?![A-Za-z'’])|\s+[A-Za-zα-ωΑ-Ω]\w{{0,3}}\s*[-=≈+*/^×·⋅−(]")
 
 
-def _plain_segments(md: str) -> list[tuple[int, str, bool]]:
-    """(position, latex, False) for relations written as plain text outside math delimiters, code and tables:
-    "A: 1681 = 41 * 41", "T(4) = 2", "f(x) - x^2 = (x^2 + 1) - x^2 = 1". Only runs made of numbers, one-letter
-    symbols, short function applications and operators count, so prose is never read as mathematics."""
+def _with_the_unit_behind(body: str, behind: str) -> str:
+    r"""A formula with the unit that the text writes behind it: "F = 10" of "$F = 10$ kN" is "F = 10\ \text{kN}". Only for a value,
+    so that the letters of "$F = m a$ N" stay what they are."""
+    value = re.split(r"=|\\approx(?![A-Za-z])|\\simeq(?![A-Za-z])|≈", body)
+    if len(value) < 2 or not re.search(r"[\d})]\s*$", body) or not re.search(r"\d", value[-1]) or re.search(r"[A-Za-z]", re.sub(r"\\[A-Za-z]+", "", value[-1])):
+        return body
+    unit, _end = unit_behind(re.sub(r"^\s*(?:\$+|\\[)\]])", "", behind))
+    if re.match(r"\s*(?:\$+|\\[)\]])\s*°(?!\s?[CF]\b|[\w/])", behind):
+        return body + r"^\circ"
+    return body if not unit else body + (r"\%" if unit == "%" else rf"\ \text{{{unit}}}")
+
+
+def _plain_runs(md: str) -> list[tuple[int, int, str]]:
+    """(start, end, latex) for relations written as plain text outside math delimiters, code and tables:
+    "A: 1681 = 41 * 41", "T(4) = 2", "S = √3 × 400 × 25 = 17,320 VA". Only runs made of numbers, one-letter symbols, short
+    function applications and operators count, so prose is never read as mathematics. A run that is cut out of a longer
+    formula is left out: "3 m v^2 = 27" does not say that v^2 is 27."""
     masked = _CODE_RE.sub(lambda m: " " * len(m.group(0)), md)
     masked = _SEG_RE.sub(lambda m: " " * len(m.group(0)), masked)
     masked = re.sub(r"(?m)^\s*\|.*$", lambda m: " " * len(m.group(0)), masked)
-    out: list[tuple[int, str, bool]] = []
+    out: list[tuple[int, int, str]] = []
     for m in _PLAIN_RUN_RE.finditer(masked):
         body = m.group(0).strip()
         if not re.search(r"\d|[A-Za-z]\w{0,2}\s*\(", body):
@@ -806,11 +921,40 @@ def _plain_segments(md: str) -> list[tuple[int, str, bool]]:
         # Only computations count: an operator or a function application after the first "=" ("1681 = 41 * 41",
         # "T(4) = 2"). A bare "N = 102" in prose is a label or a count, never a binding the checker should hold.
         sides = re.split(r"=|≈", body)
-        if not any(re.search(r"[-+*/^×·−]|[A-Za-z]\w{0,2}\s*\(", s.strip().lstrip("-−")) for s in sides):
+        if not any(re.search(rf"[-+*/^×·⋅÷−√π½¼¾{_RAISED}]|{_TIMES_X}|[A-Za-z]\w{{0,2}}\s*\(", s.strip().lstrip("-−")) for s in sides):
             continue
-        latex = body.replace("×", r" \cdot ").replace("·", r" \cdot ").replace("−", "-").replace("**", "^").replace("≈", r" \approx ")
-        out.append((m.start(), latex, False))
+        run = m.end() - len(m.group(0).lstrip())
+        start, end = run, run + len(body)
+        before = re.sub(r"^\s*(?:>\s*)*(?:(?:[-*+•–]|\d+[.)])\s+)?(?:\*\*)?", "", masked[masked.rfind("\n", 0, start) + 1:start])
+        dash = re.match(r"[-−]\s+", body)
+        if dash and not re.search(r"[=≈(]\s*$", before):  # the dash of a bullet or of the sentence is no sign
+            start, before = start + dash.end(), ""
+        after = masked[end:end + 40].split("\n")[0]
+        unit, used = unit_behind(after) if re.search(rf"[\d)π{_RAISED}]$", body) else ("", 0)
+        # What is left of a chain when its first or last side is only a piece of a formula.
+        if _CUT_BEFORE_RE.search(before):
+            start = run + re.search(r"[=≈]\s*", body).end()  # type: ignore[union-attr]
+        if (_CUT_AFTER_RE.match(after) and not unit) or re.match(r"\s*(?:\*(?!\*)|\*\*\s?[\w(]|[+/^×·⋅÷]|[-−]\s?[\d(]|x\s\d)", after[used:]):
+            end = run + re.search(r"\s*[=≈][^=≈]*$", body).start()  # type: ignore[union-attr]
+        body = masked[start:end]
+        if not re.search(r"[=≈]", body) or not re.search(rf"[-+*/^×·⋅÷−√π½¼¾{_RAISED}x(]", body):
+            continue
+        latex = re.sub(_TIMES_X, r" \\cdot ", body)
+        if latex != body and re.search(r"(?<![A-Za-z])x(?![A-Za-z])", latex):
+            continue  # "2 x (3 + x)": the letter is a variable too
+        latex = re.sub(rf"(?:√|(?<![A-Za-z])sqrt)\s?({_PLAIN_NUMBER})", r"\\sqrt{\1}", latex)
+        latex = re.sub(r"(?<=\d)[eE]([-+]?\d+)", r" \\cdot 10^{\1}", latex)
+        latex = re.sub(rf"(⁻?)([{_RAISED}]+)", lambda p: f"^{{{p[0].translate(_SUP)}}}", latex)
+        latex = re.sub(r"(?<![A-Za-z\\])pi(?![A-Za-z(])", r"\\pi ", latex)
+        for sign, tex in _PLAIN_LATEX:
+            latex = latex.replace(sign, tex)
+        out.append((start, end, latex))
     return out
+
+
+def _plain_segments(md: str) -> list[tuple[int, str, bool]]:
+    """(position, latex, False) for the relations of `_plain_runs`."""
+    return [(start, latex, False) for start, _end, latex in _plain_runs(md)]
 
 
 def _table_rows(md: str) -> list[tuple[int, list[str], list[str], str]]:
@@ -1241,13 +1385,50 @@ def _grouped_divisor(tokens: list[Tok]) -> list[Tok]:
     return out if found else []
 
 
-def _rounded_integer(t: _Term, other: _Term) -> bool:
-    """Whether a whole number of three digits or more is a rounded result: "43.3(5.16) = 223", "pi^2 (4 x 10^4) N = 395 kN".
-    Between whole numbers without a unit it is exact."""
-    if t.ulp is not None or not t.integer_literal or other.ulp is not None or other.integer_literal:
-        return False
+def _is_whole(value: complex) -> bool:
+    return abs(value.imag) < 1e-12 and abs(value.real - round(value.real)) <= 1e-9 * max(1.0, abs(value.real))
+
+
+def _whole_rounding(t: _Term, other: _Term, value: complex, exact: complex, rel: str, physical: bool) -> tuple[float, str]:
+    """How far a whole number may be from the result that it is the rounding of, and whether that is right (PASSED) or too coarse to
+    say (INCONCLUSIVE): "43.3(5.16) = 223", "12/0.35 = 34 ohm", "400 x 37.2 = 14900 J", "393484 J = 393 kJ". (0, "") where a whole
+    number is exact: between whole numbers without a unit. `value`: that of `t`, `exact`: that of the other side."""
+    digits = next((tok.value for tok in t.source if tok.kind == "num"), "") or t.text
+    if t.ulp is not None or not t.integer_literal or not digits.isdigit() or not int(digits) or not value.real or not exact.real:
+        return 0.0, ""
+    unit = abs(value.real) / int(digits)  # one of the last place that is printed, in the unit of the comparison
+    result, off = abs(exact.real) / unit, abs(exact.real - value.real) / unit
+    stated_unit, has_decimals = bool(t.unit or t.size or t.cut), other.ulp is not None or bool(other.decimals)
+    whole = _is_whole(complex(result))
+    if other.integer_literal:
+        rounded = bool(t.unit and other.unit) and not whole  # "393484 J = 393 kJ", but not "1150 W = 1200 W"
+    else:
+        # "\\sqrt{10001} = 100" takes the root of 10000; a number that ends in zeros shows no digits that were worked out.
+        worked_out = physical and not whole and _digits(digits.rstrip("0")) >= 3
+        rounded = has_decimals or worked_out or (stated_unit and (not whole or rel == "approx"))
+    if not rounded:
+        return 0.0, ""
+    # The zeros at the end need not be digits of the result: 14900 for 14880.
+    zeros = len(digits) - len(digits.rstrip("0"))
+    place = next((k for k in range(zeros + 1) if off <= 0.5 * 10**k), None)
+    if place is None:
+        return 0.5 * unit, PASSED
+    shown = len(digits) - place
+    # "20,000 N = 21.0 kN": 21.0 is not what 20,000 was worked out from.
+    if place and (off > 0.05 * result or (shown < 2 and (other.refs or other.ulp is not None))):
+        return 0.5 * unit, PASSED
+    exactly_half = math.isclose(off, 0.5 * 10**place) and result > int(digits)  # 10 for 10.5
+    sure = off <= 0.05 * result and not exactly_half and (shown > 1 or not place or rel == "approx")
+    if not sure and (off > 0.125 * result or other.integer_literal):
+        return 0.0, ""
+    return 0.5 * 10**place * unit, PASSED if sure else INCONCLUSIVE
+
+
+def _cut_off(t: _Term, value: complex, exact: complex) -> int:
+    """2 for a long whole number whose decimals were cut off ("17320" for 17320.51), which is allowed the last place as a decimal
+    is; else 1."""
     digits = next((tok.value for tok in t.source if tok.kind == "num"), "")
-    return _digits(digits) >= 3 and bool(other.decimals or t.unit or t.size)
+    return 2 if len(digits) >= 5 and abs(value) < abs(exact) else 1
 
 
 def _first_use(name: str, tokens: list[Tok]) -> int:
@@ -1256,14 +1437,29 @@ def _first_use(name: str, tokens: list[Tok]) -> int:
                  if t.kind in ("letter", "cmd", "word") and t.value and name.startswith(t.value)), len(tokens))
 
 
+_POWER_OF_TEN_RE = re.compile(r"10\s*\^\s*\{?\s*([-−]?)\s*(?:3|6|9|12)\s*\}?(?!\d)")
+
+
+def _written_in_base_units(a: _Term, b: _Term, lv: complex, rv: complex) -> bool:
+    """"60 x 10^3 (3600) = 216 kJ": the power of ten already turned kW into W. Values left in kW would make the stated
+    result larger than the calculation; one that is smaller has the wrong prefix. The same for 10^-3 the other way."""
+    if a.unit and b.unit:
+        return False
+    worked, stated, value, result = (b, a, rv, lv) if a.unit else (a, b, lv, rv)
+    signs = {bool(m.group(1)) for m in _POWER_OF_TEN_RE.finditer(worked.text)}
+    if worked.refs or not stated.unit or len(signs) != 1 or re.search(r"frac|/", worked.text):
+        return False  # in "5000 x 3000^3/(48 x 210000 x 8 x 10^6) = 1.67 mm" the 10^6 belongs to mm^4
+    return abs(result) > abs(value) if signs.pop() else abs(result) < abs(value)
+
+
 def _prefix_factor(lv: complex, rv: complex, tol: float) -> bool:
     """Whether two real values differ by a factor 10^(3k), k = +-1..+-3 (an SI prefix: milli, kilo, mega ...)."""
     if abs(lv.imag) > 1e-12 or abs(rv.imag) > 1e-12 or lv.real == 0 or rv.real == 0 or (lv.real > 0) != (rv.real > 0):
         return False
     ratio = abs(lv.real / rv.real)
-    for k in (3, 6, 9, -3, -6, -9):
+    for k in (3, 6, 9, 12, -3, -6, -9, -12):
         f = 10.0 ** k
-        if abs(lv.real - rv.real * f) <= max(tol * abs(f), 1e-9 * abs(lv.real)) or abs(ratio / f - 1.0) <= 5e-3:
+        if abs(ratio / f - 1.0) <= max(5e-3, tol / max(abs(lv.real), abs(rv.real))):  # `tol` belongs to the larger side
             return True
     return False
 
@@ -1318,6 +1514,7 @@ class _Term:
     converted: bool = False  # `expr` is the number of `size`: the parser cannot read this term without its units
     source: list[Tok] = field(default_factory=list)  # the tokens it was read from
     celsius: bool = False  # the number is in degrees Celsius, or a value worked out from one that is
+    cut: str = ""  # the unit behind the number that ended the statement ("1500 rpm")
 
 
 # The letter i as a quantity, mostly a current: its rate, its course in time, or a value it has. "i^2 = -1" is none of these.
@@ -1326,8 +1523,20 @@ _I_IS_A_QUANTITY = re.compile(
     r"(?<![A-Za-z\\])(?:di/dt|i\s*\(\s*(?:t|0)\s*\)|i\s*(?:=|\\approx)\s*-?\d)")
 
 
+# "At $t = 3$ s: $v = ..." and "With $r = 2$ m, $A = ..." at the start of a sentence: what a value was worked out for.
+_WORKED_OUT_FOR_RE = re.compile(
+    r"(?:^|[.;:!?\n]|[-*•])[ \t*]*(?P<cue>At|With)\s+\$*\s*(?:(?P<name>\\?[A-Za-z]+(?:_\{?\w+\}?)?)\s*=\s*(?P<value>[-−]?\d+(?:\.\d+)?)"
+    r"[^=.;:\n]{0,24}[,:][ \t*]*)?\$*\s*$")
+
+
 # A heading about one moment or stage: "the speed at t = 1.0 s", "after 600 s", "the final steady state".
 _NAMES_A_MOMENT = re.compile(r"(?i)(?<![A-Za-z])t\s*=\s*\d|\b(?:after|at)\s+[\d.]+\s*(?:ms|s|min|h|days?|years?)\b|\b(?:final|initial|steady|peak|starting)\b")
+
+
+_METER, _SECOND, _KILOGRAM = (sp.Symbol(DIMENSION + name, positive=True) for name in ("meter", "second", "kilogram"))
+# Units of a mass that stand for its weight beside a quantity of these dimensions, and what one is of the unit of a mass.
+_EVERYDAY_UNITS = (("g", _METER / _SECOND**2, 9806.65), ("kg/cm^2", _KILOGRAM / (_METER * _SECOND**2), 9.80665))
+_PREFIXES = {"k": 1e3, "M": 1e6, "G": 1e9, "T": 1e12, "m": 1e-3, "µ": 1e-6, "μ": 1e-6, "u": 1e-6, "n": 1e-9, "p": 1e-12, "f": 1e-15}
 
 
 class _Auditor:
@@ -1378,6 +1587,8 @@ class _Auditor:
         self.functions = functions
         self.names: frozenset[str] = frozenset()  # quantities with a name of several letters (NTU, Re)
         self.converted: set[str] = set()  # symbols bound to the number of a value in base units
+        self.given_exactly: set[str] = set()  # symbols whose value the answer states without a calculation ("I = 10 A")
+        self.in_kilowatts: set[str] = set()  # symbols stated in kW, which are bound in watts
         # Numbers the question states, and what the answer put in for symbols it never gives a value itself. Kept apart
         # from the bound values: they can confirm an equation, never contradict one.
         self.physical = _physical_question(query)
@@ -1388,12 +1599,23 @@ class _Auditor:
         self.changing: set[str] = set()  # names whose value differs from one instant to the next (moments.py)
         self.instants: dict[str, float | None] = {}  # the time at which the bound value of such a name holds
         self.starts: dict[tuple[str, str, str], tuple[float, float, str]] = {}  # x(0): value, last printed place, text
+        self.printed: dict[str, str] = {}  # the bound value of a symbol as the answer wrote it
+        self.worked_out_for: dict[str, tuple[str, str, str]] = {}  # ("At", "t", "2") of "At t = 2 s: v = 19.6 m/s"
+        self.either: dict[str, tuple[sp.Expr, sp.Expr]] = {}  # "W = 9.81 m": the value in metres, and the one with m as a name
+        self.picked: set[str] = set()  # symbols whose bound value is a choice ("choose the standard size d = 40 mm")
+        self.other_values: dict[str, list[_Term]] = {}  # what a symbol stood for before a choice or in another case
+        self.bound_in: dict[str, int] = {}  # the number of the case in which a symbol was bound
+        self.bound_in_known: dict[str, int] = {}  # and that of the known case
+        # What a symbol stands for in the parts of the answer: the number of the case and the value of (a), for a summary.
+        self.of_part: dict[tuple[str, str], tuple[int, _Term]] = {}
         self.claims: list[MathClaim] = []
         self.definitions: list[MathClaim] = []
         self.seen_claims: set[tuple[str, str, str, str]] = set()
         # (claim, link index, a, b, relation, heading, symbols unknown when it was deferred)
         self.pending: list[tuple[MathClaim, int, _Term, _Term, str, str, frozenset[str]]] = []
         self.failed_unless_solved: dict[tuple[str, int], str] = {}  # what a pending equation that failed is guilty of
+        self.case = self.known_case = 0  # the number of the case of the statement at hand
+        self.part = ""  # and the label of its part
         self._n = 0
 
     # -- parsing --------------------------------------------------------------------------------------------------------
@@ -1441,10 +1663,10 @@ class _Auditor:
         except Exception:  # noqa: BLE001 - not a value with units
             return None, []
 
-    def _written_term(self, toks: list[Tok]) -> _Term:
-        stripped, unit = _strip_unit(toks)
+    def _written_term(self, toks: list[Tok], letters_are_names: bool = False) -> _Term:
+        stripped, unit = _strip_unit(toks, self.names)
         variables = self.unknowns | {canonical_name(str(self.env.var))}
-        if unit and set(re.findall(r"[A-Za-z]+", unit)) & variables:
+        if unit and (letters_are_names or set(re.findall(r"[A-Za-z]+", unit)) & variables):
             # The "unit" letter is a variable of this problem: in "4s - 3 = 0" with s the variable it is not seconds
             # (a unit reading made it "4 s^-3" and failed a correct step, found live in T42). A real unit stays a unit.
             unit = ""
@@ -1493,7 +1715,7 @@ class _Auditor:
 
             try:
                 normal_unit = unit.replace("\\cdot", "*").replace("·", "*").replace("{", "").replace("}", "")
-                normal_unit = normal_unit.replace("Ω", "ohm").replace("μ", "u").replace("µ", "u")
+                normal_unit = pint_text(normal_unit).replace("Ω", "ohm").replace("μ", "u").replace("µ", "u")
                 factor = sp.Rational(str(get_unit_registry().Quantity(1, normal_unit).to_base_units().magnitude))
                 term.expr *= factor
                 if term.log10_expr is not None:
@@ -1504,6 +1726,53 @@ class _Auditor:
             except Exception:  # an unrecognised or offset unit cannot justify a mathematical contradiction
                 return replace(term, expr=None, error=f"unit conversion not supported: {unit}")
         return term
+
+    def _with_letters_as_names(self, t: _Term, other: _Term | None = None) -> _Term | None:
+        """"W = 9.81 m = 49.05 N": the letter behind the number is the mass, not metres. The other reading of a term whose unit
+        is written in italics, None where there is none or where `other` has a unit of the same kind ("3 m = 300 cm")."""
+        if not t.unit or not t.source or t.source[-1].kind != "letter":
+            return None
+        kinds = [u and dimensions(u) for u in (unit_expr(t.unit), unit_expr(other.unit or other.cut) if other else None)]
+        if all(kinds) and kinds[0][1] == kinds[1][1]:  # type: ignore[index]
+            return None
+        read = self._written_term(t.source, letters_are_names=True)
+        return replace(read, source=t.source) if read.expr is not None and read.expr.free_symbols else None
+
+    def _in_the_other_reading(self, a: _Term, b: _Term, rel: str) -> tuple[_Term, _Term, str, str] | None:
+        """A relation that fails with "9.81 m" as metres, read with m as a name: (left, right, verdict, reason)."""
+        named = self._with_letters_as_names(a, b), self._with_letters_as_names(b, a)
+        for left, right in ((named[0], b), (a, named[1]), named):
+            if left is None or right is None or (left is a and right is b):
+                continue
+            status, detail = self.compare(left, right, rel)
+            if status == PASSED:
+                return left, right, status, detail
+            held = self._with_given_values(left, right, rel)
+            if held:
+                return left, right, PASSED, f"with {held}"
+            missing = sorted(self._unknowns(left, right))
+            if len(missing) == 1 and any(is_given(missing[0], Printed(s.value, s.bare, 0.0), self.stated)
+                                         and self._holds_with(left, right, rel, {missing[0]: sp.Rational(repr(s.value))}) for s in self.stated):
+                return left, right, INCONCLUSIVE, f"it holds with a value of the question for {missing[0]}, which the answer does not state"
+            if missing:  # "... = 49.05 N with m = 5 kg": the value may still come
+                return left, right, "equation", "a letter may be a unit or a name"
+        return None
+
+    def _in_the_other_value(self, a: _Term, b: _Term, rel: str, head: tuple[str, str, tuple[sp.Symbol, ...]] | None) -> bool:
+        """"$W = 9.81 m$. So $W = 49.05$ N": whether a relation holds with W = 9.81 times the mass, and W is that then."""
+        used = {canonical_name(s.name) for t in (a, b) if t.expr is not None for s in t.expr.free_symbols}
+        for c in (used | ({canonical_name(head[1])} if head else set())) & set(self.either):
+            before = self.env.values.get(c)
+            if before != self.either[c][0]:
+                continue  # it has another value by now
+            self.env.values[c] = self.either[c][1]
+            left = replace(a, expr=self.either[c][1]) if head and canonical_name(head[1]) == c else a
+            if self.compare(left, b, rel)[0] == PASSED:
+                del self.either[c]
+                self.env.quantities.pop(c, None)
+                return True
+            self.env.values[c] = before
+        return False
 
     def _term_in(self, toks: list[Tok], ctx: ParseContext, text: str, ulp: float | None) -> _Term:
         try:
@@ -1558,8 +1827,13 @@ class _Auditor:
         printed = [t.ulp for t in (a, b) if t.ulp is not None]
         if rel == "approx":
             printed += [_half_a_unit(t, v) for t, v in ((a, lv), (b, rv)) if t.ulp is None and t.integer_literal]
-        else:
-            printed += [_half_a_unit(t, v) for t, v, other in ((a, lv, b), (b, rv, a)) if _rounded_integer(t, other)]
+        for t, v, other, ov in ((a, lv, b, rv), (b, rv, a, lv)):
+            room, verdict = _whole_rounding(t, other, v, ov, rel, self.physical)
+            if verdict == PASSED:
+                printed.append(room * _cut_off(t, v, ov))
+        # "0.647 = 65%" is rounded to the nearest per cent, whatever the sign between them.
+        printed += [_half_a_unit(t, v) for t, v, other in ((a, lv, b), (b, rv, a))
+                    if _is_whole_percentage(t.source) and not _is_whole_percentage(other.source)]
         size = max(1.0, scale) if lv == 0 or rv == 0 else scale  # a result of zero has no size of its own
         floor = (1e-6 if integral else 1e-9) * size
         coef_abs, coef_rel = self._number_rounding(a, b, integral)
@@ -1603,7 +1877,7 @@ class _Auditor:
             total += abs(value - base)
         return total
 
-    def _maybe_rounded(self, a: _Term, b: _Term, integral: bool) -> float:
+    def _maybe_rounded(self, a: _Term, b: _Term, integral: bool, rel: str = "eq") -> float:
         """What else rounding could explain, too much to confirm anything with: a decimal of a single digit ("0.003"
         for 0.0026), and a whole number printed for a value worked out from rounded decimals ("= 245" for 244.8)."""
         if integral:
@@ -1618,9 +1892,19 @@ class _Auditor:
                     if tok.kind == "num" and "." in tok.value and _digits(tok.value) >= 4 and i not in _rounded_decimals(t.source)}
             if t.ulp is None and long:
                 more += self._moved_by(t, long) or 0.0
+            value, exact = (self._number_of(x.source) if t.integer_literal and x.source else None for x in (t, other))
+            room, verdict = _whole_rounding(t, other, value, exact, rel, self.physical) if value and exact else (0.0, "")
+            if verdict == INCONCLUSIVE:
+                more += room
             whole = t.integer_literal and (_rounded_decimals(other.source) or (other.decimals and (t.unit or t.size)))
-            value = self._number_of(t.source) if whole else None
-            if value is not None:
+            if verdict == PASSED:
+                whole = False  # its rounding is allowed already: "43.3(5.16) = 224" is 223.4
+            elif t.integer_literal and not whole and exact is not None and not (self.physical and verdict == PASSED):
+                # "1500 x 12/230 = 78 turns" for 78.26. What is all but a whole number is not rounded, but wrong, unless it was
+                # worked out from a value stated before: "omega/(2 pi) = 50 Hz" with omega = 314.
+                free = other.expr is not None and bool(other.expr.free_symbols)
+                whole = abs(exact.imag) < 1e-12 and not _is_whole(exact) and (free or abs(exact.real - round(exact.real)) > 0.05)
+            if whole and value is not None:
                 more += min(_half_a_unit(t, value), 5e-3 * abs(value))
         return more
 
@@ -1662,8 +1946,7 @@ class _Auditor:
         quadrature = 1e-6 * max(1.0, size) if integral else 0.0
         return coef_abs + inherited + quadrature + max(coef_rel, inherited_rel) * size
 
-    @staticmethod
-    def _misrounded(a: _Term, b: _Term, lv: complex, rv: complex, tol: float) -> bool:
+    def _misrounded(self, a: _Term, b: _Term, lv: complex, rv: complex, tol: float) -> bool:
         """A printed literal on one side within one unit of its last place of the computed other side, yet neither its
         rounding (within half a unit) nor its truncation (toward zero, under one unit): "arctan(196/99) ~ 1.2" for
         1.10308, whose rounding and truncation are both 1.1."""
@@ -1673,7 +1956,12 @@ class _Auditor:
         other = b if lit is a else a
         # Only against a closed numeric expression (arctan(196/99), sqrt(3)): a symbol or function may carry the
         # rounding of values stated earlier ("P" from a rounded X), and the writer rightly rounds the exact value.
-        if other.expr is None or other.expr.free_symbols or other.refs or other.decimals:
+        if other.expr is None or other.refs or any(canonical_name(s.name) not in {*self.given_exactly, *self.env.params}
+                                                   for s in other.expr.free_symbols):  # type: ignore[attr-defined]
+            return False
+        # One unit of a single digit is up to the whole value, more than the rounding of the decimals put in: 0.1 is not 0.2.
+        if (other.decimals or other.expr.free_symbols) and (
+                not lit.source or sum(_digits(t.value) for t in lit.source[:1] if t.kind == "num") != 1):
             return False
         if abs(printed.imag) > 1e-12 or abs(true.imag) > 1e-12:
             return False
@@ -1726,6 +2014,7 @@ class _Auditor:
         status, detail = self._compare(a, b, rel)
         if rel in ("eq", "approx"):
             status, detail = self._compare_sizes(a, b, rel, status, detail)
+            status, detail = self._with_the_units_of_the_values(a, b, rel, status, detail)
         if status == FAILED:
             status, detail = self._other_scale(a, b, rel, detail)
         if status == FAILED and rel in ("eq", "approx"):
@@ -1741,6 +2030,84 @@ class _Auditor:
             holds = "base 10, not base e" if alt_status == PASSED else "base e, not base 10"
             return INCONCLUSIVE, rf"\log without a base: holds for {holds}"
         return status, detail
+
+    def _with_the_units_of_the_values(self, a: _Term, b: _Term, rel: str, status: str, detail: str) -> tuple[str, str]:
+        """A relation with symbols stated in km/h, L/min, bar or rpm, whose bare numbers are bound. It holds when it does with
+        the values in base units ("E = m v^2/2 = 240 kJ" with v = 72 km/h), and one that holds only with the bare numbers
+        and has no conversion of its own ("= 3110 kJ") is left open."""
+        if status not in (PASSED, FAILED, INCONCLUSIVE) or a.refs or b.refs or a.expr is None or b.expr is None:
+            return status, detail
+        symbols = {canonical_name(s.name) for t in (a, b) for s in t.expr.free_symbols}  # type: ignore[union-attr]
+        numbers = [t.value for side in (a, b) if side.expr.free_symbols for t in side.source if t.kind == "num"]  # type: ignore[union-attr]
+        if not symbols:
+            return status, detail
+        if status == INCONCLUSIVE and {"9550", "9549"} & set(numbers) and self._for_kilowatts(a, b, rel, symbols):
+            return PASSED, ""
+        in_base: dict[str, float] = {}
+        turns: dict[str, float] = {}  # "P/(2 pi n)": n in turns a second
+        for c in symbols:
+            stated, bound = self._quantity(c), self.env.values.get(c)
+            if stated is not None and bound is not None and not math.isclose(stated.base, float(bound), rel_tol=1e-9):
+                in_base[c] = stated.base
+                turns[c] = stated.base / (2 * math.pi) if stated.unit.lower() in ("rpm", "rev/min", "r/min") else stated.base
+        plain_numbers = all(n.isdigit() and int(n) < 30 for n in numbers)
+        if status == FAILED and not plain_numbers and self._holds_as_printed(a, b, rel, symbols):
+            if {"1240", "1239.8", "1239.84"} & set(numbers):
+                return PASSED, ""  # "1240/E = 620 nm" with E = 2 eV
+            return INCONCLUSIVE, "holds for the numbers as they are printed; the units of the constant in the formula are not stated"
+        # "2 pi n/60" converts by itself, and "1000 g h" may.
+        if not (in_base or any(t.cut and t.size is not None for t in (a, b))) or {
+                "3.6", "9.55", "30", "60", "600", "1000", "3600", "9549", "9550", "60000", "1000000"} & set(numbers):
+            return status, detail
+        sides = [replace(t, expr=t.size[0], ulp=None if t.ulp is None else t.ulp * abs(float(t.size[0] / t.expr)), unit=t.cut)
+                 if t.cut and t.size is not None and t.expr.is_number and t.expr else t for t in (a, b)]  # type: ignore[union-attr]
+        held = [self._compare_with(*sides, rel, values)[0] for values in ([in_base] if turns == in_base else [in_base, turns])]
+        if PASSED in held:
+            return PASSED, ""
+        if status == INCONCLUSIVE and set(held) == {FAILED} and plain_numbers and all(map(self._quantity, symbols)) and any(
+                t.unit for t in sides if t.expr.is_number):  # type: ignore[union-attr]
+            return self._compare_with(*sides, rel, in_base)  # every value has its unit, so that nothing is left open
+        if status == FAILED and INCONCLUSIVE in held:
+            return INCONCLUSIVE, "the two sides differ by a unit-prefix factor (a unit conversion)"
+        if status == PASSED and in_base and plain_numbers and any(t.unit for t in (a, b) if not t.expr.free_symbols):  # type: ignore[union-attr]
+            units = ", ".join(sorted({q.unit for c in in_base if (q := self._quantity(c)) is not None}))
+            return INCONCLUSIVE, f"holds only when the number of a value stated in {units} is put in without a conversion"
+        return status, detail
+
+    def _compare_with(self, a: _Term, b: _Term, rel: str, values: dict[str, float]) -> tuple[str, str]:
+        """`_compare` with other values of some bound symbols."""
+        before, places = dict(self.env.values), dict(self.env.ulps)
+        try:
+            for c, value in values.items():
+                if c in places and before[c]:
+                    self.env.ulps[c] = places[c] * abs(value / float(before[c]))
+                self.env.values[c] = sp.Rational(repr(value))
+            return self._compare(a, b, rel)
+        finally:
+            for bound, old in ((self.env.values, before), (self.env.ulps, places)):
+                bound.clear()
+                bound.update(old)
+
+    def _holds_as_printed(self, a: _Term, b: _Term, rel: str, symbols: set[str]) -> bool:
+        """Whether a relation holds with the numbers that the answer printed, before their units were converted."""
+        printed = {c: q.base / size for c in symbols if (q := self._quantity(c)) is not None and (size := factor(q.unit))}
+        sides = [replace(t, expr=t.expr / sp.Rational(repr(size)), ulp=None if t.ulp is None else t.ulp / size, unit="")
+                 if t.unit and t.expr is not None and t.expr.is_number and (size := factor(t.unit)) else t for t in (a, b)]
+        return bool(printed) and self._compare_with(*sides, rel, printed)[0] == PASSED
+
+    def _for_kilowatts(self, a: _Term, b: _Term, rel: str, symbols: set[str]) -> bool:
+        """"T = 9550 P/n" and "P = T n/9550" are written for the power in kW; values in kW are bound in watts."""
+        powers = {c: float(self.env.values[c]) / 1000 for c in symbols & self.in_kilowatts if c in self.env.values}
+        if powers:
+            return self._compare_with(a, b, rel, powers)[0] == PASSED
+        a, b = (b, a) if a.unit == "kW" else (a, b)
+        return b.unit == "kW" and a.expr is not None and self._compare(replace(a, expr=1000 * a.expr), b, rel)[0] == PASSED
+
+    @staticmethod
+    def _is_the_printed_value(a: _Term, b: _Term, lv: complex, rv: complex) -> bool:
+        """"d >= 37.1 mm" after d = 37.067 mm was printed as 37.1 mm: the bound is the value itself."""
+        name, number = (a, b) if isinstance(a.expr, sp.Symbol) else (b, a)
+        return isinstance(name.expr, sp.Symbol) and number.ulp is not None and abs(lv - rv) <= 0.5 * number.ulp * 1.000001
 
     def _other_scale(self, a: _Term, b: _Term, rel: str, detail: str) -> tuple[str, str]:
         """A third look at a relation that failed with "°C" read as a kelvin: the same temperature on both scales holds,
@@ -1904,6 +2271,9 @@ class _Auditor:
         """A second look at a relation that did not hold, or could not be checked, as plain numbers. Two values with
         units are compared as quantities. A term that was converted to base units contradicts nothing whose unit is not
         stated: "(2 ft)(3 ft) = 6" leaves out the unit, it is not wrong."""
+        turned = self._turns(a, b) if rel in ("eq", "approx") else None
+        if turned is not None:
+            return turned
         restated = rel == "approx" and a.ulp is not None and b.ulp is not None  # "251.267 fm ≈ 251.271": nothing is worked out
         if a.size is not None and b.size is not None and sp.simplify(a.size[1] / b.size[1]) == 1:
             left, right = float(a.size[0]), float(b.size[0])
@@ -1916,7 +2286,7 @@ class _Auditor:
             rounding = None if restated else self._rounding_of_sizes(a, b)
             if rounding is not None and abs(left - right) <= printed + rounding:
                 return PASSED, ""
-            if abs(left - right) <= (5e-3 * largest if rounding is None else printed + rounding + self._maybe_rounded(a, b, False)):
+            if abs(left - right) <= (5e-3 * largest if rounding is None else printed + rounding + self._maybe_rounded(a, b, False, rel)):
                 return INCONCLUSIVE, "the two quantities differ by less than 0.5%"  # could be rounding, or a unit's own size
             return FAILED, f"{_short(a.text)} is {_fmt(a.size[0])}, {_short(b.text)} is {_fmt(b.size[0])} in base units"
         if status == PASSED:
@@ -1944,6 +2314,36 @@ class _Auditor:
             if rel in ("eq", "approx") and self._states_unlike_units(a, b):
                 return FAILED, f"{_short(a.text)} and {_short(b.text)} have different units"  # and not "100 is not 1"
         return status, detail
+
+    def _unit_of(self, t: _Term) -> str:
+        return t.cut or (self._written_unit(t) if t.unit != "base units" else self._written_unit(replace(t, unit="")))
+
+    def _turns(self, a: _Term, b: _Term) -> tuple[str, str] | None:
+        """The verdict on two plain values that only an everyday reading of a unit makes comparable: "5 rad/s = 0.796 Hz", where
+        one turn is 2 pi radians, and "49 m/s^2 = 5.0 g". None for anything else, a formula with its own 2 pi included."""
+        units = self._unit_of(a), self._unit_of(b)
+        sizes = [t.size[0] if t.size is not None else t.expr if t.unit == "g" else None for t in (a, b)]
+        if any(size is None or not size.is_number or not size or t.source[:1] == [] or t.source[0].kind != "num"
+               or any(k.kind not in ("num", "word") and k.value not in ("^", "{", "}", "-", "g") for k in t.source[1:])
+               for t, size in zip((a, b), sizes, strict=True)):
+            return None
+        factors = cycles_in_radians(*units)
+        for i, other in ((0, b), (1, a)):
+            for unit, dims, by in _EVERYDAY_UNITS:
+                if units[i].replace(" ", "") == unit and other.size is not None and other.size[1] == dims:
+                    factors = (by, 1.0) if i == 0 else (1.0, by)
+        if factors == (1.0, 1.0):
+            return None
+        values, places = [], []
+        for t, size, by in zip((a, b), sizes, factors, strict=True):
+            printed = t.source[0].value
+            values.append(float(size) * by)  # type: ignore[arg-type]
+            place = 10.0 ** -len(printed.partition(".")[2]) if "." in printed else 0.5
+            places.append(abs(values[-1]) * place / float(printed) if float(printed) else 0.0)
+        if abs(values[0] - values[1]) <= max(places):
+            return PASSED, ""
+        number = values[0] / values[1] * float(b.source[0].value)
+        return FAILED, f"{a.source[0].value} {units[0]} is {number:.5g} {units[1]}, not {b.source[0].value} {units[1]}"
 
     @staticmethod
     def _states_unlike_units(a: _Term, b: _Term) -> bool:
@@ -2133,7 +2533,7 @@ class _Auditor:
                 slack = self._computed_slack(a, b, max(abs(lv), abs(rv)), integral, self._inherited_abs(a, b, lv - rv),
                                              extra_rel, numbers=True)
                 verdict = _order(lv.real, rv.real, rel, slack, scale)
-                if verdict == PASSED:
+                if verdict == PASSED or (verdict == FAILED and rel in ("le", "ge") and self._is_the_printed_value(a, b, lv, rv)):
                     return PASSED, ""
                 if verdict == INCONCLUSIVE:
                     return INCONCLUSIVE, (f"{_fmt(lv)} and {_fmt(rv)} differ by less than the rounding of the values they "
@@ -2143,10 +2543,10 @@ class _Auditor:
 
             if abs(lv - rv) <= tol and not self._misrounded(a, b, lv, rv, tol):
                 return PASSED, ""
-            if tol < abs(lv - rv) <= tol + self._maybe_rounded(a, b, integral):
+            if tol < abs(lv - rv) <= tol + self._maybe_rounded(a, b, integral, rel):
                 return INCONCLUSIVE, "the two sides differ by less than the rounding of a number they were computed from"
             implied_unit = (bool(a.unit) != bool(b.unit)) or (not a.unit and not b.unit and self._bound_with_units(a, b))
-            if implied_unit and _prefix_factor(lv, rv, tol):
+            if implied_unit and _prefix_factor(lv, rv, tol) and not _written_in_base_units(a, b, lv, rv):
                 # "17 x 16 + 8 = 280 ms" (280 ms read as 0.28 s) or "m1 m2/(m1 + m2) = 1/15 kg" with masses given in
                 # grams: the two sides are the same quantity in units a power of 1000 apart, which the unitless side
                 # does not state. Not checkable as written, never a contradiction. Two sides that both state their
@@ -2439,6 +2839,7 @@ class _Auditor:
         return INCONCLUSIVE, "quantified assertion could not be decided"
 
     def statement(self, st: _Statement) -> None:
+        self.case, self.known_case, self.part = st.case, st.known_case, st.part
         if _POINT_LABEL_RE.match(st.text or ""):
             # "B = (0.909, 0.6146)": the answer moves to another labelled point. What was bound for the previous point
             # (its D, f_xx, ...) does not hold here.
@@ -2482,6 +2883,9 @@ class _Auditor:
         cut = unit_expr(st.unit) if st.unit and terms[-1].size is None and not terms[-1].unit else None
         if cut is not None and terms[-1].expr is not None and terms[-1].expr.is_number:
             terms[-1].size = dimensions(terms[-1].expr * cut)  # "= 148.12 kWh": the unit ended the statement
+            terms[-1].cut = st.unit
+        elif st.word and not terms[-1].unit and unit_behind(st.word.strip())[0]:
+            terms[-1].cut = st.word.strip()  # "= 17 dB": no unit to calculate with
         if rels and rels[0] in ("eq", "approx") and terms[0].expr is not None and terms[0].expr == self.env.var:
             return  # "t = 0" says where the next statements are evaluated; it is not a claim
         if rels and rels[0] in ("eq", "approx") and isinstance(terms[0].expr, sp.Symbol) and canonical_name(terms[0].expr.name) in self.unknowns:
@@ -2530,6 +2934,19 @@ class _Auditor:
                 head = None
         if head and head[0] == "function" and canonical_name(head[1]) in self.env.defined:
             head = None  # "T(n) = n/2" restates a branch of the question's definition: checked, never re-bound
+        first = head or (self._definable(terms[0]) if rels[0] in ("eq", "approx") else None)
+        calculated = self._snapshot(first, terms[0]) if first and first[0] == "symbol" and self._is_bound(first) else None
+        chosen = self._chosen(first, terms, st) if first is not None else ""
+        head = first if chosen else head
+        summed_up = head is not None and not chosen and self._back_to_a_part(head, st)
+        maybe_a_case = False
+        if head and head[0] == "symbol" and self._is_bound(head) and not chosen and not summed_up and self._another_case(head, terms, st):
+            c_name = canonical_name(head[1])
+            maybe_a_case = self.bound_in_known.get(c_name, st.known_case) == st.known_case
+            self._keep_value(c_name)
+            self._open_case_scope(head[1])
+            if self.current_case not in self.cases:
+                self.current_case = None  # "Case A" ended here
         if head and head[0] == "symbol" and self._is_bound(head):
             c_name = canonical_name(head[1])
             is_case = c_name in self.case_scoped
@@ -2538,8 +2955,13 @@ class _Auditor:
                 case_changed = self.current_case is not None and bound_case != self.current_case
                 is_case_heading = bool(re.search(r"(?i)\b(?:case|example|item)\b", st.context or ""))
                 heading_changed = bool(st.context and self.env.bound_heading.get(c_name) and st.context != self.env.bound_heading.get(c_name))
+                named = bool(re.search(r"(?i)\b(?:for|when|if|with|at)\s+\$?\s*\\?[a-z]\w*(?:_\{?\w+\}?)?\s*=", st.lead))
                 has_case_cue = bool(re.search(r"(?i)\b(?:case|example|item)\s+[A-Za-z0-9]+\b|\b(?:for|when|if|let|consider)\b", st.lead + " " + st.around))
                 if case_changed or (heading_changed and is_case_heading) or has_case_cue:
+                    if (self.physical and not named and not case_changed and c_name not in self.given_exactly and len(terms) == 2
+                            and self._is_plain(terms[1]) and rels[0] in ("eq", "approx")
+                            and self.compare(self._snapshot(head, terms[0]), terms[1], rels[0])[0] == FAILED):
+                        maybe_a_case = True  # "F = 3 x 9.81 = 29.4 N. For equilibrium, F = 24.9 N."
                     is_case = True
                     self.case_scoped.add(c_name)
             if is_case:
@@ -2597,7 +3019,7 @@ class _Auditor:
                 # parameter value, not a restatement. Not comparable with the earlier value, and not rebound.
                 continue
             if (i == 1 and head and head[0] in ("symbol", "function") and rel in ("eq", "approx") and self._is_bound(head)
-                    and self._another_instant(head, st, b) and self.compare(self._snapshot(head, a), b, rel)[0] == FAILED):
+                    and (self._another_instant(head, st, b) or self._next_of_a_series(head, st)) and self.compare(self._snapshot(head, a), b, rel)[0] == FAILED):
                 # "stopping at y = 0 ... where the height is y = 25.218 m": y at two instants, not two claims on one value.
                 (self.env.values if head[0] == "symbol" else self.env.funcs).pop(canonical_name(head[1]), None)
                 defined = head
@@ -2613,16 +3035,36 @@ class _Auditor:
                 f"{_sentence_at(getattr(self, 'document', ''), claim.position)}"))
             quantified = self._quantified_compare(a, b, rel, st)
             status, detail = quantified if quantified is not None else self.compare(a, b, rel)
+            if status == FAILED and quantified is None and rel in ("eq", "approx"):
+                why, other = detail, self._in_the_other_reading(a, b, rel)
+                if other is not None:
+                    a, b, status, detail = other
+                    terms[i - 1:i + 1] = [terms[i - 1] if i == 1 and defined else a, b]
+                elif self._in_the_other_value(a, b, rel, defined if i == 1 else None):
+                    status, detail = PASSED, ""
+                if status == "equation":
+                    claim.links.append(Link(a.text[:120], b.text[:120], rel, INCONCLUSIVE, "pending: " + detail))
+                    self.pending.append((claim, len(claim.links) - 1, a, b, rel, _heading_of(claim), self._unknowns(a, b)))
+                    self.failed_unless_solved[(claim.claim_id, len(claim.links) - 1)] = why
+                    continue
             if status == FAILED and i == 1 and defined and defined[0] == "symbol" and rel in ("eq", "approx"):
                 status, detail = self._restated_in_another_unit(defined[1], b, st.unit) or (status, detail)
                 if status == FAILED and len(terms) == 2 and self._another_setting(defined[1], b, st):
                     status, detail = INCONCLUSIVE, "one of the two values is the question's, the other another setting of it"
+            if status == FAILED and i == 1 and defined and defined[0] == "symbol" and rel in ("eq", "approx") and not summed_up:
+                status, detail = self._stated_before(defined[1], b, terms, st) or (status, detail)
+            if status == FAILED and rel in ("eq", "approx") and self._put_in_for_another_case(a, b, st):
+                status, detail = INCONCLUSIVE, "a symbol still stands for the value of another case"
+            if status == FAILED and rel in ("eq", "approx") and not defined and self._solved_again_below(a, b, st):
+                status, detail = INCONCLUSIVE, "this part of the answer works out a new value for one of the symbols"
             if status == FAILED and i == 1 and len(terms) == 2 and rel in ("eq", "approx") and self._gives_the_start(a, b):
                 status, detail = INCONCLUSIVE, _ANOTHER_MOMENT
-            if status == FAILED and i == len(rels) and rel in ("eq", "approx") and self._unit_in_the_text(a, b, st):
-                status, detail = PASSED, ""
+            if status == FAILED and 1 < i and rel in ("eq", "approx"):
+                status, detail = self._after_a_rounded_link(terms[i - 2], a, b) or (status, detail)
             if status == FAILED and i == len(rels) and rel in ("eq", "approx") and self._said_in_another_unit(a, b, st.unit):
                 status, detail = PASSED, ""
+            if status == FAILED and i == len(rels) and rel in ("eq", "approx"):
+                status, detail = self._by_the_unit_behind(a, b, st) or (status, detail)
             if quantified is None and rel in ("lt", "gt", "le", "ge") and self._rounding_decides(terms, rels, i, status):
                 status, detail = INCONCLUSIVE, "true or false only because a computed value was rounded"
             if quantified is None and status in ("equation", INCONCLUSIVE):
@@ -2656,13 +3098,22 @@ class _Auditor:
                     self.failed_unless_solved[(claim.claim_id, len(claim.links) - 1)] = detail
                 continue
             claim.links.append(Link(a.text[:120], b.text[:120], rel, status, detail, slight=status == FAILED and self._slight(a, b, rel)))
-        if defined is not None and is_def_rel:
+        if head is not None and calculated is not None and (chosen == OPEN or maybe_a_case):
+            why = "a chosen value, not checked against the calculated one" if chosen else "calculated before with another value; the text may mean another case"
+            claim.links.insert(0, Link(calculated.text[:120], terms[1].text[:120], rels[0], INCONCLUSIVE, why))
+        if chosen and head is not None:
+            self._bind(head, terms[:2], claim, st.unit, computed=False)
+            self.picked.add(canonical_name(head[1]))
+            claim.defines = head[1]
+        elif defined is not None and is_def_rel:
             # A restatement is checked against the earlier binding, never rebinds it: the first statement is usually
             # the exact one (a later "x_p(t) = X cos(4t - phi)" with rounded X and phi, or a contradicted value, must
             # not replace it). An ansatz with unknown constants resolves as soon as the constants are stated.
             if not self._is_bound(defined):
                 self._bind(defined, terms, claim, st.unit)
+                self.picked.discard(canonical_name(defined[1]))
                 self.instants[canonical_name(defined[1])] = instant(st.lead, st.after)
+                self.worked_out_for[canonical_name(defined[1])] = self._worked_out_for(st)
             elif not claim.defines:
                 claim.defines = defined[1]
         if not claim.links:
@@ -2675,6 +3126,155 @@ class _Auditor:
         if dedup_key not in self.seen_claims or claim.status == FAILED:
             self.seen_claims.add(dedup_key)
             self.claims.append(claim)
+
+    @staticmethod
+    def _is_plain(t: _Term) -> bool:
+        return t.ulp is not None or t.integer_literal or _is_whole_percentage(t.source)
+
+    def _keep_value(self, c: str) -> None:
+        """Keep what a symbol stood for, for a sentence that comes back to it."""
+        value = self.env.values.get(c)
+        if value is not None:
+            self.other_values.setdefault(c, []).append(
+                _Term(value, self.printed.get(c, _fmt(value)), self.env.ulps.get(c), [], refs=True, celsius=c in self.celsius))
+
+    def _chosen(self, head: tuple[str, str, tuple[sp.Symbol, ...]], terms: list[_Term], st: _Statement) -> str:
+        """"$d = 37.0$ mm. Round up to $d = 40$ mm.": a size chosen after the calculation is no result, so it is not compared
+        with it; what follows is worked out with the chosen size. A value that the question gives is not chosen again. OPEN: it
+        may have been chosen, or be wrong."""
+        c = canonical_name(head[1])
+        if not st.cue or head[0] != "symbol" or not self._is_plain(terms[1]) or c in self.env.params or c in self._point_variables():
+            return ""
+        if not self._is_bound(head):
+            return YES if st.cue.startswith(FIRM) else ""
+        before, new = self.env.values.get(c), self._value(terms[1])
+        old = _as_complex(before) if before is not None and before.is_number else None
+        unit = self._quantity(c)
+        if old is None or new is None or (unit is not None and st.unit and unit.unit != st.unit and factor(unit.unit) != factor(st.unit)):
+            return ""
+        if unit is not None and not terms[1].unit and st.unit and old.real:  # "2.4 in": bound to the number of inches
+            old, new = old.real, new.real
+        old_value, new_value = complex(old).real, complex(new).real
+        if abs(old_value - new_value) <= 1e-9 * abs(old_value):
+            return ""  # the calculated value itself
+        verdict = is_choice(st.cue, old_value, new_value, self.printed.get(c, ""), terms[1].text, head[1], self._dims(terms[1], st))
+        if not verdict:
+            return ""
+        self._keep_value(c)
+        for bound in (self.env.values, self.env.ulps, self.env.quantities):
+            bound.pop(c, None)
+        return verdict
+
+    @staticmethod
+    def _dims(t: _Term, st: _Statement) -> dict[str, float] | None:
+        """The powers of the base units of a plain value, None when it has no unit."""
+        unit = unit_expr(st.unit or t.unit or t.cut)
+        return None if unit is None else {str(s).removeprefix(DIMENSION): float(p) for s, p in unit.as_powers_dict().items() if s.free_symbols}
+
+    def _back_to_a_part(self, head: tuple[str, str, tuple[sp.Symbol, ...]], st: _Statement) -> bool:
+        """"**Summary:** (a) $F = 6$ N": the symbol stands for its value of part (a) again, and is compared with that one."""
+        c = canonical_name(head[1])
+        case, value = self.of_part.get((st.part, c), (st.case, None))
+        if value is None or value.expr is None or case == st.case:
+            return False
+        self._keep_value(c)
+        self.env.quantities.pop(c, None)
+        self.env.values[c], self.bound_in[c] = value.expr, st.case
+        if value.ulp:
+            self.env.ulps[c] = value.ulp
+        else:
+            self.env.ulps.pop(c, None)
+        return True
+
+    @staticmethod
+    def _own_calculation(terms: list[_Term]) -> bool:
+        """"M = 8 x 3 = 24 kN m": a value worked out from numbers of its own, which the next relation of the chain checks."""
+        return len(terms) >= 3 and _Auditor._is_plain(terms[-1]) and any(
+            t.expr is not None and t.expr.is_number and not _Auditor._is_plain(t) and sum(tok.kind == "num" for tok in t.source) >= 2
+            for t in terms[1:-1])
+
+    def _of_the_question(self, value: complex | None) -> bool:
+        """Whether a value is a quantity that the question states, as it stands there or in base units."""
+        return value is not None and any(s.dims != 1 and any(math.isclose(value.real, given, rel_tol=1e-9) for given in (s.value, s.bare))
+                                         for s in self.stated)
+
+    def _another_case(self, head: tuple[str, str, tuple[sp.Symbol, ...]], terms: list[_Term], st: _Statement) -> bool:
+        """A symbol of part (a) or of "### Steel" given again in the next part: with a calculation of its own, or with a value
+        that the question states. Anything else is still compared with the first value."""
+        c = canonical_name(head[1])
+        if c in self.env.params or c not in self.env.values or self.bound_in.get(c, st.case) == st.case:
+            return False
+        if self.compare(self._snapshot(head, terms[0]), terms[-1], "eq")[0] == PASSED:
+            return False  # the same value again
+        return self._own_calculation(terms) or (len(terms) == 2 and self._is_plain(terms[1]) and (
+            in_a_label(st.lead, st.after) or self._of_the_question(self._value(terms[1]))))
+
+    def _stated_before(self, name: str, new: _Term, terms: list[_Term], st: _Statement) -> tuple[str, str] | None:
+        """The verdict on a symbol stated with another value than the bound one, where the text explains it: the calculated value
+        after the choice, the value of an earlier case, one phase of three. None: nothing explains it."""
+        c = canonical_name(name)
+        if any(self.compare(old, new, "eq")[0] == PASSED for old in self.other_values.get(c, ())):
+            return (PASSED, "") if c in self.picked else (INCONCLUSIVE, "the value of another case")
+        bound, value = (self._value(self._snapshot(("symbol", name, ()), new)), self._value(new)) if len(terms) >= 2 else (None, None)
+        if bound is None or value is None or not value:
+            return None
+        if c in self.picked and self._own_calculation(terms) and is_choice(FIRM, value.real, bound.real, name=name, dims=self._dims(terms[-1], st)):
+            return INCONCLUSIVE, "one of the two values is chosen, the other calculated"
+        return (PASSED, "the part of one phase") if is_of_one_phase(st.words, bound.real, value.real) else None
+
+    def _put_in_for_another_case(self, a: _Term, b: _Term, st: _Statement) -> bool:
+        """"P L^3/(3EI) = 8000 x 3^3/(...)" in part (b), where P was only given a value in part (a): the number put in is another
+        one of the question's, of the same kind."""
+        if a.expr is None or b.expr is None or not a.expr.free_symbols or b.expr.free_symbols:
+            return False
+        numbers = [float(tok.value) for tok in b.source if tok.kind == "num"]
+        kinds = {}
+        for s in self.stated:
+            if s.dims != 1:
+                kinds.setdefault(s.dims, []).append(s)
+        for symbol in a.expr.free_symbols:
+            c = canonical_name(symbol.name)
+            bound = self._value(_Term(self.env.values[c], "", None, [])) if c in self.env.values else None
+            if bound is None or self.bound_in.get(c, st.case) == st.case:
+                continue
+            for alike in kinds.values():
+                mine = [s for s in alike if any(math.isclose(bound.real, v, rel_tol=1e-9) for v in (s.value, s.bare))]
+                if mine and any(math.isclose(n, v, rel_tol=1e-9) for s in alike if s not in mine for v in (s.value, s.bare) for n in numbers):
+                    return True
+        return False
+
+    def _after_a_rounded_link(self, before: _Term, a: _Term, b: _Term) -> tuple[str, str] | None:
+        """"sqrt(2 x 9.81 x 15) = 17 m/s = 61.8 km/h": the last value comes from the calculation, and not from the rounded one in
+        the middle. Where the calculation has no value, what lies within that rounding is open."""
+        if isinstance(before.expr, sp.Symbol) or not (self._is_plain(a) and self._is_plain(b)) or a.size is None or b.size is None or not a.expr or not b.expr or not same_dimensions(
+                a.size[1], b.size[1]):
+            return None
+        exact, value, of_a, of_b = self._value(before), self._value(a), a.size[0] / a.expr, abs(float(b.size[0] / b.expr))
+        if value is None or not value:
+            return None
+        half = _half_a_unit(a, value) if a.ulp is None else 0.5 * a.ulp
+        if abs(float(b.size[0] - a.size[0])) > abs(half * float(of_a)) + (b.ulp or 0.0) * of_b:
+            return None
+        if exact is None:
+            return INCONCLUSIVE, "the two values differ by less than the rounding of the first one"
+        near = abs(exact - value) <= half * 1.001 and abs(exact.real * float(of_a) - float(b.size[0])) <= 0.51 * (b.ulp or 1.0) * of_b
+        return (PASSED, "") if near else None
+
+    def _by_the_unit_behind(self, a: _Term, b: _Term, st: _Statement) -> tuple[str, str] | None:
+        """A result in a unit that the parser does not read: "1000 x 9.81 x 100 = 9.81 bar" holds for the number in SI units.
+        Where only a prefix lies between the sides ("2000 x 24 = 48 kWh"), the unit of the left side is not known."""
+        if not self._is_plain(b) or b.unit or a.unit or (a.size is not None and a.size[1] != 1):
+            return None
+        left, right = self._value(a), self._value(b)
+        if left is None or right is None or not right.real:
+            return None
+        word = st.word.strip()
+        size = factor(st.unit) if st.unit else None
+        for by, status, detail in ((size, PASSED, ""), (_PREFIXES.get(word[:1]) if len(word) > 1 else None, INCONCLUSIVE,
+                                                         f"the two sides differ by the prefix of {word}")):
+            if by is not None and abs(left - right * by) <= max((b.ulp or 0.0) * by, 5e-4 * abs(right * by)):
+                return status, detail
+        return None
 
     def _question_branch(self, head: tuple[str, str, tuple[sp.Symbol, ...]], terms: list[_Term]) -> dict[str, Any] | None:
         """The question's multi-branch definition whose branch this statement writes, renamed to the answer's name."""
@@ -2795,6 +3395,8 @@ class _Auditor:
     def _another_instant(self, head: tuple[str, str, tuple[sp.Symbol, ...]], st: _Statement, value: _Term) -> bool:
         """A name that changes with time is stated again, and not for the same time as before."""
         c = canonical_name(head[1])
+        if c == "t" and head[0] == "symbol" and c not in self.env.params and self.env.values.get(c) == 0 and value.expr is not None:
+            return True  # "from X = 0 at t = 0 to X = 0.9 gives t = 1.389 min": the start, and then the result
         if (self.changing and c not in self.changing and head[0] == "symbol" and c not in self.env.params
                 and value.expr is not None and value.expr.is_number and c in self.env.values and self.env.values[c].is_number):
             # "n = 3382 rpm" in the part about t = 1 s and "n = 3203 rpm" in the part about 600 s: the speed again, under a
@@ -2806,6 +3408,20 @@ class _Auditor:
             return False  # a constant, or a function whose formula the answer gives
         before, now = self.instants.get(c), instant(st.lead, st.after)
         return before is None or now is None or before != now
+
+    @staticmethod
+    def _worked_out_for(st: _Statement) -> tuple[str, str, str]:
+        m = _WORKED_OUT_FOR_RE.search(st.lead)
+        return (m["cue"], m["name"] or "", m["value"] or "") if m else ("", "", "")
+
+    def _next_of_a_series(self, head: tuple[str, str, tuple[sp.Symbol, ...]], st: _Statement) -> bool:
+        """"At t = 2 s: v = 19.6 m/s. At t = 3 s: v = 29.4 m/s", "With r = 1 m, ... With r = 2 m, ...": the same letter for the next
+        value of the same thing. A value of the question is not worked out anew."""
+        c = canonical_name(head[1])
+        before, now = self.worked_out_for.get(c, ("", "", "")), self._worked_out_for(st)
+        if head[0] != "symbol" or c in self.env.params or not now[0] or before[:2] != now[:2]:
+            return False
+        return now[0] == "With" if not now[1] else before[2] != now[2]
 
     def _open_case_scope(self, name: str) -> None:
         """A case-local name is stated again: the previous case ends. Its binding and everything bound after it (values
@@ -2845,7 +3461,11 @@ class _Auditor:
     def _bound_with_units(self, a: _Term, b: _Term) -> bool:
         """A side uses a value the question gives with a unit ("m1 = 100 g"), whose unit the comparison does not track."""
         names = {canonical_name(s.name) for t in (a, b) if t.expr is not None for s in t.expr.free_symbols}
-        return bool(names & set(self.env.params)) and bool(_GIVEN_WITH_UNIT_RE.search(self.query or ""))
+        if names & set(self.env.params) and _GIVEN_WITH_UNIT_RE.search(self.query or ""):
+            return True
+        # "C_1 C_2/(C_1 + C_2) = 10 x 20/30": worked out in nF, while the values stand for farads.
+        units = [stated.unit for stated in map(self._quantity, names) if stated is not None]
+        return any(is_unit_word(u) and not is_unit_in_italics(u) for u in units)
 
     def _quantity(self, name: str) -> Quantity | None:
         """The value bound to a symbol as the quantity the answer stated, while that binding still holds."""
@@ -2889,6 +3509,8 @@ class _Auditor:
         if now is not None:
             if not same_quantity(old, now):
                 return None
+            if cycles_in_radians(old.unit, now.unit) != (1.0, 1.0):
+                return PASSED, ""  # "omega = 5 rad/s, in hertz 0.796 Hz": omega stays the angular frequency
             self.env.values[c] = expr
             self.env.quantities[c] = (expr, now)
             if new.ulp:
@@ -2901,6 +3523,24 @@ class _Auditor:
             return None
         return INCONCLUSIVE, f"the two sides differ by the conversion of a value stated in {old.unit}"
 
+    def _solved_again_below(self, a: _Term, b: _Term, st: _Statement) -> bool:
+        """Part (b) states "sqrt(sigma^2 + 4 tau^2) = sigma_allow" and works out its own d from it: the d of part (a), on which
+        sigma and tau rest, is not the one that is meant."""
+        names, new = set(), {canonical_name(s.name) for t in (a, b) if t.expr is not None for s in t.expr.free_symbols}
+        while new:
+            names |= new
+            new = {canonical_name(s.name) for n in new if isinstance(self.env.values.get(n), sp.Expr)
+                   for s in self.env.values[n].free_symbols} - names
+        text = getattr(self, "document", "")
+        here = _heading_before(text, st.position)
+        next_heading = re.compile(r"(?m)^\s{0,3}#{1,6}\s").search(text, st.position)
+        below = text[st.position + len(st.source or st.text):next_heading.start() if next_heading else len(text)]
+        return any(
+            len(n) == 1 and n not in self.env.params and (value := self.env.values.get(n)) is not None and value.is_number
+            and (self.env.bound_heading.get(n) or "").split(" · ")[0] != here
+            and re.search(rf"(?<![\w\\{{]){n}\s*(?:&\s*)?(?:=|\\approx)", below)
+            for n in names)
+
     def _gives_the_start(self, a: _Term, b: _Term) -> bool:
         """"h(0) = 0.40 m" after "h(t) = 0.95 h_ss = 1.4807 m": the second is an equation for one moment t, no constant
         function. So a start that the question gives is not wrong because of it."""
@@ -2909,17 +3549,6 @@ class _Auditor:
         value = _as_complex(b.expr)
         return value is not None and any(s.dims != 1 and any(math.isclose(value.real, given, rel_tol=1e-9) for given in (s.value, s.bare))
                                          for s in self.stated)
-
-    def _unit_in_the_text(self, a: _Term, b: _Term, st: _Statement) -> bool:
-        """"$60\\times10^3(3600) = 216$ MJ": the unit of the result stands after the formula. Whether the result in that
-        unit is the number that the left side gives in SI numbers."""
-        m = _UNIT_BEHIND_RE.match(st.after)
-        size = factor(m.group(1)) if m and not b.unit and b.size is None and a.size is None else None
-        left, right = (_as_complex(t.expr) if t.expr is not None else None for t in (a, b))
-        if size is None or left is None or right is None or not right:
-            return False
-        whole = min(0.5 * size, 5e-3 * abs(right * size)) if b.integer_literal else 0.0
-        return abs(left - right * size) <= max((b.ulp or 0.0) * size, 5e-4 * abs(right * size), whole)
 
     @staticmethod
     def _written_unit(t: _Term) -> str:
@@ -2984,7 +3613,8 @@ class _Auditor:
                                                                     self.query or "")}
 
     def _bind(self, head: tuple[str, str, tuple[sp.Symbol, ...]], terms: list[_Term], claim: MathClaim,
-              unit: str = "") -> None:
+              unit: str = "", computed: bool = True) -> None:
+        """`computed`: False for a chosen value, which no tool has to have computed."""
         kind, name, params = head
         if kind == "symbol" and canonical_name(name) in self._point_variables():
             return  # "x = 0.909": one point of several, not a binding (see _point_variables)
@@ -2993,12 +3623,16 @@ class _Auditor:
         value = next((t for t in reversed(terms[1:]) if t.expr is not None), None)
         if value is None or value.expr is None:
             return
+        printed = next((t.text for t in reversed(terms[1:]) if self._is_plain(t)), "")
+        terms, rounded = self._without_a_rounded_end(terms)
+        value = next((t for t in reversed(terms[1:]) if t.expr is not None), value)
         if claim.links and all(lk.status == PASSED for lk in claim.links):
             # Every relation held: bind the exact form ("sqrt(391)/4", "-37/130", the integral itself) rather than the
             # rounded decimal printed after it, so later statements are checked against the exact value.
             exact = next((t for t in reversed(terms[1:]) if t.expr is not None and t.ulp is None and not t.decimals), None)
             if exact is not None and not (value.expr.is_number and self._unknowns(exact, exact)):
                 value = exact
+        value, unit = self._in_its_own_unit(name, terms) or (value, unit)
         size = factor(unit) if unit and not value.unit and value.expr is not None and value.expr.is_number else None
         if size is not None and not math.isclose(size, 1.0):
             # "omega = 333.2 rad/s = 3182 rpm": the formulas of the answer use the value in the base unit.
@@ -3017,7 +3651,12 @@ class _Auditor:
             except Unsupported:
                 return
             self.env.values[c] = expr
+            named = self._with_letters_as_names(value) if len(terms) == 2 else None
+            if named is not None and self._all_bound(named, named):
+                self.either[c] = expr, self.env.resolve(named.expr)
             (self.converted.add if value.converted else self.converted.discard)(c)
+            (self.given_exactly.add if len(terms) == 2 and self._is_plain(value) else self.given_exactly.discard)(c)
+            (self.in_kilowatts.add if value.unit == "kW" else self.in_kilowatts.discard)(c)
             in_celsius = value.celsius or (value.size is None and any(t.celsius for t in terms))
             (self.celsius.add if in_celsius else self.celsius.discard)(c)
             stated = self._as_quantity(expr, unit, bool(value.unit))
@@ -3037,12 +3676,20 @@ class _Auditor:
                     ulp = 2 * moved  # `moved` is half a unit
                 else:
                     ulp = max(10.0 ** -len(d.split(".")[1]) for d in long_decimals)
+            if ulp and len(terms) == 2 and value.ulp and sum(tok.kind == "num" for tok in value.source[:1]) and _digits(value.source[0].value) <= 1:
+                ulp = min(ulp, 0.05 * abs(float(expr)))  # "c = 3 x 10^8 m/s" is given, and not anything up to 3.5 x 10^8
+            ulp = max(ulp or 0.0, rounded)
             if ulp:
                 self.env.ulps[c] = ulp
             else:
                 self.env.ulps.pop(c, None)
             claim.defines = name
-            self._record_check(name, expr, value, claim)
+            self.printed[c] = printed
+            self.bound_in[c], self.bound_in_known[c] = self.case, self.known_case
+            if self.part:
+                self.of_part[(self.part, c)] = (self.case, _Term(expr, value.text, ulp or None, []))
+            if computed:
+                self._record_check(name, expr, value, claim)
         else:
             self.env.funcs[c] = (params, expr)
             (self.env.at_one_moment.add if terms[0].bare_fn and expr.is_number else self.env.at_one_moment.discard)(c)
@@ -3055,6 +3702,32 @@ class _Auditor:
             self.env.func_rel[c] = rel
             claim.defines = f"{name}({', '.join(str(p) for p in params)})"
         self._retry_pending()
+
+    def _without_a_rounded_end(self, terms: list[_Term]) -> tuple[list[_Term], float]:
+        """"1 - 300/850 = 0.647 = 65%" stands for the value before it was rounded to a whole number. The next line may go on
+        with either, so the last place of the rounded one is returned with the terms."""
+        if len(terms) < 3 or terms[-2].expr is None or not terms[-2].expr.is_number:
+            return terms, 0.0
+        end, exact = self._value(terms[-1]), self._value(terms[-2])
+        if end is None or exact is None or abs(end - exact) <= 1e-9 * abs(end):
+            return terms, 0.0
+        half = _half_a_unit(terms[-1], end) if _is_whole_percentage(terms[-1].source) else _whole_rounding(
+            terms[-1], terms[-2], end, exact, "approx", True)[0]
+        if abs(end - exact) > half * 1.001:
+            return terms, 0.0
+        return [*terms[:-2], replace(terms[-2], unit=terms[-2].unit or terms[-1].unit)], 2 * half
+
+    def _in_its_own_unit(self, name: str, terms: list[_Term]) -> tuple[_Term, str] | None:
+        """The term a symbol stands for in formulas when a chain gives it in rad/s and in Hz: omega is the first, f the second."""
+        units = [(t, self._unit_of(t)) for t in terms[1:] if self._is_plain(t)]
+        pair = next(((t, u, v) for t, u in units for _t, v in units if cycles_in_radians(u, v) == (1.0, 2 * math.pi)), None)
+        if pair is None:
+            return None
+        if name.lower().startswith(("omega", "w")):
+            return pair[0], pair[1]
+        if name.startswith(("f", "nu")):
+            return next((t, u) for t, u in units if u == pair[2])
+        return None
 
     def _retry_pending(self) -> None:
         still: list[tuple[MathClaim, int, _Term, _Term, str, str, frozenset[str]]] = []
@@ -3495,6 +4168,16 @@ def _part_sections(response: str, query: str) -> list[str]:
     return [p for p in pieces if p.strip()]
 
 
+def _bare_text(statement: str) -> str:
+    return re.sub(r"\\(?:mathrm|text|rm|,|;|:|!| )|[\s${}]", "", statement or "")
+
+
+def _word_behind(tokens: list[Tok], piece: list[Tok]) -> str:
+    """The word that ended a statement, one of `tokens`."""
+    at = next((i for i, tok in enumerate(tokens) if piece and tok is piece[-1]), len(tokens)) + 1
+    return tokens[at].value if at < len(tokens) and tokens[at].kind == "word" else ""
+
+
 _OF_A_LETTER_RE = re.compile(r"(?<![\\\w])([A-Za-z])\(([A-Za-z])\)")
 
 
@@ -3510,7 +4193,7 @@ def audit_answer(
     from ..utils.text import shorten_blanks
     from .result_record import build_result_record
 
-    response, query = shorten_blanks(response), shorten_blanks(query)
+    response, query = without_label_equations(shorten_blanks(response)), shorten_blanks(query)
     tool_results = tool_results or {}
     if record is None:
         record = build_result_record(query, tool_results)
@@ -3583,12 +4266,15 @@ def audit_answer(
     auditor.names = names
     in_ohms = auditor.physical and _means_ohms(md)
     statements: list[_Statement] = []
-    case_marks = _case_marks(md, auditor.cases)
+    question_case_marks = _case_marks(md, auditor.cases)
+    marks = case_marks(md, query) if auditor.physical else []
+    parts = part_labels(md) if auditor.physical else []
+    ends = {start: end for start, end, _latex in _plain_runs(md)}
     for pos, body, in_table in sorted(_segments(md) + _plain_segments(md)):
         if in_table:
             continue
         prefix = _prefix(md, pos)
-        close = md.find(body, pos) + len(body)
+        close = ends.get(pos) or md.find(body, pos) + len(body)
         said_for_all = _prose_quantifier(prefix, re.sub(r"^(?:\$+|\\[)\]])", "", md[close:close + 80]))
         if said_for_all is not None and not _CONDITIONAL_RE.search(said_for_all[2]):
             pass  # an assertion about every x, not a remark about another case
@@ -3611,10 +4297,14 @@ def audit_answer(
             # "so $z = 1$ or $2$": one candidate of a disjunction, not the value of z for what follows.
             kind = "alternative"
 
-        case_id = next((cid for p, cid in reversed(case_marks) if p <= pos), "")
+        case_id = next((cid for p, cid in reversed(question_case_marks) if p <= pos), "")
+        words = sentence(md, pos, close) if auditor.physical else ("", "")
+        source = body
+        body = _with_the_unit_behind(body, md[close:close + 40]) if auditor.physical else body
 
         try:
             tokens = celsius_tokens(name_tokens(tokenize(mark_names(body, names)), names), auditor.physical)
+            tokens = _joined_units(tokens) if auditor.physical else tokens
             tokens = _split_letter_products(_join_continuations(_ohms(tokens) if in_ohms else tokens), names)
         except Exception:  # noqa: BLE001
             continue
@@ -3639,7 +4329,7 @@ def audit_answer(
             statements.append(_Statement(
                 piece, clean_part_tex, heading, pos,
                 kind=kind,
-                source=body,
+                source=source,
                 lead=prefix[-160:],
                 around=around,
                 after=suffix,
@@ -3648,6 +4338,12 @@ def audit_answer(
                 quantifiers=list(quantifiers),
                 case_id=case_id,
                 unit=unit_after(clean_tokens, piece),
+                word=_word_behind(clean_tokens, piece),
+                words=" ".join(words),
+                cue=choice(*words),
+                case=case_at(marks, pos, CASE, MAYBE_CASE),
+                known_case=case_at(marks, pos, CASE),
+                part=next((label for at, label in reversed(parts) if at <= pos), ""),
             ))
 
     row_items: list[tuple[int, str, list[tuple[float, float, str]], str, str]] = []
@@ -3658,10 +4354,10 @@ def audit_answer(
             logger.debug("Table row skipped (%s): %s", exc, " | ".join(cells)[:120])
 
     statements.sort(key=lambda s: s.position)
-    case_marks = _case_marks(md, auditor.cases)
+    question_case_marks = _case_marks(md, auditor.cases)
     for st in statements[:MAX_STATEMENTS]:
         try:
-            case = next((cid for pos, cid in reversed(case_marks) if pos <= st.position), None)
+            case = next((cid for pos, cid in reversed(question_case_marks) if pos <= st.position), None)
             if case is not None:
                 auditor.enter_case(case)
             auditor.statement(st)
@@ -3688,7 +4384,10 @@ def audit_answer(
     # them as unit symbols and report "inconsistent units". It runs when the question involves physical quantities.
     units = audit_units(response, query, changing) if _physical_question(query) else {
         "checked": 0, "consistent": 0, "inconsistent": [], "not_evaluated": 0}
+    wrong_already = {_bare_text(c.text) for c in auditor.claims if c.status == FAILED}
     for i, issue in enumerate(units["inconsistent"]):
+        if _bare_text(issue["statement"]) in wrong_already:
+            continue  # both checks found the same statement wrong: one mistake, reported once
         auditor.claims.append(MathClaim(claim_id=f"units-{i}", text=issue["statement"], context="Units",
             kind="units", status=FAILED, detail=issue["reason"], source_text=issue["statement"]))
     for i, issue in enumerate(false_agreements(md, _segments(md))):
@@ -3777,7 +4476,11 @@ def _table_statement(pos: int, cells: list[str], heading: str, statements: list[
     label_math = _cell_math(cells[0]) if cells else ""
     row_text = " | ".join(cells)
     context = f"{heading} · {label}".strip(" ·")
-    if formula_cell is not None and len(numeric) == 1:
+    # "| 5 | $5 \\times 9.81 = 49.1$ |": the formula ends in its own result, and the number before it is an input or counts the rows.
+    own_result = formula_cell is not None and _num_cell("$" + re.split(r"=|\\approx", _cell_math(formula_cell))[-1].strip() + "$") is not None
+    if formula_cell is not None and own_result and len(numeric) == 1 and cells.index(numeric[0][0]) < cells.index(formula_cell):
+        statements.append(_Statement(tokenize(_cell_math(formula_cell)), row_text, context, pos, "table_row", row_text))
+    elif formula_cell is not None and len(numeric) == 1:
         units = next((c.strip() for c in cells if c.strip() and is_unit_word(c.strip())), "")
         result = _cell_value_tex(numeric[0][0]) + (rf"\,\mathrm{{{units}}}" if units else "")
         toks = tokenize(_cell_math(formula_cell)) + [Tok("cmd", "approx")] + tokenize(result)

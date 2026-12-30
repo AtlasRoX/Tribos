@@ -155,7 +155,7 @@ export function SandboxAnalysisArtifact({ data }: { data: SandboxData }) {
         {/* UI-020: only what the backend reported; a missing policy is never filled in with assumed guarantees. */}
         {policy.isolation || policy.network || isNum(policy.timeout_s) ? (
           <p className={styles.note} style={{ marginTop: 0 }}>
-            Ran in a restricted Python subprocess:{" "}
+            Limits that applied to this run:{" "}
             {[
               policy.isolation ? str(policy.isolation) : "isolation not reported",
               policy.network ? `network ${str(policy.network)}` : "network policy not reported",
@@ -163,7 +163,10 @@ export function SandboxAnalysisArtifact({ data }: { data: SandboxData }) {
             ]
               .filter(Boolean)
               .join(", ")}
-            . This is defence in depth, not a container.
+            .{" "}
+            {policy.os_isolated === true
+              ? "The operating system kept the code apart from your files and the network."
+              : "These limits are enforced inside Python, not by the operating system."}
           </p>
         ) : (
           <p className={styles.note} style={{ marginTop: 0 }}>

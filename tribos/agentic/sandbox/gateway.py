@@ -181,6 +181,51 @@ def _payload_bytes(report: dict[str, Any]) -> int:
     return total
 
 
+def _fit_payload(report: dict[str, Any], limit: int) -> bool:
+    """Bring the payload under `limit` by leaving out what the result can do without, the largest first: the vector copies
+    of the figures (the PNG stays), then figures, then tables. A note names what is missing. False: the result alone is
+    too large."""
+    if len(str(report.get("result"))) > limit:
+        return False
+    # Copies: the backend's own report is not changed.
+    figures = [dict(f) if isinstance(f, dict) else f for f in report.get("figures") or []]
+    tables = list(report.get("tables") or [])
+    report["figures"], report["tables"] = figures, tables
+    names = {id(f): str(f.get("name") or f"figure {n}") for n, f in enumerate(figures, 1) if isinstance(f, dict)}
+    left_out: list[str] = []
+
+    def size(figure: Any) -> int:
+        return _payload_bytes({"figures": [figure], "result": ""})
+
+    vectors: list[str] = []
+    for figure in sorted((f for f in figures if isinstance(f, dict) and f.get("svg") and f.get("png_base64")),
+                         key=lambda f: -len(str(f["svg"]))):
+        if _payload_bytes(report) <= limit:
+            break
+        figure["svg"] = None
+        vectors.append(names[id(figure)])
+    while figures and _payload_bytes(report) > limit:
+        largest = max(range(len(figures)), key=lambda i: size(figures[i]))
+        figure = figures.pop(largest)
+        left_out.append(names.get(id(figure), "a figure"))
+    numbers = list(range(1, len(tables) + 1))
+    while tables and _payload_bytes(report) > limit:
+        largest = max(range(len(tables)), key=lambda i: len(str(tables[i])))
+        tables.pop(largest)
+        left_out.append(f"table {numbers.pop(largest)}")
+
+    def listed(items: list[str]) -> str:
+        return ", ".join(items[:10]) + (f" and {len(items) - 10} more" if len(items) > 10 else "")
+
+    texts = []
+    if left_out:
+        texts.append(f"Left out because the output was too large: {listed(left_out)}. The result is complete.")
+    if kept := [n for n in vectors if n not in left_out]:
+        texts.append(f"The vector copy (SVG) of {listed(kept)} was too large and was left out; the PNG is complete.")
+    report["notes"] = [*(report.get("notes") or []), *({"line": 0, "text": t} for t in texts)]
+    return _payload_bytes(report) <= limit
+
+
 def execute(
     code: str,
     *,
@@ -288,7 +333,7 @@ def execute(
     report["seconds"] = seconds
 
     max_result = int(sandbox_max_result_bytes())
-    if _payload_bytes(report) > max_result:
+    if _payload_bytes(report) > max_result and not _fit_payload(report, max_result):
         report["figures"] = []
         report["tables"] = []
         report["result"] = "<result payload exceeded the sandbox result size limit>"

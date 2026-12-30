@@ -89,6 +89,9 @@ function LoopOrbit({ c }: { c: Campaign }) {
   const radius = (i: number) => 34 + ((i + 1) * (cx - 46)) / Math.max(rings, 3);
   const testRound = (t: ResearchTest) => rounds.findIndex((r) => r.tests.includes(t.id));
   const progress = loopProgress(c);
+  const state = c.loop?.stop_reason ? (STOP[c.loop.stop_reason] ?? c.loop.stop_reason) : phaseText(c);
+  // A reason to stop is a sentence of its own; a phase is not.
+  const caption = !rounds.length ? state : /[.!?]$/.test(state) ? `${state} Round ${rounds.length}.` : `${state}, round ${rounds.length}`;
   return (
     <figure className={styles.orbit} aria-label={`Research loop: ${rounds.length} round(s), ${phaseText(c)}`}>
       <svg viewBox={`0 0 ${size} ${size}`} role="img">
@@ -120,8 +123,7 @@ function LoopOrbit({ c }: { c: Campaign }) {
       </svg>
       <figcaption>
         {live && <span className={styles.pulseDot} aria-hidden="true" />}
-        {c.loop?.stop_reason ? (STOP[c.loop.stop_reason] ?? c.loop.stop_reason) : phaseText(c)}
-        {rounds.length > 0 && `, round ${rounds.length}`}
+        {caption}
       </figcaption>
     </figure>
   );
@@ -353,8 +355,8 @@ function Findings({ c, focus, backendUrl, authHeaders }: { c: Campaign; focus: s
 
 const TIER_RANK: Record<string, number> = { formal: 6, certified: 5, replicated: 4, computed: 3, sourced: 2, reasoned: 1 };
 
-/** One theorem per prove test, as in the thesis: its strongest attempt (Lean-verified first, then the latest written
- *  proof). Attempts that produced no proof (a failed or cut-off run) are not theorems. */
+/** One theorem or disproved claim per prove test, as in the thesis: its strongest attempt (Lean-verified first, then the
+ *  latest written proof). Attempts that produced no proof (a failed or cut-off run) are not theorems. */
 export function bestProofs(ledger: Finding[]): Finding[] {
   const best = new Map<string, Finding>();
   for (const f of ledger) {
@@ -366,21 +368,30 @@ export function bestProofs(ledger: Finding[]): Finding[] {
   return [...best.values()];
 }
 
-function Proofs({ c }: { c: Campaign }) {
+/** The heading of each entry of bestProofs. Theorems and disproved claims are counted apart, as in the thesis: a claim
+ *  that the research disproved is never called a theorem. */
+export function proofLabels(proofs: Finding[]): string[] {
+  let theorems = 0;
+  let disproved = 0;
+  return proofs.map((f) => (f.status === "refuted" ? `Disproved claim ${++disproved}` : `Theorem ${++theorems}`));
+}
+
+export function Proofs({ c }: { c: Campaign }) {
   const proofs = bestProofs(c.ledger ?? []);
+  const labels = proofLabels(proofs);
   if (!proofs.length) return <div className={styles.emptyNote}><Sigma aria-hidden="true" /><p>No proofs yet. Statements the plan marks for proof are written out and checked in Lean 4 here.</p></div>;
   return (
     <div className={styles.proofs}>
       {proofs.map((f, i) => (
-        <article key={f.id} className={`${styles.theorem} ${f.proof?.lean_status === "verified" ? styles.lean : ""}`}>
+        <article key={f.id} className={`${styles.theorem} ${f.status === "refuted" ? styles.disproved : f.proof?.lean_status === "verified" ? styles.lean : ""}`}>
           <header>
-            <span className={styles.thmLabel}>Theorem {i + 1}</span>
-            <TierSeal tier={f.tier} />
+            <span className={styles.thmLabel}>{labels[i]}</span>
+            {f.status === "refuted" ? <span className={`${styles.seal} ${styles.disprovedSeal}`}>Disproved</span> : <TierSeal tier={f.tier} />}
             <span className={styles.cardMeta}>{f.id} · {f.test_id} · Lean: {f.proof?.lean_status ?? "not run"}</span>
           </header>
           <div className={styles.statement}><MarkdownRenderer content={f.proof?.statement ?? ""} /></div>
           <LeanStatement f={f} />
-          {f.proof?.text && <details open className={styles.proofText}><summary>Proof</summary><MarkdownRenderer content={f.proof.text} /></details>}
+          {f.proof?.text && <details open className={styles.proofText}><summary>{f.status === "refuted" ? "Why it fails" : "Proof"}</summary><MarkdownRenderer content={f.proof.text} /></details>}
           {f.proof?.lean_code && <details className={styles.leanCode}><summary>Lean 4 source</summary><pre><code>{f.proof.lean_code}</code></pre></details>}
           {f.proof?.lean_error && <p className={styles.dNote}>Lean: {f.proof.lean_error}</p>}
         </article>

@@ -33,6 +33,8 @@
   gap: 18px;
   font-family: var(--font-sans, "Google Sans", system-ui, sans-serif);
   min-width: 0;
+  /* The sidebar and the project list take room from it: its own width decides the layout, not the window's. */
+  container: lab / inline-size;
 }
 
 :global(.light) .lab,
@@ -224,6 +226,8 @@
 .proofs { display: grid; gap: 14px; }
 .theorem { padding: 18px 20px; border-radius: 14px; border: 1px solid var(--lab-rule-strong); border-left: 4px solid var(--lab-accent); background: var(--lab-paper); }
 .lean { border-left-color: var(--t-formal); }
+.disproved { border-left-color: var(--bad); }
+.disprovedSeal { background: var(--bad); }
 .theorem header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .thmLabel { font-weight: 700; font-size: 15px; }
 .statement { margin: 10px 0; font-style: italic; }
@@ -261,7 +265,7 @@
 .emptyNote > svg { width: 22px; height: 22px; color: var(--lab-accent); margin-top: 2px; }
 .emptyNote p { margin: 0; max-width: 70ch; }
 
-@media (max-width: 900px) {
+@container lab (max-width: 700px) {
   .hero { grid-template-columns: 1fr; padding: 20px 18px 18px; }
   .orbit { order: -1; flex-direction: row; justify-content: flex-start; }
   .orbit svg { width: 140px; height: 140px; }
@@ -269,7 +273,7 @@
   .toc { position: static; }
   .paper { padding: 22px 18px; }
 }
-@media (max-width: 560px) {
+@container lab (max-width: 560px) {
   .deliverable { grid-template-columns: 1fr; }
   .tests li { grid-template-columns: 22px 38px minmax(0, 1fr) auto; }
   .tKind, .tServes { display: none; }

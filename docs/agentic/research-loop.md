@@ -89,9 +89,13 @@ The loop stops at the first of these:
 - a **safety ceiling:** `TRIBOS_RESEARCH_MAX_ROUNDS`, `TRIBOS_RESEARCH_MAX_HOURS` or `TRIBOS_RESEARCH_MAX_TEST_RUNS`.
 
 The ceilings are production guards; projects normally stop on the first two. The hours ceiling counts **active**
-time (`loop.active_s`): hours a project sat paused, after an outage or a Stop, do not count. The app and the thesis
-cover show that active time. The stop reason is shown in the app and printed in the thesis. **Continue research** turns an instruction into a new deliverable, plans tests for it and runs
-the loop again.
+time (`loop.active_s`): hours a project sat paused, after an outage or a Stop, or the computer slept, do not count. The
+time is added up in steps of 15 s, and a gap counts for at most a minute. The app and the thesis cover show that active
+time. The stop reason is shown in the app and printed in the thesis. **Continue research** turns an instruction into a new deliverable, plans tests for it and runs
+the loop again. Every stop rule is then counted from the follow-up on (`loop.segment`): the rounds, hours and test runs
+before it neither end the new work nor use up its ceilings. If no new round could run, the earlier thesis stays. While
+a follow-up runs, and when it is stopped or its thesis cannot be written, the earlier thesis stays readable and says that
+it does not include the follow-up.
 
 ## Time estimate
 

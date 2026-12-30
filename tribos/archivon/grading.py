@@ -166,6 +166,13 @@ def make_grade(
     )
 
 
+# DOIs of preprint servers. 10.1101 belongs to journals of Cold Spring Harbor too, whose DOIs have no date or six digits.
+_PREPRINT_DOI_RE = re.compile(
+    r"10\.1101/(?:\d{4}\.\d\d\.\d\d\.)?\d{6,8}|10\.1101/\d{4}\.\d\d\.\d\d\.\d|10\.64898/|10\.21203/rs\.|10\.26434/chemrxiv|10\.36227/techrxiv|"
+    r"10\.2139/ssrn|10\.20944/preprints|10\.22541/(?:au|essoar)|10\.31219/osf|10\.31224/", re.I)
+_PREPRINT_VENUE_RE = re.compile(r"rxiv|preprint|research square|\bssrn\b|authorea", re.I)
+
+
 def is_preprint(article: dict[str, Any]) -> bool:
     source = str(article.get("source") or "").lower()
     journal = str(article.get("journal") or article.get("venue") or "").lower()
@@ -175,17 +182,30 @@ def is_preprint(article: dict[str, Any]) -> bool:
         return True
     if doi.startswith("10.48550/arxiv"):
         return not bool(journal and "arxiv" not in journal)
+    if _PREPRINT_DOI_RE.match(doi):
+        return True
     if source == "arxiv":
         # If it has a non-arXiv journal and non-arXiv DOI, it was published in a journal
         if journal and "arxiv" not in journal and doi and not doi.startswith("10.48550/arxiv"):
             return False
         return True
-    return "arxiv" in journal or "preprint" in journal
+    return bool(_PREPRINT_VENUE_RE.search(journal))
+
+
+_RETRACTED_TITLE_RE = re.compile(r"\W*(?:(retracted)|(withdrawn))(?:\s+(?:article|paper|chapter|manuscript))?(?:\s*[\]):–—]|\s+-)\s*|\W*(notice of retraction)\W+", re.I)
+
+
+def title_status(title: Any) -> tuple[str, str]:
+    """("retracted" | "withdrawn" | "", the title without the mark) for "RETRACTED ARTICLE: ..." or "[Withdrawn] ...". Publishers
+    put it before the title of the paper itself; "Retraction: ..." is the title of the notice."""
+    text = _plain(title)
+    m = _RETRACTED_TITLE_RE.match(text)
+    return ("withdrawn" if m[2] else "retracted", text[m.end():]) if m and text[m.end():] else ("", text)
 
 
 def is_integrity_notice(article: dict[str, Any]) -> bool:
     title = _plain(article.get("title")).lower()
-    if title.startswith(("retraction:", "retracted:", "withdrawal:", "erratum:", "corrigendum:", "expression of concern:")):
+    if title.startswith(("retraction:", "retraction note", "withdrawal:", "erratum:", "corrigendum:", "expression of concern:")):
         return True
     pub_type = str(article.get("type") or article.get("pub_type") or "").lower()
     return pub_type in NOTICE_PUBTYPES
@@ -418,4 +438,5 @@ __all__ = [
     "make_grade",
     "summarize_grades",
     "summary_phrases",
+    "title_status",
 ]

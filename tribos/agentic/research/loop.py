@@ -40,11 +40,13 @@ from .estimate import estimate, measured
 from .judge import (
     ANALYSIS_SYSTEM,
     MAX_ANALYSIS_CHARS,
+    active_seconds,
     apply_judgement,
     ask_judge,
     judge_context,
     made_progress,
     progress_snapshot,
+    run_since,
     stop_reason,
 )
 from .ledger import ledger_text, next_id
@@ -65,6 +67,7 @@ REVIEW_PROMPT = (
     "sources. Separate what is proved from what is conjectured or heuristic, give exact statements and constants, "
     "and cite every source.")
 ACTIVE_TEST = ("pending", "retry", "running")
+TICK_S = 15.0
 EFFORTS = {"high": {"plan": "medium", "code": "medium", "write": "medium"},
            "medium": {"plan": "medium", "code": "low", "write": "medium"},
            "low": {"plan": "low", "code": "low", "write": "low"}}
@@ -80,13 +83,6 @@ def _settings() -> dict[str, Any]:
             "timeout": get_int("TRIBOS_RESEARCH_SANDBOX_TIMEOUT_S"), "state_tokens": get_int("TRIBOS_RESEARCH_STATE_TOKENS"),
             "duplicate_distance": get_float("TRIBOS_RESEARCH_DUPLICATE_DISTANCE"),
             "inspect_turns": get_int("TRIBOS_RESEARCH_INSPECT_TURNS")}
-
-
-def active_seconds(loop: dict[str, Any], now: float | None = None) -> float:
-    """Seconds the loop has actually been running: earlier segments plus the current one."""
-    now = now or time.time()
-    current = now - float(loop["segment_started"]) if loop.get("segment_started") else 0.0
-    return float(loop.get("active_s") or 0.0) + max(0.0, current)
 
 
 def round_seconds(campaign: dict[str, Any], rnd: dict[str, Any]) -> float:
@@ -176,11 +172,24 @@ class ResearchLoop:
         self._history: dict[tuple, float] | None = None
 
     # -- bookkeeping -------------------------------------------------------------------------------------------
+    def tick(self) -> None:
+        """Count the running time up to now."""
+        loop, now = self.c["loop"], time.time()
+        if loop.get("segment_started"):
+            loop.update(active_s=active_seconds(loop, now), segment_started=now)
+
+    async def _clock(self) -> None:
+        # A task of its own: a model call or a computation that is quiet for an hour is work too.
+        while True:
+            await asyncio.sleep(TICK_S)
+            self.tick()
+
     def save(self, *, force: bool = True) -> None:
         now = time.time()
         if not force and now - self._last_save < 2.0:
             return
         self._last_save = now
+        self.tick()
         if self.c.get("charter"):
             self.c["estimate"] = estimate(self.c, history=self.history(), parallel=self.cfg["parallel"], now=now)
         else:
@@ -223,6 +232,8 @@ class ResearchLoop:
 
     def end_stage(self, rec: dict[str, Any], status: str, error: str | None = None) -> None:
         rec.update(status=status, finished_at=time.time(), error=error)
+        if status == "succeeded":
+            self.c["auto_resumes"] = 0  # the project got further, so it is not stuck in a crash
         self.save()
 
     def cancelled(self) -> bool:
@@ -271,10 +282,10 @@ class ResearchLoop:
         return ParamRegistry.from_campaign(self.c, epsilon=self.cfg["duplicate_distance"], ref=finding_ref)
 
     def budget(self) -> BudgetRemaining:
-        loop, cfg = self.c["loop"], self.cfg
-        return BudgetRemaining(rounds=max(0, cfg["max_rounds"] - len(self.c["rounds"])),
-                               wall_clock_sec=max(0, int(cfg["max_hours"] * 3600 - active_seconds(loop))),
-                               solver_runs=max(0, cfg["max_test_runs"] - int(loop.get("test_runs") or 0)))
+        cfg, used = self.cfg, run_since(self.c)
+        return BudgetRemaining(rounds=max(0, cfg["max_rounds"] - len(used["rounds"])),
+                               wall_clock_sec=max(0, int(cfg["max_hours"] * 3600 - used["active_s"])),
+                               solver_runs=max(0, cfg["max_test_runs"] - used["test_runs"]))
 
     def _reduce(self, campaign: dict[str, Any], prev: CampaignState | None, *, judged: bool) -> CampaignState:
         return reduce_state(prev, round_results(campaign, budget=self.budget(), judged=judged), self.c["ledger"],
@@ -443,7 +454,7 @@ class ResearchLoop:
 
     async def _run_test(self, t: dict[str, Any], round_no: int) -> None:
         rec = self.stage(f"{t['id']}@{round_no}", f"{t['id']} · {t['title']}", "test", round_no)
-        t.update(status="running", started_at=time.time())
+        t.update(status="running", started_at=time.time(), active_at_start=active_seconds(self.c["loop"]))
         self.start_stage(rec, "testing")
         self.c["loop"]["phase"] = "testing"
         config = run_of_test(t, self.c["charter"])
@@ -659,7 +670,13 @@ class ResearchLoop:
                 task.cancel()
 
     async def thesis(self) -> None:
-        if (self.c.get("thesis") or {}).get("status") == "succeeded":
+        written = self.c.get("thesis") or {}
+        if written.get("status") == "succeeded":
+            return
+        if written.get("previous") and not run_since(self.c)["rounds"]:
+            # A follow-up whose tests could not start added nothing to report: the thesis stays as it was.
+            self.c["thesis"] = written["previous"]
+            self.activity("No new round ran; the thesis is unchanged")
             return
         rec = self.stage("thesis", "Thesis", "thesis")
         self.start_stage(rec, "thesis")
@@ -678,7 +695,9 @@ class ResearchLoop:
             except Exception as exc:  # noqa: BLE001
                 last = exc
                 logger.warning("research.thesis failed: %s", exc, exc_info=True)
-        self.c["thesis"] = {"status": "failed", "error": f"{type(last).__name__}: {str(last)[:300]}"}
+        # The thesis from before a follow-up stays: it is still there to read (campaign.readable_thesis).
+        self.c["thesis"] = {**{k: written[k] for k in ("previous",) if written.get(k)}, "status": "failed",
+                            "error": f"{type(last).__name__}: {str(last)[:300]}"}
         self.end_stage(rec, "failed", self.c["thesis"]["error"])
         raise ProjectStopped(f"The thesis could not be written ({type(last).__name__}).")
 
@@ -691,8 +710,10 @@ class ResearchLoop:
         rearm_after_outage(self.c)
         await asyncio.to_thread(self.catch_up)
         loop = self.c["loop"]
-        # Active time only: a project paused overnight (an outage, a Stop) must not reach the time ceiling while idle.
+        # Active time only: a project paused overnight (an outage, a Stop, a computer that slept) must not reach the time
+        # ceiling while idle.
         loop["segment_started"] = time.time()
+        clock = asyncio.create_task(self._clock())
         try:
             await self.review()
             await self.plan()
@@ -703,7 +724,8 @@ class ResearchLoop:
             await self.thesis()
             loop["phase"] = "done"
         finally:
-            loop["active_s"] = active_seconds(loop)
+            clock.cancel()
+            self.tick()
             loop.pop("segment_started", None)
             self.save()
 

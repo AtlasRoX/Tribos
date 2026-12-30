@@ -157,7 +157,7 @@ def test_a_log_with_a_time_column_a_gap_and_remarks_is_accepted(store):
     assert record.validation.n_rows == 3 and any("empty cell" in w for w in record.validation.warnings)
 
 
-def test_a_workbook_says_which_sheet_is_read_and_that_its_header_is_missing(store):
+def test_a_workbook_says_which_sheet_is_read_and_what_stood_above_its_header(store):
     from openpyxl import Workbook
 
     book = Workbook()
@@ -166,8 +166,10 @@ def test_a_workbook_says_which_sheet_is_read_and_that_its_header_is_missing(stor
     book.create_sheet("Run 2").append(["t", "x"])
     buf = io.BytesIO()
     book.save(buf)
-    warnings = " ".join(_upload(store, buf.getvalue(), "log.xlsx")[0].validation.warnings)
-    assert "2 sheets" in warnings and "'Sheet'" in warnings and "does not name the columns" in warnings
+    validation = _upload(store, buf.getvalue(), "log.xlsx")[0].validation
+    warnings = " ".join(validation.warnings)
+    assert "2 sheets" in warnings and "'Sheet'" in warnings and "above the header" in warnings
+    assert validation.columns == ["t", "x", "y"] and validation.n_rows == 1
 
 
 # ---------------------------------------------------------------------------------------------------- exports

@@ -66,6 +66,15 @@ UNIT_RE = re.compile(
     r"(?:\s*(?:/|\\cdot|·|\s)\s*[kMmμunGcd]?(?:m|s|g|N|J|W|Hz|Pa|V|A|K|rad|mol)(?:\s*\^?\s*\{?-?\d\}?)?)*"
     r"|deg|degrees?|°|\\circ|rad/s|s\^\{-1\}|%)$"
 )
+# The units of electrical work, light and data. They are read in \mathrm{} and \text{} only: in italics "2 nF" is 2 n F, a
+# number of moles times the Faraday constant.
+_POWER_OF_UNIT = r"(?:\^?\{?-?\d\}?)?"
+_MORE_UNITS = (r"(?:[kMG]?(?:VA[rR]?|var)|[mµμunpf]F|[mµμunp][HTC]|[mµμn]?Wb|[mµμunk]S|kC|T(?:Hz|W|J|Pa|eV)|[pfµ](?:m|s|g|N|J|W|A|V|K|L|mol)"
+               r"|µ(?:Pa|rad|eV)|kΩ|MΩ|mΩ|µΩ|[kMGT]?(?:bit/s|bps))")
+_IN_A_QUOTIENT = r"[kMmµμunGcdpT]?(?:m|s|g|N|J|W|Hz|Pa|V|A|K|rad|mol|L|Ω|ohm|eV|VA|F|H|T|C|Wb|S)" + _POWER_OF_UNIT
+_MORE_UNITS_RE = re.compile(rf"{_MORE_UNITS}{_POWER_OF_UNIT}|{_IN_A_QUOTIENT}(?:(?:/|\\cdot|·|⋅){_IN_A_QUOTIENT})+")
+# Units of one capital letter, which is a name everywhere but right behind a number: "0.5 \text{T}".
+UNIT_LETTERS = frozenset("FHTSCG")
 _WORD_FUNCS = {"atan2", "arctan2", "sgn", "sign", "Re", "Im", "exp", "ln", "log", "sin", "cos", "tan"}
 _SPACING = {",", ";", "!", ":", " ", "quad", "qquad", "enspace", "thinspace", "medspace", "thickspace", "hspace",
             "displaystyle", "textstyle", "scriptstyle", "limits", "nolimits", "big", "Big", "bigg", "Bigg",
@@ -815,6 +824,12 @@ def parse_latex(src: str, ctx: ParseContext | None = None) -> sp.Expr:
 
 
 def is_unit_word(text: str) -> bool:
+    word = text.strip().replace(" ", "")
+    return bool(UNIT_RE.match(word) or _MORE_UNITS_RE.fullmatch(word))
+
+
+def is_unit_in_italics(text: str) -> bool:
+    """A unit written with plain letters behind its number, where most letters are names."""
     return bool(UNIT_RE.match(text.strip().replace(" ", "")))
 
 
@@ -823,10 +838,12 @@ __all__ = [
     "INEQUALITIES",
     "RELATIONS",
     "SEPARATORS",
+    "UNIT_LETTERS",
     "ParseContext",
     "Tok",
     "Unsupported",
     "deriv_name",
+    "is_unit_in_italics",
     "is_unit_word",
     "parse_latex",
     "parse_tokens",

@@ -16,9 +16,11 @@ from __future__ import annotations
 
 import asyncio
 import re
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from .context import RunContext, logger, mark_layer
+from .whole_answer import lost_from, settle_cut_off
 
 if TYPE_CHECKING:
     from ...agentic.budget import Allocation
@@ -151,8 +153,9 @@ async def best_of_n(run: RunContext) -> None:
         except Exception as exc:  # noqa: BLE001
             logger.info("best-of-n: revision failed: %s", exc)
         if revised is not None and (_changes_other_results(draft, revised[1], failures, question)
-                                    or not _says_enough(revised[0], revised[1], first_score, draft)):
-            revised = None
+                                    or not _says_enough(revised[0], revised[1], first_score, draft)
+                                    or lost_from(draft, revised[1], [_Judged(text) for text in failures], question)):
+            revised = None  # it corrected nothing, or lost a part of the answer
         if revised is not None and revised[0][0] == 0:
             await _keep(run, draft, first_score, [(first_score, draft), revised], revised, mode="revised")
             return
@@ -178,6 +181,13 @@ async def best_of_n(run: RunContext) -> None:
                     and _says_enough(_score(audit), alternative, first_score, draft)):
                 scored.append((_score(audit), alternative))
     await _keep(run, draft, first_score, scored, min(scored, key=lambda s: s[0]), mode="best_of_n")
+
+
+@dataclass(frozen=True)
+class _Judged:
+    """A statement judged false, as `lost_from` reads a defect."""
+
+    claim: str
 
 
 MINOR_FAILURES = 2  # at most this many false statements: revise the draft before drafting alternatives
@@ -215,6 +225,7 @@ async def _keep(run: RunContext, draft: str, first_score: tuple[int, int], score
         await run.emit("best_of_n", "Kept the first draft", f"{len(scored)} drafts audited; none had fewer false "
                                                            "statements", status="done")
         return
+    settle_cut_off(run, draft, best)
     run.candidate_response = best
     run.streamed_draft = best
     await run.send({"type": "content_reset", "reason": "best_of_n"})

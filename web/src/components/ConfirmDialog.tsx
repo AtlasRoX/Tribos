@@ -34,6 +34,11 @@ export function ConfirmDialog() {
         e.preventDefault();
         question.answer(false);
       }}
+      // Closed by something else than its buttons: that is a no. After an answer, or when the next question has already
+      // opened the dialog again, there is nothing left to answer here.
+      onClose={() => {
+        if (currentConfirm() === question && !ref.current?.open) question.answer(false);
+      }}
       onClick={(e) => {
         if (e.target === e.currentTarget) question.answer(false); // the backdrop
       }}

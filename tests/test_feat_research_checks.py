@@ -191,7 +191,8 @@ def _statuses(md: str, q: str = _HARD_Q) -> list[str]:
 def test_a_new_evaluation_point_is_not_a_contradiction():
     assert "failed" not in _statuses(r"At $T=5\ \rm s$ the energy is $E$. Evaluating again at $T=10\ \rm s$ it is larger.")
     assert _statuses(r"Let $T = 5$. Then $T = 10$.") == ["failed"]  # no evaluation cue: a real contradiction
-    assert _statuses(r"With $m=2\,\mathrm{kg}$ the mass is heavy.", "A mass m = 1 kg on a spring k = 16 N/m.") == ["failed"]
+    # The number and the unit check may both find it.
+    assert set(_statuses(r"With $m=2\,\mathrm{kg}$ the mass is heavy.", "A mass m = 1 kg on a spring k = 16 N/m.")) == {"failed"}
 
 
 def test_old_style_units_and_coefficient_products_bind_correctly():

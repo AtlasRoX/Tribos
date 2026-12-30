@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextvars
 import copy
 import hashlib
 import io
@@ -96,6 +97,24 @@ def get_runtime_metadata(isolation: str = "subprocess (development)") -> dict[st
     }
 
 
+NOT_RUN = "none: the code was not run"
+
+
+def applied_policy(limits: dict[str, Any]) -> dict[str, Any]:
+    """What confined a run, from the limits in the gateway's report ({} when no backend ran the code)."""
+    backend = str(limits.get("backend") or "")
+    if not backend:
+        return {}
+    isolated = limits.get("os_isolated") is True
+    return {
+        "backend": backend,
+        "os_isolated": isolated,
+        "isolation": backend if isolated else f"{backend} (no isolation by the operating system)",
+        "network": "blocked",
+        "timeout_s": limits.get("timeout_s"),
+    }
+
+
 @dataclass
 class ExecutionJobRequest:
     code: str
@@ -128,7 +147,8 @@ class ExecutionJobResult:
     input_hashes: dict[str, str]
     runtime_versions: dict[str, str]
     runtime_digest: str
-    isolation: str = "subprocess (development)"
+    isolation: str = NOT_RUN
+    policy: dict[str, Any] = field(default_factory=dict)  # what confined the run, from the backend that ran it
     start_time: float = 0.0
     end_time: float = 0.0
     elapsed_seconds: float = 0.0
@@ -600,7 +620,10 @@ class PythonExecutionWorker:
         self._cache_dir = Path(cache_dir) if cache_dir else Path(tempfile.gettempdir()) / "tribos_worker_cache"
         self._cache_dir.mkdir(parents=True, exist_ok=True)
         self._active_procs: dict[str, Any] = {}
+        self._jobs: set[str] = set()  # started and not yet ended
+        self._cancelled: set[str] = set()
         self._pending_count = 0
+        self.closed = False
         self._lock = threading.Lock()
 
         # Engine validation
@@ -624,13 +647,19 @@ class PythonExecutionWorker:
         return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
 
     def cancel_job(self, job_id: str) -> bool:
-        """Cancel an actively executing job by terminating its process tree."""
+        """Cancel a job: end its process tree, or, while it has no process yet, end that one as soon as it starts."""
         with self._lock:
+            if job_id not in self._jobs:
+                return False
+            self._cancelled.add(job_id)
             proc = self._active_procs.get(job_id)
         if proc is not None:
             _kill_tree(proc)
-            return True
-        return False
+        return True
+
+    def _is_cancelled(self, job_id: str) -> bool:
+        with self._lock:
+            return job_id in self._cancelled
 
     def shutdown(self, wait: bool = True, cancel_futures: bool = True) -> None:
         """Cleanly terminate running child process trees and shut down thread pool."""
@@ -639,6 +668,7 @@ class PythonExecutionWorker:
                 if proc is not None:
                     _kill_tree(proc)
             self._active_procs.clear()
+            self.closed = True
         self._thread_pool.shutdown(wait=wait, cancel_futures=cancel_futures)
 
     def execute_job_sync(self, request: ExecutionJobRequest) -> ExecutionJobResult:
@@ -646,9 +676,17 @@ class PythonExecutionWorker:
         return self._execute_sync(request)
 
     async def execute_job(self, request: ExecutionJobRequest) -> ExecutionJobResult:
-        """Asynchronous execution entry point running outside the main event loop."""
+        """Asynchronous execution entry point running outside the main event loop. The code stops when the caller is
+        cancelled or its time is over."""
         loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(self._thread_pool, self._execute_sync, request)
+        # The permission and the datasets of the request are context variables, which a pool thread does not see by itself.
+        call = contextvars.copy_context().run
+        try:
+            return await loop.run_in_executor(self._thread_pool, call, self._execute_sync, request)
+        except asyncio.CancelledError:
+            # In a thread: the end of a process tree can take seconds.
+            threading.Thread(target=self.cancel_job, args=(request.job_id,), name="tribos-cancel", daemon=True).start()
+            raise
 
     def _execute_sync(self, request: ExecutionJobRequest) -> ExecutionJobResult:
         t0 = time.perf_counter()
@@ -667,13 +705,13 @@ class PythonExecutionWorker:
                     input_hashes={},
                     runtime_versions=self._runtime_info["versions"],
                     runtime_digest=self._runtime_info["runtime_digest"],
-                    isolation=self.isolation_label,
                     start_time=t0,
                     end_time=time.perf_counter(),
                     elapsed_seconds=0.0,
                     error=f"Worker queue limit exceeded ({MAX_PENDING_JOBS} jobs pending).",
                 )
             self._pending_count += 1
+            self._jobs.add(request.job_id)
 
         try:
             # Check container engine requirement
@@ -690,7 +728,6 @@ class PythonExecutionWorker:
                     input_hashes={},
                     runtime_versions=self._runtime_info["versions"],
                     runtime_digest=self._runtime_info["runtime_digest"],
-                    isolation=self.isolation_label,
                     start_time=t0,
                     end_time=time.perf_counter(),
                     elapsed_seconds=0.0,
@@ -708,15 +745,19 @@ class PythonExecutionWorker:
                 if art_path.is_file():
                     input_files[art_id] = str(art_path)
 
+            file_hashes: dict[str, str] = {}  # a dataset has two names, and can have hundreds of megabytes
             for name, path_str in sorted(input_files.items()):
-                p = Path(path_str)
-                if p.is_file():
-                    try:
-                        input_hashes[name] = hashlib.sha256(p.read_bytes()).hexdigest()
-                    except OSError:
-                        input_hashes[name] = "unreadable"
-                else:
-                    input_hashes[name] = "missing"
+                if path_str not in file_hashes:
+                    p = Path(path_str)
+                    if p.is_file():
+                        try:
+                            with p.open("rb") as fh:
+                                file_hashes[path_str] = hashlib.file_digest(fh, "sha256").hexdigest()
+                        except OSError:
+                            file_hashes[path_str] = "unreadable"
+                    else:
+                        file_hashes[path_str] = "missing"
+                input_hashes[name] = file_hashes[path_str]
 
             cache_key = self._compute_cache_key(request, input_hashes)
             stochastic = is_stochastic_request(request)
@@ -746,25 +787,33 @@ class PythonExecutionWorker:
             def _on_spawn(proc: Any) -> None:
                 with self._lock:
                     self._active_procs[request.job_id] = proc
+                    stopped = request.job_id in self._cancelled
+                if stopped:
+                    _kill_tree(proc)
+
+            def _run(code: str) -> dict[str, Any]:
+                if self._is_cancelled(request.job_id):
+                    return {"status": "error", "error": "the run was stopped before the code started"}
+                # The gateway owns the permission, policy, limit and backend decisions for every run, so the
+                # worker never talks to a backend directly.
+                return _gateway_execute(
+                    code,
+                    input_files=input_files,
+                    timeout_s=effective_timeout,
+                    memory_mb=effective_mem,
+                    data=request.parameters or None,
+                    on_spawn=_on_spawn,
+                )
 
             t_exec_start = time.perf_counter()
-            # The gateway owns the permission, policy, limit and backend decisions for every run, so the
-            # worker never talks to a backend directly.
-            report = _gateway_execute(
-                source_code,
-                input_files=input_files,
-                timeout_s=effective_timeout,
-                memory_mb=effective_mem,
-                data=request.parameters or None,
-                on_spawn=_on_spawn,
-            )
+            report = _run(source_code)
 
             repaired_code = None
             repair_reason = None
             status = report.get("status", "error")
 
             # Targeted code repair on failure
-            if status != "ok" and request.allow_repair:
+            if status != "ok" and request.allow_repair and not self._is_cancelled(request.job_id):
                 violations_msg = "\n".join(report.get("violations") or [])
                 err_text = f"{report.get('error') or ''}\n{violations_msg}".strip()
                 rep_code, rep_reason = attempt_code_repair(
@@ -772,13 +821,7 @@ class PythonExecutionWorker:
                 )
                 if rep_code is not None:
                     logger.info("Attempting single targeted repair for job %s: %s", request.job_id, rep_reason)
-                    rep_report = _gateway_execute(
-                        rep_code,
-                        input_files=input_files,
-                        timeout_s=effective_timeout,
-                        memory_mb=effective_mem,
-                        data=request.parameters or None,
-                    )
+                    rep_report = _run(rep_code)
                     if rep_report.get("status") == "ok":
                         report = rep_report
                         source_code = rep_code
@@ -821,6 +864,10 @@ class PythonExecutionWorker:
             )
             exit_code = 0 if status in ("ok", "repaired") else 1
 
+            # The record names the backend that ran the code, not what the computer has to offer.
+            policy = applied_policy(report.get("limits") or {})
+            isolation = str(policy.get("isolation") or NOT_RUN)
+
             # Build reproducibility bundle
             t_bnd_start = time.perf_counter()
             bundle_info, downloads = build_reproducibility_bundle(
@@ -830,7 +877,7 @@ class PythonExecutionWorker:
                 stderr=stderr,
                 numerical_arrays=numerical_arrays,
                 figures=figures,
-                runtime_info=self._runtime_info,
+                runtime_info={**self._runtime_info, "isolation": isolation, "policy": policy},
                 validation_report=validation_report,
                 repaired_code=repaired_code,
                 repair_reason=repair_reason,
@@ -853,7 +900,8 @@ class PythonExecutionWorker:
                 input_hashes=input_hashes,
                 runtime_versions=self._runtime_info["versions"],
                 runtime_digest=self._runtime_info["runtime_digest"],
-                isolation=self.isolation_label,
+                isolation=isolation,
+                policy=policy,
                 start_time=t0,
                 end_time=t1,
                 elapsed_seconds=elapsed,
@@ -890,6 +938,8 @@ class PythonExecutionWorker:
         finally:
             with self._lock:
                 self._active_procs.pop(request.job_id, None)
+                self._jobs.discard(request.job_id)
+                self._cancelled.discard(request.job_id)
                 self._pending_count = max(0, self._pending_count - 1)
 
 
@@ -899,6 +949,6 @@ _WORKER_INSTANCE: PythonExecutionWorker | None = None
 def get_python_worker() -> PythonExecutionWorker:
     """Singleton getter for Python execution worker."""
     global _WORKER_INSTANCE
-    if _WORKER_INSTANCE is None:
+    if _WORKER_INSTANCE is None or _WORKER_INSTANCE.closed:
         _WORKER_INSTANCE = PythonExecutionWorker()
     return _WORKER_INSTANCE

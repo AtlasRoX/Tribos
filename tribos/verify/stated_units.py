@@ -8,6 +8,7 @@ statement. So the unit of a value is read here, from the tokens after its number
 - `same_quantity`: two values in different units of one dimension that are the same quantity;
 - `off_by_conversion`: two numbers whose ratio is a conversion factor of a unit that was stated for one of them;
 - `unit_expr`: a unit as a factor of a term ("(1.7 kg/s)(4180 J/(kg K))"), its size times its base dimensions;
+- `unit_behind`: the unit that prose writes behind a number or a formula ("$F = 10$ kN"), for `unit_expr` to read;
 - `celsius_tokens`: every way to write "°C" as one word. As a factor it is one kelvin, which is right for differences and
   in "J/(kg °C)"; math_claims looks after the offset of the scale where a temperature itself is stated in both.
 
@@ -24,7 +25,7 @@ from typing import Any
 
 import sympy as sp
 
-from .latex_math import Tok
+from .latex_math import UNIT_LETTERS, Tok, is_unit_word
 
 # Conversion factors are printed with three or four digits ("0.746 kW/hp", "6.89 kPa/psi").
 CONVERSION_TOL = 1e-3
@@ -35,10 +36,42 @@ _UNIT_NAME = r"[A-Za-zµμΩ]{1,12}(?:\^-?[1-9])?"
 _UNIT_TEXT_RE = re.compile(rf"{_UNIT_NAME}(?:[*/]{_UNIT_NAME}){{0,3}}(?:/\({_UNIT_NAME}(?:\*{_UNIT_NAME}){{0,3}}\))?")
 _CELSIUS_RE = re.compile(r"(?:°|℃|\^\s*\{?\s*\\circ\s*\}?)\s*C\b|℃")
 _BARE_CELSIUS_RE = re.compile(rf"\s*(?:{_CELSIUS_RE.pattern})\s*")
-_ALIASES = {"gpm": "gallon/minute", "Btu": "BTU", "lbs": "lb", "ohms": "ohm"}
+_ALIASES = {"gpm": "gallon/minute", "Btu": "BTU", "lbs": "lb", "ohms": "ohm",
+            # A gauss as a part of a tesla: Pint's own is of another system of units and converts to nothing here.
+            "G": "gauss_of_tesla", "gauss": "gauss_of_tesla", "Gauss": "gauss_of_tesla", "mG": "milligauss_of_tesla",
+            "kG": "kilogauss_of_tesla"}
+_CYCLES_RE = re.compile(r"[kMGTmµμ]?Hz")
+_ANGULAR_RE = re.compile(r"(?:[kMm]?rad|deg|rev|revolutions?|turns?)/(?:s|min|minute|h)|(?:rad|rev)\*?s\^-1|r/min|rpm|RPM")
 
 
 _TURN_RE = re.compile(r"rev|revolutions?|turns?")
+
+
+# Units that `is_unit_word` does not know, as a word of the prose. Pint alone would also read "in", "at", "as", "are" and "turns".
+_WORD_UNITS = frozenset(
+    "Wh kWh MWh GWh TWh Ah mAh VAh kVAh rpm bar mbar atm Torr mmHg psi ksi kip kips hp ft lb lbf lbm lbs yd mi mph h hr hrs hours min minutes "
+    "days cal kcal BTU Btu gal gpm lx lm ha kN MN GN kgf ohm ohms seconds metres meters volts watts amperes newtons joules pascals dB dBm dBi "
+    "Np St cSt cP mD ppm ppb Bq kBq MBq GBq Gy mGy Sv mSv kat Å kmol kmh kph W kW MW GW".split())
+_POWER_BEHIND = r"(?:\^\{?[-−]?\d\}?|⁻?[¹²³⁴])?"
+_NAME_BEHIND = rf"(?:°\s?[CF]|[A-Za-zµμΩÅ]{{1,8}}){_POWER_BEHIND}"
+_BEHIND_RE = re.compile(
+    rf"(?:[ \t]|~|\\[,;: ])*(?P<unit>%|{_NAME_BEHIND}(?:(?:[/·⋅*]|-(?=[A-Za-z]{{1,3}}(?![\w-]))){_NAME_BEHIND}|/\({_NAME_BEHIND}(?:[·⋅* ]{_NAME_BEHIND})*\))*"
+    rf"(?: (?:m|cm|mm|s|h|K|kg|mol){_POWER_BEHIND}(?![\w'’]))*)(?![\w\-^({{/·⋅]|\*(?!\*))(?!\s+per\b)")
+
+
+def unit_behind(text: str) -> tuple[str, int]:
+    r"""(the unit, where it ends) with which a text goes on right behind a number: "kN", "N·m", "J/(kg·K)", "%". ("", 0) for any
+    other word and for a unit that goes on in a way not read here ("5 W per m²"), of which half would be another unit."""
+    m = _BEHIND_RE.match(text)
+    if m is None:
+        return "", 0
+    unit = m["unit"]
+    names = [re.sub(r"[\^⁻¹²³⁴{}\d−-]+$", "", part) for part in re.split(r"[/·⋅*() -]+", unit) if part]
+    if any(not (n in ("%", "°C", "°F", "°") or n in _WORD_UNITS or n in UNIT_LETTERS or is_unit_word(n)) for n in names if n):
+        return "", 0
+    for sign, power in (("⁻", "-"), ("−", "-"), ("¹", "1"), ("²", "2"), ("³", "3"), ("⁴", "4")):
+        unit = unit.replace(sign, power) if sign in "⁻−" else re.sub(rf"(?<!\^)(?<!\^-)(-?){sign}", rf"^\g<1>{power}", unit)
+    return re.sub(r"(?<=[A-Za-z])[- ](?=[A-Za-z])", "·", unit), m.end()
 
 
 @dataclass(frozen=True)
@@ -59,7 +92,7 @@ def _parsed(text: str, ratio: bool = False) -> Any:
 
     registry = get_unit_registry()
     try:
-        unit = registry.Unit(re.sub(r"[A-Za-zµμΩ]+", lambda m: _ALIASES.get(m.group(0), m.group(0)), text))
+        unit = registry.Unit(pint_text(text))
         plain_number = unit.dimensionless and not (ratio and "/" in text)
         # A turn is a plain number too, but one of another size than the radian: "180.8 rad = 28.78 revolutions".
         if (plain_number and not _TURN_RE.fullmatch(text)) or registry.Quantity(0, unit).to_base_units().magnitude != 0:
@@ -67,6 +100,23 @@ def _parsed(text: str, ratio: bool = False) -> Any:
     except Exception:  # noqa: BLE001 - Pint raises many types for text that is no unit
         return None
     return unit
+
+
+def pint_text(unit: str) -> str:
+    """A unit with the names that Pint lacks, or reads as something else, replaced."""
+    unit = re.sub(r"^r(?=/(?:s|min)$)", "rev", unit)
+    return re.sub(r"[A-Za-zµμΩ]+", lambda m: _ALIASES.get(m.group(0), m.group(0)), unit)
+
+
+def cycles_in_radians(left: str, right: str) -> tuple[float, float]:
+    """What to multiply two values by before they are compared, for their units: 1 Hz against rad/s or rpm is one turn a
+    second, 2 pi rad/s. To Pint a hertz is 1/s and a radian is 1, so that "10 rad/s = 10 Hz" would hold."""
+    left, right = left.replace(" ", ""), right.replace(" ", "")
+    if _CYCLES_RE.fullmatch(left) and _ANGULAR_RE.fullmatch(right):
+        return 2 * math.pi, 1.0
+    if _CYCLES_RE.fullmatch(right) and _ANGULAR_RE.fullmatch(left):
+        return 1.0, 2 * math.pi
+    return 1.0, 1.0
 
 
 def factor(unit: str) -> float | None:
@@ -204,7 +254,8 @@ def same_quantity(old: Quantity, new: Quantity) -> bool:
     a, b = _parsed(old.unit), _parsed(new.unit)
     if a is None or b is None or a == b or a.dimensionality != b.dimensionality:
         return False
-    return math.isclose(old.base, new.base, rel_tol=CONVERSION_TOL)
+    of_old, of_new = cycles_in_radians(old.unit, new.unit)
+    return math.isclose(old.base * of_old, new.base * of_new, rel_tol=CONVERSION_TOL)
 
 
 def off_by_conversion(left: float, right: float, unit: str) -> bool:
@@ -232,11 +283,14 @@ __all__ = [
     "DIMENSION",
     "Quantity",
     "celsius_tokens",
+    "cycles_in_radians",
     "dimensions",
     "factor",
     "off_by_conversion",
+    "pint_text",
     "read_unit",
     "same_quantity",
     "unit_after",
+    "unit_behind",
     "unit_expr",
 ]

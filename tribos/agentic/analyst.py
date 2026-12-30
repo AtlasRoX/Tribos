@@ -378,15 +378,6 @@ def _evidence_xml(art: dict[str, Any]) -> str:
     return "\n".join(body)
 
 
-def _policy_block() -> dict[str, Any]:
-    return {
-        "timeout_s": sandbox_timeout_s(),
-        "network": "blocked",
-        "isolation": "AST policy + isolated subprocess (python -I) in a temp work dir + scrubbed environment + "
-        "network stub + resource limits (defence in depth, not a container)",
-    }
-
-
 # Phase ------------------------------------------------------------------------------------------------------------
 
 class AnalystPhase(AgentPhase):
@@ -530,7 +521,7 @@ class AnalystPhase(AgentPhase):
                  "violations": list(a["report"].get("violations") or [])[:5]}
                 for a in attempts
             ],
-            "policy": _policy_block(),
+            "policy": dict(rep.get("policy") or {}),  # of the run that gave the result
         }
         if insufficient:
             art["error"] = summary
@@ -547,7 +538,7 @@ class AnalystPhase(AgentPhase):
                 data=compact,
                 error=None if status == "ok" else str(art.get("error") or "analysis failed")[:300],
                 error_type=None if status == "ok" else ErrorType.INTERNAL_ERROR,
-                metadata={"sandbox": str((art.get("limits") or {}).get("backend") or "subprocess"), "author": author},
+                metadata={"sandbox": str(art["policy"].get("backend") or "not run"), "author": author},
             ),
             phase=PHASE_KEY,
             purpose=f"sandboxed analysis of {shown}",

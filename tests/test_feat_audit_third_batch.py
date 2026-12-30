@@ -125,6 +125,6 @@ def test_the_vendored_gate_reads_uploads_and_universities_as_web_pages():
     from tribos.agents import lumo
     from tribos.agents.context_gate import url_class
 
-    assert lumo.__version__ == "1.5.0"
+    assert lumo.__version__ == "1.6.0"
     for url in ("https://zenodo.org/records/1", "https://people.example.edu/~x", "https://www.example.ac.uk/notes"):
         assert url_class(url) == "external"

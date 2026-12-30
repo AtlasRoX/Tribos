@@ -257,7 +257,9 @@ function inlineMath(line: string, holdBackOpen: boolean): string {
     const priceAfter = /\d/.test(line[close + 1] ?? "");
     // "$2,000; US$": an amount followed by words, not a formula.
     const priceText = /^\d/.test(content) && /\s/.test(content) && /[A-Za-z]{2,}/.test(content);
-    if (content.trim() && (formula || (!padded && !priceAfter && !priceText))) {
+    // "$5 per part, total = $10", "$5 for \SI{2}{\meter} of $x_1$": the second dollar stands before a word, not after one.
+    const priceFirst = /^\d/.test(content) && /\s$/.test(content) && /[\w\\{(|]/.test(line[close + 1] ?? "");
+    if (content.trim() && ((formula && !priceFirst) || (!padded && !priceAfter && !priceText))) {
       out += `$${tidyMathContent(content.trim())}$`;
       i = close + 1;
       continue;
@@ -302,11 +304,31 @@ function separateTables(text: string): string {
   return out.join("\n");
 }
 
-/** Pipes inside inline math in a table row would split the cell; `\vert` renders the same bar. */
+const cellCount = (row: string): number =>
+  row.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "").split(/(?<!\\)\|/).length;
+
+/**
+ * Pipes inside inline math in a table row would split the cell; `\vert` renders the same bar. "$5 | $10" is two prices,
+ * not a formula: one has no space just inside its dollars and no digit after them, and a row that already has the cells
+ * of its table keeps them. (The export's twin: _protect_tables in tribos/export/math_text.py.)
+ */
 function protectTablePipes(text: string): string {
-  return text.replace(/^(\s*\|.*\|\s*)$/gm, (row) =>
-    row.replace(/(?<!\\)\$([^$\n]+)\$/g, (_m, tex: string) => "$" + tex.replace(/(?<!\\)\|/g, "\\vert ") + "$")
-  );
+  let columns = 0;
+  return text
+    .split("\n")
+    .map((line, i, lines) => {
+      if (!TABLE_ROW.test(line)) {
+        columns = 0;
+        return line;
+      }
+      if (!columns && TABLE_DELIMITER_ROW.test(lines[i + 1] ?? "")) columns = cellCount(lines[i + 1]);
+      if (columns && cellCount(line) === columns) return line;
+      return line.replace(/(?<!\\)\$(?![\s$])((?:\\.|[^$\\\n])*?)(?<!\s)\$(?![\d$])/g, (_m, tex: string) =>
+        // Escapes are read in pairs, so that the bar after a row break is one and the bar of a norm is not.
+        `$${tex.replace(/\\[^]|\|(?=([A-Za-z])?)/g, (bar, next?: string) => (bar !== "|" ? bar : next ? "\\vert " : "\\vert"))}$`
+      );
+    })
+    .join("\n");
 }
 
 /**

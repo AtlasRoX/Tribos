@@ -16,7 +16,7 @@ import httpx
 from pydantic import BaseModel, Field
 
 from ..utils.http_limits import get_limiter
-from .grading import EvidenceGrade
+from .grading import EvidenceGrade, is_preprint, title_status
 
 logger = logging.getLogger(__name__)
 
@@ -182,6 +182,22 @@ def parse_crossref_updates(items: Iterable[dict[str, Any]]) -> dict[str, list[In
     return out
 
 
+_WORK = r"(?:paper|submission|article|manuscript|preprint|work|version|note)"
+_WITHDRAWN_RE = re.compile(rf"\bthis\s+{_WORK}\s+(?:has\s+been|was|is)\s+(?:(?!not\b)\w+\s+)?withdrawn\b(?!\s+from\s+(?!(?:the\s+)?arxiv|publication|consideration))|"
+                           rf"\bauthors?\s+(?:has|have)\s+withdrawn\s+(?:this|the)\s+{_WORK}\b|"
+                           rf"^\W*(?:{_WORK}\s+)?withdrawn(?:\s*[.:,;(\[]|\s+(?:by|due|because)\b|\s*$)", re.I)
+_WITHDRAWN_COMMENT_RE = re.compile(rf"\b{_WORK}\s+(?:(?:has\s+been|was|is)\s+)?withdrawn\b|\bwithdrawn\s+(?:by|due|because)\b", re.I)
+
+
+def says_withdrawn(abstract: Any, comment: Any = "") -> bool:
+    """Whether an arXiv record says that the paper itself was withdrawn: arXiv has no other mark for it than the comment or the
+    first words of the abstract."""
+    note = str(comment or "")
+    if re.search(r"\b(?:replac|supersed)\w*\b[^.]*\bwithdrawn", note, re.I):  # "replaces the withdrawn 1801.00001"
+        note = ""
+    return bool(_WITHDRAWN_RE.search(str(abstract or "")[:300]) or _WITHDRAWN_RE.search(note) or _WITHDRAWN_COMMENT_RE.search(note))
+
+
 def article_integrity(article: dict[str, Any], crossref: CrossrefBatchResult | None = None) -> IntegrityStatus:
     """Compute integrity status from inline article fields (OpenAlex/Crossref) and optional Crossref batch result."""
     notices: list[IntegrityNotice] = []
@@ -195,6 +211,13 @@ def article_integrity(article: dict[str, Any], crossref: CrossrefBatchResult | N
         notices.append(IntegrityNotice(kind="retraction", source=src, reference="Marked retracted in source metadata"))
     elif str(article.get("source") or "").lower() == "openalex" and "is_retracted" in article:
         sources.append("openalex")
+
+    marked = title_status(article.get("title"))[0]
+    if marked or article.get("withdrawn") is True or (is_preprint(article) and says_withdrawn(article.get("summary") or article.get("abstract"))):
+        if "source_metadata" not in sources:
+            sources.append("source_metadata")
+        notices.append(IntegrityNotice(kind="retraction" if marked == "retracted" else "withdrawal", source="source_metadata",
+                                       reference="Its title is marked" if marked else "Its abstract or arXiv comment says that it was withdrawn"))
 
     inline_updates = article.get("updated_by") or article.get("updated-by")
     if isinstance(inline_updates, list) and article.get("doi"):

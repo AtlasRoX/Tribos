@@ -10,13 +10,16 @@ from typing import Any
 import sympy as sp
 
 from tribos.axiom.engine import safe_parse_expr
+from tribos.axiom.safe_expr import quantity_letters
 
+from .math_text import escape_prices, normalize_math
 from .report_model import ReportModel, citation_line
 
 
-def _expr(text: Any) -> str:
-    # Emit constructors from the parsed tree, never interpolate input as executable Python.
-    return sp.srepr(safe_parse_expr(str(text)))
+def _expr(text: Any, symbols: dict[str, Any] | None = None, assumptions: dict[str, str] | None = None) -> str:
+    """Emit constructors from the parsed tree, never interpolate input as executable Python. The symbols carry what the
+    call assumed of them: with a positive x, sqrt(x**2) is x."""
+    return sp.srepr(safe_parse_expr(str(text), local_dict=symbols, assumptions=assumptions))
 
 
 def _private(text: str) -> bool:
@@ -74,24 +77,45 @@ def _ode(call: dict[str, Any], index: int, artifacts: dict[str, Any]) -> tuple[s
     return code, assertions
 
 
+def _same(var: str, expected: Any, decimals: bool) -> list[str]:
+    """The check that a rerun gives the recorded result. Recorded decimals have 15 digits, so they are compared as numbers;
+    decimals with symbols among them are not compared."""
+    recorded = sp.srepr(expected)
+    if isinstance(expected, bool):
+        return [f"assert {var} == {recorded}"]
+    if not decimals and not expected.has(sp.Float):
+        return [f"assert simplify({var} - ({recorded})) == 0"]
+    if expected.free_symbols:
+        return []
+    if not getattr(expected, "is_finite", False):
+        return [f"assert {var} == {recorded}"]
+    return [f"assert abs(N({var} - ({recorded}))) <= 1e-9 * abs(N({recorded}))"]
+
+
 def _axiom(call: dict[str, Any], index: int) -> tuple[str, list[str]]:
     inputs, output = call.get("inputs") or {}, call.get("output_digest") or {}
     tool = call["tool_name"]
     expression = inputs.get("expression") or output.get("expression")
     var = f"symbolic_{index}"
+    assumed = inputs.get("assumptions") or None
+    symbols: dict[str, Any] = {}
     if tool in ("axiom_simplify", "axiom_latex"):
-        code = f"{var} = simplify({_expr(expression)})\nprint({var})\n"
+        code = f"{var} = simplify({_expr(expression, None, assumed)})\nprint({var})\n"
         expected = output.get("simplified") or output.get("sympy")
     elif tool == "axiom_calculus":
         operation = inputs.get("operation", output.get("operation"))
-        variable = f"Symbol({str(inputs.get('variable', output.get('variable', 'x')))!r})"
-        expr = _expr(expression)
+        name = str(inputs.get("variable") or output.get("variable") or "x")
+        if re.search(r"E\s*\*?\s*I", str(expression)):  # the letters as axiom_calculus reads them
+            symbols = quantity_letters(str(expression))
+        symbols[name] = sp.Symbol(name)
+        variable = sp.srepr(symbols[name])
+        expr = _expr(expression, symbols)
         if operation == "diff":
             calculation = f"diff({expr}, {variable}, {int(inputs.get('order', 1))})"
         elif operation in ("integrate", "sum"):
             target = variable
             if inputs.get("lower") is not None and inputs.get("upper") is not None:
-                target = f"({variable}, {_expr(inputs['lower'])}, {_expr(inputs['upper'])})"
+                target = f"({variable}, {_expr(inputs['lower'], symbols)}, {_expr(inputs['upper'], symbols)})"
             calculation = f"{'summation' if operation == 'sum' else 'integrate'}({expr}, {target})"
         elif operation == "limit":
             calculation = f"limit({expr}, {variable}, {_expr(inputs.get('point', 0))})"
@@ -104,18 +128,27 @@ def _axiom(call: dict[str, Any], index: int) -> tuple[str, list[str]]:
     elif tool == "axiom_solve":
         equations = inputs.get("equations")
         equations = [equations] if isinstance(equations, str) else equations
-        from tribos.axiom.engine import safe_parse_equation
+        from tribos.axiom.engine import safe_parse_equation, solve_domain
 
-        residuals = [sp.srepr(a - b) for a, b, _ in (safe_parse_equation(e) for e in equations)]
         variables = inputs.get("variables") or output.get("variables")
-        variables = [variables] if isinstance(variables, str) else variables
-        syms = ", ".join(f"Symbol({v!r})" for v in variables)
+        variables = [v.strip() for v in variables.split(",")] if isinstance(variables, str) else [str(v) for v in variables]
+        for letters in (quantity_letters("", variables), *(quantity_letters(str(e)) for e in equations)):
+            symbols |= letters
+        domain = solve_domain(str(inputs.get("domain") or output.get("domain") or "complex"))
+        if domain is not None and domain.real:
+            symbols |= {v: sp.Symbol(v, real=True) for v in variables}
+        residuals = [sp.srepr(a - b) for a, b, _ in (safe_parse_equation(e, local_dict=symbols) for e in equations)]
+        syms = ", ".join(sp.srepr(symbols.get(v, sp.Symbol(v))) for v in variables)
         code = f"{var} = solve([{', '.join(residuals)}], [{syms}], dict=True)\nprint({var})\n"
+        if "Float(" in code:  # a decimal solution leaves a rest that is small beside the terms of its equation
+            return code, [f"assert all(abs(N(e.subs(s))) <= 1e-9 * sum(abs(N(t.subs(s))) for t in Add.make_args(expand(e))) "
+                          f"for s in {var} for e in [{', '.join(residuals)}] if not e.subs(s).free_symbols)"]
         return code, [f"assert all(simplify(e.subs(s)) == 0 for s in {var} for e in [{', '.join(residuals)}])"]
     else:
         raise ValueError("this symbolic tool is not supported by the portable exporter")
-    checks = [f"assert simplify({var} - ({_expr(expected)})) == 0"] if expected is not None else []
-    return code, checks
+    if expected is None:
+        return code, []
+    return code, _same(var, safe_parse_expr(str(expected), local_dict=symbols, assumptions=assumed), "Float(" in code)
 
 
 def render_notebook(report: ReportModel) -> bytes:
@@ -132,11 +165,14 @@ def render_notebook(report: ReportModel) -> bytes:
 
     cell("markdown", f"# {report.title}\n\nRun: {report.run_id or 'not recorded'}\n\n"
          f"Provenance: {report.provenance}. Review recorded code before running it.\n")
-    cell("markdown", "## Question\n\n" + report.question)
-    answer = re.sub(r"\]\((figure-\d+\.png)\)", lambda m: f"](attachment:{m.group(1)})" if m.group(1) in report.figures
-                    else m.group(0), report.answer_markdown)
-    cell("markdown", "## Answer\n\n" + answer, report.figures)
-    cell("code", "from sympy import *\nimport numpy as np\n")
+    cell("markdown", "## Question\n\n" + escape_prices(normalize_math(report.question)))
+    for title, text in ((report.results_title, report.results_markdown), ("Answer", report.answer_markdown)):
+        shown = {name: png for name, png in report.figures.items() if f"]({name})" in text}
+        body = re.sub(r"\]\((figure-\d+\.png)\)", lambda m, shown=shown: f"](attachment:{m.group(1)})" if m.group(1) in shown
+                      else m.group(0), escape_prices(text))
+        if text or title == "Answer":
+            cell("markdown", f"## {title}\n\n" + body, shown)
+    cell("code", "from sympy import *\nfrom sympy.functions.elementary.piecewise import ExprCondPair\nimport numpy as np\n")
     checks: list[str] = []
     plots: list[str] = []
     for index, call in enumerate((report.manifest or {}).get("tool_calls") or []):

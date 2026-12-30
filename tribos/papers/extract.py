@@ -6,8 +6,10 @@ the paper. The maths is found line by line:
 - equations "name = expression" (numbered when the line ends in "(n)"), converted to SymPy through the safe parser
   (or the LaTeX converter for lines with backslashes) where possible;
 - ODEs "dx/dt = ...", "x' = ..." or "\\dot{x} = ...";
-- parameter values "k = 200 N/m" (a number, optionally with a unit);
+- parameter values "k = 200 N/m" (a number, optionally with a unit; see quantities.py);
 - stated results "we obtain T = 1.42 s" (a number after a result phrase).
+
+A value whose number or unit is understood only in part is listed under "unread_values" and never used.
 
 Pages with almost no text are read with OCR when the vision module has it, and marked as such.
 """
@@ -19,6 +21,8 @@ import re
 import time
 from pathlib import Path
 from typing import Any
+
+from .quantities import letters_of_paper, quantities
 
 logger = logging.getLogger(__name__)
 
@@ -33,17 +37,11 @@ SECTION_RE = re.compile(
     r"(Abstract|Introduction|Background|Methods?|Model|Results|Discussion|Conclusions?|Acknowledge?ments|References|"
     r"Appendix(?: [A-Z])?))\s*$"
 )
-_NUMBER = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:\s*(?:[eE][-+]?\d+|[x×]\s*10\^?\{?[-+−]?\d+\}?))?"
 ODE_RE = re.compile(
     r"^\s*(?:d\s*([A-Za-z]\w*)\s*/\s*dt|([A-Za-z]\w*)\s*'|\\dot\{([A-Za-z]\w*)\}|([A-Za-z]\w*)_t)\s*=\s*(.+?)\s*"
     r"(?:\((\d+)\))?\s*[,.;]?\s*$"
 )
 EQUATION_RE = re.compile(r"^\s*([A-Za-z][A-Za-z0-9_]*(?:\([^()]*\))?)\s*=\s*(.+?)\s*(?:\((\d+)\))?\s*[,.;]?\s*$")
-# A value is a number not followed by an operator: "T = 2*pi*sqrt(m/k)" and "f = 1/T" are equations, not values.
-ASSIGNMENT_RE = re.compile(
-    rf"(?<![\w.])([A-Za-z][A-Za-z0-9_]*(?:\([^()=]*\))?)\s*=\s*({_NUMBER})(?!\s*[*/^+\-]\s*[A-Za-z(])"
-    r"\s*([A-Za-zµμΩ°][A-Za-zµμΩ°/^*·\-0-9]*|1/[A-Za-z][A-Za-z0-9^]*)?"
-)
 CLAIM_CUE_RE = re.compile(
     r"\b(we (?:obtain|find|get|measure|compute|calculate|report)|(?:is|was) found to be|yields?|gives?|results? in|"
     r"equals?|(?:is|are) (?:approximately|about)|we have|leads? to)\b",
@@ -51,27 +49,9 @@ CLAIM_CUE_RE = re.compile(
 )
 
 
-def _num(text: str) -> float | None:
-    t = text.replace("−", "-").replace(" ", "")
-    m = re.match(r"^([-+]?(?:\d+(?:\.\d*)?|\.\d+))(?:[x×]10\^?\{?([-+]?\d+)\}?)?$", t)
-    if m:
-        base = float(m.group(1))
-        return base * 10 ** int(m.group(2)) if m.group(2) else base
-    try:
-        return float(t)
-    except ValueError:
-        return None
-
-
-def _unit(text: str) -> str:
-    unit = (text or "").strip().strip(".,;:")
-    if not unit or unit in ("-", "*", "^"):
-        return ""
-    return unit.replace("·", "*").replace("µ", "u").replace("μ", "u").replace("°C", "degC").replace("Ω", "ohm")
-
-
-def _sympy_of(expression: str) -> tuple[str | None, str | None]:
-    """(SymPy text, LaTeX) of the expression, parsed by the safe parser (LaTeX through the verifier's converter)."""
+def _sympy_of(expression: str, letters: dict[str, Any] | None = None) -> tuple[str | None, str | None]:
+    """(SymPy text, LaTeX) of the expression, parsed by the safe parser (LaTeX through the verifier's converter). letters are
+    names that are quantities here, such as I and E."""
     text = expression.strip().rstrip(".,;")
     try:
         if "\\" in text:
@@ -81,7 +61,7 @@ def _sympy_of(expression: str) -> tuple[str | None, str | None]:
         else:
             from tribos.axiom.engine import safe_parse_expr
 
-            expr = safe_parse_expr(text.replace("^", "**").replace("·", "*").replace("×", "*").replace("−", "-"))
+            expr = safe_parse_expr(text.replace("^", "**").replace("·", "*").replace("×", "*").replace("−", "-"), local_dict=letters)
         if expr is None:
             return None, None
         import sympy as sp
@@ -199,6 +179,7 @@ def extract_paper(path: str | Path) -> dict[str, Any]:
     odes: list[dict[str, Any]] = []
     parameters: list[dict[str, Any]] = []
     claims: list[dict[str, Any]] = []
+    unread: list[dict[str, Any]] = []
     for p in pages:
         for line in _clean_lines(p["text"]):
             source = {"page": p["page"], "line": line[:400], **({"ocr": True} if p["ocr"] else {})}
@@ -210,25 +191,32 @@ def extract_paper(path: str | Path) -> dict[str, Any]:
             if ode:
                 state = next(g for g in ode.groups()[:4] if g)
                 rhs = ode.group(5)
-                sympy_text, latex = _sympy_of(rhs)
-                odes.append({"state": state, "rhs": rhs, "sympy": sympy_text, "latex": latex, "number": ode.group(6),
-                             **source})
+                odes.append({"state": state, "rhs": rhs, "sympy": None, "latex": None, "number": ode.group(6), **source})
                 continue
             cue = CLAIM_CUE_RE.search(line)
-            for m in ASSIGNMENT_RE.finditer(line):
-                value = _num(m.group(2))
-                if value is None:
-                    continue
-                item = {"name": m.group(1), "value": value, "unit": _unit(m.group(3)), "text": m.group(0).strip(), **source}
+            whole = False
+            for q in quantities(line):
+                whole = whole or (q.start == 0 and not line[q.end:].strip(" .,;"))
                 # A number after a result phrase is a stated result; any other "name = number" is a parameter.
-                (claims if cue and cue.start() < m.start() else parameters).append(item)
+                stated = bool(cue and cue.start() < q.start)
+                if q.problem:
+                    unread.append({"name": q.name, "text": q.text, "problem": q.problem, "stated_result": stated, **source})
+                    continue
+                item = {"name": q.name, "value": q.value, "unit": q.unit, "text": q.text, **source}
+                (claims if stated else parameters).append(item)
             eq = EQUATION_RE.match(line)
-            if eq and not ASSIGNMENT_RE.fullmatch(line.strip().rstrip(".,;")):
+            if eq and not whole:
                 rhs = eq.group(2)
                 if re.search(r"[A-Za-z]", rhs) and len(rhs) <= 300 and not cue:
-                    sympy_text, latex = _sympy_of(rhs)
-                    equations.append({"lhs": eq.group(1), "rhs": rhs, "sympy": sympy_text, "latex": latex,
+                    equations.append({"lhs": eq.group(1), "rhs": rhs, "sympy": None, "latex": None,
                                       "number": eq.group(3), **source})
+    # Only the whole paper tells whether I is a current and E a modulus.
+    names = [*(o["state"] for o in odes), *(q["name"].split("(")[0] for q in [*parameters, *claims, *unread])]
+    for item in [*equations, *odes]:
+        item["sympy"], item["latex"] = _sympy_of(item["rhs"], letters_of_paper(f"{item.get('lhs') or item.get('state')} = {item['rhs']}", names))
+    if unread:
+        shown = "; ".join(f"'{u['text']}' ({u['problem']})" for u in unread[:6]) + ("; ..." if len(unread) > 6 else "")
+        notes.append(f"{len(unread)} value(s) could not be read and are not used: {shown}.")
     return {
         "title": title,
         "authors": authors,
@@ -242,6 +230,7 @@ def extract_paper(path: str | Path) -> dict[str, Any]:
         "odes": odes,
         "parameters": parameters,
         "claims": claims,
+        "unread_values": unread,
         "notes": notes,
         "text": pages,
     }

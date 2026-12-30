@@ -185,7 +185,7 @@ _SETTINGS: Sequence[Setting] = (
     Setting("TRIBOS_CAMPAIGN_MAX_PER_USER", "int", 3, "Queued + running research projects per user; over it a new, resumed or continued project is refused (429).", _JOBS, min=1, max=50),
     Setting("TRIBOS_RESEARCH_SANDBOX_TIMEOUT_S", "int", 300, "Seconds one sandboxed cell of a research-project experiment may run (chat cells keep TRIBOS_SANDBOX_TIMEOUT_S).", _JOBS, min=30, max=1800),
     Setting("TRIBOS_RESEARCH_MAX_ROUNDS", "int", 12, "Safety ceiling on research-loop rounds; a project normally stops earlier, when it reaches a conclusion or stops making progress.", _JOBS, min=1, max=40),
-    Setting("TRIBOS_RESEARCH_MAX_HOURS", "int", 8, "Safety ceiling on a research project's wall-clock hours before it writes its thesis with what it has.", _JOBS, min=1, max=72),
+    Setting("TRIBOS_RESEARCH_MAX_HOURS", "int", 8, "Safety ceiling on the hours a research project runs before it writes its thesis with what it has. Hours it is stopped or the computer sleeps do not count.", _JOBS, min=1, max=72),
     Setting("TRIBOS_RESEARCH_MAX_TEST_RUNS", "int", 120, "Safety ceiling on test runs (experiments, proofs, literature checks) in one research project.", _JOBS, min=5, max=1000),
     Setting("TRIBOS_RESEARCH_PARALLEL_TESTS", "int", 2, "Research-project tests run at once.", _JOBS, min=1, max=8),
     Setting("TRIBOS_RESEARCH_CODEACT_STEPS", "int", 10, "Python cells one research experiment may run.", _JOBS, min=2, max=30),

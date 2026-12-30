@@ -251,11 +251,18 @@ def open_parts(query: str, finish: dict[str, Any] | None) -> list[dict[str, str]
         return re.sub(r"[^\w]", "", re.sub(r"^\s*part\b", "", str(value or ""), flags=re.I)).lower()
 
     rows = [r for r in (finish or {}).get("results") or [] if isinstance(r, dict)]
-    outline = task_outline(query)
+    outline = task_outline(query, with_case=False)  # "The sketch shows a beam" does not make its parts ones in words
     if not any(label(r.get("part")) for r in rows) and len(rows) >= len(outline):
         return []  # the results name no parts, and there are enough of them
     missed = {label(r.get("part")): str(r.get("reason") or "")[:300] for r in (finish or {}).get("not_done") or [] if isinstance(r, dict)}
     given = {label(r.get("part")) for r in rows} - set(missed)
+    # "b(i)" and "b(ii)" answer part b when the outline keeps that list in the text of b.
+    names = {label(name) for name, _text in outline}
+
+    def inside(name: str, parts: set[str]) -> bool:
+        return any(re.fullmatch(rf"{re.escape(name)}(?:[a-z]+|(?<!\d)\d+)", part) for part in parts - names)
+
+    given |= {name for name in names - set(missed) if inside(name, given) and not inside(name, set(missed))}
     return [{"part": label(name), "asks": text.strip()[:600], "reason": missed.get(label(name), "")}
             for name, text in outline if label(name) not in given and not _IN_WORDS.search(text)]
 

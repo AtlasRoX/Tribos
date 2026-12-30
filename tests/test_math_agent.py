@@ -171,7 +171,7 @@ def test_ode_in_prose_with_given_values_parses_to_the_numeric_problem():
     )
     spec = parse_problem(q)
     assert spec.kind == "ode" and spec.func == "x(t)"  # x(t), never x(x); "ωt" is omega*t
-    assert spec.expression == "(2) x'' + (3) x' + (50) x = (10) cos((4) t)"  # prose dropped, values substituted
+    assert spec.expression == "(2) x'' + (3) x' + (50) x = (10) cos((4)*t)"  # prose dropped, values substituted
     assert spec.ics == {"x(0)": "0.1", "x'(0)": "0"}  # units are not part of a condition
     assert spec.unaccounted == []  # the 0–20 s span belongs to the simulation, not to the ODE
 
@@ -454,7 +454,7 @@ def test_grader_is_independent_of_the_verifier():
         ("Differentiate 1/(1 + x^2) three times", "verified", "(x**2 + 1)**3"),
         ("Find the slope of the tangent to y = x^2 at x = 3", "verified", "6"),
         ("Find the area between y = x and y = x^2", "unverified", ""),
-        ("Find the inverse function of f(x) = 2x + 3", "unverified", ""),
+        ("Find the inverse function of f(x) = 2x + 3", "failed", ""),
     ],
 )
 def test_calibrated_parser_and_engine_cases(question, status, answer_part):

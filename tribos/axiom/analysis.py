@@ -21,7 +21,9 @@ import numpy as np
 import sympy as sp
 
 from .engine import (
+    _in_decimals,
     _canonical_id,
+    _fix_parameters,
     _check_safe_string,
     _num,
     _quad,
@@ -205,14 +207,19 @@ def parse_inequality(text: str, var_name: str | None = None) -> tuple[sp.Basic, 
     parts = _REL_RE.split(cleaned)
     if len(parts) != 3:
         raise ValueError("Give one inequality 'lhs < rhs' (operators <, >, <=, >=, !=).")
-    probe = safe_parse_expr(parts[0]) - safe_parse_expr(parts[2])
-    names = sorted(s.name for s in probe.free_symbols)
+    names = sorted({s.name for part in (parts[0], parts[2]) for s in safe_parse_expr(part).free_symbols})
     name = var_name or (names[0] if len(names) == 1 else None)
     if name is None:
         raise ValueError(f"Specify the variable: the inequality has free symbols {names}.")
     x = _real_var(name)
     lhs, rhs = _parse_in(parts[0], x), _parse_in(parts[2], x)
-    return _REL[parts[1]](lhs, rhs), x
+    # Not evaluated: SymPy makes True of x^2 + 1 > 0 for a real x, and then there are no sides left to solve or check.
+    return _REL[parts[1]](lhs, rhs, evaluate=False), x
+
+
+def set_in_words(sol: sp.Set, name: str) -> str | None:
+    """"all real x" or "no real solution" for the two sets that say nothing as intervals; None for any other."""
+    return "no real solution" if sol is sp.S.EmptySet else f"all real {name}" if sol == sp.S.Reals else None
 
 
 def axiom_inequality(inequality: str, variable: str | None = None) -> dict[str, Any]:
@@ -232,6 +239,7 @@ def axiom_inequality(inequality: str, variable: str | None = None) -> dict[str, 
         "inequality": str(rel),
         "variable": x.name,
         "solution_set": str(sol),
+        **({"result": words} if (words := set_in_words(sol, x.name)) else {}),
         "intervals": intervals,
         "latex": sp.latex(sol),
         "verified": verified,
@@ -242,14 +250,18 @@ def axiom_inequality(inequality: str, variable: str | None = None) -> dict[str, 
 
 def check_inequality(rel: sp.Basic, x: sp.Symbol, sol: sp.Set) -> bool:
     """Sample a grid plus points just around every boundary; set membership must match the inequality's truth."""
-    bounds = [float(b) for b in sol.boundary if b.is_finite] if sol is not sp.S.EmptySet else []
+    bounds = [float(b) for b in sol.boundary if b.is_finite] if sol not in (sp.S.EmptySet, sp.S.Reals) else []
     pts = [sp.Rational(str(round(-50 + i * 0.37, 4))) for i in range(271)]
     for b in bounds:
         pts += [sp.Rational(str(b)) + d for d in (sp.Rational(-1, 10**5), sp.Rational(1, 10**5))]
     checked = 0
     for p in pts:
         lhs, rhs = _num(rel.lhs.subs(x, p), {}), _num(rel.rhs.subs(x, p), {})
-        if lhs is None or rhs is None or abs(lhs.imag) > 1e-12 or abs(rhs.imag) > 1e-12:
+        if lhs is None or rhs is None:
+            continue
+        if abs(lhs.imag) > 1e-12 or abs(rhs.imag) > 1e-12:
+            if bool(sol.contains(p)):  # sqrt(x) has no real value there, so the inequality does not hold there
+                return False
             continue
         holds = bool(rel.func(sp.Float(lhs.real, 30), sp.Float(rhs.real, 30)))
         if holds != bool(sol.contains(p)):
@@ -261,18 +273,22 @@ def check_inequality(rel: sp.Basic, x: sp.Symbol, sol: sp.Set) -> bool:
 # Tangent line -------------------------------------------------------------------------------------------------------
 
 def axiom_tangent(expression: str, point: str, variable: str = "x") -> dict[str, Any]:
-    """Value, slope f'(a), tangent line and normal line of y = f(x) at x = a; slope checked by mpmath.diff."""
+    """Value, slope f'(a), tangent line and normal line of y = f(x) at x = a; the slope is checked from both sides. At a
+    corner both one-sided slopes are given and no tangent."""
     x = _real_var(variable)
     f = _parse_in(expression, x)
     a = safe_parse_expr(str(point))
     fa, slope = sp.simplify(f.subs(x, a)), sp.simplify(sp.diff(f, x).subs(x, a))
-    if fa.has(sp.zoo, sp.nan) or slope.has(sp.zoo, sp.nan):
+    if not fa.has(sp.zoo, sp.nan, sp.oo) and (sides := corner_slopes(f, x, a)) is not None:
+        return _corner(expression, f, x, a, fa, sides)
+    if fa.has(sp.zoo, sp.nan) or slope.has(sp.zoo, sp.nan, sp.DiracDelta, sp.Subs, sp.Derivative):
         raise ValueError(f"f or f' is undefined at {variable} = {a}.")
     if fa.is_real is False or slope.is_real is False:
         raise ValueError(f"f has no real value or slope at {variable} = {a}, so its graph has no tangent there.")
     tangent = sp.expand(fa + slope * (x - a))
     normal = sp.expand(fa - (x - a) / slope) if slope != 0 else None
     verified = check_tangent(f, x, a, slope)
+    one_side = None in one_sided_slopes(f, x, a) and not verified
     return {
         "expression": str(f),
         "point": str(a),
@@ -282,23 +298,126 @@ def axiom_tangent(expression: str, point: str, variable: str = "x") -> dict[str,
         "normal_line": f"y = {normal}" if normal is not None else f"{variable} = {a}",
         "latex": f"y = {sp.latex(tangent)}",
         "verified": verified,
-        "verification": "slope matches the numerical derivative" if verified else "numerical derivative disagrees",
+        "verification": "the slope matches the numerical slopes on both sides of the point" if verified else
+        "f has a finite real slope on one side of the point only, so the slope could not be confirmed" if one_side else
+        "numerical derivative disagrees",
         "canonical_id": _canonical_id("axiom_tangent", {"f": expression, "a": str(a), "slope": str(slope)}),
     }
 
 
-def check_tangent(f: sp.Expr, x: sp.Symbol, a: sp.Expr, slope: sp.Expr) -> bool:
+def _corner(expression: str, f: sp.Expr, x: sp.Symbol, a: sp.Expr, fa: sp.Expr, sides: tuple[Any, Any]) -> dict[str, Any]:
+    """The result at a corner: the slope on each side, and no derivative and no tangent line."""
+    shown: list[str] = []
+    for side, number in zip("-+", sides, strict=True):
+        try:
+            exact = _in_decimals(sp.simplify(sp.limit((f - fa) / (x - a), x, a, dir=side)), f)
+            shown.append(str(exact) if abs(complex(sp.N(exact)) - complex(number)) <= 1e-6 * max(abs(complex(number)), 1e-9) else mpmath.nstr(number, 8))
+        except Exception:  # noqa: BLE001 - the numerical slope is as good an answer
+            shown.append(mpmath.nstr(number, 8))
+    left, right = shown
+    return {
+        "expression": str(f),
+        "point": str(a),
+        "value": str(fa),
+        "result": f"no derivative: the graph has a corner at {x.name} = {a}, with slope {left} on the left and {right} on the right, "
+                  "so it has no tangent line there",
+        "slope": None,
+        "tangent_line": None,
+        "normal_line": None,
+        "one_sided_slopes": {"left": left, "right": right},
+        "latex": "",
+        "verified": True,
+        "verification": "the numerical slopes on the two sides of the point differ",
+        "canonical_id": _canonical_id("axiom_tangent", {"f": expression, "a": str(a), "slope": [left, right]}),
+    }
+
+
+def _quotients(f: sp.Expr, x: sp.Symbol, a: sp.Expr) -> tuple[Any, list[tuple[Any, Any] | None]]:
+    """(f(a), [the difference quotients at 1e-12 and 1e-16 on the left, and on the right]) in 60 digits; None for a side
+    where f has no real value."""
+    f_mp = sp.lambdify(x, f, modules="mpmath")
+    out: list[tuple[Any, Any] | None] = []
+    with mpmath.workdps(60):
+        at = mpmath.mpmathify(sp.N(a, 60))
+        here = mpmath.mpmathify(f_mp(at))
+        for side in (-1, 1):
+            steps = []
+            for n in (12, 16):
+                h = side * mpmath.mpf(10) ** -n
+                try:
+                    q = (mpmath.mpmathify(f_mp(at + h)) - here) / h
+                except Exception:  # noqa: BLE001 - no value there
+                    break
+                if not mpmath.isfinite(q) or abs(mpmath.im(q)) > mpmath.mpf(10) ** -30 * abs(q):
+                    break
+                steps.append(mpmath.re(q))
+            out.append((steps[0], steps[1]) if len(steps) == 2 else None)
+    return here, out
+
+
+def one_sided_slopes(f: sp.Expr, x: sp.Symbol, a: sp.Expr) -> tuple[Any | None, Any | None]:
+    """The numerical slope of f on the left and on the right of a; None where f has no real value or no finite slope."""
     try:
-        f_mp = sp.lambdify(x, f, modules="mpmath")
-        with mpmath.workdps(40):
-            num = complex(mpmath.diff(f_mp, mpmath.mpf(str(sp.N(a, 40)))))
-    except Exception:
+        _, sides = _quotients(f, x, a)
+    except Exception:  # noqa: BLE001 - a function mpmath does not have
+        return None, None
+    slopes: list[Any | None] = []
+    for pair in sides:
+        if pair is None:
+            slopes.append(None)
+        elif abs(pair[1]) <= abs(pair[0]) / 100:  # x^2 at 0: the slope goes to 0 with the step
+            slopes.append(mpmath.mpf(0))
+        else:
+            slopes.append(pair[1] if abs(pair[1] - pair[0]) <= 1e-3 * abs(pair[1]) else None)
+    return slopes[0], slopes[1]
+
+
+def corner_slopes(f: sp.Expr, x: sp.Symbol, a: sp.Expr) -> tuple[Any, Any] | None:
+    """The slopes on the two sides of a when both are finite and differ; None when there is no corner, or none was found."""
+    left, right = one_sided_slopes(f, x, a)
+    if left is None or right is None or abs(left - right) <= 1e-6 * max(abs(left), abs(right)):
+        return None
+    return left, right
+
+
+def check_tangent(f: sp.Expr, x: sp.Symbol, a: sp.Expr, slope: sp.Expr) -> bool:
+    """Whether the difference quotients go to the slope on both sides. A symmetric derivative is 0 at the corner of |x|."""
+    try:
+        here, sides = _quotients(f, x, a)
+        with mpmath.workdps(60):
+            s = mpmath.mpmathify(sp.N(slope, 60))
+            floor = mpmath.mpf(10) ** -35 * (abs(here) + abs(s))
+            return all(pair is not None and abs(pair[1] - s) <= max(1e-8 * abs(s), 1e-3 * abs(pair[0] - s), floor) for pair in sides)
+    except Exception:  # noqa: BLE001
         return False
-    s = _num(slope, {})
-    return s is not None and abs(num - s) <= 1e-8 * max(1.0, abs(s))
 
 
 # Vector calculus ----------------------------------------------------------------------------------------------------
+
+_ANGLES = ("theta", "phi", "varphi")
+
+
+def coordinate_system(names: list[str]) -> str:
+    """"cartesian", or the curvilinear system that names such as r, theta, z stand for. ValueError when they leave it open:
+    the formulas for x, y, z are wrong for r and an angle."""
+    low = [n.lower() for n in names]
+    radial = low and low[0] in ("r", "rho", "s")
+    if radial and len(low) in (2, 3) and low[1] in _ANGLES and low[2:] in ([], ["z"]):
+        return "cylindrical" if len(low) == 3 else "polar"
+    if low == ["r", "theta", "phi"] or low == ["r", "theta", "varphi"]:
+        return "spherical"
+    if any(n in _ANGLES for n in low) or low[:1] in (["r"], ["rho"]) and set(low[1:]) <= {"z"}:
+        raise ValueError(f"The coordinates {', '.join(names)} are not clear. Give x, y, z, or r, theta for the plane, or r, theta, z for a cylinder, "
+                         "or r, theta, phi for a sphere with theta measured from the z axis.")
+    return "cartesian"
+
+
+def _scale_factors(system: str, syms: list[sp.Symbol]) -> list[sp.Expr]:
+    """The length of a small step along each coordinate, divided by the step."""
+    if system == "spherical":
+        return [sp.S.One, syms[0], syms[0] * sp.sin(syms[1])]
+    return [sp.S.One, syms[0], sp.S.One][: len(syms)] if system != "cartesian" else [sp.S.One] * len(syms)
+
 
 VectorOp = Literal["gradient", "divergence", "curl", "laplacian", "hessian", "jacobian"]
 
@@ -309,20 +428,23 @@ def axiom_vector_calculus(
     components: list[str] | None = None,
     variables: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Gradient / Laplacian / Hessian of a scalar field, divergence / curl / Jacobian of a vector field, in Cartesian
-    coordinates; every partial derivative is checked by finite differences at sample points."""
-    names = list(variables or ["x", "y", "z"])
-    syms = [sp.Symbol(_check_safe_string(n)) for n in names]
+    """Gradient / Laplacian / Hessian of a scalar field, divergence / curl / Jacobian of a vector field, in Cartesian, polar
+    (r, theta), cylindrical (r, theta, z) or spherical coordinates (r, theta, phi with theta from the z axis); components are
+    along the unit vectors. Checked by finite differences at sample points, in Cartesian coordinates for the curved ones."""
+    names = [_check_safe_string(n) for n in variables or ["x", "y", "z"]]
+    syms = [sp.Symbol(n) for n in names]
     local = {s.name: s for s in syms}
     op = str(operation).lower()
+    system = coordinate_system(names) if op not in ("hessian", "jacobian") else "cartesian"  # these are plain partial derivatives
     if op in ("gradient", "laplacian", "hessian"):
         if not expression:
             raise ValueError(f"{op} needs a scalar 'expression'.")
         phi = safe_parse_expr(expression, local_dict=local)
         if op == "gradient":
-            res: Any = sp.Matrix([sp.diff(phi, s) for s in syms])
+            res: Any = sp.Matrix([sp.diff(phi, s) / h for s, h in zip(syms, _scale_factors(system, syms), strict=True)])
         elif op == "laplacian":
-            res = sp.simplify(sum(sp.diff(phi, s, 2) for s in syms))
+            H = sp.prod(hs := _scale_factors(system, syms))
+            res = sp.simplify(sum(sp.diff(H / h**2 * sp.diff(phi, s), s) for s, h in zip(syms, hs, strict=True)) / H)
         else:
             res = sp.hessian(phi, syms)
         field_in: Any = phi
@@ -335,15 +457,19 @@ def axiom_vector_calculus(
             if len(syms) == 2:
                 names.append("z" if "z" not in names else "z_")
                 syms.append(sp.Symbol(names[-1]))
+                system = "cylindrical" if system == "polar" else system
         if op == "divergence":
             if len(F) != len(syms):
                 raise ValueError("divergence needs as many components as variables.")
-            res = sp.simplify(sum(sp.diff(Fi, s) for Fi, s in zip(F, syms, strict=True)))
+            H = sp.prod(hs := _scale_factors(system, syms))
+            res = sp.simplify(sum(sp.diff(H / h * Fi, s) for Fi, s, h in zip(F, syms, hs, strict=True)) / H)
         elif op == "curl":
             if len(F) != 3 or len(syms) != 3:
                 raise ValueError(f"curl needs a field of 3 components (or 2 in a plane) in as many variables, not {len(F)} component(s) in {len(syms)}.")
-            (P, Q, R), (u, v, w) = F, syms
-            res = sp.Matrix([sp.diff(R, v) - sp.diff(Q, w), sp.diff(P, w) - sp.diff(R, u), sp.diff(Q, u) - sp.diff(P, v)])
+            h = _scale_factors(system, syms)
+            (P, Q, R), (u, v, w) = (Fi * hi for Fi, hi in zip(F, h, strict=True)), syms
+            res = sp.Matrix([(sp.diff(R, v) - sp.diff(Q, w)) / (h[1] * h[2]), (sp.diff(P, w) - sp.diff(R, u)) / (h[2] * h[0]),
+                             (sp.diff(Q, u) - sp.diff(P, v)) / (h[0] * h[1])])
         elif op == "jacobian":
             res = sp.Matrix(F).jacobian(syms)
         else:
@@ -356,10 +482,14 @@ def axiom_vector_calculus(
     return {
         "operation": op,
         "variables": names,
+        "coordinates": system if op not in ("hessian", "jacobian") else None,
         "result": result,
         "latex": sp.latex(res),
         "verified": verified,
-        "verification": "finite-difference partial derivatives at sample points" if verified else "finite differences disagree",
+        "verification": ("finite-difference partial derivatives at sample points" + ("" if system == "cartesian" else " of the field in x, y, z")
+                         if verified else "finite differences disagree") + (
+                             "; matrix of partial derivatives, without the scale factors of curved coordinates"
+                             if op in ("hessian", "jacobian") and any(n.lower() in _ANGLES for n in names) else ""),
         "canonical_id": _canonical_id("axiom_vector_calculus", {"op": op, "in": str(field_in), "res": str(res)}),
     }
 
@@ -375,8 +505,71 @@ def _fd_partial(expr: sp.Expr, syms: list[sp.Symbol], pt: list[float], idx: tupl
         return None
 
 
+def _check_curvilinear(system: str, op: str, field_in: Any, syms: list[sp.Symbol], res: Any) -> bool:
+    """The result against finite differences of the same field written in x, y, z."""
+    params = _fix_parameters(set().union(*(e.free_symbols for e in (field_in if isinstance(field_in, list) else [field_in]))) - set(syms))
+    scalar = op in ("gradient", "laplacian")
+    f = sp.lambdify(syms, [e.subs(params) for e in ([field_in] if scalar else field_in)], modules="mpmath")
+
+    def units(q: list[Any]) -> list[list[Any]]:
+        a, c, s = q[1], mpmath.cos(q[1]), mpmath.sin(q[1])
+        if system == "spherical":
+            cp, sq = mpmath.cos(q[2]), mpmath.sin(q[2])
+            return [[s * cp, s * sq, c], [c * cp, c * sq, -s], [-sq, cp, 0]]
+        return [[c, mpmath.sin(a), 0], [-s, c, 0], [0, 0, 1]][: len(q)]
+
+    def place(q: list[Any]) -> list[Any]:
+        if system == "spherical":
+            return [q[0] * u for u in units(q)[0]]
+        return [q[0] * mpmath.cos(q[1]), q[0] * mpmath.sin(q[1]), *q[2:]]
+
+    def coordinates(p: list[Any]) -> list[Any]:
+        if system == "spherical":
+            r = mpmath.sqrt(sum(v * v for v in p))
+            return [r, mpmath.acos(p[2] / r), mpmath.atan2(p[1], p[0])]
+        return [mpmath.hypot(p[0], p[1]), mpmath.atan2(p[1], p[0]), *p[2:]]
+
+    size = len(syms)
+
+    def cartesian(i: int) -> Any:
+        def value(*p: Any) -> Any:
+            q = coordinates(list(p))
+            v = f(*q)
+            return v[0] if scalar else sum(v[k] * units(q)[k][i] for k in range(size))
+        return value
+
+    def d(i: int, j: int, order: int, p: list[Any]) -> Any:
+        return mpmath.diff(cartesian(i), tuple(p), tuple(order if k == j else 0 for k in range(size)))
+
+    try:
+        for point in ((0.83, 0.71, 0.47), (1.37, 1.19, 0.92)):
+            with mpmath.workdps(30):
+                q = [mpmath.mpf(str(v)) for v in point[:size]]
+                p, e = place(q), units(q)
+                if op == "laplacian":
+                    want = [sum(d(0, j, 2, p) for j in range(size))]
+                elif op == "divergence":
+                    want = [sum(d(j, j, 1, p) for j in range(size))]
+                else:
+                    if op == "gradient":
+                        vector = [d(0, j, 1, p) for j in range(size)]
+                    else:
+                        vector = [d(2, 1, 1, p) - d(1, 2, 1, p), d(0, 2, 1, p) - d(2, 0, 1, p), d(1, 0, 1, p) - d(0, 1, 1, p)]
+                    want = [sum(vector[k] * e[i][k] for k in range(size)) for i in range(size)]
+            at = {**params, **dict(zip(syms, [sp.Rational(str(v)) for v in point], strict=False))}
+            for expr, number in zip(res if isinstance(res, sp.MatrixBase) else [res], want, strict=True):
+                got = _num(expr.subs(params), at)
+                if got is None or abs(got - complex(number)) > 1e-6 * max(1.0, abs(got)):
+                    return False
+    except Exception:  # noqa: BLE001 - no value there
+        return False
+    return True
+
+
 def check_vector_calculus(op: str, field_in: Any, syms: list[sp.Symbol], res: Any) -> bool:
     n = len(syms)
+    if op not in ("hessian", "jacobian") and (system := coordinate_system([s.name for s in syms])) != "cartesian":
+        return _check_curvilinear(system, op, field_in, syms, res)
     for start, step in ((0.71, 0.37), (1.37, 0.23)):
         pt = [round(0.4 + (start + step * i) % 1.6, 2) for i in range(n)]  # as many coordinates as there are variables
         subs = dict(zip(syms, [sp.Rational(str(p)) for p in pt], strict=True))
@@ -427,22 +620,25 @@ def axiom_transform(
     """Laplace transform F(s) = int_0^oo f(t) e^{-st} dt, its inverse, or the Fourier transform
     F(k) = int f(x) e^{-2 pi i k x} dx (SymPy's convention); checked numerically against the defining integral."""
     kind = str(transform).lower()
+    written, note = read_unit_step(expression, variable or ("x" if kind == "fourier" else "t")) if kind != "inverse_laplace" else (expression, "")
     if kind == "laplace":
-        t, s = sp.Symbol(variable or "t", positive=True), sp.Symbol(transform_variable or "s")
-        f = safe_parse_expr(expression, local_dict={t.name: t})
+        # A symbol that is positive makes 0 of an impulse at t = 0.
+        t, s = sp.Symbol(variable or "t", real=True) if "Dirac" in written else sp.Symbol(variable or "t", positive=True), sp.Symbol(transform_variable or "s")
+        f = safe_parse_expr(written, local_dict={t.name: t})
         F, abscissa, _cond = sp.laplace_transform(f, t, s)
         F = sp.simplify(F)
         verified = check_laplace(f, t, F, s, abscissa)
         out, inp = F, f
     elif kind == "inverse_laplace":
-        s, t = sp.Symbol(variable or "s"), sp.Symbol(transform_variable or "t", positive=True)
+        # With a positive t the impulse DiracDelta(t) of s/(s + 1) became 0. The result holds from t = 0 on, so its step at 0 is 1.
+        s, t = sp.Symbol(variable or "s"), sp.Symbol(transform_variable or "t", real=True)
         F = safe_parse_expr(expression, local_dict={s.name: s})
-        f = sp.simplify(sp.inverse_laplace_transform(F, s, t))
+        f = sp.simplify(sp.inverse_laplace_transform(F, s, t).subs(sp.Heaviside(t), 1))
         verified = check_laplace(f, t, F, s, None)
         out, inp = f, F
     elif kind == "fourier":
         x, k = sp.Symbol(variable or "x", real=True), sp.Symbol(transform_variable or "k", real=True)
-        f = safe_parse_expr(expression, local_dict={x.name: x})
+        f = safe_parse_expr(written, local_dict={x.name: x})
         out = sp.simplify(sp.fourier_transform(f, x, k))
         verified = check_fourier(f, x, out, k)
         inp = f
@@ -456,13 +652,43 @@ def axiom_transform(
         "result": str(out),
         "latex": sp.latex(out),
         "verified": verified,
-        "verification": "matches the defining integral evaluated numerically" if verified else "numerical check failed or not applicable",
+        "verification": ("matches the defining integral evaluated numerically" if verified else "numerical check failed or not applicable") + note,
         "canonical_id": _canonical_id("axiom_transform", {"kind": kind, "in": expression, "out": str(out)}),
     }
 
 
+def read_unit_step(expression: str, variable: str) -> tuple[str, str]:
+    """u(t - 2) and H(t) in a signal as the unit step, and a note that says so."""
+    written = re.sub(rf"(?<![\w.])[uUH]\s*(?=\(\s*{re.escape(variable)}\b)", "Heaviside", expression)
+    return written, "" if written == expression else f"; u({variable}) was read as the unit step"
+
+
+def _impulses(f: sp.Expr, t: sp.Symbol, s: sp.Symbol) -> tuple[sp.Expr, sp.Expr] | None:
+    """(f without its impulses, the transform of them by their sifting property), or None when one has another form."""
+    rest, transform = [], sp.S.Zero
+    for term in sp.Add.make_args(sp.expand(f)):
+        found = term.atoms(sp.DiracDelta)
+        if not found:
+            rest.append(term)
+            continue
+        delta = next(iter(found))
+        order = int(delta.args[1]) if len(delta.args) > 1 else 0
+        at = t - delta.args[0]
+        factor = term / delta
+        if len(found) > 1 or at.has(t) or at.is_negative is not False or factor.has(sp.DiracDelta) or (order and factor.has(t)):
+            return None
+        transform += factor.subs(t, at) * s**order * sp.exp(-at * s)
+    return sp.Add(*rest), transform
+
+
 def check_laplace(f: sp.Expr, t: sp.Symbol, F: sp.Expr, s: sp.Symbol, abscissa: Any) -> bool:
-    """int_0^oo f(t) e^{-s t} dt by quadrature at two s values right of the convergence abscissa must equal F(s)."""
+    """int_0^oo f(t) e^{-s t} dt by quadrature at two s values right of the convergence abscissa must equal F(s). Other
+    quantities get sample values."""
+    params = _fix_parameters((f.free_symbols | F.free_symbols) - {t, s})
+    parts = _impulses(f.subs(params), t, s)
+    if parts is None:
+        return False
+    f, F = parts[0], F.subs(params) - parts[1]
     try:
         base = float(abscissa) if abscissa is not None and sp.sympify(abscissa).is_finite else None
     except Exception:
@@ -477,8 +703,10 @@ def check_laplace(f: sp.Expr, t: sp.Symbol, F: sp.Expr, s: sp.Symbol, abscissa: 
                 base = max([0.0, *reals])
         except Exception:
             base = 0.0
-    f_clean = f.replace(sp.Heaviside, lambda *a: sp.Integer(1))
+    f_clean = f.subs(sp.Heaviside(t), 1)
     ok_points = 0
+    if f_clean == 0:
+        return sp.simplify(F) == 0
     for sv in (max(base, 0.0) + 1.3, max(base, 0.0) + 2.9):
         integrand = f_clean * sp.exp(-sp.Rational(str(sv)) * t)
         q = _quad(integrand, t, sp.Integer(0), sp.oo)
@@ -610,9 +838,14 @@ __all__ = [
     "axiom_tangent",
     "axiom_transform",
     "axiom_vector_calculus",
+    "coordinate_system",
+    "read_unit_step",
     "check_inequality",
     "check_optimize",
     "check_tangent",
+    "corner_slopes",
+    "one_sided_slopes",
     "check_vector_calculus",
     "parse_inequality",
+    "set_in_words",
 ]

@@ -5,8 +5,8 @@ final answer and attached to it as downloads.
 Kinds and what each is built from:
 - docx, pdf, md, ipynb: the whole answer, through the report exporter (tribos.export), citations included;
 - py:   the answer's Python code blocks, else the code Tribos actually ran (the CodeAct cells that succeeded);
-- csv:  the answer's Markdown tables (one file per table);
-- xlsx: the answer's Markdown tables (one sheet per table);
+- csv:  the tables of the answer and of the results panel above it (one file per table);
+- xlsx: the same tables (one sheet per table);
 - json: the computed results, else the answer's tables as records;
 - png:  the answer's chart blocks (generative UI), drawn with matplotlib.
 
@@ -104,9 +104,11 @@ def _cell_text(cell: str) -> str:
 
 def markdown_tables(answer: str) -> list[list[list[str]]]:
     """Every Markdown table in the answer as rows of cells (the header row first, the separator row dropped)."""
+    from ..export.math_text import normalize_math
+
     tables: list[list[list[str]]] = []
     current: list[list[str]] = []
-    for line in (answer or "").splitlines() + [""]:
+    for line in normalize_math(answer).splitlines() + [""]:  # "$|E|$" ends no cell
         s = line.strip()
         if s.startswith("|") and s.count("|") >= 2:
             row = s.removeprefix("|")
@@ -178,16 +180,38 @@ def _xlsx(tables: list[list[list[str]]]) -> bytes:
 
 
 def _png(block: dict[str, Any]) -> bytes:
-    import matplotlib
+    from matplotlib.figure import Figure
 
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
+    from ..export.equation_renderer import _LOCK
 
-    fig, ax = plt.subplots(figsize=(7, 4.2), dpi=150)
+    fig = Figure(figsize=(7, 4.2), dpi=150)
+    ax = fig.subplots()
+    log = [isinstance(block.get(a), dict) and block[a].get("scale") == "log" for a in ("x", "y")]
+
+    def on_axes(p: Any) -> bool:
+        """A pair of numbers; a log axis has a place for positive ones only."""
+        return (isinstance(p, (list, tuple)) and len(p) >= 2 and all(isinstance(v, (int, float)) for v in p[:2])
+                and all(v > 0 for v, is_log in zip(p, log, strict=False) if is_log))
+
+    drawn = 0
     for s in block.get("series") or []:
-        pts = [p for p in s.get("points") or [] if isinstance(p, (list, tuple)) and len(p) == 2]
+        pts = [p for p in s.get("points") or [] if on_axes(p)]
         if len(pts) >= 2:
-            ax.plot([p[0] for p in pts], [p[1] for p in pts], label=str(s.get("name") or ""))
+            ax.plot([p[0] for p in pts], [p[1] for p in pts], label=str(s.get("name") or ""),
+                    linestyle="--" if s.get("style") == "dashed" else "-", marker="o" if any(log) and len(pts) <= 12 else "",
+                    markersize=4)
+            drawn += 1
+    if not drawn:
+        raise ValueError("the chart has no series to draw")
+    for axis, is_log in (("x", log[0]), ("y", log[1])):
+        if is_log:
+            getattr(ax, f"set_{axis}scale")("log")
+    for mark in [m for m in block.get("marks") or [] if on_axes(m)][:40]:
+        ax.plot(mark[0], mark[1], "o", color="#181e48", markersize=4, zorder=5)
+        if len(mark) > 2 and mark[2]:
+            ax.annotate(str(mark[2]), (mark[0], mark[1]), textcoords="offset points", xytext=(5, 5), fontsize=8)
+    if block.get("parametric") is True and not any(log):  # an orbit: both axes share one scale
+        ax.set_aspect("equal", adjustable="datalim")
 
     def label(axis: Any) -> str:
         axis = axis if isinstance(axis, dict) else {}
@@ -198,13 +222,13 @@ def _png(block: dict[str, Any]) -> bytes:
     ax.set_ylabel(label(block.get("y")))
     if block.get("title"):
         ax.set_title(str(block["title"]))
-    if len(block.get("series") or []) > 1:
+    if drawn > 1:
         ax.legend()
     ax.grid(alpha=0.3)
-    fig.tight_layout()
     buf = io.BytesIO()
-    fig.savefig(buf, format="png")
-    plt.close(fig)
+    with _LOCK:  # labels and the ticks of a log axis are set by mathtext, whose parser is shared
+        fig.tight_layout()
+        fig.savefig(buf, format="png")
     return buf.getvalue()
 
 
@@ -237,9 +261,12 @@ def build_files(question: str, answer: str, kinds: list[str], *, artifacts: dict
     base = _slug(question.split("\n", 1)[0])
     files: list[tuple[str, str, bytes]] = []
     notes: list[str] = []
-    from ..export.answer_blocks import expand_ui_blocks
+    from ..export.answer_blocks import expand_ui_blocks, panel_tables
+    from ..export.math_text import math_as_plain_text
 
     tables = markdown_tables(expand_ui_blocks(answer, {}))  # a table the answer shows as a card counts too
+    # The writer is told not to repeat the results panel, so the values asked for may stand only there.
+    tables += [[[math_as_plain_text(c) for c in row] for row in table] for table in panel_tables(artifacts)]
     for kind in kinds:
         try:
             if kind in ("docx", "pdf", "md", "ipynb"):

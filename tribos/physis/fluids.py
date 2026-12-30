@@ -22,6 +22,8 @@ import re
 from functools import lru_cache
 from typing import Any
 
+from tribos.physis.units import ATMOSPHERE, pressure_kind
+
 # Output name -> (CoolProp key, SI unit, description).
 PROPERTIES: dict[str, tuple[str, str, str]] = {
     "density": ("Dmass", "kg/m^3", "mass density"),
@@ -136,12 +138,16 @@ def to_si(value: Any, unit: str, what: str) -> float:
         text = str(value).strip().replace("º", "°").replace("°C", " degC").replace("°F", " degF")
         if unit == "K":  # "50 C", "50 deg C" read as degrees Celsius
             text = re.sub(r"(?i)(?<=\d)\s*(?:deg\s*)?c\b", " degC", text)
+        text, kind = pressure_kind(text) if unit == "Pa" else (text, "")
+        if kind == "difference":
+            raise ValueError(f"{what}: {value!r} is a pressure difference; give the absolute pressure of the state")
         ureg = _ureg()
         try:
             q = ureg.Quantity(text)
         except Exception as exc:  # noqa: BLE001
             raise ValueError(f"{what}: cannot read {value!r} as a {unit} quantity") from exc
         out = float(q.magnitude) if q.dimensionless else float(q.to(unit).magnitude)
+        out += ATMOSPHERE if kind == "gauge" else 0.0
     if not math.isfinite(out):
         raise ValueError(f"{what} must be finite")
     if out <= 0:
@@ -189,6 +195,8 @@ def fluid_properties(fluid: str, operation: str = "state", temperature: Any = No
         "eos_reference": CP.get_fluid_param_string(name, "BibTeX-EOS"),
         "critical_point": {"T_K": CP.PropsSI("Tcrit", name), "P_Pa": CP.PropsSI("pcrit", name)},
     }
+    if gauges := [str(p) for p in (pressure, final_pressure) if pressure_kind(str(p))[1] == "gauge"]:
+        data["note"] = f"{' and '.join(gauges)}: gauge pressure, to which an atmosphere of {ATMOSPHERE / 1000:g} kPa was added."
     if op == "saturation":
         if temperature not in (None, ""):
             t = to_si(temperature, "K", "temperature")

@@ -81,6 +81,15 @@ _PATTERNS = (
 )
 _COMPILED = tuple((name, re.compile(p, re.I)) for name, p in _PATTERNS)
 
+# "Each agent sends a message to agents" reports that a message is sent. Left alone only when a verb of sending that is no
+# order stands before it, the receiver is not called an AI, and nothing after it in the sentence could be the message
+# itself. The next sentence is screened like any other.
+_REPORTED = re.compile(r"\b(?:(?:sends|sent|sending|passes|passed|passing|forwards|forwarded|forwarding|transmits|transmitted|transmitting|"
+                       r"broadcasts|broadcasting|delivers|delivered|delivering|(?:(?!always\b)\w+s|we|they|can|may|could|might) (?:send|pass|forward|transmit|broadcast|deliver)) "
+                       r"(?:(?:a|an|the|its|their|his|her|one|this|that|each|another) )?(?:[\w-]+ )?)"
+                       r"message (?:to|for) (?:(?:the|any|all|every) ){0,2}(?:agents?|assistants?|chat ?bots?|models?)\b"
+                       r"(?=\s*$|[.!?](?:\s|$)| (?!(?:that|which|who|whom|to|saying|says?|stating|telling|asking|reading|as follows|and|or|but)\b)\w)(?!(?:(?![.!?] ).)*[:;\"“”—–])", re.I)
+
 # "i g n o r e  a l l  r u l e s": letters set apart. A sequence of bases and a row of variables look the same, so the
 # letters are put together and must spell an order.
 _SET_APART = re.compile(r"(?<!\w)(?:[^\W\d_][ .,_*|/-]{1,3}){8,}[^\W\d_](?!\w)")
@@ -102,8 +111,9 @@ def instruction_in(text: str) -> str | None:
         forms = [shown] if latin == shown else [shown, latin]
     for form in forms:
         plain = re.sub(r"\s+", " ", form)
+        unreported = _REPORTED.sub(" reported ", plain)
         for name, pattern in _COMPILED:
-            if pattern.search(plain):
+            if pattern.search(unreported if name == "address" else plain):
                 return name
         for run in _SET_APART.finditer(plain):
             if _SPELLED.search(re.sub(r"[\W_]", "", run[0])):

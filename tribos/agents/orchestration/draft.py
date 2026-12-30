@@ -86,6 +86,7 @@ MAX_DRAFT_CONTINUATIONS = 2
 # asked again without extended reasoning. At most this share of the time left when the draft starts.
 WRITING_RESERVE_S = 60.0
 WRITING_RESERVE_SHARE = 0.4
+CUT_OFF_LIMIT = "the answer reached the output limit"
 CONTINUE_PROMPT = (
     "Your answer above was cut off by the output limit. Continue it from exactly where it stopped: do not repeat "
     "anything already written, add no preamble or heading for the continuation, and start with the next characters "
@@ -732,6 +733,7 @@ async def write_first_draft(run: RunContext) -> None:
         for _ in range(MAX_DRAFT_CONTINUATIONS):
             if finish[0] != "length" or not candidate_response.strip():
                 break
+            run.cut_off = CUT_OFF_LIMIT  # until a continuation reaches the end
             logger.warning("First draft hit the output limit after %d words; continuing it", len(candidate_response.split()))
             await emit("synthesis", title="Continuing the answer: it reached the output limit",
                        text=f"{len(candidate_response.split())} words so far", status="running")
@@ -743,23 +745,54 @@ async def write_first_draft(run: RunContext) -> None:
                     alloc = budget.admit("first_draft", len(system_prompt) + len(synthesis_prompt) + len(candidate_response),
                                          want, min_output=min(1024, want))
                 except BudgetExhausted:
-                    break  # the cut-off draft stands; the budget cannot pay for more
+                    # The cut-off draft stands; the budget cannot pay for more.
+                    run.cut_off = f"{CUT_OFF_LIMIT}, and the budget of the run could not pay for the rest"
+                    break
                 cont_kwargs["max_tokens"] = alloc.output_cap
-            llm = ao.get_llm(model_name=synthesis_model, api_key=api_key, streaming=True, reasoning_effort="low",
-                             **cont_kwargs)
+            continued: list[str] = []
+
+            async def continued_text(delta: str, _parts: list[str] = continued) -> None:
+                _parts.append(delta or "")
+                await counted_text(delta)
+
             cont_messages = [*messages, AIMessage(content=candidate_response), HumanMessage(content=CONTINUE_PROMPT)]
-            more, more_reasoning = await run.watched(
-                "synthesis",
-                ao.astream_with_reasoning(llm, cont_messages, on_reasoning=on_reasoning, on_text=counted_text,
-                                          on_finish=on_finish, on_usage=usage.update, **stream_kwargs),
-            )
+            try:
+                llm = ao.get_llm(model_name=synthesis_model, api_key=api_key, streaming=True, reasoning_effort="low",
+                                 **cont_kwargs)
+                more, more_reasoning = await run.watched(
+                    "synthesis",
+                    ao.astream_with_reasoning(llm, cont_messages, on_reasoning=on_reasoning, on_text=continued_text,
+                                              on_finish=on_finish, on_usage=usage.update, **stream_kwargs),
+                )
+            except RunCancelled:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                # What is written stays, with what arrived of the continuation: a long answer without its end is worth
+                # more than none. The end is reported as missing.
+                logger.warning("The continuation failed (%s); keeping the %d words written", type(exc).__name__,
+                               len(candidate_response.split()))
+                part = "".join(continued)
+                if alloc is not None:
+                    budget.settle(alloc, output_chars=len(part), failed=True)
+                    alloc = None
+                why = ("the time limit of the run was reached" if isinstance(exc, RunDeadlineExceeded)
+                       else fallback_reason(exc))
+                run.cut_off = f"{CUT_OFF_LIMIT}, and the rest could not be written ({why})"
+                run.too_large = too_large(exc)
+                if part.strip():
+                    candidate_response = join_continuation(candidate_response, part)
+                    await send({"type": "content_reset", "reason": "cut_off"})
+                    await send({"type": "content_delta", "delta": candidate_response})
+                break
             if alloc is not None:
                 budget.settle(alloc, output_chars=len(more or "") + len(more_reasoning or ""), **usage)
                 alloc = None
             if not (more or "").strip():
                 break
             candidate_response = join_continuation(candidate_response, more)
-        if candidate_response and getattr(run, "execution_artifacts", None):
+            if finish[0] != "length":
+                run.cut_off = ""
+        if candidate_response and (run.cut_off or getattr(run, "execution_artifacts", None)):
             try:
                 from ...scientific.assembly import repair_unclosed_delimiters
                 candidate_response = repair_unclosed_delimiters(candidate_response.strip())
@@ -767,8 +800,8 @@ async def write_first_draft(run: RunContext) -> None:
                 logger.debug("Truncation repair skipped: %s", exc)
         await emit(
             "synthesis",
-            title="Reasoned over the evidence and wrote the answer",
-            text=f"{sources_text} · {len(candidate_response.split())} words",
+            title="Wrote the answer, but its end is missing" if run.cut_off else "Reasoned over the evidence and wrote the answer",
+            text=f"{sources_text} · {len(candidate_response.split())} words" + (f" · {run.cut_off}" if run.cut_off else ""),
         )
     except BaseException as err:
         if alloc is not None:

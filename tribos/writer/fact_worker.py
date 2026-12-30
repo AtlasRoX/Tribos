@@ -1,5 +1,5 @@
 """
-The exact-fact modules in a process of their own, so that a computation can be stopped.
+The exact-fact modules, and the symbolic tools of Axiom, in a process of their own, so that a computation can be stopped.
 
 A thread cannot be ended: a slow symbolic step kept a processor core busy after its answer was already written without
 it. Here each module runs in a child process that is killed when its time is up.
@@ -25,6 +25,7 @@ import sys
 import tempfile
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, BinaryIO
 
 logger = logging.getLogger(__name__)
@@ -46,7 +47,8 @@ FACT_MODULES: dict[str, tuple[str, str]] = {
     "poly": ("tribos.writer.poly_facts", "compute_poly_facts"),
 }
 STEREO_MODULE = "option_stereo"  # not a fact about the answer: asked first, for the options' geometry
-MODULES = {STEREO_MODULE: ("tribos.physis.chemistry", "compute_option_stereo"), **FACT_MODULES}
+# The tools of Axiom are asked by compute_tool, with a request in place of a question.
+MODULES = {STEREO_MODULE: ("tribos.physis.chemistry", "compute_option_stereo"), **FACT_MODULES, "axiom": ("tribos.axiom.worker", "answer")}
 
 MAX_WORKERS = 4  # computations at the same time; a further one waits, within its own time limit
 MAX_IDLE = 2
@@ -92,7 +94,10 @@ def serve() -> None:
         limit = threading.Timer(float(request["seconds"]) + _SELF_STOP_S, os._exit, (1,))
         limit.daemon = True
         limit.start()
-        reply = json.dumps(_answer(request), default=_plain)
+        try:
+            reply = json.dumps(_answer(request), default=_plain)
+        except (TypeError, ValueError) as exc:  # a key that is no text, or an integer with more digits than Python prints
+            reply = json.dumps({"error": f"{type(exc).__name__}: {str(exc)[:300]}"})
         limit.cancel()
         replies.write(reply.encode("utf-8") + b"\n")
         replies.flush()
@@ -129,7 +134,7 @@ class _Worker:
         except OSError as exc:
             raise FactWorkerError("the process ended") from exc
 
-    def ask(self, module: str, question: str, seconds: float) -> dict[str, Any] | None:
+    def ask(self, module: str, question: Any, seconds: float) -> dict[str, Any] | None:
         """The module's result. TimeoutError when it took longer than `seconds`; the worker is killed then."""
         expired = threading.Event()
 
@@ -141,7 +146,7 @@ class _Worker:
         timer.daemon = True
         timer.start()
         try:
-            self._send(json.dumps({"module": module, "question": question, "seconds": seconds}))
+            self._send(json.dumps({"module": module, "question": question, "seconds": seconds}, default=_plain))
             assert self.process.stdout is not None
             line = self.process.stdout.readline()
         except (FactWorkerError, OSError, ValueError):  # killed while it was written to or read from
@@ -185,6 +190,9 @@ class _Worker:
 _idle: list[_Worker] = []
 _lock = threading.Lock()
 _slots = threading.BoundedSemaphore(MAX_WORKERS)
+_tool_slots: threading.BoundedSemaphore | None = None  # its own places: four slow tools must not leave an answer without its facts
+# Threads that wait for a worker; each ends with its call's time limit. The event loop's own pool has a few threads for everything.
+_waiting = ThreadPoolExecutor(max_workers=64, thread_name_prefix="fact-worker")
 
 
 def _take() -> _Worker:
@@ -207,14 +215,14 @@ def _give_back(worker: _Worker) -> None:
 class _Call:
     """One computation, which another thread may cancel."""
 
-    def __init__(self) -> None:
+    def __init__(self, slots: threading.BoundedSemaphore) -> None:
+        self._slots = slots
         self._worker: _Worker | None = None
         self._cancelled = False
         self._lock = threading.Lock()
 
-    def run(self, module: str, question: str, seconds: float) -> dict[str, Any] | None:
-        deadline = time.monotonic() + seconds
-        if not _slots.acquire(timeout=max(0.0, seconds)):
+    def run(self, module: str, question: Any, seconds: float, deadline: float) -> dict[str, Any] | None:
+        if not self._slots.acquire(timeout=max(0.0, deadline - time.monotonic())):
             raise TimeoutError(f"{module}: no free worker within {seconds:.0f} s")
         worker: _Worker | None = None
         answered = False
@@ -238,7 +246,7 @@ class _Call:
                     _give_back(worker)
                 else:
                     worker.kill()
-            _slots.release()
+            self._slots.release()
 
     def cancel(self) -> None:
         with self._lock:
@@ -248,19 +256,34 @@ class _Call:
             worker.kill()
 
 
-async def compute(module: str, question: str, seconds: float) -> dict[str, Any] | None:
-    """The result of one module (a name in MODULES) for the question, or None when it does not apply. TimeoutError after
-    `seconds`, FactWorkerError when the module failed. Its process is stopped on a timeout and when the caller is
-    cancelled."""
+async def _compute(module: str, question: Any, seconds: float, slots: threading.BoundedSemaphore) -> dict[str, Any] | None:
     if seconds <= 0:
         raise TimeoutError(f"{module}: no time left")
-    call = _Call()
+    call = _Call(slots)
     try:
-        return await asyncio.to_thread(call.run, module, question, seconds)
+        return await asyncio.get_running_loop().run_in_executor(
+            _waiting, call.run, module, question, seconds, time.monotonic() + seconds)
     except asyncio.CancelledError:
         # In a thread of its own: this task is being cancelled and must not wait for the process to end.
         threading.Thread(target=call.cancel, name="fact-worker-stop", daemon=True).start()
         raise
+
+
+async def compute(module: str, question: str, seconds: float) -> dict[str, Any] | None:
+    """The result of one module (a name in MODULES) for the question, or None when it does not apply. TimeoutError after
+    `seconds`, FactWorkerError when the module failed. Its process is stopped on a timeout and when the caller is
+    cancelled."""
+    return await _compute(module, question, seconds, _slots)
+
+
+async def compute_tool(module: str, request: dict[str, Any], seconds: float) -> dict[str, Any] | None:
+    """The same for a tool call, with TRIBOS_NATIVE_WORKERS calls at the same time."""
+    global _tool_slots
+    if _tool_slots is None:
+        from ..config.settings import get_int
+
+        _tool_slots = threading.BoundedSemaphore(int(get_int("TRIBOS_NATIVE_WORKERS")))
+    return await _compute(module, request, seconds, _tool_slots)
 
 
 def prepare() -> None:
@@ -284,4 +307,4 @@ def close() -> None:
 
 atexit.register(close)
 
-__all__ = ["FACT_MODULES", "MODULES", "STEREO_MODULE", "FactWorkerError", "close", "compute", "prepare", "serve"]
+__all__ = ["FACT_MODULES", "MODULES", "STEREO_MODULE", "FactWorkerError", "close", "compute", "compute_tool", "prepare", "serve"]

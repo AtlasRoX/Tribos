@@ -29,7 +29,6 @@ import logging
 import os
 import re
 import secrets
-import shutil
 import stat
 import subprocess
 import sys
@@ -56,6 +55,7 @@ from .process import (
     allowlisted_env,
     dir_size_bytes,
     kill_tree,
+    place_input,
     process_group_kwargs,
     read_capped,
     read_result_file,
@@ -1420,12 +1420,15 @@ def run_code(
         work, io_dir, tmp = (os.path.join(root, d) for d in ("work", "io", "tmp"))
         for d in (work, io_dir, tmp):
             os.makedirs(d, exist_ok=True)
+        placed: dict[str, str] = {}
+        given: dict[str, int] = {}  # the size of each input copy, which the code did not write
         for name, src in inputs.items():
             if not src or not os.path.isfile(src):
                 return _empty("failed", f"input file {name} is not available")
             dst = os.path.join(work, name)
-            shutil.copyfile(src, dst)
+            place_input(src, dst, placed)
             os.chmod(dst, stat.S_IREAD | stat.S_IRGRP | stat.S_IROTH)
+            given[dst] = os.path.getsize(dst)
 
         token = secrets.token_hex(8)
         code_path = os.path.join(io_dir, f"cell_{token}.py")
@@ -1516,7 +1519,8 @@ def run_code(
             return _empty("timeout", f"the analysis exceeded the {timeout_s:g} s time limit and was stopped",
                           stdout=stdout, stderr=stderr, seconds=seconds)
         # The parent's backstop against a write budget the child could not enforce itself.
-        written = dir_size_bytes(work) + dir_size_bytes(tmp)
+        inputs_now = sum(min(size, os.lstat(path).st_size) for path, size in given.items() if os.path.lexists(path))
+        written = dir_size_bytes(work) + dir_size_bytes(tmp) - inputs_now
         if max_disk_bytes > 0 and written > max_disk_bytes:
             return _empty("error",
                           f"the analysis wrote {written} bytes, over the {max_disk_bytes} byte budget",

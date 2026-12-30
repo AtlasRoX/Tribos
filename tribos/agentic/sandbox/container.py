@@ -44,6 +44,7 @@ from .process import (
     RUN_PREFIX,
     dir_size_bytes,
     kill_tree,
+    place_input,
     process_group_kwargs,
     read_capped,
     read_result_file,
@@ -261,12 +262,13 @@ class ContainerBackend:
             # must be writable by it. On POSIX the directory is chmod'ed; on Windows the container runtime maps
             # the ownership itself.
             _make_container_writable(out_dir)
+            placed: dict[str, str] = {}
             for name, src in dict(request.input_files or {}).items():
                 if not safe_input_name(name):
                     return _empty("failed", f"invalid input file name {str(name)[:60]!r}")
                 if not src or not os.path.isfile(src):
                     return _empty("failed", f"input file {name} is not available")
-                shutil.copyfile(src, os.path.join(inputs_dir, name))
+                place_input(src, os.path.join(inputs_dir, name), placed)
                 _make_world_readable(os.path.join(inputs_dir, name))
 
             token = secrets.token_hex(8)
@@ -369,7 +371,8 @@ class ContainerBackend:
                             if flooded or timed_out:
                                 break
             finally:
-                if proc is not None and proc.poll() is None:
+                # The client that was stopped from outside (a cancelled run) leaves its container running.
+                if proc is not None and proc.poll() != 0:
                     _stop_container(engine_path, container_name)
                     kill_tree(proc)
 

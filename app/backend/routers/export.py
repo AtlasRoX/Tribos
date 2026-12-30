@@ -162,6 +162,12 @@ async def export_message(fmt: ExportFormat, req: ExportRequest, user_id: str = D
         lib = _LIBRARIES.get(fmt, "a renderer")
         logger.warning("%s export is not available: %s", fmt.value, exc)
         raise HTTPException(status_code=501, detail=f"{fmt.value} export needs {lib}, which is not available.") from exc
+    except Exception as exc:  # noqa: BLE001 - whatever the renderer met, the user learns what to do instead
+        logger.exception("%s export failed", fmt.value)
+        other = "Word" if fmt is not ExportFormat.docx else "PDF"
+        name = {ExportFormat.docx: "Word", ExportFormat.bundle: "zip"}.get(fmt, fmt.value.upper())
+        raise HTTPException(status_code=500, detail=f"The {name} file could not be made from this answer "
+                            f"({type(exc).__name__}). Export it as {other} or Markdown instead.") from exc
     filename = _filename(req.question, fmt)
     headers = {
         "Content-Disposition": f"attachment; filename=\"{filename}\"; filename*=UTF-8''{quote(filename)}",

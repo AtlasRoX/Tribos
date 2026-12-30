@@ -57,7 +57,7 @@ def facts_cover_question(tool_results: dict[str, Any]) -> bool:
     if len(checks) < 2 or not all(c.get("passed") for c in checks):
         return False
     requested = data.get("requested") or {}
-    if requested.get("points") and not data.get("table"):
+    if requested.get("unread") or (requested.get("points") and not data.get("table")):
         return False
     return not (requested.get("rk4") and not data.get("rk4"))
 

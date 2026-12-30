@@ -348,21 +348,38 @@ def infer_table_orientation(row_names: list[str], col_names: list[str]) -> tuple
     return None, basis
 
 
+# 1.5   1,5   1'234.5   1 234,5   −2; not 24.12.2024
+_NUMBER_LIKE = r"\s*[+\-−]?(?:\d*[.,]?\d+|\d+[.,]|\d{1,3}(?:[.,' \u00a0\u202f]\d{3})+(?:[.,]\d+)?)(?:[eE][+-]?\d+)?\s*"
+
+
 def _unusable_cells(df: object) -> list[str]:
-    """Cells a later fit or plot would stop at: text in a time column, infinite values."""
+    """Cells a later fit or plot would stop at: text in a column of numbers, infinite values."""
     import numpy as np
     import pandas as pd
 
     assert isinstance(df, pd.DataFrame)
     notes: list[str] = []
+    as_text: list[str] = []
     for i, name in enumerate(df.columns):
         column = df.iloc[:, i]
         if re.sub(r"\s*[(\[].*$", "", str(name)).strip().lower() in _TIME_NAMES and not pd.api.types.is_numeric_dtype(column):
-            bad = column[pd.to_numeric(column, errors="coerce").isna() & column.notna()]
+            wrong = (pd.to_numeric(column, errors="coerce").isna() & column.notna()).to_numpy()
+            bad = column[wrong]
             if len(bad) and len(bad) < len(column):  # a column of dates is not a slip in one cell
-                row = int(df.index.get_indexer([bad.index[0]])[0]) + 2
+                row = int(np.flatnonzero(wrong)[0]) + 2
                 notes.append(f"The time column '{name}' holds text in row {row} ('{str(bad.iloc[0])[:40]}'); "
                              "remove that row to fit or plot over time")
+        elif column.dtype == object:
+            text = column.astype(str)
+            given = column.notna().to_numpy()
+            other = given & ~text.str.fullmatch(_NUMBER_LIKE).to_numpy(dtype=bool)
+            if given.any() and 2 * other.sum() < given.sum():  # mostly numbers, and still read as text
+                wrong = other if other.any() else given & pd.to_numeric(text, errors="coerce").isna().to_numpy()
+                if wrong.any():
+                    row = int(np.flatnonzero(wrong)[0])
+                    as_text.append(f"The column '{name}' is read as text, not as numbers, because of the cell in row {row + 2} "
+                                 f"('{text.iloc[row][:40]}'); correct such cells to fit or plot it")
+    notes += as_text[:3] + ([f"{len(as_text) - 3} more column(s) of numbers are read as text for the same reason"] if len(as_text) > 3 else [])
     numeric = df.select_dtypes("number")
     infinite = int(np.isinf(numeric.to_numpy(dtype=float)).sum()) if numeric.shape[1] else 0
     if infinite:
@@ -446,6 +463,7 @@ def validate_table(
         missing = int(df.isna().sum().sum())
         if missing:
             warnings.append(f"{missing} empty cell(s); they are kept as missing values, not zeros")
+        warnings += _unusable_cells(df)
         cols = [str(c) for c in df.columns][:200]
         dtypes = {str(c): str(t) for c, t in list(df.dtypes.items())[:200]}
         derived_sha: str | None = None

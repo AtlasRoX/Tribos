@@ -298,6 +298,7 @@ test("drafts: an expired conversation's draft is pruned with it", () => {
   (globalThis as any).window = { localStorage, sessionStorage: new MapStorage() };
   const svc = new LocalStorageService();
   svc.configure("http://localhost:8000", "token");
+  svc.setHistoryPrefs({ retentionDays: 30 });
   const inv = svc.createNewThread("Old");
   svc.saveDraft(inv.id, "draft");
   const removed = svc.pruneExpired(Date.now() + 40 * 86_400_000);

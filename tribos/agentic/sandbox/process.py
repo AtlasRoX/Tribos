@@ -274,8 +274,26 @@ def dir_size_bytes(path: str) -> int:
     return total
 
 
-def sweep_stale_runs(max_age_s: float = 3600.0) -> list[str]:
-    """Remove run directories left behind by a crashed parent; returns the removed paths."""
+def place_input(src: str, dst: str, placed: dict[str, str]) -> None:
+    """Copy an input file into a run directory. `placed` holds the copies made so far: one file under two names is stored
+    once, with a second link to it where the file system has links."""
+    first = placed.setdefault(src, dst)
+    if first != dst:
+        try:
+            os.link(first, dst)
+            return
+        except OSError:
+            pass
+    shutil.copyfile(src, dst)
+
+
+# A run directory keeps the time of its creation, so this must be longer than any run (a solver job: 2 h at most).
+STALE_AFTER_S = 6 * 3600.0
+
+
+def sweep_stale_runs(max_age_s: float = STALE_AFTER_S) -> list[str]:
+    """Remove run directories left behind by a crashed parent; returns the removed paths. Called by the maintenance sweep
+    (tribos/utils/maintenance.py) and once when the desktop engine has started."""
     removed: list[str] = []
     base = tempfile.gettempdir()
     cutoff = time.time() - max(0.0, float(max_age_s))
@@ -324,6 +342,7 @@ __all__ = [
     "dir_size_bytes",
     "kill_descendants",
     "kill_tree",
+    "place_input",
     "process_group_kwargs",
     "read_capped",
     "rmtree",

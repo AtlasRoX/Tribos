@@ -5,7 +5,7 @@ import { saveFile } from "@/lib/saveFile";
 import { Disclosure, fmt, styles as ui } from "./agentic/ui";
 import styles from "./TrajectoryCharts.module.css";
 import { pathIndices } from "@/lib/decimate";
-import { niceTicks, tickText } from "@/lib/ticks";
+import { isFlat, niceTicks, tickText } from "@/lib/ticks";
 
 interface TrajectoryChartsProps {
   /** Sample times, ascending. */
@@ -128,14 +128,16 @@ function Chart({
   const finite = (ref0 ? [...y, ...ref0.y] : y).filter(Number.isFinite);
   const yMin = Math.min(...finite);
   const yMax = Math.max(...finite);
+  // Values that differ only by rounding are drawn as a flat line, not as noise over the whole height.
+  const spread = (isFlat(yMin, yMax) ? Math.abs(yMax) : yMax - yMin) || 1;
   // An outer tick bounds the axis only when it adds at most 15% of the data range ("0.5" over 0.49, not "4" over 2.05);
   // otherwise the axis hugs the data with a small margin and keeps the inner ticks.
   const yTicks = useMemo(() => {
     const ticks = niceTicks(yMin, yMax);
-    const slack = 0.15 * (yMax - yMin || Math.abs(yMax) || 1);
+    const slack = 0.15 * spread;
     return ticks.filter((v) => v >= yMin - slack && v <= yMax + slack);
-  }, [yMin, yMax]);
-  const margin = 0.04 * (yMax - yMin || Math.abs(yMax) || 1);
+  }, [yMin, yMax, spread]);
+  const margin = 0.04 * spread;
   const lo = Math.min(yMin - margin, yTicks[0] ?? yMin);
   const hi = Math.max(yMax + margin, yTicks[yTicks.length - 1] ?? yMax);
   const xTicks = useMemo(() => niceTicks(t0, t1, 5), [t0, t1]);

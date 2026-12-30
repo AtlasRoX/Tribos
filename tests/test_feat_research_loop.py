@@ -394,7 +394,7 @@ def test_the_time_ceiling_counts_active_time_not_time_spent_paused():
     kw = {"max_rounds": 12, "max_hours": 8, "max_test_runs": 100, "stagnation": 2, "ready_tests": 3, "now": now}
     paused_overnight = {"loop": {"started_at": now - 20 * 3600, "active_s": 1800.0}, "rounds": [{"progress": True}]}
     assert jd.stop_reason(paused_overnight, **kw) is None
-    long_running = {"loop": {"started_at": now - 20 * 3600, "active_s": 7 * 3600.0, "segment_started": now - 3600 * 1.5},
+    long_running = {"loop": {"started_at": now - 20 * 3600, "active_s": 8 * 3600.0 - 10, "segment_started": now - 30},
                     "rounds": [{"progress": True}]}
     assert jd.stop_reason(long_running, **kw) == "time ceiling"
     assert active_seconds({"active_s": 60.0, "segment_started": now - 30}, now=now) == 90.0

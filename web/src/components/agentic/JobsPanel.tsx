@@ -5,6 +5,7 @@ import { Check, CircleAlert, CircleStop, Clock, Inbox, Pause, RefreshCw, RotateC
 import type { AuthHeaders } from "@/services/datasetService";
 import { cancelJob, deleteJob, listJobs, resumeJob } from "@/services/agentService";
 import type { JobSummary } from "@/types/agentic";
+import { onUi } from "@/lib/uiEvents";
 import { groupJobs, jobDate, jobState, jobTitle, timeWords, type JobTone } from "@/lib/jobList";
 import { WorkingWave } from "@/components/home/WorkingWave";
 import { PanelEmpty, PanelError, SidePanel, panelStyles } from "@/components/panel/SidePanel";
@@ -87,6 +88,8 @@ export function JobsPanel({
   useEffect(() => {
     if (open && ready) void load();
   }, [open, load, ready]);
+
+  useEffect(() => onUi("tribos:jobs", () => setOpen(true)), []);
 
   const close = () => {
     setOpen(false);

@@ -7,7 +7,8 @@
  *   the same browser never sees or deletes this history;
  * - kept where the user chose: on this device (localStorage), for this browser session only (sessionStorage), or not
  *   at all (memory of the open tab);
- * - pruned after a retention period (default 30 days) unless the user keeps it indefinitely.
+ * - kept for ever, unless the user chose to delete chats after a period. Pinned chats and chats in a project are never
+ *   deleted by that timer.
  *
  * Quota (UI-008): when a thread does not fit, messages are slimmed and, as a last resort, an old thread's messages are
  * removed. Every such step is reported (return value + listeners) and marked on the data, never silent.
@@ -67,11 +68,14 @@ export type HistoryMode = "device" | "session" | "off";
 
 export interface HistoryPrefs {
   mode: HistoryMode;
-  /** Investigations not updated for this many days are removed; 0 keeps them until cleared. */
+  /** Investigations not updated for this many days are removed (pinned ones and those in a project stay); 0 keeps all. */
   retentionDays: number;
+  /** The user chose the period. Until version 1.6.11, 30 days was the default and was stored with every other choice. */
+  retentionChosen?: boolean;
 }
 
-export const DEFAULT_HISTORY_PREFS: HistoryPrefs = { mode: "device", retentionDays: 30 };
+export const DEFAULT_HISTORY_PREFS: HistoryPrefs = { mode: "device", retentionDays: 0 };
+const OLD_DEFAULT_RETENTION_DAYS = 30;
 
 /** What a save did; anything but "full" lost data that the reader should be told about (UI-008). */
 export interface SaveResult {
@@ -84,7 +88,7 @@ export interface SaveResult {
 }
 
 export interface StorageNotice {
-  kind: "slimmed" | "pruned" | "not_saved" | "expired";
+  kind: "slimmed" | "pruned" | "not_saved" | "expired" | "not_moved" | "not_opened" | "recovered";
   message: string;
   threadIds: string[];
 }
@@ -96,6 +100,8 @@ const STORAGE_KEYS = {
   SETTINGS: "tribos_user_settings_v2",
   HISTORY_PREFS: "tribos_history_prefs_v1",
   DRAFT_PREFIX: "tribos_draft_v1_",
+  /** Set once the database has opened in this browser: a start in which it does not open is then worth a notice. */
+  DATABASE_SEEN: "tribos-history-db",
 };
 
 /** Key prefix of the release before the rename (tribos -> tribos): "tribos_*" and "tribos-*" keys. */
@@ -142,6 +148,45 @@ export function migrateLegacyKeys(storage: KV | null | undefined): string[] {
 const LEGACY_DUMMY_IDS = new Set(["thread-kras", "thread-her2", "thread-insulin", "thread-nsclc"]);
 
 type KV = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;
+
+function parseList<T>(raw: string): T[] {
+  try {
+    const list: unknown = JSON.parse(raw);
+    return Array.isArray(list) ? list.filter((x) => x && typeof x === "object") : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Joins the history of a start in which the database did not open (`legacy`) with the database (`mine`). Chats are
+ * joined by id. A chat in both keeps all its messages when `legacy` is the newer copy; an older copy adds nothing.
+ */
+export function mergeHistory(both: { key: string; mine: string; legacy: string }[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const time = (i: InvestigationItem | undefined) => new Date(i?.updatedAt || i?.createdAt || 0).getTime() || 0;
+  const stale = new Set<string>();
+  for (const { key, mine, legacy } of both.filter((b) => b.key.startsWith(STORAGE_KEYS.INVESTIGATIONS))) {
+    const list = parseList<InvestigationItem>(mine);
+    for (const theirs of parseList<InvestigationItem>(legacy)) {
+      const at = list.findIndex((i) => i.id === theirs.id);
+      if (at < 0) list.push(theirs);
+      else if (time(theirs) > time(list[at])) list[at] = { ...list[at], updatedAt: theirs.updatedAt, preview: theirs.preview };
+      else stale.add(theirs.id);
+    }
+    out.set(key, JSON.stringify(list));
+  }
+  for (const { key, mine, legacy } of both) {
+    if (key.startsWith(STORAGE_KEYS.THREAD_MESSAGES_PREFIX)) {
+      if (stale.has(key.slice(STORAGE_KEYS.THREAD_MESSAGES_PREFIX.length).replace(/^[0-9a-f]{8}__/, ""))) continue;
+      const kept = parseList<Message>(mine);
+      out.set(key, JSON.stringify([...kept, ...parseList<Message>(legacy).filter((m) => !kept.some((k) => k.id === m.id))]));
+    } else if (key.startsWith(STORAGE_KEYS.DRAFT_PREFIX) && !mine.includes(legacy)) {
+      out.set(key, legacy.includes(mine) ? legacy : `${mine}\n\n${legacy}`);
+    }
+  }
+  return out;
+}
 
 /** The parts of `window` this service touches (tests install a fake window with just these). */
 interface BrowserStorages {
@@ -262,7 +307,9 @@ function normalizePrefs(raw: unknown): HistoryPrefs {
   const days = typeof p.retentionDays === "number" && Number.isFinite(p.retentionDays) && p.retentionDays >= 0
     ? Math.floor(p.retentionDays)
     : DEFAULT_HISTORY_PREFS.retentionDays;
-  return { mode, retentionDays: days };
+  if (p.retentionChosen === true) return { mode, retentionDays: days, retentionChosen: true };
+  // A stored 30 can be the old default, which nobody chose: no chat is deleted because of it.
+  return { mode, retentionDays: days === OLD_DEFAULT_RETENTION_DAYS ? DEFAULT_HISTORY_PREFS.retentionDays : days };
 }
 
 export class LocalStorageService {
@@ -290,8 +337,7 @@ export class LocalStorageService {
 
   /** Where conversation history goes under the current preference. History kept on this device lives in IndexedDB
    *  once it has loaded (whenReady), so it is no longer bounded by localStorage's few megabytes. */
-  private store(): KV | null {
-    const mode = this.getHistoryPrefs().mode;
+  private store(mode: HistoryMode = this.getHistoryPrefs().mode): KV | null {
     if (mode === "off") return this.memory;
     if (mode === "device" && this.idbReady && this.idb) return this.idb;
     const w = this.win();
@@ -325,13 +371,46 @@ export class LocalStorageService {
         kind: "not_saved",
         message: "The latest change to your history could not be written to this browser's database. It stays on screen until you reload.",
         threadIds: [],
-      })
+      }),
+      mergeHistory
     );
     this.idbStarted = this.idb.ready.then((ok) => {
       this.idbReady = ok;
+      this.noteDatabase(ok);
       return ok;
     });
     return this.idbStarted;
+  }
+
+  /** True when chats are kept in a database that did not open in this start: they cannot be read or deleted now. */
+  public databaseClosed(): boolean {
+    try {
+      return !this.idbReady && this.getHistoryPrefs().mode === "device" && this.device()?.getItem(STORAGE_KEYS.DATABASE_SEEN) === "1";
+    } catch {
+      return false; // storage blocked
+    }
+  }
+
+  /** Says that the saved chats could not be opened, except in a browser that never had a database and keeps them here. */
+  private noteDatabase(opened: boolean): void {
+    const d = this.device();
+    try {
+      if (opened) {
+        d?.setItem(STORAGE_KEYS.DATABASE_SEEN, "1");
+        return;
+      }
+      if (this.getHistoryPrefs().mode !== "device") return;
+      let kept = false;
+      for (let i = 0; d && i < d.length; i++) kept ||= Boolean(d.key(i)?.startsWith(STORAGE_KEYS.INVESTIGATIONS));
+      if (kept && d?.getItem(STORAGE_KEYS.DATABASE_SEEN) !== "1") return;
+    } catch {
+      if (opened) return; // storage blocked
+    }
+    this.notify({
+      kind: "not_opened",
+      message: "The place where your chats are saved could not be opened. Chats you saved before are not lost: close Tribos and start it again. What you write now is kept and joins them then.",
+      threadIds: [],
+    });
   }
 
   private isAvailable(): boolean {
@@ -405,43 +484,74 @@ export class LocalStorageService {
   /**
    * Changes where history is kept / how long. Moving away from "device" removes this scope's history from the
    * device after copying it to the new place (session storage or this tab's memory), so nothing stays behind.
+   * The originals go only when every copy was written: a history that does not fit stays where it is, the preference
+   * too, and a notice says so. The preferences in force are returned. `openThreadId` is not deleted by a shorter period.
    */
-  public setHistoryPrefs(next: Partial<HistoryPrefs>): HistoryPrefs {
+  public setHistoryPrefs(next: Partial<HistoryPrefs>, openThreadId?: string): HistoryPrefs {
     const before = this.getHistoryPrefs();
-    const prefs = normalizePrefs({ ...before, ...next });
+    const prefs = normalizePrefs({ ...before, ...next, ...(next.retentionDays !== undefined ? { retentionChosen: true } : {}) });
     const from = this.store();
-    const ids = this.getInvestigations().map((i) => i.id);
-    const snapshot = {
-      list: from?.getItem(this.k(STORAGE_KEYS.INVESTIGATIONS)) ?? null,
-      active: from?.getItem(this.k(STORAGE_KEYS.ACTIVE_THREAD)) ?? null,
-      // Unsent drafts move with their conversations, so nothing typed stays behind on the device.
-      msgs: ids.flatMap((id) => [
-        [this.msgKey(id), from?.getItem(this.msgKey(id)) ?? null] as const,
-        [this.draftKey(id), from?.getItem(this.draftKey(id)) ?? null] as const,
-      ]),
-    };
+    const to = this.store(prefs.mode);
+    const moves = prefs.mode !== before.mode && from !== null && from !== to;
+    // Unsent drafts move with their conversations, so nothing typed stays behind on the device.
+    const keys = [
+      this.k(STORAGE_KEYS.INVESTIGATIONS),
+      this.k(STORAGE_KEYS.ACTIVE_THREAD),
+      ...this.getInvestigations().flatMap((i) => [this.msgKey(i.id), this.draftKey(i.id)]),
+    ];
+    const undo = !moves ? () => {} : to && this.copyKeys(keys, from, to);
+    if (!undo) {
+      const where = prefs.mode === "device" ? "on this device" : "only until you close Tribos";
+      this.notify({
+        kind: "not_moved",
+        message: `${to ? `Your chats are too large to be kept ${where}.` : `This browser does not let Tribos keep chats ${where}.`} Nothing was changed: they stay where they were.`,
+        threadIds: [],
+      });
+      return before;
+    }
     try {
       this.device()?.setItem(STORAGE_KEYS.HISTORY_PREFS, JSON.stringify(prefs));
     } catch {
+      undo();
       return before;
     }
-    if (prefs.mode !== before.mode) {
-      const to = this.store();
-      if (from && to && from !== to) {
-        try {
-          if (snapshot.list !== null) to.setItem(this.k(STORAGE_KEYS.INVESTIGATIONS), snapshot.list);
-          if (snapshot.active !== null) to.setItem(this.k(STORAGE_KEYS.ACTIVE_THREAD), snapshot.active);
-          for (const [key, val] of snapshot.msgs) if (val !== null) to.setItem(key, val);
-        } catch {
-          // the open conversation stays in memory either way
-        }
-        from.removeItem(this.k(STORAGE_KEYS.INVESTIGATIONS));
-        from.removeItem(this.k(STORAGE_KEYS.ACTIVE_THREAD));
-        for (const [key] of snapshot.msgs) from.removeItem(key);
-      }
+    if (moves) {
+      const removeOriginals = () => keys.forEach((key) => from.removeItem(key));
+      if (this.idb && to === this.idb) {
+        // Written in the background: until that is done, the originals are the only copy that is safe.
+        void this.idb.flush().then((ok) => {
+          if (ok && this.getHistoryPrefs().mode === prefs.mode) removeOriginals();
+        });
+      } else removeOriginals();
     }
-    if (prefs.retentionDays !== before.retentionDays) this.pruneExpired();
+    if (prefs.retentionDays !== before.retentionDays) this.pruneExpired(Date.now(), openThreadId);
     return prefs;
+  }
+
+  /** Copies the keys and reads each copy back; returns how to undo it, or null when one did not fit (then undone). */
+  private copyKeys(keys: string[], from: KV, to: KV): (() => void) | null {
+    const replaced: [string, string | null][] = [];
+    const undo = () => {
+      try {
+        for (const [key] of replaced) to.removeItem(key); // first all of them, so that what was there fits again
+        for (const [key, old] of replaced) if (old !== null) to.setItem(key, old);
+      } catch {
+        // storage unavailable: the originals are untouched
+      }
+    };
+    try {
+      for (const key of keys) {
+        const value = from.getItem(key);
+        if (value === null) continue;
+        replaced.push([key, to.getItem(key)]);
+        to.setItem(key, value);
+        if (to.getItem(key) !== value) throw new Error("not kept");
+      }
+      return undo;
+    } catch {
+      undo();
+      return null;
+    }
   }
 
   /**
@@ -453,6 +563,7 @@ export class LocalStorageService {
     this.scope = storageScope(backendUrl, authToken);
     this.adoptLegacyHistory();
     this.pruneExpired();
+    this.recoverUnlisted(); // after the timer, which must not delete a chat that has just come back
   }
 
   public getScope(): string {
@@ -483,16 +594,62 @@ export class LocalStorageService {
     }
   }
 
-  /** Removes investigations not updated within the retention period; returns the removed ids. */
-  public pruneExpired(now: number = Date.now()): string[] {
-    const { retentionDays } = this.getHistoryPrefs();
-    if (!retentionDays) return [];
-    const cutoff = now - retentionDays * 86_400_000;
+  /**
+   * Chats whose messages are saved but which the list does not name come back into it: until version 1.6.11 the list of
+   * a start without the database was lost. Deleting a chat deletes its messages, so none of these was deleted.
+   */
+  private recoverUnlisted(): void {
+    const s = this.store();
+    if (!s || !this.scope) return;
     const list = this.getInvestigations();
-    const expired = list.filter((i) => {
+    const known = new Set([...LEGACY_DUMMY_IDS, ...list.map((i) => i.id)]);
+    const prefix = this.msgKey("");
+    const ids: string[] = [];
+    for (let i = 0; i < s.length; i++) {
+      const key = s.key(i);
+      if (key?.startsWith(prefix) && !known.has(key.slice(prefix.length))) ids.push(key.slice(prefix.length));
+    }
+    const found: InvestigationItem[] = [];
+    for (const id of ids) {
+      const messages = this.getMessages(id);
+      const question = messages.find((m) => m.sender === "user" && String(m.content || "").trim());
+      if (!question) continue;
+      const text = String(question.content).replace(/\s+/g, " ").trim();
+      const created = Number(/\d{13}/.exec(`${question.id} ${id}`)?.[0]);
+      const now = new Date().toISOString();
+      found.push({
+        id,
+        title: text.slice(0, 52),
+        createdAt: created ? new Date(created).toISOString() : now,
+        updatedAt: now,
+        messageCount: messages.length,
+        preview: text.slice(0, 80),
+      });
+    }
+    if (!found.length) return;
+    this.saveInvestigationsList([...found, ...list]);
+    this.notify({
+      kind: "recovered",
+      message: found.length === 1 ? `A chat that was missing from your list is back: “${found[0].title}”.` : `${found.length} chats that were missing from your list are back.`,
+      threadIds: found.map((i) => i.id),
+    });
+  }
+
+  /** The chats a period of `days` would delete. What the user pinned or filed in a project is meant to stay. */
+  public expiredChats(days: number, now: number = Date.now(), openThreadId?: string): InvestigationItem[] {
+    if (!days) return [];
+    const cutoff = now - days * 86_400_000;
+    return this.getInvestigations().filter((i) => {
+      if (i.pinned || i.projectId || i.id === openThreadId) return false;
       const t = new Date(i.updatedAt || i.createdAt).getTime();
       return Number.isFinite(t) && t < cutoff;
     });
+  }
+
+  /** Removes investigations not updated within the retention period; returns the removed ids. */
+  public pruneExpired(now: number = Date.now(), openThreadId?: string): string[] {
+    const { retentionDays } = this.getHistoryPrefs();
+    const expired = this.expiredChats(retentionDays, now, openThreadId);
     if (!expired.length) return [];
     for (const inv of expired) this.deleteInvestigation(inv.id);
     const ids = expired.map((i) => i.id);

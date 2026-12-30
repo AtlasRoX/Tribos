@@ -13,6 +13,7 @@ import math
 import statistics as pystats
 from typing import Any, Literal
 
+import mpmath
 import sympy as sp
 
 from .engine import _canonical_id, _check_safe_string, _num, safe_parse_equation, safe_parse_expr
@@ -97,6 +98,10 @@ def axiom_number_theory(operation: NTOp, numbers: list[Any], modulus: Any | None
     elif op == "mod_pow":
         if m is None or len(nums) < 2:
             raise ValueError("mod_pow needs numbers [base, exponent] and a modulus.")
+        if m < 1:
+            raise ValueError("mod_pow needs a modulus of at least 1.")
+        if nums[1] < 0 and math.gcd(nums[0], m) != 1:
+            raise ValueError(f"{nums[0]} has no inverse modulo {m} (they are not coprime), so it has no negative power.")
         result = int(pow(nums[0], nums[1], m))
         text = str(result)
     elif op == "mod_inverse":
@@ -183,12 +188,14 @@ def check_number_theory(op: str, nums: list[int], modulus: Any, result: Any) -> 
             return phi == result
         if op == "mod_pow":
             base, exp, mod = nums[0], nums[1], _int(modulus)
-            acc, b, e = 1, base % mod, exp  # square-and-multiply written out, not pow()
+            acc, b, e = 1, base % mod, abs(exp)  # square-and-multiply written out, not pow()
             while e > 0:
                 if e & 1:
                     acc = acc * b % mod
                 b = b * b % mod
                 e >>= 1
+            if exp < 0:  # b^-n is the number that gives 1 with b^n
+                return acc * int(result) % mod == 1 % mod and 0 <= int(result) < mod
             return acc % mod == result
         if op == "mod_inverse":
             return (nums[0] * int(result)) % _int(modulus) == 1
@@ -323,6 +330,49 @@ def _scipy_dist(name: str, p: list[float]) -> Any:
 
 
 _DISCRETE = frozenset({"binomial", "poisson", "geometric", "bernoulli"})
+_MANY = 200  # more trials, or a larger mean, are summed in decimals: the exact fraction takes minutes and thousands of digits
+
+
+def _summed_mass(name: str, params: list[sp.Expr], low: Any, high: Any) -> sp.Float | None:
+    """P(low <= X <= high) of a binomial or Poisson variable as the sum of its probabilities, in 40 digits. The sum starts at the
+    likeliest value of the range and goes both ways until the terms no longer count. None when that takes too many of them."""
+    with mpmath.workdps(40):
+        if name == "binomial":
+            n, p = int(params[0]), mpmath.mpf(str(sp.N(params[1], 40)))
+            last, centre = n, int(n * p)
+            if not 0 < p < 1:
+                return None
+
+            def ratio(k: int) -> Any:  # P(k + 1) / P(k)
+                return (n - k) * p / ((k + 1) * (1 - p))
+
+            def logarithm(k: int) -> Any:
+                return mpmath.loggamma(n + 1) - mpmath.loggamma(k + 1) - mpmath.loggamma(n - k + 1) + k * mpmath.log(p) + (n - k) * mpmath.log1p(-p)
+        else:
+            rate = mpmath.mpf(str(sp.N(params[0], 40)))
+            last, centre = None, int(rate)
+
+            def ratio(k: int) -> Any:
+                return rate / (k + 1)
+
+            def logarithm(k: int) -> Any:
+                return k * mpmath.log(rate) - rate - mpmath.loggamma(k + 1)
+        low, high = max(0, low), high if last is None else last if high is None else min(high, last)
+        if high is not None and high < low:
+            return sp.Float(0)
+        start = max(low, centre if high is None else min(centre, high))
+        first = mpmath.exp(logarithm(start))
+        total, steps = first, 0
+        for direction in (1, -1):
+            k, term = start, first
+            while (k > low if direction < 0 else high is None or k < high) and term > total * mpmath.mpf(10) ** -35:
+                term = term * ratio(k) if direction > 0 else term / ratio(k - 1)
+                k += direction
+                total += term
+                steps += 1
+                if steps > 400_000:
+                    return None
+        return sp.Float(total, 20)
 
 
 def axiom_probability(
@@ -342,11 +392,29 @@ def axiom_probability(
 
     name = str(distribution).lower()
     params = [safe_parse_expr(str(v)) for v in parameters]
+    if name in ("binomial", "bernoulli") and params and not 0 <= params[-1] <= 1:
+        raise ValueError(f"The probability of success is a number from 0 to 1, not {params[-1]}.")
     X = _sympy_dist(name, params)
     q = str(query).lower()
     lo = safe_parse_expr(str(lower)) if lower is not None else None
     hi = safe_parse_expr(str(upper)) if upper is not None else None
-    if q == "probability":
+    if q in ("pdf", "cdf") and value is None:
+        raise ValueError(f"{q} needs a 'value'.")
+    large = (name == "binomial" and params[0] > _MANY) or (name == "poisson" and params[0].is_number and params[0] > _MANY)
+    summed = False
+    if name in _DISCRETE and (q == "cdf" or (large and q == "probability" and (lo is not None or hi is not None))):
+        # The cdf of SymPy is a table for a finite distribution, so P(X <= value) is asked for instead.
+        a = None if q == "cdf" or lo is None else int(sp.ceiling(lo)) if lower_inclusive else int(sp.floor(lo)) + 1
+        top = safe_parse_expr(str(value)) if q == "cdf" else hi
+        b = None if top is None else int(sp.floor(top)) if q == "cdf" or upper_inclusive else int(sp.ceiling(top)) - 1
+        if large:
+            summed, exact = True, _summed_mass(name, params, a or 0, b)
+        else:
+            exact = sp.simplify(stats.P(X <= b))
+    elif large and name == "binomial" and q in ("mean", "variance", "std"):
+        mean = params[0] * params[1]
+        exact = sp.simplify({"mean": mean, "variance": mean * (1 - params[1]), "std": sp.sqrt(mean * (1 - params[1]))}[q])
+    elif q == "probability":
         conds = []
         if lo is not None:
             conds.append(X >= lo if lower_inclusive else X > lo)
@@ -366,8 +434,6 @@ def axiom_probability(
     elif q == "std":
         exact = sp.simplify(stats.std(X))
     elif q in ("pdf", "cdf"):
-        if value is None:
-            raise ValueError(f"{q} needs a 'value'.")
         v = safe_parse_expr(str(value))
         exact = sp.simplify(stats.density(X)(v) if q == "pdf" else stats.cdf(X)(v))
     elif q == "quantile":
@@ -381,10 +447,12 @@ def axiom_probability(
         exact_val = numeric
         verified = numeric is not None
         result = f"{numeric:.12g}" if numeric is not None else ""
+    elif exact is None:
+        exact_val, verified, result = numeric, False, "" if numeric is None else f"{numeric:.12g}"
     else:
         exact_val = _num(exact, {})
         verified = numeric is not None and exact_val is not None and abs(exact_val - numeric) <= 1e-9 * max(1.0, abs(numeric))
-        result = str(exact)
+        result = f"{float(exact):.12g}" if summed else str(exact)
     return {
         "distribution": name,
         "parameters": [str(p) for p in params],
@@ -393,7 +461,8 @@ def axiom_probability(
         "numeric_value": (exact_val.real if isinstance(exact_val, complex) else exact_val),
         "scipy_value": numeric,
         "verified": bool(verified),
-        "verification": "exact SymPy value matches SciPy" if verified else "SymPy and SciPy disagree or SciPy could not evaluate",
+        "verification": ("the sum of the probabilities in 40 digits" if summed else "exact SymPy value") + " matches SciPy" if verified else
+                        "computed with SciPy only: too many terms to sum" if exact is None and q != "quantile" else "SymPy and SciPy disagree or SciPy could not evaluate",
         "canonical_id": _canonical_id("axiom_probability", {"d": name, "p": [str(p) for p in params], "q": q, "lo": str(lo), "hi": str(hi), "v": str(value)}),
     }
 
@@ -481,7 +550,7 @@ def calcula_statistics(
         result = {"mean": mean, "lower": mean - half, "upper": mean + half, "confidence": confidence}
     else:
         raise ValueError(f"Unsupported statistics operation {operation!r}.")
-    verified = check_statistics(op, xs, ys, mu0, confidence, result)
+    verified = bool(check_statistics(op, xs, ys, mu0, confidence, result))
     return {
         "operation": op,
         "result": result,
@@ -496,7 +565,7 @@ def check_statistics(op: str, xs: list[float], ys: list[float] | None, mu0: floa
     from scipy import stats as ss
 
     def close(a: float, b: float, tol: float = 1e-9) -> bool:
-        return abs(a - b) <= tol * max(1.0, abs(b))
+        return bool(abs(a - b) <= tol * max(1.0, abs(b)))  # numpy.bool_ cannot be written as JSON
 
     n = len(xs)
     mean = sum(xs) / n

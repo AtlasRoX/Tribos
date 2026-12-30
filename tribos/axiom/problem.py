@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
@@ -23,7 +24,9 @@ from sympy.core.function import AppliedUndef
 
 from ..utils import output_contract
 from .definitions import misread_functions, substitute_definitions
-from .engine import safe_parse_equation, safe_parse_expr
+from .safe_expr import _GREEK as _GREEK_LETTERS
+from .safe_expr import SAFE_NAMES, separate_greek, separate_indexed, separate_unknown
+from . import engine as _engine
 
 TaskKind = Literal[
     "solve", "simplify", "differentiate", "integrate", "limit", "series", "sum", "ode", "linalg", "identity",
@@ -32,6 +35,19 @@ TaskKind = Literal[
 ]
 # Kinds whose inputs live in ProblemSpec.params rather than in a single expression.
 PARAM_KINDS = frozenset({"number_theory", "probability", "statistics", "vector_calculus", "recurrence", "transform", "optimize", "tangent", "structured"})
+
+# A question is read before anything is computed: with these names evaluated, "integrate(...)" in it was worked out by the
+# parser, on the event loop and without a time limit.
+_UNEVALUATED = {"integrate": sp.Integral, "limit": sp.Limit, "summation": sp.Sum}
+
+
+def safe_parse_expr(text: Any) -> sp.Basic:
+    return _engine.safe_parse_expr(text, local_dict=_UNEVALUATED)
+
+
+def safe_parse_equation(text: str) -> tuple[sp.Expr, sp.Expr, sp.Basic]:
+    return _engine.safe_parse_equation(text, local_dict=_UNEVALUATED)
+
 
 LINALG_OPS = ("eigen", "det", "inv", "rref", "svd", "nullspace", "charpoly", "solve")
 
@@ -81,7 +97,7 @@ class ProblemSpec:
 # Normalization ----------------------------------------------------------------------------------------------------
 
 _UNICODE = {
-    "−": "-", "–": "-", "—": "-", "×": "*", "·": "*", "⋅": "*", "÷": "/", "π": "pi", "∞": "oo", "√": "sqrt",
+    "−": "-", "–": "-", "—": "-", "×": "*", "·": "*", "⋅": "*", "÷": "/", "π": "pi", "∞": "oo", "≠": "!=", "√": "sqrt",
     "²": "^2", "³": "^3", "⁴": "^4", "⁵": "^5", "⁻¹": "^(-1)", "≤": "<=", "≥": ">=", "→": "->", "⟶": "->",
     "∫": r" \int", "∑": r" \sum", "θ": "theta", "α": "alpha", "β": "beta", "γ": "gamma", "λ": "lambda_",
     "μ": "mu", "ω": "omega", "φ": "phi", "σ": "sigma", "τ": "tau", "ε": "epsilon", "δ": "delta",
@@ -93,16 +109,24 @@ _LATEX_FUNCS = (
 )
 _LATEX_SYMBOLS = {
     r"\pi": "pi", r"\infty": "oo", r"\cdot": "*", r"\times": "*", r"\div": "/", r"\to": "->", r"\rightarrow": "->",
-    r"\theta": "theta", r"\alpha": "alpha", r"\beta": "beta", r"\gamma": "gamma", r"\lambda": "lambda_",
-    r"\mu": "mu", r"\omega": "omega", r"\phi": "phi", r"\sigma": "sigma", r"\tau": "tau", r"\epsilon": "epsilon",
-    r"\leq": "<=", r"\geq": ">=", r"\le": "<=", r"\ge": ">=", r"\,": " ", r"\;": " ", r"\!": "", r"\quad": " ",
+    r"\hbar": "hbar", r"\neq": "!=", r"\leq": "<=", r"\geq": ">=", r"\ne": "!=", r"\le": "<=", r"\ge": ">=", r"\,": " ", r"\;": " ", r"\!": "", r"\quad": " ",
 }
+_LATEX_GREEK = {
+    "alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ε", "varepsilon": "ε", "zeta": "ζ", "eta": "η", "theta": "θ",
+    "vartheta": "θ", "kappa": "κ", "lambda": "λ", "mu": "μ", "nu": "ν", "xi": "ξ", "pi": "π", "rho": "ρ", "sigma": "σ", "tau": "τ",
+    "phi": "φ", "varphi": "φ", "chi": "χ", "psi": "ψ", "omega": "ω", "Gamma": "Γ", "Delta": "Δ", "Theta": "Θ", "Lambda": "Λ",
+    "Pi": "Π", "Sigma": "Σ", "Phi": "Φ", "Psi": "Ψ", "Omega": "Ω",
+}
+_LATEX_GREEK_RE = re.compile(rf"\\({'|'.join(sorted(_LATEX_GREEK, key=len, reverse=True))})(?![A-Za-z])")
 _FRAC_RE = re.compile(r"\\[dt]?frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}")
 _SQRT_N_RE = re.compile(r"\\sqrt\s*\[([^\]]*)\]\s*\{([^{}]*)\}")
 _SQRT_RE = re.compile(r"\\sqrt\s*\{([^{}]*)\}")
-_INT_BOUNDS_RE = re.compile(r"\\int\s*_\s*\{?([^{}\s^]+)\}?\s*\^\s*\{?([^{}\s]+)\}?")
-_LIM_RE = re.compile(r"\\?\blim\s*_\s*\{\s*([A-Za-z])\s*(?:\\to|->|\\rightarrow)\s*([^{}]+?)\s*\}")
-_SUM_RE = re.compile(r"\\sum\s*_\s*\{\s*([A-Za-z])\s*=\s*([^{}]+?)\s*\}\s*\^\s*\{?([^{}\s]+)\}?")
+_LATEX_GROUP = r"\{((?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*)\}"  # "{\frac{\pi}{2}}", "{2 \pi}"
+_INT_BOUNDS_RE = re.compile(rf"\\int\s*_\s*(?:{_LATEX_GROUP}|([^{{}}\s^]+))\s*\^\s*(?:{_LATEX_GROUP}|([^{{}}\s]+))")
+# "∫₀¹", "∫₀^{π/2}", "∫₋∞^∞", as integrals are copied from a page
+_INT_INDEX_RE = re.compile(r"∫\s*([₋₊]?(?:[₀-₉]+|∞|[ₐ-ₜᵢ-ᵥ]))\s*(?=\^)|∫\s*([₋₊]?(?:[₀-₉]+|∞|[ₐ-ₜᵢ-ᵥ]))\s*([⁻⁺]?(?:[⁰¹²³⁴-⁹]+|∞|[ᴬ-ᵛⁿⁱ]))")
+_LIM_RE = re.compile(r"\\?\blim\s*_\s*\{\s*([A-Za-z])\s*(?:\\to|->|\\rightarrow)\s*((?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})+?)\s*\}")
+_SUM_RE = re.compile(r"\\sum\s*_\s*\{\s*([A-Za-z])\s*=\s*([^{}]+?)\s*\}\s*\^\s*(?:\{([^{}]*)\}|([^{}\s]+))")
 _DERIV_RE = re.compile(r"\\[dt]?frac\s*\{\s*d(?:\^\{?(\d)\}?)?\s*\}\s*\{\s*d\s*([A-Za-z])(?:\^\{?\d\}?)?\s*\}")
 _ABS_RE = re.compile(r"\|([^|]+)\|")
 _FACTORIAL_RE = re.compile(r"\b(\d+|[A-Za-z])!(?!=)")
@@ -111,7 +135,7 @@ _FACTORIAL_RE = re.compile(r"\b(\d+|[A-Za-z])!(?!=)")
 _JUXTA_RE = re.compile(r"(?<=\d)([a-z]{2,3})\b(?!\s*\()|\b([a-z]{2,3})(?=\^)")
 _NOT_PRODUCTS = frozenset({
     "st", "nd", "rd", "th", "pi", "oo", "ln", "dx", "dy", "dt", "dz", "mod", "deg", "inf", "max", "min", "exp", "log",
-    "sin", "cos", "tan", "cot", "sec", "csc", "abs", "erf",
+    "sin", "cos", "tan", "cot", "sec", "csc", "abs", "erf", "vi", "vf", "vo", "vx", "vy", "vz",
 })
 
 
@@ -129,11 +153,62 @@ def repair_mojibake(text: str) -> str:
         return text
 
 
+def _plain_index(text: str) -> str:
+    return unicodedata.normalize("NFKC", text).replace("−", "-")
+
+
+def _absolute_value(m: re.Match[str]) -> str:
+    before, after = m.string[: m.start()][-1:], m.string[m.end():][:1]
+    return ("*" if re.match(r"[\w)\]]", before) else "") + f"Abs({m[1]})" + ("*" if re.match(r"[\w(|]", after) else "")
+
+
+_SYSTEM_RE = re.compile(r"\\begin\s*\{(cases|aligned|align\*?|gathered|array)\}(?:\s*\{[lcr| ]*\})?(.*?)\\end\s*\{\1\}", re.S)
+
+
+def _written_system(m: re.Match[str]) -> str:
+    """The lines of a LaTeX system as "x + y = 3 ; x - y = 1". ValueError when a line is no equation, as in a function
+    with branches: read on one line, two equations became the false one x + y = 3 x - y."""
+    lines = [line.replace("&", " ").strip(" ,;.\n") for line in re.split(r"\\\\(?:\[[^\]]*\])?", m[2]) if line.strip()]
+    if not lines or any(line.count("=") != 1 or re.search(r"[<>≤≥≠]|\\(?:[lg]eq?|neq?|text|quad)\b", line) for line in lines):
+        raise ValueError(f"The lines of {{{m[1]}}} cannot be read as equations; write them one after the other, separated by commas.")
+    return " " + " ; ".join(lines) + " "
+
+
+_POWER_SIGN = r"(?:\s*(?:\^\s*(?:\d+|\{\s*\d+\s*\}|\(\s*\d+\s*\))|[²³⁴⁵]))"
+_FUNCTION_NAMES = r"(?:arc)?(?:sin|cos|tan|cot|sec|csc)h?|ln|log10|log2|log|exp"
+# "sin k x" and "sin θ r" can be one argument or a product, so they are not read; "sin x e^x" is clear.
+_NEXT_FACTOR = rf"[ \t]+(?!e\s*\^)[A-Za-z{_GREEK_LETTERS}](?:[²³⁴⁵₀-₉]|\b(?!'))"
+_FUNCTION_OF_GREEK_RE = re.compile(
+    rf"(?<![A-Za-z])({_FUNCTION_NAMES})(?:({_POWER_SIGN})\s*|\s+)(\d*[{_GREEK_LETTERS}]\w*)({_POWER_SIGN}?)(?!\w|\s*[\^(]|{_NEXT_FACTOR})")
+
+
+def _function_of_greek(m: re.Match[str]) -> str:
+    """sin² θ as sin²(θ) and "sin ωt" as sin(ω*t). Two functions run together stay as they are, and unread."""
+    if re.search(_FUNCTION_NAMES, m[3]):
+        return m[0]
+    return f"{m[1]}{m[2] or ''}({separate_greek(m[3])}{m[4]})"
+
+
 def normalize_math_text(text: str) -> str:
-    """LaTeX and Unicode math to the plain syntax safe_parse_expr reads; prose is left in place."""
+    """LaTeX and Unicode math to the plain syntax safe_parse_expr reads; prose is left in place. ValueError when it is not
+    clear how far a denominator or an exponent goes ("ω/2π")."""
     out = repair_mojibake(str(text or ""))
-    # "ωt" is omega times t, not a symbol "omegat": a Greek letter followed by a letter or digit gets a space.
-    out = re.sub(r"([θαβγλμωφστεδ])(?=[A-Za-z0-9])", r"\1 ", out)
+    out = _SYSTEM_RE.sub(_written_system, out)
+    out = re.sub(r"\\(?:limits|nolimits|displaystyle|textstyle)(?![A-Za-z])", " ", out).replace(r"\qquad", r"\quad")
+    out = re.sub(r"Σ(?=\s*_\s*\{\s*[A-Za-z]\s*=)", "∑", out)
+    out = _INT_INDEX_RE.sub(lambda n: "∫_{" + _plain_index(n[1] or n[2]) + "}" + (f"^{{{_plain_index(n[3])}}} " if n[3] else ""), out)
+    out = re.sub(r"(∫_\{[^{}]*\})\s*\^\s*(\d+π)(?=\s)", r"\1^{\2}", out)  # "∫₀^2π"
+    if re.search(r"(?i)∫|\\int|integra", out):  # the differential of "2πrdr", which is no factor
+        out = re.sub(r"([a-zα-ω])([\w²³]*)d\1(?=\s*(?:$|[,.?$]|from\b|between\b|over\b))", r"\1\2 d\1", out)
+    out = re.sub(r"(\\(?!(?:arc)?(?:sin|cos|tan|cot|sec|csc)h?\b|ln\b|exp\b)[A-Za-z]+)(?=\\[A-Za-z])", r"\1 ", out)  # \cdot\pi
+    out = _LATEX_GREEK_RE.sub(lambda m: _LATEX_GREEK[m[1]], re.sub(r"\\Delta\s+(?=[A-Za-z\\])", "Δ", out))
+    out = re.sub(r"(\\[dt]?frac)\s*(\w)\s*(\w)(?![{])", r"\1{\2}{\3}", re.sub(r"\\sqrt\s*(\w)", r"\\sqrt{\1}", out))  # \frac12, \sqrt2
+    # An index of a Greek letter as plain digits, or "μ₀I" became one name mu0I once μ was spelled out.
+    out = re.sub(r"(?<=[α-ωΑ-Ω])[₀-₉]+", lambda m: unicodedata.normalize("NFKC", m[0]), separate_indexed(out))
+    out = re.sub(rf"(?<![A-Za-z])((?:{_FUNCTION_NAMES}){_POWER_SIGN}?\s*\d*)ω\s+t\b", r"\1ωt", out)  # \sin \omega t
+    out = _FUNCTION_OF_GREEK_RE.sub(_function_of_greek, out)
+    # "ωt" is omega times t, not a symbol "omegat"
+    out = separate_greek(re.sub(r"√\s*([A-Za-z0-9α-ωΑ-Ω.]+)", r"sqrt(\1)", re.sub(r"(?<=[\w)²³])√", "*√", out)))
     for a, b in _UNICODE.items():
         out = out.replace(a, b)
     out = re.sub(r"\$+|\\\(|\\\)|\\\[|\\\]", " ", out)
@@ -151,9 +226,11 @@ def normalize_math_text(text: str) -> str:
     out = re.sub(r"\\dot\s*\{?\s*([A-Za-z])\s*\}?", r" \1'", out)
     out = _DERIV_RE.sub(lambda m: f" d^{m.group(1)}/d{m.group(2)}^{m.group(1)} " if m.group(1) else f" d/d{m.group(2)} ", out)
     out = re.sub(r"\\[lr]?vert\b|\\[lr]Vert\b|\\mid\b", "|", out)
-    out = _INT_BOUNDS_RE.sub(lambda m: f" integrate from {m.group(1)} to {m.group(2)} of ", out)
+    out = _INT_BOUNDS_RE.sub(lambda m: f" integrate from {m[1] or m[2]} to {m[3] or m[4]} of ", out)
+    if re.search(r"\\int\s*[_^₀-₉ₐ-ₜ⁰¹²³⁴-⁹]", out):  # multiplied into the integrand, the limits of ∫₀¹ made it 0
+        raise ValueError("The limits of the integral cannot be read; write it as \"integrate ... from a to b\".")
     out = _LIM_RE.sub(lambda m: f" limit as {m.group(1)} -> {m.group(2)} of ", out)
-    out = _SUM_RE.sub(lambda m: f" sum for {m.group(1)} from {m.group(2)} to {m.group(3)} of ", out)
+    out = _SUM_RE.sub(lambda m: f" sum for {m.group(1)} from {m.group(2)} to {m.group(3) or m.group(4)} of ", out)
     out = out.replace(r"\int", " integrate ").replace(r"\lim", " limit ").replace(r"\sum", " sum ")
     for _ in range(6):  # nested fractions resolve innermost first
         # "x^{2}" inside a fraction's braces ("\frac{4x^{2}}{...}") would keep _FRAC_RE from matching.
@@ -172,18 +249,23 @@ def normalize_math_text(text: str) -> str:
         out = re.sub(rf"(?<=[\w)])\\{fn}\b", f" {fn}", out)
         out = re.sub(rf"\\{fn}\b", fn, out)
     out = re.sub(r"\\operatorname\{([^{}]*)\}", r"\1", out)
+    out = re.sub(r"_\{(\w+)\}", r"_\1", out)  # x_{max} is one name
+    out = re.sub(r"\\?\blog_(2|10)(?=[\s(])", r"log\1", out)
     out = out.replace("{", "(").replace("}", ")")
-    for _ in range(3):  # |x - 3| -> Abs(x - 3)
-        new = _ABS_RE.sub(r"Abs(\1)", out)
+    for _ in range(3):  # |x - 3| -> Abs(x - 3), and x|x| -> x*Abs(x)
+        new = _ABS_RE.sub(_absolute_value, out)
         if new == out:
             break
         out = new
     out = _FACTORIAL_RE.sub(r"factorial(\1)", out)
-    out = _JUXTA_RE.sub(lambda m: m.group(0) if m.group(0) in _NOT_PRODUCTS else "*".join(m.group(0)), out)
-    # sin x / cos 2x -> sin(x) / cos(2x) when no parenthesis follows the function name
+    out = _JUXTA_RE.sub(lambda m: m.group(0) if m.group(0) in _NOT_PRODUCTS or m.group(0) in _GREEK or re.fullmatch("d[a-z]", m.group(0)) else "*".join(m.group(0)), out)
+    out = re.sub(r"(?<=\be\^\()(-?)([a-z]{2,3})(?=\))", lambda m: m[0] if m[2] in _NOT_PRODUCTS or m[2] in _GREEK else m[1] + "*".join(m[2]), out)  # e^(-ax)
+    if re.search(r"\be\^\(\s*-?\s*i\b", out) and not re.search(r"\bi\s*(?:=|from\b|in\b)|\b(?:for|over|index)\s+i\b", out):
+        out = re.sub(r"(?<![\w'])i(?![\w'])", "I", out)  # e^(iπ): the imaginary unit
+    # sin x, cos 2x and sin^2 x -> sin(x), cos(2x) and sin^2(x) when no parenthesis follows the function name
     out = re.sub(
-        r"\b(sin|cos|tan|cot|sec|csc|sinh|cosh|tanh|ln|log|exp|arcsin|arccos|arctan)\s+([0-9]*[A-Za-z](?:\^[0-9]+)?)\b",
-        r"\1(\2)",
+        rf"\b(sinh|cosh|tanh|coth|sech|csch|{_FUNCTION_NAMES})(?:(\^(?:\d+|\(\d+\)))\s*(?=[A-Za-z\s])|\s)\s*([0-9]*[A-Za-z](?:\^(?:[0-9]+|\([0-9]+\)))?)(?![\w^]|\s*\^|{_NEXT_FACTOR})",
+        lambda m: f"{m[1]}{m[2] or ''}({m[3]})",
         out,
     )
     return re.sub(r"\s+", " ", out).strip()
@@ -224,8 +306,8 @@ _WORD_INT = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6}
 def plausible_symbol(name: str) -> bool:
     """A free symbol a person would write (x, t, x1, x_0, theta) rather than an English word that implicit
     multiplication turned into a product of symbols ("roots of x" -> roots*of*x)."""
-    if len(name) == 1 or name in _GREEK:
-        return True
+    if len(name) == 1 or re.sub(r"(?:\d{1,3}|_[A-Za-z0-9]{1,4})$", "", name).lower() in (*_GREEK, "lamda") or re.fullmatch("Delta[A-Za-z]", name):
+        return True  # omega0, sigma_y and DeltaT too
     return bool(re.fullmatch(r"[A-Za-z](?:_?[A-Za-z0-9]{1,3})", name)) and bool(re.search(r"[0-9_]", name))
 
 
@@ -253,6 +335,11 @@ def _try_parse(text: str, *, equation: bool) -> str | None:
     text = text.strip().strip(".,;:?!").strip()
     if not text or len(text) > 2000 or (equation and "=" not in text):
         return None
+    if "\\" in text or re.search(r"(?:^|[\s(*+/-])[₀-₉⁰¹²³⁴-⁹]", text):
+        return None  # LaTeX that was not read, or an index without its letter
+    # Also where the word vanishes from the result: "of*ln(1+x)*at*0" is 0.
+    if not all(name in SAFE_NAMES or name in _UNEVALUATED or plausible_symbol(name) for name in re.findall(r"[A-Za-z_]\w*", unicodedata.normalize("NFKC", text))):
+        return None
     try:
         if equation:
             lhs, rhs, _ = safe_parse_equation(text)
@@ -266,8 +353,12 @@ def _try_parse(text: str, *, equation: bool) -> str | None:
         else:
             if "=" in text.replace("==", "=").replace("<=", "").replace(">=", ""):
                 return None
+            if re.search(r"(?<![A-Za-z_])[fgh]\s*\(\s*[a-z]\s*\)", text):
+                return None  # f(x) with no formula for it: not the product of f and x
             parsed = safe_parse_expr(text)
-            if isinstance(parsed, sp.core.relational.Relational):
+            if isinstance(parsed, type):
+                return None  # "sin" without its argument
+            if isinstance(parsed, (sp.core.relational.Relational, sp.logic.boolalg.BooleanAtom)):
                 return None  # "a < b" is an inequality (its own task kind), never an expression to solve or simplify
             ok = _plausible(parsed)
     except (ValueError, TypeError, SyntaxError, sp.SympifyError):
@@ -296,6 +387,38 @@ def extract_math(text: str, *, equation: bool = False, max_trim: int = 10) -> st
     return _extract_span(text, equation=equation, max_trim=max_trim)
 
 
+_RELATION_AT_END = re.compile(r"(?:<=|>=|<|(?<!-)>|!=)$")
+_RELATION_AT_START = re.compile(r"<=|>=|<(?!->)|>|!=")
+
+
+_JOIN_AT_END = re.compile(r"[-+*/^]$|\\+$")
+_JOIN_AT_START = re.compile(r"[+*/^]|-(?!>)|\\+$")
+# "sin^2" of "sin^2 x", which is not x
+_OPEN_FUNCTION = re.compile(rf"(?:^|[^A-Za-z])(?:{_FUNCTION_NAMES}|sqrt)(?:\^\S+|_\w+)?$")
+_NAMED_SIDE = re.compile(r"(?:^|[A-Za-z]{2}[,:;]?\s+|[,:;.]\s+)[A-Za-z]\w*(?:\s*\([^()]*\))?\s*=$")  # "y =", "function f(x) ="
+
+
+_SHORT_WORDS = frozenset({"a", "an", "as", "at", "be", "by", "do", "if", "in", "is", "it", "me", "my", "no", "of", "on", "or", "so", "to", "up", "us", "we"})
+
+
+def _factor(word: str) -> bool:
+    """A word of a formula that stands next to another without a sign: "xy" of "x^2 xy", "1/2" of "1/2 a t^2"."""
+    core = word.strip(".,;:?!")
+    return not _wordy(word) and (bool(re.search(r"[\w)][\^(/*]|\)$", core)) or (len(core) == 2 and core.isalpha() and core.lower() not in _SHORT_WORDS and not re.fullmatch("d[a-z]", core)))
+
+
+def _cut_open(words: list[str], i: int, j: int) -> bool:
+    """words[i:j] begins or ends in the middle of a longer expression: "+ y < 2" of "3x + y < 2" is another problem."""
+    n = len(words)
+    if i and (_OPEN_FUNCTION.search(words[i - 1]) or (_factor(words[i - 1]) and not re.search(r"[,;:.?!]$", words[i - 1]))):
+        return True
+    if j < n and (_factor(words[j]) or re.match(r"\([^()]*?(?:\s[-+]\s|[*/^\d])", " ".join(words[j:]))) and not re.search(r"[,;:.?!]$", words[j - 1]):
+        return True
+    return bool(
+        (i and not _wordy(words[i - 1]) and (_JOIN_AT_END.search(words[i - 1]) or _JOIN_AT_START.match(words[i])))
+        or (0 < j < n and not _wordy(words[j]) and (_JOIN_AT_END.search(words[j - 1]) or _JOIN_AT_START.match(words[j]))))
+
+
 def _extract_span(text: str, *, equation: bool, max_trim: int) -> str | None:
     words = text.split()
     if not words:
@@ -308,8 +431,14 @@ def _extract_span(text: str, *, equation: bool, max_trim: int) -> str | None:
         for j in ends:
             if j <= i:
                 break
+            if (i and _RELATION_AT_END.search(words[i - 1])) or (j < n and _RELATION_AT_START.match(words[j])):
+                continue  # "x^2 + 1" of "x^2 + 1 > 0" is one side of an inequality, not the problem
+            if _cut_open(words, i, j):
+                continue
             got = _try_parse(" ".join(words[i:j]), equation=equation)
             if got is not None:
+                if not equation and ((j < n and words[j].startswith("=")) or (i and words[i - 1].endswith("=") and not _NAMED_SIDE.search(" ".join(words[:i])))):
+                    return None  # one side of an equation: "y" of "y = sin(x)"
                 return got
     return None
 
@@ -368,25 +497,103 @@ def _pick_variable(source: str, explicit: str | None, spec: ProblemSpec) -> str 
     return None
 
 
-_BOUND = r"[-+]?(?:\d+(?:\.\d+)?\s*\*?\s*)?(?:pi|π)(?:\s*/\s*\d+)?|[-+]?\d+(?:\.\d+)?(?:\s*/\s*\d+)?"
-_INTERVAL_RES = (
-    # "for x in [0, 2*pi)", "on [0, 2pi]", "x ∈ (0, pi)", "over the interval [a, b]"
-    re.compile(rf"\b(?:for\s+([a-z])\s+in|([a-z])\s*(?:in|∈)|on|over|in)\s+(?:the\s+)?(?:interval\s+)?([\[(])\s*({_BOUND})\s*,\s*({_BOUND})\s*([\])])"),
-    # "0 <= x < 2*pi", "0 ≤ x ≤ π"
-    re.compile(rf"(?P<lo>{_BOUND})\s*(?P<lop><=|≤|<)\s*(?P<v>[a-z])\s*(?P<hop><=|≤|<)\s*(?P<hi>{_BOUND})"),
-)
+# Where a value written in a sentence ends at the latest.
+_POINT_END_RE = re.compile(
+    r"\s+(?:of|from|for|up|to|with|where|when|and|if|is|are|in|on|by|using|order|through|then|as|such|having)\b|[,;:?=<>|{}\[\]]|\.(?!\d)", re.I)
+_SIDE_RE = re.compile(r"(?P<value>.*?[\w)])(?P<gap>\s*)(?:\^\s*)?(?:(?P<side>[+-])|\(\s*(?P<bracket>[+-])\s*\))", re.S)
+_TWO_NUMBERS_RE = re.compile(r"[\w.)]\s+[\d.]")  # "1 5" in "at 1 5 terms" would be read as the product
+
+
+def _is_number(text: str) -> bool:
+    """Whether the text is one number: pi/2, 2 pi, sqrt(2), 1e-3, -oo."""
+    if _TWO_NUMBERS_RE.search(text) or "=" in text:
+        return False
+    if any(name not in SAFE_NAMES for name in re.findall(r"[A-Za-z_]\w*", text)):
+        return False  # also where it vanishes: "0 sin(x)" is 0
+    try:
+        value = safe_parse_expr(text)
+    except Exception:  # noqa: BLE001 - prose
+        return False
+    return isinstance(value, sp.Expr) and not value.free_symbols and bool(value.is_number) and not value.has(sp.nan, sp.zoo)
+
+
+def _read_point(text: str, variable: str | None = None, *, sided: bool = False) -> tuple[str, int] | None:
+    """The value written at the start of a text and where it ends: "pi/2", "2 pi", "-1/2", "sqrt(2)", "1e-3" or a letter for
+    a parameter, and with `sided` "0+" or "0^-". None when it cannot be read to its end: "x -> pi/4" was read as pi, with the
+    "/4" left over for the expression."""
+    lead = len(text) - len(text.lstrip())
+    words = re.match(r"(?i)(?:(plus|positive)|(minus|negative))\s+(?=inf)", text[lead:])
+    lead += words.end() if words else 0
+    end = _POINT_END_RE.search(text, lead)
+    chunk = text[lead: end.start() if end else len(text)]
+    stops = [m.start() for m in re.finditer(r"\s+", chunk)][:12] + [len(chunk)]
+
+    def found(value: str, side: str, stop: int) -> tuple[str, int] | None:
+        following = chunk[stop:].lstrip()
+        if re.match(r"[-+*/^!%°]|deg", following):
+            return None
+        value = re.sub(r"(?i)\binf(?:inity)?\b", "oo", value.strip())
+        value = f"-{value}" if words and words.group(2) else value.removeprefix("+").strip()
+        return value + side, lead + stop
+
+    for stop in reversed(stops):
+        piece = re.sub(r"(?i)\binf(?:inity)?\b", "oo", chunk[:stop].strip())
+        if _is_number(piece):
+            return found(piece, "", stop)
+        m = _SIDE_RE.fullmatch(piece) if sided else None
+        if m and _is_number(m["value"]) and not (m["gap"] and chunk[stop:].strip()):
+            return found(m["value"], m["side"] or m["bracket"], stop)
+    piece = chunk[: stops[0]]
+    m = _SIDE_RE.fullmatch(piece) if sided else None
+    value, side = (m["value"], m["side"] or m["bracket"]) if m else (piece, "")
+    try:
+        parsed = safe_parse_expr(value)
+    except Exception:  # noqa: BLE001
+        return None
+    names = {s.name for s in getattr(parsed, "free_symbols", ())}
+    if not isinstance(parsed, sp.Expr) or not names or variable in names or not _plausible(parsed):
+        return None
+    return found(value, side, stops[0])
+
+
+def _value_before(text: str) -> str | None:
+    """The number at the end of a text, "-pi/2" in "on -pi/2 <= x": its longest reading, or None."""
+    chunk = re.split(r"(?i)[,;:?=<>|\[\]]|\b(?:on|for|over|in|with|where|and|when|if|interval|domain|range|given|that)\b", text)[-1]
+    words = chunk.split()
+    for i in range(len(words)):
+        if _is_number(" ".join(words[i:])):
+            return None if i and re.search(r"[-+*/^(]$", words[i - 1]) else " ".join(words[i:])
+    return None
+
+
+_BRACKET_VALUE = r"((?:[^,\[\]()]|\([^()]*\))+?)"
+# "for x in [0, 2*pi)", "on [0, 2pi]", "x ∈ (0, pi)", "over the interval [a, b]"
+_BRACKET_INTERVAL_RE = re.compile(
+    rf"\b(?:for\s+[a-z]\s+in|[a-z]\s*(?:in|∈)|on|over|in)\s+(?:the\s+)?(?:interval\s+)?([\[(])\s*{_BRACKET_VALUE}\s*,\s*{_BRACKET_VALUE}\s*([\])])")
+# "0 <= x < 2*pi", "0 ≤ x ≤ π"
+_CHAIN_RE = re.compile(r"(<=|≤|<)\s*([a-z])\s*(<=|≤|<)(?!->)")
+
+
+def _chained_range(text: str) -> tuple[str, bool, bool, str, str, int] | None:
+    """(low, low is open, high is open, high, variable, where it ends) of "0 <= x < 2*pi"; None when there is none, or a value
+    of it cannot be read."""
+    m = _CHAIN_RE.search(text)
+    if not m:
+        return None
+    low, high = _value_before(text[: m.start()]), _read_point(text[m.end():])
+    if low is None or high is None or not _is_number(high[0]):
+        return None
+    return low, m.group(1) == "<", m.group(3) == "<", high[0], m.group(2), m.end() + high[1]
 
 
 def _interval_domain(low: str) -> str | None:
     """A stated finite interval for the unknown, as "[a, b)" text the solver reads; None when there is none."""
-    m = _INTERVAL_RES[0].search(low)
-    if m:
-        return f"{m.group(3)}{m.group(4).replace(' ', '')}, {m.group(5).replace(' ', '')}{m.group(6)}"
-    m = _INTERVAL_RES[1].search(low)
-    if m:
-        lb = "(" if m["lop"] == "<" else "["
-        rb = ")" if m["hop"] == "<" else "]"
-        return f"{lb}{m['lo'].replace(' ', '')}, {m['hi'].replace(' ', '')}{rb}"
+    m = _BRACKET_INTERVAL_RE.search(low)
+    if m and _is_number(m.group(2)) and _is_number(m.group(3)) and "oo" not in m.group(2) + m.group(3):
+        return f"{m.group(1)}{m.group(2).replace(' ', '*')}, {m.group(3).replace(' ', '*')}{m.group(4)}"
+    chain = _chained_range(low)
+    if chain is not None and "oo" not in chain[0] + chain[3]:
+        return f"{'(' if chain[1] else '['}{chain[0]}, {chain[3]}{')' if chain[2] else ']'}"
     return None
 
 
@@ -437,7 +644,7 @@ def _domain_and_assumptions(low: str, spec: ProblemSpec) -> None:
         spec.assumptions[m.group(1)] = "positive"
         spec.domain = "positive_integer"
     # "for positive x and y", "positive real numbers a, b"
-    for m in re.finditer(r"\bpositive\s+(?:real\s+)?(?:numbers?\s+|values?\s+)?([a-z](?:\s*(?:,|and)\s*[a-z]\b)*)", low):
+    for m in re.finditer(r"\bpositive\s+(?:real\s+)?(?:numbers?\s+|values?\s+)?([a-z]\b(?:\s*(?:,|and)\s*[a-z]\b)*)", low):
         for name in re.findall(r"\b[a-z]\b", m.group(1)):
             spec.assumptions[name] = "positive"
     for m in re.finditer(r"\b([a-z])\s+(?:is|are)\s+(?:a\s+)?positive\b", low):
@@ -479,27 +686,39 @@ def _parse_linalg(text: str, low: str, spec: ProblemSpec) -> bool:
         if vec:
             spec.linalg_op = "solve"
             spec.rhs_vector = [c.strip() for c in re.split(r"[,\s]+", vec.group(1)) if c.strip()]
+    others = re.findall(r"\btrace\b|\btranspos\w+|\bmultipl\w+|\bproduct\b|\btimes\b|\badd\b|\bsubtract\b|\bnorm\b|\bpower\b|\badj\w+|\bcofactors?\b|"
+                        r"\bexponential\b|\bsum\b|\bdifference\b|\bcommutator\b|\bcondition number\b|\bdiagonali[sz]\w+|\bdecompos\w+|\bfactori[sz]\w+", low)
+    written = re.search(r"\[\s*\[.*?\]\s*\]", text, re.S)
+    rest = text[: written.start()] + " @ " + text[written.end():] if written else ""
+    if "[[" in re.sub(r"\[\s+(?=\[)", "[", rest) or re.search(r"@\s*(?:\^|\*\*)|\d\s*\*?\s*@", rest):
+        others.append("the other matrix, the factor or the power")
     if spec.linalg_op is None:
+        if others:
+            return False  # the trace of a matrix was answered with its eigenvalues
         spec.linalg_op = "eigen"
         spec.ambiguities.append("no matrix operation named; computed eigenvalues and eigenvectors")
+        others = ["matrix operation"]
+    spec.unaccounted.extend(others)
     return True
 
 
 def _parse_ode(text: str, low: str, spec: ProblemSpec) -> bool:
-    # Leibniz notation names the independent variable: dy/dt -> y' with t as the variable
-    leibniz = re.search(r"\bd\^?\d?\s*[a-z]\s*/\s*d([a-z])\b", text)
-    t = re.sub(r"\bd\^?2\s*([a-z])\s*/\s*d([a-z])\^?2", r"\1''", text)
-    t = re.sub(r"\bd([a-z])\s*/\s*d([a-z])\b", r"\1'", t)
+    # Leibniz notation names the unknown and the independent variable: dT/dt -> T' with t as the variable
+    named: list[tuple[str, str]] = []
+    t = _engine.leibniz_to_primes(text, named)
+    if len({v for _, v in named}) > 1:
+        return False
     # "2x''(t)": a coefficient written against the unknown leaves no word boundary before it.
     # The unknown is one letter or a Greek name ("theta'' + 0.5 theta' + 9.8 sin(theta) = 0", the pendulum); read as
     # one letter, "theta''" was the unknown "a".
-    fm = re.search(rf"(?<![A-Za-z_])({_GREEK_UNKNOWN}|[a-z])('+)\s*(?:\(\s*([a-z])\s*\))?", t)
+    unknown = "|".join([re.escape(named[0][0])] if named else [_GREEK_UNKNOWN, "[a-z]"])
+    fm = re.search(rf"(?<![A-Za-z_])({unknown})('+)\s*(?:\(\s*([a-z])\s*\))?", t)
     if not fm or ("=" not in t and "differential" not in low):
         return False
     fname = fm.group(1)
     # x(t) is the usual physics notation: an unknown named x with no stated variable depends on t, never on itself.
-    var = fm.group(3) or (leibniz.group(1) if leibniz else None) or (
-        "t" if re.search(r"\bt\b", t) or fname == "x" or len(fname) > 1 else "x"
+    var = fm.group(3) or (named[0][1] if named else None) or (
+        "t" if re.search(r"\bt\b|\([^()=]*[A-Za-z]t\)", t) or fname == "x" or len(fname) > 1 else "x"
     )
     pieces = re.split(r"[,;\n]|\band\b|\bwith\b|\bgiven\b|\bwhere\b|\bsubject to\b|"
                       r"(?i:\b(?:initial|boundary)\s+(?:conditions?|values?)\s*:)", t)
@@ -588,30 +807,42 @@ def _parse_identity(text: str, low: str, spec: ProblemSpec) -> bool:
     if not m or "=" not in m.group(1):
         return False
     body = re.sub(r"\s*\b(?:for|where|when|whenever|if|holds|is an identity|an identity|is true|identically)\b.*$", "", m.group(1), flags=re.I)
+    claim = re.fullmatch(r"\s*d\s*(?:\^?\s*([2-9]))?\s*/\s*d([a-z])\s*(?:\^?\s*([2-9]))?\s+([^=]+)=([^=]+?)[\s.?]*", body)
+    if claim and claim[1] == claim[3]:  # "d/dx sin(x) = cos(x)": the derivative itself is one side
+        body = f"diff({claim[4].strip()}, {claim[2]}, {claim[1] or 1}) = {claim[5]}"
     eq = extract_math(body, equation=True)
     if eq is None:
         return False
     spec.kind, spec.expression = "identity", eq
+    if "Abs(" in eq and spec.domain == "complex" and not re.search(r"\bcomplex\b", low):
+        for name in sorted({s.name for side in safe_parse_equation(eq)[:2] for s in side.free_symbols}):
+            spec.assumptions.setdefault(name, "real")
+        spec.domain = "real"
+        spec.ambiguities.append("absolute values: checked for real numbers")
     return True
 
 
 def _parse_limit(text: str, low: str, spec: ProblemSpec) -> bool:
     if not re.search(r"\blim(?:it)?\b", low):
         return False
-    m = re.search(r"\b([a-z])\s*(?:->|tends to|approaches|goes to|to)\s*([-+]?\s*(?:oo|inf(?:inity)?|[0-9.]+|pi|[a-z]))\s*(\+|-|from the right|from the left|from above|from below)?", text, re.I)
-    if not m:
+    for m in re.finditer(rf"(?i)(?<![A-Za-z])({_GREEK_UNKNOWN}|[a-z])\s*(?:->|tends to|approaches|goes to|to\b)\s*", text):
+        read = _read_point(text[m.end():], m.group(1), sided=True)
+        if read is not None:
+            break
+    else:
         return False
     spec.variable = m.group(1)
-    pt = m.group(2).replace(" ", "").lower()
-    pt = {"inf": "oo", "infinity": "oo", "+oo": "oo", "+inf": "oo", "-inf": "-oo", "-infinity": "-oo"}.get(pt, pt)
-    side = (m.group(3) or "").lower()
-    if side in ("+", "from the right", "from above"):
-        pt += "+"
-    elif side in ("-", "from the left", "from below"):
-        pt += "-"
+    pt, end = read[0], m.end() + read[1]
+    side = re.match(r"(?i)\s*,?\s*from\s+(?:the\s+)?(?:(right|above|positive side)|(left|below|negative side))\b(?:\s+side\b)?", text[end:])
+    if side:
+        end += side.end()
+        pt = pt.rstrip("+-") + ("+" if side.group(1) else "-")
+    elif pt[-1] not in "+-":
+        named = {w for w in ("right", "left") if re.search(rf"\b{w}[- ]hand(?:ed)?\s+limit", low)}
+        pt += "" if len(named) != 1 else "+" if "right" in named else "-"
     spec.point = pt
-    rest = (text[: m.start()] + " " + text[m.end():]).strip()
-    rest = re.sub(r"(?i)\b(?:find|compute|evaluate|calculate|what is|determine)\b|\blim(?:it)?\b|\bas\b|\bof\b|\bthe\b", " ", rest)
+    rest = (text[: m.start()] + " " + text[end:]).strip()
+    rest = re.sub(r"(?i)\b(?:find|compute|evaluate|calculate|what is|determine)\b|\b(?:(?:left|right)[- ]hand(?:ed)?\s+)?lim(?:it)?\b|\bas\b|\bof\b|\bthe\b", " ", rest)
     expr = extract_math(rest)
     if expr is None:
         return False
@@ -622,11 +853,21 @@ def _parse_limit(text: str, low: str, spec: ProblemSpec) -> bool:
 def _parse_series(text: str, low: str, spec: ProblemSpec) -> bool:
     if not re.search(r"taylor|maclaurin|power series|series expansion|\bseries\b|expand .* (?:around|about|near|at)", low):
         return False
-    m = re.search(r"\b(?:around|about|near|at)\s+([a-z])?\s*=?\s*([-+]?[0-9.]+|pi|oo)", text, re.I)
-    spec.point = m.group(2) if m else "0"
-    if not m and "maclaurin" not in low:
+    if re.search(r"\bsum\b", low) and not re.search(r"taylor|maclaurin|power series|expan", low):
+        return False  # "the sum of the series 1/n^2" is a number
+    center = None
+    for m in re.finditer(r"(?i)\b(?:around|about|near|at|centered\s+(?:at|on)|centred\s+(?:at|on))\s+(?:the\s+point\s+)?(?:([a-z])\s*=\s*)?", text):
+        read = _read_point(text[m.end():])
+        if read is not None:
+            center = (read[0], m.group(1))
+            break
+        if m.group(1) or re.match(r"[-+(\d]|(?:pi|sqrt|exp|ln|log)\b", text[m.end():]):
+            return False  # a point that cannot be read is not the point 0
+    spec.point = center[0] if center else "0"
+    if not center and "maclaurin" not in low:
         spec.ambiguities.append("no expansion point given; expanded about 0")
-    om = re.search(r"(?:order|degree)\s*(\d+)|(\d+)\s*(?:terms|th order)|up to\s+[a-z]\s*\^\s*(\d+)", low)
+    low = re.sub(r"\b(\d+)(?:st|nd|rd|th)[\s-]+(order|degree)\b", r"\2 \1", low)
+    om = re.search(r"(?:order|degree)\s*(\d+)|(\d+)\s*terms|up to\s+[a-z]\s*\^\s*(\d+)", low)
     if om:
         if om.group(3):
             spec.order = int(om.group(3)) + 1
@@ -635,15 +876,18 @@ def _parse_series(text: str, low: str, spec: ProblemSpec) -> bool:
         else:
             spec.order = int(om.group(1)) + 1
             spec.ambiguities.append(f"read 'order {om.group(1)}' as terms through power {om.group(1)}")
+    elif worded := re.search(rf"\b({'|'.join(_NUMBER_WORDS)})[ -](?:order|degree)\b", low):
+        spec.order = _NUMBER_WORDS[worded.group(1)] + 1
     else:
         spec.order = 6
-    body = re.sub(r"(?i)^.*?\b(?:series|expansion|expand)\b(?:\s+(?:of|for))?", "", text)
-    body = re.sub(r"(?i)\b(?:around|about|near|at|up to|to order|of order|order|degree)\b.*$", "", body)
+    body = re.sub(r"(?i)^.*?\b(?:series|expansion|expand|(?:taylor|maclaurin) polynomial)\b(?:\s+(?:of|for)\b(?!\s+(?:order|degree)\b))?", "", text)
+    body = re.sub(r"(?i)^\s*(?:up\s+to\s+|to\s+|of\s+)?(?:order|degree)\s+\d+\s*(?:of|for)\b", " ", body)
+    body = re.sub(r"(?i)\b(?:around|about|near|at|centered|centred|up to|to order|of order|order|degree)\b.*$", "", body)
     expr = extract_math(body)
     if expr is None:
         return False
     spec.kind, spec.expression = "series", expr
-    spec.variable = _pick_variable(expr, (m.group(1) if m else None) or _explicit_variable(text), spec)
+    spec.variable = _pick_variable(expr, (center[1] if center else None) or _explicit_variable(text), spec)
     return True
 
 
@@ -663,7 +907,34 @@ def _bounds(text: str) -> tuple[str | None, str | None]:
     return None, None
 
 
+def _average_value(text: str, low: str, spec: ProblemSpec) -> bool:
+    """The average value of a function on [a, b]: its integral divided by b - a."""
+    m = _AVERAGE_VALUE_RE.search(low)
+    if not m:
+        return False
+    body = text[m.end():]
+    if interval := _BRACKET_INTERVAL_RE.search(body):
+        lower, upper, body = interval.group(2), interval.group(3), body[: interval.start()]
+    elif chain := _chained_range(body):
+        lower, upper, body = chain[0], chain[3], _head(body)
+    else:
+        (lower, upper), body = _bounds(body), _head(body)
+    expr = extract_math(_strip_function_prefix(body).strip(" ,.?"))
+    if expr is None or lower is None or upper is None or not _is_number(lower) or not _is_number(upper) or "oo" in lower + upper:
+        return False
+    spec.kind, spec.expression, spec.lower, spec.upper = "integrate", f"({expr})/(({upper}) - ({lower}))", lower, upper
+    spec.variable = _pick_variable(expr, None, spec)
+    spec.ambiguities.append("average value computed as the integral divided by the length of the interval")
+    spec.handled.update({"average", "mean value"})
+    return True
+
+
+_AVERAGE_VALUE_RE = re.compile(r"\b(?:average|mean)(?:\s+value)?\s+of\b")
+
+
 def _parse_integral(text: str, low: str, spec: ProblemSpec) -> bool:
+    if _average_value(text, low, spec):
+        return True
     area = re.search(r"\barea (?:under|beneath|below)\b(?:\s+the\s+(?:curve|graph))?(?:\s+of)?", low)
     if not (area or re.search(r"\bintegra(?:te|l)\b|antiderivative|\bprimitive\b", low)):
         return False
@@ -679,12 +950,16 @@ def _parse_integral(text: str, low: str, spec: ProblemSpec) -> bool:
         body = re.sub(r"(?i)^.*?\b(?:integrate|integral|antiderivative|primitive)\b(?:\s+of)?", "", text)
     body = re.sub(r"(?i)\bfrom\b.*?\bof\b", " ", body)  # "from 0 to 1 of f" (LaTeX-normalized form)
     body, dvar = _strip_differential(_head(body).strip(" ,.?"))
-    expr = extract_math(body)
+    expr = extract_math(_NAMED_FUNCTION_RE.sub("", body))
     if expr is None:
         return False
     spec.kind, spec.expression = "integrate", expr
     spec.variable = _pick_variable(expr, dvar or _explicit_variable(text), spec)
     return True
+
+
+# "f(x) = ..." and "the function y = ..."
+_NAMED_FUNCTION_RE = re.compile(r"(?i)^\s*(?:the\s+)?(?:function\s+|curve\s+)?[a-z]\s*(?:\(\s*[a-z]\s*\)\s*)?=(?!=)")
 
 
 def _parse_derivative(text: str, low: str, spec: ProblemSpec) -> bool:
@@ -707,7 +982,8 @@ def _parse_derivative(text: str, low: str, spec: ProblemSpec) -> bool:
     spec.order = order
     body = text[m.end():] if m else re.sub(r"(?i)^.*?\b(?:derivative|differentiate|derive)\b(?:\s+of)?", "", text)
     body = re.sub(r"(?i)\s*\b(?:twice|thrice|(?:\d+|two|three|four|five|six)\s+times)\b", "", body)
-    body = re.sub(r"^\s*(?:[a-z]\s*\(\s*[a-z]\s*\)\s*=)", "", _head(body).strip(" ,.?"))  # f(x) = ...
+    body = re.sub(r"(?i)(?<=\S)\s+at\s.*$", "", _head(body))  # with it, "x" of "at x = 0" was differentiated in place of an unread formula
+    body = _NAMED_FUNCTION_RE.sub("", body.strip(" ,.?"))
     expr = extract_math(body)
     if expr is None:
         return False
@@ -716,10 +992,16 @@ def _parse_derivative(text: str, low: str, spec: ProblemSpec) -> bool:
     return True
 
 
+# "Does the sum of 1/n converge?" asks for no value.
+_CONVERGENCE_RE = re.compile(r"\bconverge\w*|\bdiverge(?:s|nt)?\b")
+_ASKS_VALUE_RE = re.compile(r"\b(?:find|compute|evaluate|calculate|what is|determine)\s+(?:its|the)\s+(?:sum|value|limit|integral)\b|\bwhat\b[^?]*\bconverges?\s+to\b")
+
+
 def _parse_sum(text: str, low: str, spec: ProblemSpec) -> bool:
     if not re.search(r"\bsum\b|\bsummation\b|\bseries\b", low):
         return False
-    m = re.search(r"\b(?:for\s+)?([a-z])\s*(?:=|from)\s*([-+]?\w+)\s*(?:to|\.\.)\s*([-+]?\w+)", text, re.I)
+    # A bound that goes on ("2*n", "n^2", "n/2") is not read in part.
+    m = re.search(r"\b(?:for\s+)?([a-z])\s*(?:=|from)\s*([-+]?\w+)\s*(?:to|\.\.)\s*([-+]?\w+)(?![\w(]|\s*[-+*/^!]|\.\d)", text, re.I)
     if not m:
         return False
     var, lo, hi = m.group(1), m.group(2), m.group(3)
@@ -808,21 +1090,142 @@ def _is_symbol_of(name: str, equation: str) -> bool:
     return name in {s.name for s in lhs.free_symbols | rhs.free_symbols} or (name in ("E", "I") and bool(re.search(rf"\b{name}\b", equation)))
 
 
+_CONSTRAINT_RE = re.compile(
+    r"(?:,|\b(?:for|with|where|given|if|when|and|assuming|assume|let|suppose|all|real|positive|values?\s+of)\s)\s*[a-z]\s*(?:<=|>=|!=|<|>)\s*[-+]?[\w./]+")
+
+
+def _unread_inequality(text: str, low: str) -> bool:
+    """Whether the text asks for an inequality that was not read as one. Its sides are not an equation: "x^2 + 1 > 0" was
+    answered with the roots of x^2 + 1."""
+    left = text.replace("->", " ").replace("=>", " ")
+    chain = _chained_range(left)
+    if chain is not None:
+        left = left[: _CHAIN_RE.search(left).start()] + left[chain[5]:]  # type: ignore[union-attr]
+    if "=" in re.sub(r"<=|>=|!=", "", left):  # an equation, and what is known of its unknowns
+        left = _one_sided_bounds(left)[1]
+        left = re.sub(r"\b[a-z]\s*(?:<=|>=|!=|<|>)\s*[-+]?[\w./]+", " ", left)
+    else:
+        left = _CONSTRAINT_RE.sub(" ", left)
+    return bool(re.search(r"<|>|!=", left)) or ("inequalit" in low and "=" not in re.sub(r"<=|>=|!=", "", text))
+
+
+# "x is greater than 2" as "x > 2", the longer wordings first
+_BOUND_WORDS = (
+    (r"(?:greater|larger|bigger|more)\s+than\s+or\s+equal\s+to|at\s+least|not\s+(?:less|smaller)\s+than|no\s+(?:less|smaller)\s+than", ">="),
+    (r"(?:less|smaller)\s+than\s+or\s+equal\s+to|at\s+most|not\s+(?:greater|larger|more)\s+than|no\s+(?:greater|larger|more)\s+than", "<="),
+    (r"(?:strictly\s+)?(?:greater|larger|bigger|more)\s+than|above", ">"), (r"(?:strictly\s+)?(?:less|smaller)\s+than|below", "<"),
+    (r"not\s+equal\s+to|different\s+from", "!="),
+)
+_SIGN_WORDS = ((r"(?:non-?\s?|not\s+)negative", ">="), (r"negative", "<"), (r"positive", ">"), (r"non-?\s?zero|not\s+zero", "!="))
+_BEFORE_BOUND = re.compile(
+    r"(?:^|[,;(]|\b(?:for|with|where|given|if|when|and|but|assuming|assume|let|suppose|that|all|real|values?|of|numbers?|integers?|over|in|on|to)\s)\s*$", re.I)
+
+
+def _worded_bounds(text: str) -> str:
+    text = re.sub(r"(?i)\b(for|with|where|and)\s+(?:a\s+)?negative\s+(?:real\s+)?([a-z])\b", r"\1 \2 < 0", text)
+    for words, sign in _BOUND_WORDS:
+        text = re.sub(rf"(?i)(?<![\w)])([a-z])\s+(?:(?:is|are|be|being)\s+)?(?:{words})\s+(?=\S)", rf"\1 {sign} ", text)
+    for words, sign in _SIGN_WORDS:  # "x is negative", "x negative", but not "a negative number"
+        text = re.sub(rf"(?i)(?<![\w)])((?!a\s+(?:an?\s+)?(?:{words}))[a-z])\s+(?:(?:is|are|be|must\s+be)\s+)?(?:an?\s+)?(?:{words})\b(?!\s*(?:integer|whole))(?:\s+(?:real\s+)?numbers?\b)?", rf"\1 {sign} 0", text)
+    return text
+
+
+def _one_sided_bounds(text: str) -> tuple[list[tuple[str, str, str]], str]:
+    """The conditions such as "for x > 2" and "2 < x", as (letter, sign, value), and the text without them. The value is
+    "" when it cannot be read."""
+    if _chained_range(text) is not None:
+        chain = _CHAIN_RE.search(text)
+        text = text[: chain.start()] + " " * (chain.end() - chain.start()) + text[chain.end():]  # type: ignore[union-attr]
+    found: list[tuple[str, str, str]] = []
+    out, at = "", 0
+    for m in re.finditer(r"(?<![\w)^*/+.-])([a-z])\s*(<=|>=|!=|<(?!->)|>)|(?<![-<>=!])(<=|>=|!=|<|>)\s*([a-z])(?![\w(]|\s*[-+*/^<>=])", text):
+        if m.start() < at:
+            continue
+        if m.group(1):
+            if not _BEFORE_BOUND.search(text[: m.start()]):
+                continue
+            read = _read_point(text[m.end():]) or ("", len(re.match(r"\s*[-+]?[\w./]*", text[m.end():])[0]))  # type: ignore[index]
+            start, end, bound = m.start(), m.end() + read[1], (m.group(1), m.group(2), read[0])
+        else:
+            value = _value_before(text[at: m.start()])
+            start = text.rfind(value, at, m.start()) if value else -1
+            if start < 0 or not _BEFORE_BOUND.search(text[:start]):
+                continue
+            end, bound = m.end(), (m.group(4), m.group(3).translate(str.maketrans("<>", "><")), value or "")
+        found.append(bound)
+        out += re.sub(r"(?i)[\s,]*\b(?:for|with|where|given|if|when|and|but|all|real|values?|of|such|that|on|over|in|"
+                      r"assuming|assume|suppose|let)\s*$", " ", text[at:start])
+        at = end
+    return found, out + text[at:]
+
+
+def _apply_bounds(bounds: list[tuple[str, str, str]], spec: ProblemSpec) -> None:
+    """The conditions on the unknown as the interval the solver searches. One that cannot be given to it is left as not
+    accounted for, so that no answer is "verified" without it."""
+    var = spec.variable
+    mine = [b for b in bounds if spec.equations or b[0] == var]
+    if any(sign == "<" for _, sign, _ in bounds):
+        spec.handled.add("negative")  # read, or listed below as not accounted for
+    if any(sign == ">" for _, sign, _ in bounds):
+        spec.handled.add("positive")
+    if not mine or (not spec.equations and var in spec.assumptions and mine in ([(var, ">", "0")], [(var, ">=", "0")])):
+        return  # positive and nonnegative are assumptions, which the solver and the verifier know
+    lhs, rhs, _ = safe_parse_equation(spec.expression) if spec.expression else (sp.S.Zero, sp.S.Zero, None)
+    unread = [f"{v} {sign} {value}".strip() for v, sign, value in mine]
+    sym = sp.Symbol(var or "")
+    limits = [b for b in mine if b[1] != "!="]
+    if not spec.equations and (lhs - rhs).free_symbols == {sym} and all(_is_number(b[2]) for b in mine):
+        spec.params = {"conditions": unread}
+        # A value that is excluded matters only when it would solve the equation.
+        unread = [f"{v} {sign} {value}" for v, sign, value in mine if sign == "!=" and sp.simplify((lhs - rhs).subs(sym, safe_parse_expr(value))) == 0]
+        flag = spec.assumptions.get(var or "", "")
+        if limits and spec.domain not in ("complex", "real") and not str(spec.domain).startswith(("[", "(")) or "integer" in flag:
+            unread += [f"{v} {sign} {value}" for v, sign, value in limits if value != "0"]
+        elif limits:
+            inside = _engine._parse_interval_domain(str(spec.domain)) or sp.Interval(-sp.oo, sp.oo)
+            if "positive" in flag or "nonnegative" in flag:
+                inside = inside.intersect(sp.Interval(0, sp.oo, left_open="positive" in flag))
+            for _, sign, value in limits:
+                at = safe_parse_expr(value)
+                inside = inside.intersect(sp.Interval(at, sp.oo, left_open=sign == ">") if ">" in sign else sp.Interval(-sp.oo, at, right_open=sign == "<"))
+            if isinstance(inside, sp.Interval):
+                low, high = (re.sub(r"\.?0+$", "", str(b)) if b.is_Float else str(b) for b in (inside.start, inside.end))
+                spec.domain = f"{'(' if inside.left_open else '['}{low}, {high}{')' if inside.right_open else ']'}"  # type: ignore[assignment]
+                spec.assumptions.pop(var or "", None)
+            else:
+                unread += [f"{v} {sign} {value}" for v, sign, value in limits]
+    spec.unaccounted.extend(unread)
+
+
+_OTHER_TASK_RE = re.compile(r"\b(?:differentiate|derivative|integrate|integral|antiderivative|limit|taylor|maclaurin|laplace|fourier)\b")
+
+
 def _parse_solve(text: str, low: str, spec: ProblemSpec) -> bool:
+    text = _worded_bounds(text)
+    low = text.lower()
+    if "∂" in text or re.search(r"\\partial|\brecurrence\b", low):
+        return False  # a partial derivative or a recurrence that was not read is no equation to solve
+    if _OTHER_TASK_RE.search(low) and not re.search(r"\bsolve\b|\broots?\b|\bzeros?\b|\bsolutions?\b", low):
+        return False
     if (formula := _rearranged_formula(text)) is not None and re.search(r"[A-Za-z]{2}", formula[0]):
         spec.kind, (spec.expression, spec.variable) = "solve", formula
         _absolute_values_are_real(spec)
         return True
+    if _unread_inequality(text, low):
+        return False
     asks = re.search(r"\bsolve\b|\broots?\b|\bzeros?\b|\bsolutions?\b|\bfind (?:all )?(?:real |complex )?(?:values of )?[a-z]\b", low)
     has_eq = "=" in text.replace("<=", "").replace(">=", "").replace("->", "")
     if not asks and not has_eq:
         return False
-    body = re.sub(r"(?i)^.*?\b(?:solve|roots? of|zeros? of|solutions? (?:of|to)|find (?:all )?(?:real |complex )?(?:values of )?[a-z](?: such that| with| for which| if)?)\b:?", "", text)
+    bounds, body = _one_sided_bounds(text)
+    body = re.sub(r"(?i)^.*?\b(?:solve|roots? of|zeros? of|solutions? (?:of|to)|find (?:all )?(?:real |complex )?(?:values of )?[a-z](?: such that| with| for which| if)?)\b:?", "", body)
     body = re.sub(r"(?i)\s+(?:for|in)\s+([a-z](?:\s*(?:,|and)\s*[a-z])*)\s*[.?]?\s*$", "", body)
     body = re.sub(r"(?i)\b(?:where|with|given|subject to|if)\b\s+[a-z]\s*[<>]=?.*$", "", body)
     # inline constraints ("with x > 0 such that ...") are already recorded as assumptions
     body = re.sub(r"(?i)(?:\b(?:with|where|for|and)\s+)?\b[a-z]\s*(?:<=|>=|<|>)\s*[-+]?[\w.]+\s*(?:such that|so that|,)?", " ", body)
     body = re.sub(r"(?i)\b(?:over the reals|in the reals|real|the equation|the system|equations?|system)\b", " ", body)
+    if re.search(r"\b(?:roots?|zeros?)\s+of\b", low):  # "the zeros of f(x) = x^2 - 4" are those of the formula
+        body = re.sub(r"(?i)^\s*(?:the\s+)?(?:function|polynomial)?\s*[a-z]\s*\(\s*[a-z]\s*\)\s*=(?=[^=]*(?:=\s*0\s*[.?]?\s*)?$)", "", body)
     parts = _split_clauses(body)
     eqs = [e for e in (extract_math(p, equation=True) for p in parts if "=" in p) if e]
     if len(eqs) >= 2:
@@ -839,19 +1242,34 @@ def _parse_solve(text: str, low: str, spec: ProblemSpec) -> bool:
         spec.kind, spec.equations = "solve", eqs
         vs = re.search(r"(?i)\bfor\s+([a-z](?:\s*(?:,|and)\s*[a-z])+)\s*[.?]?\s*$", text)
         spec.variables = re.findall(r"\b[a-z]\b", vs.group(1)) if vs else []
+        _apply_bounds([b for b in bounds if b[1:] not in ((">", "0"), (">=", "0"))], spec)
         return True
     eq = extract_math(body, equation=True) if has_eq else None
     if eq is None or "=" not in eq:  # never one side of it: "sigma = E*eps" was read as sigma = 0
         eq = next((p.strip(" .?") for p in parts if _whole_equation(p.strip(" .?"))), eq)
     if eq is None and asks:
         eq = extract_math(body)  # "roots of x^2 - 4" means = 0
-    if eq is None:
-        return False
+    if eq is None or "=" not in eq and re.search(rf"(?<![<>!])=\s*{re.escape(eq)}|{re.escape(eq)}\s*=", " ".join(body.split())):
+        return False  # one side of an equation whose other side cannot be read: "T(n) = 5" was solved as 5 = 0
+    if not asks and re.search(rf"\bat\s+(?:the\s+point\s+)?{re.escape(eq)}" + (
+            rf"|\b(?:when|for|if|where)\s+{re.escape(eq)}" if re.search(r"\b(?:evaluate|compute|calculate|value of)\b", low) else ""), text):
+        return False  # "evaluate sin(x) at x = ...": the point, not an equation to solve
     variable = _pick_variable(eq, _explicit_variable(text), spec)
+    asked = re.search(r"\bfor\s+([^\W\d][^\W\d]*_?\d+)\s*[.?]?\s*$", unicodedata.normalize("NFKC", text))
+    if asked and variable and asked[1] != unicodedata.normalize("NFKC", variable):
+        if not _is_symbol_of(asked[1], eq):
+            return False  # "P1V1 = P2V2 for V2" was solved for the name P1V1
+        variable = asked[1]
     if variable and _explicit_variable(text) and not _is_symbol_of(variable, eq):
         return False  # "PV = nRT for T": T is in there, but only as a letter of the name nRT
     spec.kind, spec.expression, spec.variable = "solve", eq, variable
     _absolute_values_are_real(spec)
+    signed = re.search(r"\b(positive|negative|non-?negative)\s+(?:real\s+)?(?:roots?|solutions?|zeros?|values?)\b", low)
+    if signed and variable:
+        bounds.append((variable, {"positive": ">", "negative": "<"}.get(signed.group(1), ">="), "0"))
+        if signed.group(1) != "negative":
+            spec.assumptions.setdefault(variable, "positive" if signed.group(1) == "positive" else "nonnegative")
+    _apply_bounds(list(dict.fromkeys(bounds)), spec)
     return True
 
 
@@ -882,7 +1300,8 @@ def _parse_evaluate(text: str, low: str, spec: ProblemSpec) -> bool:
     if expr is None or not re.search(r"[-+*/^!(]", expr.lstrip("-+")):  # a bare number or symbol is not a computation
         return False
     try:
-        if safe_parse_expr(expr).free_symbols:
+        value = safe_parse_expr(expr)
+        if value.free_symbols or not isinstance(value, sp.Expr):  # "the magnitude of (3, 4)" is not (3, 4)
             return False
     except ValueError:
         return False
@@ -912,17 +1331,22 @@ def _parse_optimize(text: str, low: str, spec: ProblemSpec) -> bool:
     lower = upper = None
     lo_open = hi_open = False
     iv = re.search(r"\[\s*([^,\[\]]+?)\s*,\s*([^\[\]]+?)\s*\]", text)
-    rng = re.search(rf"({_NUM}|pi)\s*(<=|<)\s*([a-z])\s*(<=|<)\s*({_NUM}|pi)", text)
-    one = re.search(rf"\b([a-z])\s*(>=|>|<=|<)\s*({_NUM})", text)
+    one = re.search(r"\b([a-z])\s*(>=|>|<=|<)(?!->)", text)
     if iv:
         lower, upper = iv.group(1), iv.group(2)
-    elif rng:
-        lower, upper, lo_open, hi_open = rng.group(1), rng.group(5), rng.group(2) == "<", rng.group(4) == "<"
+    elif _CHAIN_RE.search(text):
+        chain = _chained_range(text)
+        if chain is None:
+            return False  # a range that cannot be read is not the whole line
+        lower, lo_open, hi_open, upper = chain[:4]
     elif one:
+        read = _read_point(text[one.end():])
+        if read is None:
+            return False
         if one.group(2).startswith(">"):
-            lower, lo_open = one.group(3), one.group(2) == ">"
+            lower, lo_open = read[0], one.group(2) == ">"
         else:
-            upper, hi_open = one.group(3), one.group(2) == "<"
+            upper, hi_open = read[0], one.group(2) == "<"
     body = text[cue.end():]
     body = re.sub(r"(?i)^\s*(?:value|values|point|points)?\s*(?:of)?\s*", "", body)
     body = re.split(r"(?i)\s+(?:on|over|in|for|where|when|subject to|with)\b|\s*\[|\s*,", body)[0]
@@ -939,10 +1363,14 @@ def _parse_optimize(text: str, low: str, spec: ProblemSpec) -> bool:
 
 
 def _parse_inequality(text: str, low: str, spec: ProblemSpec) -> bool:
-    if not re.search(r"(?<![-<>])(<=|>=|<|>)(?!-)", text) or re.search(r"(?<![<>!])=(?!=)", text.replace("<=", "").replace(">=", "")):
+    if not re.search(r"(?<![-<>])(<=|>=|<|>)(?!->)", text) or re.search(r"(?<![<>!])=(?!=)", text.replace("<=", "").replace(">=", "")):
         return False
+    if re.search(r"\bintegra|\blimit\b|\bsum\b|\bderivative\b|\bdifferentiate\b", low):
+        return False  # "a > 0" is the condition of an integral that was not read
     body = re.sub(r"(?i)^.*?\b(?:for (?:which|what)(?: real)?(?: values? of)?\s+[a-z]\s+(?:is|are|does|do)\b|solve|find all|find|when is|where is|determine where|values? of [a-z] (?:for which|such that|with))\b", "", text)
-    body = re.sub(r"(?i)\b(?:the inequality|values? of [a-z]|real numbers?|is|are|such that|satisfy|satisfying|holds?)\b", " ", body)
+    # A mark and not a space: the asked variable of "all x such that x^2 < 9" was multiplied into the inequality.
+    body = re.sub(r"(?i)\b(?:the inequality|values? of [a-z]|real numbers?|is|are|such that|so that|satisfy|satisfies|satisfying|holds?|"
+                  r"for which|where|when|with|if)\b", " ; ", body)
     words = body.split()
     from .analysis import parse_inequality
 
@@ -961,8 +1389,10 @@ def _parse_inequality(text: str, low: str, spec: ProblemSpec) -> bool:
         for j in ends:
             if j <= last:
                 break
-            cand = " ".join(words[i:j]).strip(" ,.?")
-            if not re.search(r"<=|>=|<|>", cand):
+            if _cut_open(words, i, j):
+                continue
+            cand = " ".join(words[i:j]).strip(" ,.?;")
+            if ";" in cand or re.match(r"[a-z]\s*,", cand) or not re.search(r"<=|>=|<|>", cand):
                 continue
             try:
                 rel, x = parse_inequality(cand)
@@ -971,14 +1401,34 @@ def _parse_inequality(text: str, low: str, spec: ProblemSpec) -> bool:
             if _plausible(rel.lhs) and _plausible(rel.rhs):
                 spec.kind, spec.expression, spec.variable = "inequality", cand, x.name
                 spec.domain, spec.assumptions = "real", {}
+                # The set is that of all real numbers: "all integers x such that x^2 < 9" are fewer.
+                spec.unaccounted = re.findall(r"\b(?:integers?|whole|natural|primes?|(?:non-?)?(?:positive|negative))\b", low)
                 return True
     return False
 
 
+def _point_of_curve(text: str) -> str | None:
+    """The x of a point on a curve: "pi/2", or the first coordinate of "(pi/2, 1)". A number, so that a slope can be checked."""
+    if text.startswith("("):
+        depth = 0
+        for i, ch in enumerate(text):
+            depth += {"(": 1, ")": -1}.get(ch, 0)
+            if depth == 0:
+                break
+            if ch == "," and depth == 1:
+                return text[1:i].strip() if _is_number(text[1:i]) else None
+    read = _read_point(text)
+    return read[0] if read is not None and _is_number(read[0]) else None
+
+
 def _parse_tangent(text: str, low: str, spec: ProblemSpec) -> bool:
     cue = re.search(r"\b(tangent(?: line)?|normal line|slope|rate of change|derivative)\b", low)
-    at = re.search(rf"\bat\s+(?:the\s+point\s+)?(?:\(\s*({_NUM}|pi)\s*,[^)]*\)|(?:[a-z]\s*=\s*)?({_NUM}|pi(?:/\d+)?|e)\b)", text)
-    if not cue or not at:
+    at = point = None
+    for at in re.finditer(r"\bat\s+(?:the\s+point\s+)?(?:[a-z]\s*=\s*)?", text):
+        point = _point_of_curve(text[at.end():])
+        if point is not None:
+            break
+    if not cue or at is None or point is None:
         return False
     if cue.group(1) == "derivative" and re.search(r"\b(second|third|twice|\d+(?:st|nd|rd|th))\b", low):
         return False  # higher derivatives at a point: not a tangent question
@@ -990,7 +1440,7 @@ def _parse_tangent(text: str, low: str, spec: ProblemSpec) -> bool:
         return False
     spec.kind, spec.expression = "tangent", expr
     spec.variable = _pick_variable(expr, None, spec) or "x"
-    spec.point = at.group(1) or at.group(2)
+    spec.point = point
     spec.params = {"want": want, "point": spec.point}
     spec.handled.update({"tangent", "slope", "normal line", "rate of change"})
     return True
@@ -1056,9 +1506,9 @@ def _parse_number_theory(text: str, low: str, spec: ProblemSpec) -> bool:
 def _parse_recurrence(text: str, low: str, spec: ProblemSpec) -> bool:
     # a_{n-1} -> a(n-1); (?<![A-Za-z]) rather than \b so "3a_{n-1}" (coefficient glued to the name) converts too
     t = re.sub(r"(?<![A-Za-z])([A-Za-z])_\(?\s*([a-z](?:\s*[-+]\s*\d+)?|\d+)\s*\)?", r"\1(\2)", text)
-    m = re.search(r"(?<![A-Za-z])([A-Za-z])\(\s*n\s*(?:[-+]\s*\d+)?\s*\)\s*=\s*[^,;]*(?<![A-Za-z])\1\(\s*n\s*-\s*\d+\s*\)", t)
-    if not m:
-        return False
+    m = re.search(r"(?<![A-Za-z])([A-Za-z])\(\s*n\s*(?:[-+]\s*\d+)?\s*\)\s*=\s*[^,;=]*(?<![A-Za-z])\1\(\s*n\s*(?:[-+]\s*\d+)?\s*\)", t)
+    if not m or re.search(r"[-+*/^=\d)(]\s*$", t[: m.start()]):
+        return False  # the last also for "a(n+2) - 3a(n+1) = 2a(n)", of which only a part would be read
     fname = m.group(1)
     initial: dict[str, str] = {}
     main = None
@@ -1068,10 +1518,11 @@ def _parse_recurrence(text: str, low: str, spec: ProblemSpec) -> bool:
         if ic and "n" not in p.split("=")[0]:
             initial[f"{fname}({ic.group(1)})"] = ic.group(2)
         elif main is None and re.search(rf"(?<![A-Za-z]){fname}\(\s*n", p) and "=" in p:
-            main = re.sub(r"(?i)^.*?\b(?:solve|recurrence|relation|sequence|defined by)\b:?\s*", "", p)
+            start = re.search(rf"(?<![A-Za-z]){fname}\(\s*n\s*(?:[-+]\s*\d+)?\s*\)\s*=", p)
+            main = _head(p[start.start():]).strip(" .") if start else None  # without the words before and after it
     if main is None or not initial:
         return False
-    eq = extract_math(main, equation=True) if extract_math(main, equation=True) else main
+    eq = main
     spec.kind, spec.expression, spec.variable = "recurrence", eq, "n"
     spec.params = {"recurrence": eq, "initial": initial, "function": fname, "variable": "n"}
     return True
@@ -1084,9 +1535,16 @@ def _parse_transform(text: str, low: str, spec: ProblemSpec) -> bool:
     kind = {"inverse laplace": "inverse_laplace", "laplace": "laplace", "fourier": "fourier"}[m.group(1)]
     body = re.sub(r"(?i)^\s*(?:transform)?\s*(?:of)?\s*", "", text[m.end():])
     body = re.sub(r"^\s*(?:[a-zA-Z]\s*\(\s*[a-z]\s*\)\s*=)", "", body)
+    from .analysis import read_unit_step
+
+    note = ""
+    if kind != "inverse_laplace":
+        body, note = read_unit_step(body, "t" if kind == "laplace" else "x")
     expr = extract_math(body.strip(" ,.?"))
     if expr is None:
         return False
+    if note:
+        spec.ambiguities.append(note.strip("; "))
     var = {"laplace": "t", "inverse_laplace": "s", "fourier": "x"}[kind]
     spec.kind, spec.expression, spec.variable = "transform", expr, var
     spec.params = {"transform": kind}
@@ -1118,7 +1576,16 @@ def _parse_vector_calculus(text: str, low: str, spec: ProblemSpec) -> bool:
         params["expression"] = expr
         names = sorted(s.name for s in safe_parse_expr(expr).free_symbols)
     order = [v for v in ("x", "y", "z") if v in names] or names
-    if op == "curl":
+    radius = next((v for v in ("r", "rho") if v in names), None)
+    angles = [v for v in ("theta", "phi", "varphi") if v in names]
+    stated = re.search(r"\b(?:in|using)\s+(?:\w+\s+)?(spherical|cylindrical|polar|cartesian)\b", low)
+    curved = stated.group(1) if stated else "spherical" if len(angles) == 2 else "cylindrical" if angles and "z" in names else "polar" if angles else ""
+    if curved in ("spherical", "cylindrical", "polar"):
+        order = [radius or "r", *{"spherical": ["theta", "phi"], "cylindrical": [*(angles or ["theta"]), "z"], "polar": angles or ["theta"]}[curved]]
+        spec.handled.add(curved)
+    elif radius and set(names) <= {radius, "z"}:
+        order = names  # r alone: the tool asks which coordinates are meant
+    elif op == "curl":
         order = ["x", "y", "z"]
     elif len(order) < 2:
         order = ["x", "y", "z"][: max(2, len(order))]
@@ -1130,6 +1597,7 @@ def _parse_vector_calculus(text: str, low: str, spec: ProblemSpec) -> bool:
 
 
 _DIST_PATTERNS = (
+    ("normal", rf"\bN\s*\(\s*({_NUM})\s*,\s*({_NUM})\s*\^\s*2\s*\)"),
     ("normal", rf"\b(?:normal|gaussian|N)\s*\(\s*({_NUM})\s*,\s*({_NUM})\s*\)"),
     ("normal", rf"\bnormal(?:ly distributed| distribution)?\b.*?\bmean\s*(?:=|of|is)?\s*({_NUM}).*?\b(?:standard deviation|sd|sigma)\s*(?:=|of|is)?\s*({_NUM})"),
     ("binomial", rf"\b(?:binomial|B|Bin)\s*\(\s*(\d+)\s*,\s*({_NUM})\s*\)"),
@@ -1199,6 +1667,9 @@ def _parse_probability(text: str, low: str, spec: ProblemSpec) -> bool:
         return False
     spec.kind, spec.params = "probability", q
     spec.expression = f"{dist}({', '.join(params)}).{q['query']}"
+    if q["query"] != "mean" and (bare := re.search(rf"\bN\s*\(\s*{_NUM}\s*,\s*({_NUM})\s*\)", text)) and float(sp.Rational(bare.group(1))) != 1:
+        spec.ambiguities.append(f"read {bare.group(1)} in {bare.group(0)} as the standard deviation; many textbooks mean the variance")
+        spec.unaccounted.append(f"whether {bare.group(1)} in {bare.group(0)} is the variance or the standard deviation")
     spec.handled.update({"probability", "expected value", "percent", "%"})
     return True
 
@@ -1206,6 +1677,8 @@ def _parse_probability(text: str, low: str, spec: ProblemSpec) -> bool:
 def _parse_statistics(text: str, low: str, spec: ProblemSpec) -> bool:
     if not re.search(r"\b(?:mean|average|median|standard deviation|variance|t-?test|regression|line of best fit|correlation|confidence interval|statistics|summary)\b", low):
         return False
+    if re.search(r"\b(?:on|over|interval)\s*\[[^,\[\]]+,[^,\[\]]+\]", low):
+        return False  # the average of a function on an interval, whose ends are no data
     lists = [[v for v in re.split(r"[,\s;]+", g.strip()) if v] for g in re.findall(r"\[([^\[\]]+)\]", text)]
     if not lists:
         m = re.search(rf"(?:of|for|data|values|sample|numbers)\s*:?\s*((?:{_NUM}\s*,\s*){{2,}}{_NUM})", text)
@@ -1291,6 +1764,10 @@ _ERROR_REPORT_RE = re.compile(
 def _fidelity(spec: ProblemSpec, norm: str, low: str) -> list[str]:
     """Tokens of the question that the parsed problem does not account for (see ProblemSpec.unaccounted)."""
     norm = _TIME_SPAN_RE.sub(" ", output_contract.mask_instructions(norm))
+    if spec.kind == "probability":
+        norm = re.sub(r"(\bN\s*\([^()]*)\^\s*2\s*\)", r"\1)", norm)  # N(100, 15^2) gives the standard deviation 15
+    if spec.kind == "ode":
+        norm = _engine.leibniz_to_primes(norm)  # the 2 of d^2x/dt^2 is the order
     low = _ERROR_REPORT_RE.sub(" ", output_contract.mask_instructions(low))
     parts = [spec.expression or "", *spec.equations, spec.lower or "", spec.upper or "", spec.point or "", spec.func or "",
              str(spec.order), str(spec.order - 1), str(spec.domain)]  # an interval domain carries its bounds
@@ -1312,17 +1789,52 @@ def _fidelity(spec: ProblemSpec, norm: str, low: str) -> list[str]:
     if spec.kind in ("differentiate", "integrate", "ode", "series", "limit") and spec.variable:
         missing += [f"d{v}" for v in re.findall(r"\bd([a-z])\b", norm) if v not in (spec.variable, fname)]
     missing += [w.strip() for w in _MODIFIERS if w in low and w.strip() not in spec.handled]
+    if spec.kind not in ("structured", "number_theory", "probability", "statistics"):  # a function that is not in what is solved
+        read = {_plain_function(f) for f in _FUNCTION_RE.findall(" ".join(parts))}
+        missing += [f for f in _FUNCTION_RE.findall(norm) if _plain_function(f) not in read and not (f == "sec" and spec.kind == "ode")]
+        if "∂" in norm or r"\partial" in norm:
+            missing.append("∂")
+    if spec.kind in ("integrate", "limit", "sum", "simplify", "identity"):  # a condition that the solver is not told
+        missing += [f"{v} {sign} {value}" for v, sign, value in _CONDITION_RE.findall(norm)
+                    if not (value == "0" and sign in (">", ">=") and v in spec.assumptions) and f"{v} {sign} {value}" not in (spec.expression or "")]
+    if spec.kind in ("differentiate", "integrate", "limit", "sum") and re.search(r"\bzeros? of\b|(?<!square )(?<!cube )\broots of\b", low):
+        missing.append("zeros")
+    if spec.kind == "solve":
+        missing += _OTHER_TASK_RE.findall(low)
+    if spec.kind in ("differentiate", "integrate", "limit", "series") and re.search(rf"(?<![\w.]){re.escape(spec.expression or '')}\s*(?:\([^()]*\)\s*)?=(?!=)", norm) \
+            and re.fullmatch(r"[A-Za-z]\w*", spec.expression or ""):
+        missing.append(f"the formula of {spec.expression}")
+    if spec.kind == "solve" and "negative" not in spec.handled and re.search(r"(?<!non)(?<!non[\s-])\bnegative\b", low):
+        missing.append("negative")
+    if spec.kind == "solve" and "positive" not in spec.handled and re.search(r"\bpositive\b", low) and not any("positive" in str(a) for a in spec.assumptions.values()):
+        missing.append("positive")
+    if spec.kind == "optimize" and spec.lower is None and spec.upper is None:
+        missing += re.findall(r"\b(?:non-?)?(?:positive|negative)\b", low)
+    if spec.kind == "integrate" and norm.count("integrate from") > 1:
+        missing.append("the second integral")
     # "at x = 2" names a point the task is evaluated at: it must reach the parse as a point, a bound or a condition,
     # not merely appear as some number elsewhere in it (the 2 of x^2 does not account for it).
     if spec.kind in ("solve", "simplify", "identity", "inequality"):
         missing += [f"{v} = {n}" for v, n in _AT_POINT_RE.findall(norm)
                     if n not in (spec.point or "") and f"{v}={n}" not in re.sub(r"\s+", "", spec.expression or "")]
+    if spec.kind == "differentiate":  # the derivative as a function is not its value at the point
+        missing += [m.group(1) for m in re.finditer(r"(?i)\bat\s+(?:the\s+point\s+)?([a-z]\s*=\s*[^\s,;?]+)", norm)]
+    if spec.kind in ("solve", "optimize") and _CHAIN_RE.search(low) and _chained_range(low) is None:
+        missing.append("the stated range")
     return list(dict.fromkeys(missing))
+
+
+_FUNCTION_RE = re.compile(rf"(?<![A-Za-z])(?:{_FUNCTION_NAMES}|a(?:sin|cos|tan)h?|sqrt|Abs|erf|floor|ceiling)(?![A-Za-z])")
+_CONDITION_RE = re.compile(r"(?<![\w|)^*/+-])\s([a-z])\s*(<=|>=|!=|<|>)\s*([-+]?[\w./]+)")
+
+
+def _plain_function(name: str) -> str:
+    return "log" if name in ("ln", "log", "log2", "log10") else name.replace("arc", "a")
 
 
 _EVAL_DEFINITION_RE = re.compile(
     r"(?i)\b(?:evaluate|compute|calculate|find(?:\s+the\s+value\s+of)?)\s+(?P<f>[a-z])\(\s*(?P<v>[a-z])\s*\)\s*=\s*"
-    r"(?P<body>[^.?;]+?)\s+(?:at|when|for)\s+(?P=v)\s*=\s*(?P<at>[-+]?\d+(?:\.\d+)?(?:/\d+)?)"
+    r"(?P<body>[^.?;]+?)\s+(?:at|when|for)\s+(?P=v)\s*=\s*(?P<at>[-+]?[\w.()*/^+-]*[\w)])(?!\s*[*/^+(]|\s+-)"
 )
 _AT_POINT_RE = re.compile(r"(?i)\b(?:at|when|where)\s+([a-z])\s*=\s*([-+]?\d+(?:\.\d+)?)\b")
 
@@ -1359,6 +1871,30 @@ def _substituted_question(text: str) -> str | None:
     return f"What is {expr}?"
 
 
+_CALCULUS_RE = re.compile(r"\bderivative\b|\bdifferentiate\b|\bintegra\w+|\blim(?:it)?\b|\btaylor\b|\bmaclaurin\b|\b(?:maximum|minimum|maximi[sz]e|minimi[sz]e)\b")
+_CALCULUS_VARIABLE_RE = re.compile(r"\bwith respect to\s+([a-z])\b|\bd([a-z])\b(?=\s*(?:$|[.,?]|from\b|for\b|where\b))|\bas\s+([a-z])\s*(?:->|→|approaches|tends|goes)|\babout\s+([a-z])\s*=")
+
+
+def _separated_formula(norm: str, low: str) -> str:
+    """"Integrate sin(ax)" with sin(a*x): the reader looks for symbols of one letter, and would find no formula in it."""
+    if not _CALCULUS_RE.search(low) or "'" in norm or re.search(r"\bd\^?\d?\s*[A-Za-z]\s*/\s*d", norm):
+        return norm
+    named = _CALCULUS_VARIABLE_RE.search(norm)
+    variable = next((v for v in named.groups() if v), "x") if named else "x"
+    return separate_unknown(norm, {variable}, words=("at", "an", "by", "my", "us", "do", "go", "up", "he", "me", "am", "Ax"))
+
+
+def _separate_unknowns(spec: ProblemSpec) -> None:
+    """The unknown in a product of two letters (dy/dx = ky, ax^2 + bx + c = 0), with its sign (safe_expr.separate_unknown)."""
+    if spec.kind not in ("ode", "solve", "differentiate", "integrate", "limit", "series", "sum", "inequality", "optimize", "tangent"):
+        return
+    texts = [spec.expression or "", *spec.equations]
+    letters = {n for t in texts for n in re.findall(r"(?<![A-Za-z_])[A-Za-z](?!\w)", t)}
+    unknowns = {spec.variable, *spec.variables, (spec.func or "").split("(")[0]} - {None, ""} or letters
+    spec.expression = separate_unknown(spec.expression, unknowns, letters) if spec.expression else spec.expression
+    spec.equations = [separate_unknown(e, unknowns, letters) for e in spec.equations]
+
+
 def parse_problem(text: str) -> ProblemSpec:
     """Parse a question into a ProblemSpec (kind "unknown" when no parser recognises it)."""
     substituted = _substituted_question(str(text or ""))
@@ -1368,7 +1904,11 @@ def parse_problem(text: str) -> ProblemSpec:
             trial.text = str(text)
             return trial
     spec = ProblemSpec(text=str(text or ""))
-    norm = normalize_math_text(strip_question_framing(spec.text))
+    try:
+        norm = normalize_math_text(strip_question_framing(spec.text))
+    except ValueError as exc:
+        spec.ambiguities.append(str(exc))
+        return spec
     if not norm or len(norm) > 2000:  # a concrete math task is stated concisely; essays go to the model
         return spec
     # "Evaluate f(x) = x^2 + 3x at x = 2" defines f and asks for f(2); read as an equation it would multiply f by x and
@@ -1387,10 +1927,16 @@ def parse_problem(text: str) -> ProblemSpec:
                 if sub is not None:
                     norm, notes = sub
                     low = norm.lower()
+                norm = _separated_formula(norm, low)
+                low = norm.lower()
             if parser(norm, low, trial):
+                if trial.kind in ("sum", "series", "integrate", "limit") and _CONVERGENCE_RE.search(low) and not _ASKS_VALUE_RE.search(low):
+                    spec.ambiguities.append("the question is whether it converges, which is not computed here")
+                    return spec
                 if _DIMENSION_LABEL_RE.fullmatch(trial.expression or "") and _DIMENSION_WORD_RE.search(original):
                     continue  # "the 3D Navier-Stokes problem": a dimension label, not the expression 3*D
-                trial.unaccounted = _fidelity(trial, norm, low)
+                _separate_unknowns(trial)
+                trial.unaccounted = list(dict.fromkeys([*trial.unaccounted, *_fidelity(trial, norm, low)]))
                 trial.ambiguities.extend(notes)
                 misread = [] if trial.kind == "structured" else misread_functions(original, [trial.expression or "", *trial.equations])
                 if misread:
@@ -1404,6 +1950,9 @@ def parse_problem(text: str) -> ProblemSpec:
                 return trial
         except Exception:  # noqa: BLE001 - one parser's failure must not hide the others
             continue
+    if defined := misread_functions(original, [original]):  # none of the parsers above keeps the functions of the question
+        spec.unaccounted = [f"function {name}" for name in defined]
+        spec.ambiguities.append(f"the question defines {', '.join(defined)} as function(s), and no supported parse keeps the function application")
     return spec
 
 

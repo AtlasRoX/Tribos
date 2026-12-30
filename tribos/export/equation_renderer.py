@@ -14,6 +14,7 @@ import io
 import logging
 import re
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -25,11 +26,9 @@ logger = logging.getLogger(__name__)
 matplotlib.use("Agg")
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
-from matplotlib.mathtext import math_to_image
 
-# Matches block math $$...$$ and inline math $...$
-# Disallows space right after opening $ or right before closing $ for inline math to prevent matching currency
-MATH_TOKEN_RE = re.compile(r"(\$\$[\s\S]+?\$\$|\$(?!\s)(?:\\\$|[^\$\n])+?(?<!\s)\$)")
+from .latex_commands import expand
+from .math_text import dollars, formula_as_text, join_thousands, latex_to_text, map_math
 
 
 def _clean_latex(latex_str: str) -> str:
@@ -41,9 +40,10 @@ def _clean_latex(latex_str: str) -> str:
         clean = clean[1:-1].strip()
 
     # Common LaTeX macros not recognized by mathtext or with different syntax
+    clean = join_thousands(expand(clean))
     clean = re.sub(r"\\le(?![a-zA-Z])", r"\\leq", clean)
     clean = re.sub(r"\\ge(?![a-zA-Z])", r"\\geq", clean)
-    clean = re.sub(r"\\(?:tfrac|cfrac)(?![a-zA-Z])", r"\\frac", clean)
+    clean = re.sub(r"\\(?:tfrac|cfrac|nicefrac|sfrac)(?![a-zA-Z])", r"\\frac", clean)
     clean = re.sub(r"\\(d?frac)\s*([0-9a-zA-Z])\s*([0-9a-zA-Z])", r"\\\1{\2}{\3}", clean)
     clean = re.sub(r"\\sqrt\s+(\\?[0-9a-zA-Z]+)", r"\\sqrt{\1}", clean)
     clean = re.sub(r"\\(?:[bB]igg?[lrm]?|displaystyle|textstyle|scriptstyle|limits|nolimits|nonumber|notag)(?![a-zA-Z])", "", clean)
@@ -52,15 +52,29 @@ def _clean_latex(latex_str: str) -> str:
     clean = re.sub(r"\\operatorname\*", r"\\operatorname", clean)
     clean = re.sub(r"\\(?:color\s*\{[^{}]*\}|textcolor\s*\{[^{}]*\}|mathop(?![a-zA-Z]))", "", clean)
     clean = re.sub(r"\\pmod\s*\{([^{}]*)\}", r"\\ (\\mathrm{mod}\\ \1)", clean)
+    clean = re.sub(r"\\left\s*\\([lr])vert(?![a-zA-Z])", r"\\left|", clean)
+    clean = re.sub(r"\\right\s*\\([lr])vert(?![a-zA-Z])", r"\\right|", clean)
     clean = re.sub(r"\\hspace\*?\s*\{[^{}]*\}", r"\\quad ", clean)
-    clean = re.sub(r"\\xrightarrow\s*\{([^{}]*)\}", r"\\overset{\1}{\\longrightarrow}", clean)
+    clean = _X_ARROW.sub(_long_arrow, clean)
     return re.sub(r"\\([a-zA-Z]+)", lambda m: _MACROS.get(m.group(1), m.group(0)), clean)
+
+
+_GROUP = r"\{((?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*)\}"
+_X_ARROW = re.compile(r"\\x(rightarrow|leftarrow|leftrightarrow|rightleftharpoons|Rightarrow)\s*(?:\[([^\]]*)\])?\s*" + _GROUP)
+
+
+def _long_arrow(m: re.Match[str]) -> str:
+    """An arrow with its notes over and under it."""
+    arrow = r"\rightleftharpoons" if m.group(1) == "rightleftharpoons" else r"\long" + m.group(1).lower()
+    if (m.group(2) or "").strip():
+        arrow = rf"\underset{{{m.group(2)}}}{{{arrow}}}"
+    return rf"\overset{{{m.group(3)}}}{{{arrow}}}" if m.group(3).strip() else arrow
 
 
 # LaTeX commands mathtext does not know, and what draws the same.
 _MACROS = {"implies": r"\Longrightarrow", "iff": r"\Longleftrightarrow", "lVert": r"\|", "rVert": r"\|", "bm": r"\boldsymbol",
            "textbf": r"\mathbf", "textit": r"\mathit", "textrm": r"\text", "mbox": r"\text", "stackrel": r"\overset",
-           "land": r"\wedge", "lor": r"\vee", "coloneqq": ":=", "bmod": r"\ \mathrm{mod}\ ", "tr": r"\mathrm{tr}"}
+           "land": r"\wedge", "lor": r"\vee", "coloneqq": ":=", "bmod": r"\ \mathrm{mod}\ ", "mod": r"\ \mathrm{mod}\ ", "lvert": "|", "rvert": "|", "tr": r"\mathrm{tr}"}
 
 
 # ---------------------------------------------------------------------------------------- rows, columns and frames
@@ -112,7 +126,12 @@ def _math_box(tex: str) -> _Box:
         return _Box()
     if body.startswith(("=", "<", ">", "\\")):
         body = "{}" + body  # keeps the space around a relation that starts a cell
-    out = _mathtext().parse(f"${body}$", dpi=72, prop=_font())
+    body = _without_frames(body)
+    try:
+        out = _mathtext().parse(f"${body}$", dpi=72, prop=_font())
+    except ValueError:  # a command mathtext does not know: this cell as text, the rest of the formula as it should be
+        body = rf"\text{{{re.sub(r'([{}$%#&_^])', r'\\\1', formula_as_text(body).replace(chr(92), ' '))}}}"
+        out = _mathtext().parse(f"${body}$", dpi=72, prop=_font())
     return _Box(out.width, out.height - out.depth, out.depth, [(0.0, 0.0, f"${body}$")])
 
 
@@ -210,8 +229,73 @@ def _closing(tex: str, start: int, opened: str, closed: str) -> int:
     raise ValueError("an environment or a group is not closed")
 
 
+_BRACE_RE = re.compile(r"\\(under|over)brace\s*\{")
+_BOXED_RE = re.compile(r"\\(?:boxed|fbox)\s*\{")
+_CANCEL_RE = re.compile(r"\\(b|x)?cancel\s*\{")
+
+
+def _outermost(pattern: re.Pattern[str], tex: str) -> re.Match[str] | None:
+    """The first match that is not inside braces: what stands in a fraction or a root is mathtext's to draw."""
+    for m in pattern.finditer(tex):
+        marks = re.findall(r"\\.|[{}]", tex[:m.start()], re.S)
+        if marks.count("{") == marks.count("}"):
+            return m
+    return None
+
+
+def _without_frames(tex: str) -> str:
+    """Inside a fraction or a root no brace, frame or stroke can be drawn: the formula without it, the note under it."""
+    while m := _BRACE_RE.search(tex) or _BOXED_RE.search(tex) or _CANCEL_RE.search(tex):
+        end = _closing(tex, m.end(), "{", "}")
+        inner, rest = tex[m.end():end], tex[end + 1:]
+        side = {"under": "_", "over": r"\^"}.get(m.group(1) or "") if m.re is _BRACE_RE else None
+        note = re.match(rf"\s*{side}\s*(?:{_GROUP}|(\\[A-Za-z]+|[^\s\\{{]))", rest) if side else None
+        if note:
+            inner = rf"\{m.group(1)}set{{{note.group(1) or note.group(2)}}}{{{inner}}}"
+            rest = rest[note.end():]
+        tex = f"{tex[:m.start()]}{{{inner}}}{rest}"
+    return tex
+
+
+def _braced(inner: _Box, note: _Box, below: bool) -> _Box:
+    """A formula with a brace under or over it, and the brace's note beside its tip."""
+    half, sign = inner.width / 2, -1 if below else 1
+    curve = [(0.0, 0.0), (.03, .35), (.12, .5), (.75, .5), (.88, .56), (.97, .72), (1.0, 1.0)]  # from an end to the tip
+    y0, tall = sign * ((inner.down if below else inner.up) + 1.5), 4.0
+    points = [(half * x, y0 + sign * tall * y) for x, y in curve]
+    points += [(2 * half - x, y) for x, y in reversed(points[:-1])]
+    out = _Box(max(inner.width, note.width), inner.up, inner.down)
+    shift = (out.width - inner.width) / 2
+    out.put(inner, shift, 0.0)
+    out.lines.append([(x + shift, y) for x, y in points])
+    tip = abs(y0) + tall + 1.0
+    out.put(note, (out.width - note.width) / 2, -(tip + note.up) if below else tip + note.down)
+    if below:
+        out.down = tip + note.up + note.down
+    else:
+        out.up = tip + note.up + note.down
+    return out
+
+
 def _layout(tex: str) -> _Box:
-    env, boxed = _ENV_RE.search(tex), re.search(r"\\(?:boxed|fbox)\s*\{", tex)
+    env, boxed, brace, cancel = (_outermost(p, tex) for p in (_ENV_RE, _BOXED_RE, _BRACE_RE, _CANCEL_RE))
+    if cancel and all(other is None or cancel.start() < other.start() for other in (env, boxed, brace)):
+        end = _closing(tex, cancel.end(), "{", "}")
+        inner = _layout(tex[cancel.end():end])
+        struck = _Box(inner.width, inner.up, inner.down)
+        struck.put(inner, 0.0, 0.0)
+        strokes = [(-1 - inner.down, 1 + inner.up), (1 + inner.up, -1 - inner.down)]
+        struck.lines += [[(0.0, a), (inner.width, b)] for a, b in {None: strokes[:1], "b": strokes[1:]}.get(cancel.group(1), strokes)]
+        return _row([_layout(tex[:cancel.start()]), struck, _layout(tex[end + 1:])], gap=1.0)
+    if brace and all(other is None or brace.start() < other.start() for other in (env, boxed)):
+        end = _closing(tex, brace.end(), "{", "}")
+        below, note, rest = brace.group(1) == "under", _Box(), tex[end + 1:]
+        mark = re.match(r"\s*" + ("_" if below else r"\^") + r"\s*(\{|\\[A-Za-z]+|[^\s\\])", rest)
+        if mark:
+            stop = _closing(rest, mark.end(), "{", "}") if mark.group(1) == "{" else mark.end()
+            note = _math_box("{}_{" + (rest[mark.end():stop] if mark.group(1) == "{" else mark.group(1)) + "}")
+            rest = rest[stop + (mark.group(1) == "{"):]
+        return _row([_layout(tex[:brace.start()]), _braced(_layout(tex[brace.end():end]), note, below), _layout(rest)], gap=3.0)
     if boxed and (env is None or boxed.start() < env.start()):
         end = _closing(tex, boxed.end(), "{", "}")
         inner = _layout(tex[boxed.end():end])
@@ -238,7 +322,11 @@ def _draw_layout(clean: str, dpi: int) -> bytes:
     """A formula with rows, columns or a frame, drawn from mathtext pieces."""
     if len(_split_top(clean, r"\\")) > 1:
         clean = r"\begin{gathered}" + clean + r"\end{gathered}"
-    box, pad = _layout(clean), 1.5
+    return _draw(_layout(clean), dpi)
+
+
+def _draw(box: _Box, dpi: int) -> bytes:
+    pad = 1.6  # letters reach over the size mathtext gives, and matplotlib's own math_to_image cut them ("1000" in a fraction)
     width, height = box.width + 2 * pad, box.up + box.down + 2 * pad
     fig = Figure(figsize=(width / 72, height / 72), dpi=dpi)
     for x, y, text in box.texts:
@@ -270,6 +358,23 @@ def render_latex_to_png(latex_str: str, dpi: int = 180) -> bytes:
         return _render(latex_str, dpi)
 
 
+def _foreign_letters(tex: str) -> bool:
+    """Whether the formula has letters that the font of mathtext lacks: it draws a sign of its own for each of them."""
+    from .markdown_blocks import default_cmap
+
+    cmap = default_cmap() if not tex.isascii() else None
+    return cmap is not None and any(ch.isalpha() and ord(ch) not in cmap for ch in tex)
+
+
+@functools.lru_cache(maxsize=1)
+def _text_fonts() -> list[str]:
+    """DejaVu, then the Windows fonts that have Chinese, Japanese, Korean and Indian letters."""
+    from matplotlib.font_manager import fontManager
+
+    names = {font.name for font in fontManager.ttflist}
+    return ["DejaVu Sans", *(n for n in ("Microsoft YaHei", "Yu Gothic", "Malgun Gothic", "Segoe UI", "Nirmala UI") if n in names)]
+
+
 @functools.lru_cache(maxsize=256)
 def _render(latex_str: str, dpi: int) -> bytes:
     clean = _clean_latex(latex_str)
@@ -278,25 +383,25 @@ def _render(latex_str: str, dpi: int) -> bytes:
     if (latex_str or "").strip().startswith("$$"):
         clean = _display_fractions(clean)
 
-    buf = io.BytesIO()
-    if _ENV_RE.search(clean) or r"\boxed" in clean or r"\\" in clean:
+    foreign = _foreign_letters(clean)
+    if not foreign and (_ENV_RE.search(clean) or r"\boxed" in clean or r"\\" in clean or _BRACE_RE.search(clean) or _CANCEL_RE.search(clean)):
         try:
             return _draw_layout(clean, dpi)
         except Exception:  # noqa: BLE001 - a construct mathtext cannot draw: fall through to the plain text
             logger.debug("Formula layout failed", exc_info=True)
     try:
-        math_to_image(f"${clean}$", buf, dpi=dpi, format="png")
-        return buf.getvalue()
+        if foreign:
+            raise ValueError("letters that mathtext cannot draw")
+        out = _mathtext().parse(f"${clean}$", dpi=72, prop=_font())
+        return _draw(_Box(out.width, out.height - out.depth, out.depth, [(0.0, 0.0, f"${clean}$")]), dpi)
     except Exception:
         # A command mathtext does not know: the formula as readable text, else as it was written.
-        from .math_text import latex_to_text
-
-        for text in (latex_to_text(clean), clean.replace("$", "")):
+        for text in (formula_as_text(clean), clean.replace("$", "")):
             if not text:
                 continue
             fig = Figure(figsize=(0.01, 0.01))
             try:
-                fig.text(0, 0, text, fontsize=_PT, parse_math=False)
+                fig.text(0, 0, text, fontsize=_PT, parse_math=False, fontfamily=_text_fonts())
                 out = io.BytesIO()
                 fig.savefig(out, format="png", dpi=dpi, transparent=True, bbox_inches="tight", pad_inches=0.02)
                 return out.getvalue()
@@ -341,16 +446,61 @@ def _equation_img(tex: str, dpi: int) -> str:
 
 def _plain_cell(markup: str) -> str:
     """A table cell as one run of text: fpdf2 raises on tags inside a cell. A cell that is bold throughout stays bold."""
-    text = MATH_TOKEN_RE.sub(lambda m: html.escape(_math_as_text(html.unescape(m.group(0))), quote=False), markup)
-    plain = " ".join(_TAG_RE.sub("", re.sub(r"<br\s*/?>", " ", text)).split())
+    out, code = [], False
+    for piece in _TAG_RE.split(markup):
+        if piece.startswith("<"):
+            code = piece == "<code>" or (code and piece != "</code>")
+            out.append(" " if piece.startswith("<br") else "")
+        else:
+            out.append(piece if code else _with_math(piece, lambda tex: html.escape(formula_as_text(tex), quote=False)))
+    plain = " ".join("".join(out).split())
     whole = re.fullmatch(r"\s*<strong>(?:(?!</?strong>).)*</strong>\s*", markup, re.S)
     return f"<b>{plain}</b>" if whole and plain else plain
 
 
-def _math_as_text(tex: str) -> str:
-    from .math_text import latex_to_text
+def _with_math(piece: str, formula: Callable[[str], str]) -> str:
+    """Text of the report's HTML with each formula changed, and the dollar signs of prices as they are."""
+    return map_math(html.unescape(piece), formula, lambda prose: html.escape(dollars(prose), quote=False))
 
-    return latex_to_text(tex) or _clean_latex(tex)
+
+_INLINE_TAGS = {"strong", "b", "em", "i", "u", "s", "code", "a", "font", "sub", "sup", "br", "img"}
+
+
+def _indent_item_text(markup: str) -> str:
+    """Text of a list item after a formula, a table, code or an inner list. fpdf2 would set it at the page margin; <dd>
+    (<dt> in an inner list) carries the indent of the item."""
+    out: list[str] = []
+    blocks: list[str] = []
+    after, wrap = False, ""
+
+    def start() -> None:
+        nonlocal wrap
+        if after and not wrap and blocks and blocks[-1] == "li":
+            wrap = "dt" if blocks.count("li") > 1 else "dd"
+            out.append(f'<{wrap} line-height="1.4">')
+
+    for piece in _TAG_RE.split(markup):
+        tag = re.match(r"<(/?)([a-zA-Z0-9]+)", piece) if piece.startswith("<") else None
+        name = tag.group(2).lower() if tag else ""
+        if tag is None or name in _INLINE_TAGS:
+            if name == "br" and after and not wrap and blocks[-1:] == ["li"]:
+                continue
+            if piece.strip():
+                start()
+            out.append(piece)
+            continue
+        if wrap:
+            out.append(f"</{wrap}>")
+            wrap = ""
+        if not tag.group(1):
+            blocks.append(name)
+            after = False
+        else:
+            while blocks and blocks.pop() != name:
+                pass
+            after = blocks[-1:] == ["li"]
+        out.append(piece)
+    return "".join(out)
 
 
 def replace_equations_in_html(html_text: str, dpi: int = 300) -> str:
@@ -360,15 +510,12 @@ def replace_equations_in_html(html_text: str, dpi: int = 300) -> str:
     real subscripts and superscripts, because fpdf2 cannot put a picture inside a line. Table cells become plain text.
     Code is left exactly as written.
     """
-    from .math_text import latex_to_text
-
     html_text = re.sub(r"(<t([dh])\b[^>]*>)(?!<font)(.*?)(</t\2>)",
                        lambda m: m.group(1) + _plain_cell(m.group(3)) + m.group(4), html_text, flags=re.S)
     out: list[str] = []
     stack: list[tuple[str, str]] = []  # (name, tag as written) of the open elements
 
-    def formula(m: re.Match[str]) -> str:
-        tex = html.unescape(m.group(0))
+    def formula(tex: str) -> str:
         names = [name for name, _ in stack]
         inline = latex_to_text(tex, markup=not any(n.startswith("h") for n in names))
         # Inside a heading, a link or emphasis a picture has no place; a matrix in a sentence needs one.
@@ -378,13 +525,13 @@ def replace_equations_in_html(html_text: str, dpi: int = 300) -> str:
             if img:
                 centred = f'<p align="center">{img}</p>'
                 return f"</p>{centred}{stack[-1][1]}" if stack and names[-1] == "p" else centred
-        return inline if inline is not None else html.escape(_clean_latex(tex), quote=False)
+        return inline if inline is not None else html.escape(formula_as_text(tex), quote=False)
 
     for piece in _TAG_RE.split(html_text):
         tag = re.match(r"<(/?)([a-zA-Z0-9]+)", piece) if piece.startswith("<") else None
         if tag is None:
             in_code = any(name in ("code", "pre", "font", "td", "th") for name, _ in stack)
-            out.append(piece if in_code else MATH_TOKEN_RE.sub(formula, piece))
+            out.append(piece if in_code else _with_math(piece, formula))
             continue
         name = tag.group(2).lower()
         if tag.group(1):
@@ -394,4 +541,4 @@ def replace_equations_in_html(html_text: str, dpi: int = 300) -> str:
             stack.append((name, piece))
         out.append(piece)
     # The paragraphs that a formula on its own line leaves empty before and after it.
-    return re.sub(r"<p(?: line-height=\"[^\"]*\")?>(?:\s|<br\s*/?>)*</p>", "", "".join(out))
+    return _indent_item_text(re.sub(r"<p(?: line-height=\"[^\"]*\")?>(?:\s|<br\s*/?>)*</p>", "", "".join(out)))
