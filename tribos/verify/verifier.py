@@ -2627,6 +2627,8 @@ class TribosVerifier:
                 rest = text[m.end(): line_end if line_end >= 0 else len(text)][:120]
                 arg = re.match(r"\s*\(([^()]{0,20})\)", rest)
                 at, ended = None, []  # the time in "h(3600)", and the runs that ended at that time
+                if arg and re.search(r"\\infty|∞", arg.group(1)):
+                    continue  # "y(\infty) = 1": no run reaches it, and a run that was replaced may end elsewhere
                 if arg:
                     at = number_parts(arg.group(1).strip().lstrip("t= "))
                     ended = [v for v in mine if at is not None and v.t_end is not None

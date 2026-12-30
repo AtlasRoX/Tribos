@@ -100,6 +100,7 @@ class ResultRecord:
 
 
 _LETTERED_PART_RE = re.compile(r"(?<![\w)])\(([a-h])\)(?=\s)")
+_PLACE_RE = re.compile(r"\bat\s+\$?([xyzr])\s*=", re.I)  # "a load of 10 kN at x = 8 m" says where, and gives x no value
 _FOR_THIS_PART_RE = re.compile(r"\b(?:at|for|when|if|with)\s+(?:an?\s+|the\s+)?(?:\w+\s+){0,2}\$?$", re.I)
 
 
@@ -109,6 +110,7 @@ def given_values(text: str, scoped: set[str] | frozenset[str] = frozenset()) -> 
     parameter of the whole problem: each value belongs to its own case, so none is kept here. The same holds for a value
     that one of several parts sets for itself: "(a) the largest gain K, (b) the error at K = 60"."""
     parts = [m.start() for m in _LETTERED_PART_RE.finditer(text or "")]
+    where = set(_PLACE_RE.findall(text or ""))
     first_part = parts[0] if len(parts) > 1 else len(text or "")
     out: dict[str, dict[str, Any]] = {}
     seen: dict[str, set[float]] = {}
@@ -119,6 +121,8 @@ def given_values(text: str, scoped: set[str] | frozenset[str] = frozenset()) -> 
             continue
         if re.search(r"[+\-−*/^·×]\s*$", (text or "")[: m.start()]):
             continue  # "x + y = 1" is a constraint on x and y, not the given value y = 1
+        if raw in where:
+            continue
         if m.start() > first_part and _FOR_THIS_PART_RE.search((text or "")[max(first_part, m.start("name") - 60): m.start("name")]):
             continue
         unit = (m.group("unit") or "").strip()

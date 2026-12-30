@@ -1574,6 +1574,7 @@ class _Auditor:
         self.cases: dict[str, dict[str, str]] = {str(c["id"]): dict(c.get("bindings") or {})
                                                  for c in problem.get("cases") or [] if c.get("id")}
         self.current_case: str | None = None
+        self.as_written: dict[str, tuple[sp.Expr, sp.Expr]] = {}  # name -> (the value bound, its number as the text writes it)
         self.piecewise: set[str] = set()  # answer functions written branch by branch
         # The problem's unknowns (solve / inequality / extremum): "x = 0" names a case examined, never binds x.
         self.unknowns = {canonical_name(u) for u in unknowns or ()}
@@ -3060,6 +3061,10 @@ class _Auditor:
                 status, detail = INCONCLUSIVE, "a symbol still stands for the value of another case"
             if status == FAILED and rel != "ne" and not defined and self._solved_again_below(a, b, st):
                 status, detail = INCONCLUSIVE, "this part of the answer works out a new value for one of the symbols"
+            if status == FAILED and rel in ("eq", "approx") and self._holds_in_the_units_as_written(a, b, st.unit):
+                status, detail = PASSED, "in the units in which the values are stated"
+            if status == FAILED and rel in ("lt", "gt", "le", "ge") and self._is_a_range(terms, rels):
+                status, detail = INCONCLUSIVE, "a range in which the name may lie"
             if status == FAILED and i == 1 and len(terms) == 2 and rel in ("eq", "approx") and self._gives_the_start(a, b):
                 status, detail = INCONCLUSIVE, _ANOTHER_MOMENT
             if status == FAILED and 1 < i and rel in ("eq", "approx"):
@@ -3575,6 +3580,57 @@ class _Auditor:
         return bool(size and left is not None and right is not None
                     and math.isclose(left.real, right.real * size, rel_tol=1e-3))
 
+    def _is_a_range(self, terms: list[_Term], rels: list[str]) -> bool:
+        """"0 <= u <= 2" with u = x - 6: where u may lie. That x had a value somewhere above says nothing about it. A name with a
+        value of its own is judged."""
+        if len(terms) != 3 or len(rels) != 2 or not all(t.expr is not None and t.expr.is_number for t in (terms[0], terms[2])):
+            return False
+        middle = terms[1].expr
+        if not isinstance(middle, sp.Symbol) or {r in ("lt", "le") for r in rels} not in ({True}, {False}):
+            return False
+        c = canonical_name(middle.name)
+        return c in self.env.values and c not in self.given_exactly
+
+    def _written_value(self, name: str) -> sp.Expr | None:
+        """The number of a name as the text writes it: 0.5 for "k1 = 0.5 1/min", which is bound as 0.00833 1/s."""
+        c = canonical_name(name)
+        stated = self._quantity(c)
+        if stated is not None:
+            size = factor(stated.unit)
+            return sp.Float(stated.base / size) if size else None
+        value = self.env.values.get(c)
+        if c in self.as_written and self.as_written[c][0] == value:
+            return self.as_written[c][1]
+        given = ((self.record.parameters if self.record else {}) or {}).get(c)
+        base = self.env.params.get(c)
+        if given and (value is None or base is not None and value.is_number and math.isclose(float(value), float(base), rel_tol=1e-9)):
+            return sp.Float(given["value"])
+        return value
+
+    def _holds_in_the_units_as_written(self, a: _Term, b: _Term, unit: str) -> bool:
+        """"C_B(3) = 0.75 mol/L" with tau in minutes and k in 1/min: the 3 has no unit, so the function is evaluated with every
+        value as it is written, and not with the values in base units."""
+        for left, right in ((a, b), (b, a)):
+            calls = [] if left.expr is None or right.expr is None else [
+                f for f in left.expr.atoms(AppliedUndef) if canonical_name(type(f).__name__) in self.env.funcs and all(x.is_number for x in f.args)]
+            stated = _as_complex(right.expr) if calls and right.expr is not None and right.expr.is_number else None
+            if stated is None or not all(x != 0 for f in calls for x in f.args):
+                continue
+            expr = left.expr
+            for _ in range(6):
+                found = {f: body.subs(dict(zip(names, f.args, strict=False))) for f in expr.atoms(AppliedUndef)
+                         if canonical_name(type(f).__name__) in self.env.funcs
+                         for names, body in [self.env.funcs[canonical_name(type(f).__name__)]] if len(names) == len(f.args)}
+                put_in = {s: v for s in expr.free_symbols if (v := self._written_value(s.name)) is not None}
+                if not found and not put_in:
+                    break
+                expr = expr.xreplace(found).xreplace(put_in)
+            value = _as_complex(expr) if not expr.free_symbols else None
+            sizes = [1.0, *(s for u in (unit, right.unit) if u and (s := factor(u)))]
+            if value is not None and any(abs(value - stated / s) <= max(0.55 * (right.ulp or 0.0) / s, 2e-3 * abs(value)) for s in sizes):
+                return True
+        return False
+
     def _another_setting(self, name: str, new: _Term, st: _Statement) -> bool:
         """"Q_h = 60 kW" of the question's process and "Q_h = 28.45 kW" as the power it asks for: one letter for two
         settings of the same thing. Both are plain values, one of them is a value with a unit of the question, and they
@@ -3671,6 +3727,9 @@ class _Auditor:
             (self.in_kilowatts.add if value.unit == "kW" else self.in_kilowatts.discard)(c)
             in_celsius = value.celsius or (value.size is None and any(t.celsius for t in terms))
             (self.celsius.add if in_celsius else self.celsius.discard)(c)
+            digits = [t.value for t in value.source if t.kind == "num"]
+            if value.unit and digits and value.source[0].kind == "num" and self._is_plain(value):
+                self.as_written[c] = expr, sp.Float(digits[0])  # also for a unit that is not one word: "0.5 min^{-1}"
             stated = self._as_quantity(expr, unit, bool(value.unit))
             if stated is not None:
                 self.env.quantities[c] = (expr, stated)
