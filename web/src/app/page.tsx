@@ -90,6 +90,7 @@ import { useSidebarState } from "@/hooks/useSidebarState";
 import { usePanelWidth } from "@/hooks/usePanelWidth";
 import { useThreads } from "@/hooks/useThreads";
 import { useTheme } from "@/hooks/useTheme";
+import { useLiveAnswer } from "@/hooks/useLiveAnswer";
 import { useMemoryVault } from "@/hooks/useMemoryVault";
 import { useComposerImages } from "@/hooks/useComposerImages";
 import { useFileDrop } from "@/hooks/useFileDrop";
@@ -115,19 +116,18 @@ import { normalizeThoughtAgents } from "@/lib/legacyNames";
 import { DEFAULT_MODEL_ID, migrateSavedModel } from "@/lib/modelMigration";
 import { activeModel, isUsable, keyFor, modelAfterSetup, modelGroups, modelLabel, NO_KEYS, type SessionKeys } from "@/lib/models";
 import { checkKey, fetchProviders, type AiProvider, type ProviderList } from "@/services/providerService";
-import { finalizeThoughts, mergeThought } from "@/components/agentic/thoughts";
+import { finalizeThoughts } from "@/components/agentic/thoughts";
 import { renderableAnswer, resolveAnswer } from "@/lib/assistantAnswer";
-import { parseAnswerUi, type AnswerUi } from "@/lib/genui";
+import { parseAnswerUi } from "@/lib/genui";
 import { AnswerUiPanel } from "@/components/genui/GenUI";
 import { memoryBadgeCount } from "@/lib/memoryVault";
 import { Message, ThoughtStep, FrameworkOption } from "@/types/chat";
 import type { MessageAttachment } from "@/types/datasets";
-import type { AgentOptionsSettings as AgentOptionsState, FrameworkInfo, JobSummary, PendingApproval, Project } from "@/types/agentic";
+import type { AgentOptionsSettings as AgentOptionsState, FrameworkInfo, JobSummary, Project } from "@/types/agentic";
 import type {
   BackendHealth,
   ChatResult,
   ModelInfo,
-  StreamEvent,
 } from "@/types/api";
 
 const SHOW_DETAILS_KEY = "tribos-show-research-details";
@@ -471,38 +471,16 @@ export default function TribosAssistant() {
     handleClearCurrentThreadMemory, handleClearAllMemory,
   } = useMemoryVault({ backendUrl, authToken, authHeaders, pageApi, credentialsLoaded, open: showMemoryVault, threadId });
 
-  // Live thinking state during active streaming
-  const [liveThoughts, setLiveThoughts] = useState<ThoughtStep[]>([]);
-  const [liveStartTime, setLiveStartTime] = useState<number | null>(null);
-  const [liveElapsedSeconds, setLiveElapsedSeconds] = useState<number>(0);
-  // Streamed tokens accumulate in refs and are flushed to state at most once per animation frame.
-  const [liveReasoning, setLiveReasoning] = useState("");
-  const [liveContent, setLiveContent] = useState("");
-  // The results panel computed before drafting (answer_ui event): shown above the live answer, so the final
-  // message, which renders the same panel, does not push the text down when it replaces the live view.
-  const [liveAnswerUi, setLiveAnswerUi] = useState<AnswerUi | null>(null);
-  const liveReasoningRef = useRef("");
-  const liveContentRef = useRef("");
-  const liveFlushRef = useRef<number | null>(null);
-  // After a content_reset the old answer stays on screen until the replacement arrives (no blank flash).
-  const liveResetPendingRef = useRef(false);
-  // What the smooth reveal has on screen; handed to the saved message so it finishes from there.
-  const liveShownRef = useRef("");
+  const {
+    liveThoughts, setLiveStartTime, liveElapsedSeconds, liveReasoning, liveContent, liveAnswerUi,
+    liveReasoningRef, liveContentRef, liveShownRef, liveRunId, liveRunIdRef, liveApproval, setLiveApproval,
+    liveRevised, liveRevisedRef, liveSteers, setLiveSteers, stoppingRun, setStoppingRun, activeRunSessionRef,
+    liveAfterId, liveInsideRef, showLiveAfter, resetLiveState, createStreamEventHandler,
+  } = useLiveAnswer(isProcessing);
   const streamHandoffRef = useRef<{ id: string; text: string; at: number } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
-  // Agentic run of the streaming answer: run id (run_control event), a pending approval, and whether the
-  // agent rewrote the answer after new evidence (content_reset reason "agent_round").
-  const [liveRunId, setLiveRunId] = useState<string | null>(null);
-  const liveRunIdRef = useRef<string | null>(null);
-  const [liveApproval, setLiveApproval] = useState<PendingApproval | null>(null);
-  const [liveRevised, setLiveRevised] = useState(false);
-  const liveRevisedRef = useRef(false);
-  // Guidance typed into the composer while an agentic run streams, and a graceful stop in flight.
-  const [liveSteers, setLiveSteers] = useState<SteerNote[]>([]);
-  const [stoppingRun, setStoppingRun] = useState(false);
   const isNearBottomRef = useRef(true);
   const justStreamedIdRef = useRef<string | null>(null);
-  const activeRunSessionRef = useRef<number>(0);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   // A changed question that got no answer: its text is in the editor again, over the question as it was.
   const [unsentEdit, setUnsentEdit] = useState<{ id: string; text: string } | null>(null);
@@ -511,14 +489,6 @@ export default function TribosAssistant() {
   const [replacing, setReplacing] = useState(false);
   // The user pressed Stop: what the run still sends does not replace earlier turns.
   const stopAskedRef = useRef(false);
-  // A background job's live answer stands below its own question: the message it follows, when others come after it.
-  const [liveAfterId, setLiveAfterId] = useState<string | null>(null);
-  const liveInsideRef = useRef(false);
-  const showLiveAfter = (id: string | null) => {
-    liveInsideRef.current = id !== null;
-    setLiveAfterId(id);
-  };
-
   // Local storage usage and investigations state
   const [localStorageStats, setLocalStorageStats] = useState<{
     usedKb: number;
@@ -826,59 +796,6 @@ export default function TribosAssistant() {
     if (el) isNearBottomRef.current = !liveInsideRef.current && el.scrollHeight - el.scrollTop - el.clientHeight < 120;
   };
 
-  // Live timer tick during processing
-  useEffect(() => {
-    let interval: NodeJS.Timeout | null = null;
-    if (isProcessing && liveStartTime) {
-      interval = setInterval(() => {
-        setLiveElapsedSeconds(Math.round(((Date.now() - liveStartTime) / 1000) * 10) / 10);
-      }, 100);
-    } else {
-      setLiveElapsedSeconds(0);
-    }
-    return () => {
-      if (interval) clearInterval(interval);
-    };
-  }, [isProcessing, liveStartTime]);
-
-  const flushLiveText = () => {
-    liveFlushRef.current = null;
-    setLiveReasoning(liveReasoningRef.current);
-    if (!liveResetPendingRef.current) setLiveContent(liveContentRef.current);
-  };
-
-  const scheduleLiveFlush = () => {
-    if (liveFlushRef.current === null) {
-      liveFlushRef.current = requestAnimationFrame(flushLiveText);
-    }
-  };
-
-  const resetLiveState = () => {
-    if (liveFlushRef.current !== null) {
-      cancelAnimationFrame(liveFlushRef.current);
-      liveFlushRef.current = null;
-    }
-    liveReasoningRef.current = "";
-    liveContentRef.current = "";
-    liveResetPendingRef.current = false;
-    liveShownRef.current = "";
-    setLiveThoughts([]);
-    setLiveReasoning("");
-    setLiveContent("");
-    setLiveAnswerUi(null);
-    liveRunIdRef.current = null;
-    liveRevisedRef.current = false;
-    setLiveRunId(null);
-    setLiveApproval(null);
-    setLiveRevised(false);
-    setLiveSteers([]);
-    setStoppingRun(false);
-    showLiveAfter(null);
-  };
-
-  // Only agent labels are renamed; titles and text stay exactly as the server sent them (LOG-31).
-  const sanitizeThoughts = (thoughts: ThoughtStep[]): ThoughtStep[] => normalizeThoughtAgents(thoughts);
-
   // Instant local title for a new conversation; refineConversationTitleAsync replaces it with the server's.
   const conversationTitle = (text: string, max = 52) => generateDynamicTitle(text, max);
 
@@ -920,7 +837,7 @@ export default function TribosAssistant() {
       model: res.model_used || model,
       steps: res.steps || [],
       // The run is done: a step the backend left "running" must not spin forever.
-      thoughts: finalizeThoughts(sanitizeThoughts(res.thoughts || [])),
+      thoughts: finalizeThoughts(normalizeThoughtAgents(res.thoughts || [])),
       reasoning: res.reasoning || "",
       selected_agents: res.selected_agents || [],
       duration_seconds: res.duration_seconds,
@@ -1061,69 +978,6 @@ export default function TribosAssistant() {
       status = "failed";
     }
     setLiveSteers((prev) => prev.map((n) => (n.id === note.id ? { ...n, status } : n)));
-  };
-
-  /**
-   * Handler for one stream event (chat stream or a background job's event log). Thoughts accumulate in
-   * `accumulatedThoughts`; the final result is passed to onDone; an error event throws.
-   */
-  const createStreamEventHandler = (
-    accumulatedThoughts: ThoughtStep[],
-    onDone: (result: ChatResult | null | undefined) => void,
-    sessionId?: number
-  ) => (event: unknown) => {
-    if (typeof sessionId === "number" && activeRunSessionRef.current !== sessionId) return;
-    const parsed = event as StreamEvent | null;
-    switch (parsed?.type) {
-      case "thought": {
-        const [th] = sanitizeThoughts([parsed.data]);
-        const idx = th.id ? accumulatedThoughts.findIndex((t) => t.id === th.id) : -1;
-        // A late or replayed "running" update never reopens a step that already finished.
-        if (idx >= 0) accumulatedThoughts[idx] = mergeThought(accumulatedThoughts[idx], th);
-        else accumulatedThoughts.push(th);
-        setLiveThoughts([...accumulatedThoughts]);
-        break;
-      }
-      case "reasoning_delta":
-        liveReasoningRef.current += parsed.delta || "";
-        scheduleLiveFlush();
-        break;
-      case "content_delta":
-        liveContentRef.current += parsed.delta || "";
-        liveResetPendingRef.current = false;
-        scheduleLiveFlush();
-        break;
-      case "answer_ui":
-        setLiveAnswerUi(parseAnswerUi(parsed.ui));
-        break;
-      case "content_reset":
-        liveContentRef.current = "";
-        liveResetPendingRef.current = true;
-        if (parsed.reason === "agent_round") {
-          liveRevisedRef.current = true;
-          setLiveRevised(true);
-        }
-        scheduleLiveFlush();
-        break;
-      case "run_control":
-        if (typeof parsed.run_id === "string" && parsed.run_id) {
-          liveRunIdRef.current = parsed.run_id;
-          setLiveRunId(parsed.run_id);
-        }
-        break;
-      case "approval_request":
-        if (typeof parsed.approval_id === "string" && parsed.approval_id) {
-          const runId = typeof parsed.run_id === "string" && parsed.run_id ? parsed.run_id : liveRunIdRef.current;
-          if (runId) setLiveApproval({ ...parsed, type: "approval_request", run_id: runId, received_at: Date.now() });
-        }
-        break;
-      case "done":
-        setLiveApproval(null);
-        onDone(parsed.result);
-        break;
-      case "error":
-        throw new StreamServerError(parsed.detail || "The orchestrator reported an error.");
-    }
   };
 
   const newClientRequestId = (): string =>
@@ -1372,7 +1226,7 @@ export default function TribosAssistant() {
             agent: "Tribos Orchestrator",
             model: sendModel,
             steps: [],
-            thoughts: sanitizeThoughts(accumulatedThoughts).map((th) =>
+            thoughts: normalizeThoughtAgents(accumulatedThoughts).map((th) =>
               th.status === "running" ? { ...th, status: "error", text: aborted ? "Stopped" : "Interrupted" } : th
             ),
             reasoning: liveReasoningRef.current,
@@ -1631,7 +1485,7 @@ export default function TribosAssistant() {
         agent: JOB_NOTE_AGENT,
         model: sendModel,
         steps: [],
-        thoughts: sanitizeThoughts(accumulatedThoughts).map((th) =>
+        thoughts: normalizeThoughtAgents(accumulatedThoughts).map((th) =>
           th.status === "running" ? { ...th, status: "error", text: aborted ? "Detached" : "Interrupted" } : th
         ),
         reasoning: liveReasoningRef.current,
