@@ -2,6 +2,16 @@
 
 <!-- version list -->
 
+## v1.7.1 (2026-12-30)
+
+### Bug Fixes
+
+- **dynamis**: A rate of exactly 1 no longer turns the mass of a rocket into a time
+
+- **figures**: A process that was solved in phases is drawn as a whole
+
+- **verify**: The moment of a run no longer makes its result unsupported
+
 ## v1.7.0 (2026-12-30)
 
 ### Bug Fixes
