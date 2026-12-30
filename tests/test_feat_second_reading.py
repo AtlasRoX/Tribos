@@ -142,3 +142,21 @@ def test_without_the_models_reading_everything_is_as_before(monkeypatch, tmp_pat
     else:
         assert "second_reading" not in art
     assert ("math_reading" in llm.phases()) == (setting == "1")
+
+
+@pytest.mark.parametrize("matrix", [[[2, 1], [1, 2]], ["2, 1", "1, 2"], "[[2, 1], [1, 2]]", "2 1; 1 2"])
+def test_a_matrix_is_read_in_every_form_that_models_write(matrix):
+    spec = parse_problem("Find the eigenvalues of [[2, 1], [1, 2]].")
+    assert compare(spec, Reading.model_validate({"operation": "eigenvalues", "matrix": matrix})).same is True
+
+
+def test_another_matrix_is_still_another_question():
+    spec = parse_problem("Find the eigenvalues of [[2, 1], [1, 2]].")
+    assert compare(spec, Reading.model_validate({"operation": "eigenvalues", "expression": "[[2, 1], [1, 3]]"})).same is False
+
+
+@pytest.mark.parametrize("point, same", [("0", True), ("1", False)])
+def test_a_point_that_the_first_reader_names_as_left_over_is_no_difference(point, same):
+    spec = parse_problem("Find the second derivative of exp(2x) at x = 0.")
+    reading = {"operation": "differentiate", "expression": "exp(2*x)", "variable": "x", "order": 2, "point": point}
+    assert compare(spec, Reading.model_validate(reading)).same is same

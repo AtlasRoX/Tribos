@@ -48,7 +48,7 @@ from sympy.core.function import AppliedUndef
 from .agreement import false_agreements
 from .conclusions import list_conflicts, listed_values, number_conflicts, phase_conflicts, value_conflicts
 from .digit_groups import decimal_commas_as_points
-from .given_values import Printed, assignments, is_given, printed_numbers, stated_values
+from .given_values import Printed, assignments, is_given, numbers_put_in, printed_numbers, stated_values
 from .latex_math import (
     FUNCTIONS,
     INEQUALITIES,
@@ -2052,7 +2052,9 @@ class _Auditor:
                 in_base[c] = stated.base
                 turns[c] = stated.base / (2 * math.pi) if stated.unit.lower() in ("rpm", "rev/min", "r/min") else stated.base
         plain_numbers = all(n.isdigit() and int(n) < 30 for n in numbers)
-        if status == FAILED and not plain_numbers and self._holds_as_printed(a, b, rel, symbols):
+        # "M = R_A x - 4 x^2" with a load of 8 kN/m: the 4 is a value put in, although it looks like a factor.
+        put_in = numbers_put_in(q.bare for q in self.stated if not math.isclose(q.bare, q.value))
+        if status == FAILED and (not plain_numbers or any(float(n) in put_in for n in numbers)) and self._holds_as_printed(a, b, rel, symbols):
             if {"1240", "1239.8", "1239.84"} & set(numbers):
                 return PASSED, ""  # "1240/E = 620 nm" with E = 2 eV
             return INCONCLUSIVE, "holds for the numbers as they are printed; the units of the constant in the formula are not stated"

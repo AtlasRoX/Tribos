@@ -242,7 +242,7 @@ _SETTINGS: Sequence[Setting] = (
     Setting("TRIBOS_AGENT_PLAN_CONCURRENCY", "int", 4, "Plan nodes executed in parallel.", _AGENT, min=1, max=16),
     Setting("TRIBOS_AGENT_REACT_STEPS", "int", 4, "Maximum tool rounds in react plan mode.", _AGENT, min=1, max=12),
     Setting("TRIBOS_ENGINEERING_LOOP", "str", "auto", "Tool loop for engineering questions with given quantities (call a tool, read its result, decide the next step): off uses the up-front tool plan instead.", _AGENT, choices=FLAG),
-    Setting("TRIBOS_ONE_PASS", "str", "auto", "The last step of the engineering loop also writes the answer when calculation alone answers the question and nothing is in doubt; off: always a separate writing call.", _AGENT, choices=("off", "auto")),
+    Setting("TRIBOS_ONE_PASS", "str", "off", "auto: the last step of the engineering loop also writes the answer when calculation alone answers the question and nothing is in doubt. off: always a separate writing call, which has caught mistakes of the loop.", _AGENT, choices=("off", "auto")),
     Setting("TRIBOS_ENGINEERING_LOOP_STEPS", "int", 8, "Maximum model turns of the engineering tool loop (at most 4 at low effort).", _AGENT, min=1, max=20),
     Setting("TRIBOS_AGENT_DECOMPOSE", "str", "auto", "Sub-question decomposition: off, auto (complex questions only) or on (always).", _AGENT, choices=FLAG),
     Setting("TRIBOS_AGENT_APPROVAL_TIMEOUT", "float", 300.0, "Seconds a plan waits for the user's approval before running as proposed.", _AGENT, min=5.0, max=3600.0),

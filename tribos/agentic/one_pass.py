@@ -1,5 +1,8 @@
 """
-Solving and writing in one step (TRIBOS_ONE_PASS, default auto).
+Solving and writing in one step (TRIBOS_ONE_PASS=auto; default off).
+
+Off by default since the live runs of 2026-12-30 on the twelve engineering questions: with it, one run gave a wrong flight
+distance (half the drag constant) and called it checked; without it, the same code had all 31 values right in the same time.
 
 A question that is answered by calculation alone used to be worked twice: the engineering loop solved it, and a second
 model call then wrote everything again (292 of 913 s on the twelve engineering questions of tests/quality). Here the last
@@ -126,7 +129,8 @@ def refused_after(run: Any) -> str:
         return f"the calculation was stopped: {record['stopped']}"
     handed = next((r.data for r in run.tool_results.values() if getattr(r, "tool_name", "") == SUMMARY_TOOL and r.success), {})
     for key, why in (("flags", "a warning has to be explained"), ("doubts", "a number may be misread"), ("lengths", "a length was read again"),
-                     ("halved", "a length may be misread")):
+                     ("halved", "a length may be misread"),
+                     ("constants", "a constant has two values")):
         if record.get(key):
             return why
     if handed.get("not_confirmed_by_any_step") or (record.get("reviews") and record["reviews"][-1]):

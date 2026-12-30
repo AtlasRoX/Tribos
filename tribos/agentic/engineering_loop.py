@@ -33,6 +33,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import re
 from typing import Any
 
@@ -218,6 +219,38 @@ def _lifted(call: Any) -> Any:
     return {"purpose": args["purpose"], **call, "args": {k: v for k, v in args.items() if k != "purpose"}}
 
 
+CONSTANT_ADVICE = ("Work this constant out from the question's numbers in one step, and take the results from a run that uses exactly that "
+                   "value. If the two are different things, say so under \"assumptions\".")
+
+
+def two_values(nodes: list[PlanNode], results: dict[str, Any], sources: set[str]) -> list[str]:
+    """The constants that a run behind the results uses with another value than a different step gave them.
+
+    A live run on a ball with air drag solved the same equations with kd = 0.007003 and with 0.003502, a script gave 0.006965,
+    and the answer took the run with half the drag: 115 m instead of 92 m, and every check passed. Runs that are all behind the
+    results are cases of the question, a value that a script of the run gives too is the one it worked out, and a value in
+    another power of ten is another unit."""
+    given: dict[str, list[tuple[str, float]]] = {}
+    for node in nodes:
+        data = getattr(results.get(node.id), "data", None)
+        found = data.get("result") if node.tool in OWN_CODE_TOOLS and isinstance(data, dict) else (node.resolved_args or node.args).get("parameters")
+        for name, value in found.items() if node.status == "done" and isinstance(found, dict) else ():
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value:
+                given.setdefault(str(name), []).append((node.id, float(value)))
+    scripts = {n.id for n in nodes if n.tool in OWN_CODE_TOOLS}
+    used = sources - scripts
+    out = []
+    for name, rows in given.items():
+        for step, value in rows:
+            if step not in used or any(s in scripts and abs(v - value) <= 2e-3 * abs(value) for s, v in rows):
+                continue
+            others = [(s, v) for s, v in rows if s not in sources and abs(v - value) > 2e-3 * abs(value)
+                      and (v * value < 0 or abs(math.log10(v / value) - round(math.log10(v / value))) > 1e-3 or round(math.log10(v / value)) == 0)]
+            if others:
+                out.append(f"{step} uses {name} = {value:.6g}, but " + " and ".join(f"{s} has {name} = {v:.6g}" for s, v in others[:3]) + ".")
+    return out[:3]
+
+
 class _Transcript:
     """The loop so far. The oldest outputs are shortened first when it grows past its limit."""
 
@@ -333,7 +366,7 @@ class EngineeringLoopPhase(AgentPhase):
                                     "simulation": simulation, "answered": False, "refused": [], "second_run": []}
         plan: dict[str, Any] = {"planner": "llm", "mode": "react", "rationale": "", "replans": 0, "nodes": [], "rejected": []}
         finish: dict[str, Any] | None = None
-        idle, formal, settled, asked_about_inputs = 0, 0, False, False
+        idle, formal, settled, asked_about_inputs, asked_about_constants = 0, 0, False, False, False
         disputed: list[str] = []
         extended = False
         best: tuple[Any, ...] | None = None  # a finish that was sent back although a step confirms its results
@@ -399,6 +432,10 @@ class EngineeringLoopPhase(AgentPhase):
                         halved, unused = self._inputs(query, [n for n in nodes if n.id in sources], nodes)
                         others = self._others(query, review.results, nodes, results, as_given) if halved else []
                         artifact["doubts"] = []
+                        artifact["constants"] = two_values(nodes, results, sources)
+                        if artifact["constants"] and not asked_about_constants:
+                            review.problems += [f"{c} {CONSTANT_ADVICE}" for c in artifact["constants"]]
+                            asked_about_constants, extended = True, extended or not left
                         if others:
                             halved += f" {' and '.join(others)} used the number itself and gave another value."
                             artifact["doubts"] = [f"The result may rest on a misread number. {halved}"]

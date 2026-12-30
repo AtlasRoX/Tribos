@@ -88,7 +88,11 @@ class Reading(BaseModel):
     @field_validator("matrix", mode="before")
     @classmethod
     def _rows(cls, value: Any) -> list[list[str]] | None:
-        return [[str(x) for x in row] for row in value] if value else None
+        """Rows of cells. Models also write a row, or the whole matrix, as text: "2, 1", "[[2, 1], [1, 2]]"."""
+        if isinstance(value, str):
+            value = re.findall(r"\[([^\[\]]*)\]", value) or value.split(";")
+        rows = [re.split(r"\s*[,&]\s*|\s+", row.strip(" []()")) if isinstance(row, str) else [str(x) for x in row] for row in value or []]
+        return [row for row in rows if any(row)] or None
 
     @property
     def usable(self) -> bool:
@@ -213,10 +217,11 @@ def compare(spec: ProblemSpec, reading: Reading) -> Comparison:
     if kind == "linalg" and spec.kind == "linalg":
         if _LINALG.get(reading.operation.lower(), reading.operation.lower()) != spec.linalg_op:
             return Comparison(False, f"the task is {_named(spec)} in one reading and {reading.operation} in the other")
-        if reading.matrix is None or spec.matrix is None:
+        theirs = reading.matrix or (Reading._rows(reading.expression) if "[" in reading.expression else None)
+        if theirs is None or spec.matrix is None:
             return Comparison(None, "no matrix to compare")
-        cells = [[same_formula(a, b) for a, b in zip(r, s, strict=True)] for r, s in zip(spec.matrix, reading.matrix, strict=False) if len(r) == len(s)]
-        same = len(spec.matrix) == len(reading.matrix) == len(cells) and all(all(c) for c in cells)
+        cells = [[same_formula(a, b) for a, b in zip(r, s, strict=True)] for r, s in zip(spec.matrix, theirs, strict=False) if len(r) == len(s)]
+        same = len(spec.matrix) == len(theirs) == len(cells) and all(all(c) for c in cells)
         return Comparison(same, "" if same else "the matrix is different")
     if spec.kind in PARAM_KINDS or kind != spec.kind and spec.kind == "linalg":
         return _compare_given(spec, reading)
@@ -247,6 +252,8 @@ def _compare_expression(spec: ProblemSpec, reading: Reading) -> Comparison:
                                 ("point", spec.point, reading.point)):
         if name == "point" and spec.kind == "series" and not (first and second):
             first, second = first or "0", second or "0"
+        if name == "point" and not first and second and any(_same_value(second, said.strip(" .")) for said in spec.unaccounted):
+            continue  # "at x = 0": the first reader has no field for it and says so, and the engine evaluates there
         if (same := _same_value(first, second)) is not True:
             return Comparison(same, f"the {name} is {first or 'not stated'} in one reading and {second or 'not stated'} in the other")
     if spec.kind in ("differentiate", "series") and spec.order != reading.order:
