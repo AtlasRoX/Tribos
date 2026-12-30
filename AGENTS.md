@@ -13,7 +13,7 @@ Work to pick up next is in [docs/FEATURE_ROADMAP.md](docs/FEATURE_ROADMAP.md). T
 
 ```bash
 uv sync --extra dev                      # Python deps (.venv); on Windows the interpreter is .venv/Scripts/python.exe
-uv run pytest -q -p no:cacheprovider     # full suite; baseline 6315 passed, 51 skipped, 0 failed
+uv run pytest -q -p no:cacheprovider     # full suite; baseline 6316 passed, 51 skipped, 0 failed
 uv run ruff check tribos app tests scripts --select F,E9   # blocking CI gate
 uv run bandit -c pyproject.toml -r tribos app --severity-level high   # blocking CI gate
 uv run python scripts/gen_env_reference.py   # regenerate docs/configuration.md + .env.example after adding settings
@@ -71,7 +71,8 @@ Never commit `.env`. Tests must not need the network: use the fakes in `tests/fa
   - `tribos/verify/verifier.py` grounds citations and checks claims.
   - `tribos/verify/math_claims.py` re-evaluates the answer's equations; `stated_units.py` calculates with units and tells
     a converted value from a contradiction; `quantity_names.py` finds names such as NTU and Re; `given_values.py` reads
-    values that only the question states (they confirm an equation, never contradict one).
+    values that only the question states (they confirm an equation, never contradict one); `second_values.py` tells a size
+    that is chosen after the calculation, or the value of another case, from a contradiction.
   - The math agent (`tribos/axiom/agent.py`) has a zero-false-accept gate in `tests/test_math_agent.py`, which must stay green.
   - The chemistry agent Chemeia (`tribos/agentic/chem_agent.py`, `TRIBOS_CHEM_AGENT`) runs on organic-chemistry
     questions:
@@ -126,4 +127,5 @@ Never commit `.env`. Tests must not need the network: use the fakes in `tests/fa
 - Every fix or feature gets a test, in a new file `tests/test_feat_<name>.py` or `web/tests/feat<Name>.test.mts`. Verify numerics against analytic results.
 - Avoid new dependencies. Available already: numpy, scipy, sympy, pint, pandas, matplotlib, pypdf, python-docx, fpdf2, h5py.
 - The product is STEM only. Biomedical leftovers are guarded by `tests/test_no_biomedical_leftovers.py`; don't reintroduce any.
+- A SQLite store wraps its connection in `replacing_damaged` (`tribos/utils/storage.py`): a file whose tables cannot be listed is put aside under a new name and reported by `/api/health`, never deleted or written over; in a file that opens, a query that meets a damaged page fails alone. A failed read must never count as "empty" when the result is saved again.
 - Be honest by design: report results as unverified, partial or unavailable rather than guessing or claiming success.

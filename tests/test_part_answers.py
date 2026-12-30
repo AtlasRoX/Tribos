@@ -186,7 +186,7 @@ def test_a_result_rounded_to_a_whole_number_holds(answer):
 
 
 def test_a_result_rounded_to_two_digits_is_no_contradiction():
-    assert _statuses(r"$$P = (21.34)(4030) = 86\ \text{kN}$$") == ["inconclusive"]
+    assert _statuses(r"$$P = (21.34)(4030) = 86\ \text{kN}$$") == ["passed"]
 
 
 @pytest.mark.parametrize("answer", [

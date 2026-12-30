@@ -370,7 +370,7 @@ async def test_worker_tool_execution_integration(tmp_path: Path):
     assert "isolation" in data["runtime_manifest"]
     assert any(
         eng in data["runtime_manifest"]["isolation"]
-        for eng in ("subprocess", "podman", "docker")
+        for eng in ("subprocess", "container")  # the backend that ran it; "container" is in "appcontainer" too
     )
     assert len(data["downloads"]) >= 1
 
