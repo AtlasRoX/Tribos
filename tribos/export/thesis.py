@@ -34,7 +34,7 @@ from xml.etree import (
 
 from markdown_it import MarkdownIt
 
-from .math_text import normalize_math
+from .math_text import dollars, map_math, math_as_plain_text, normalize_math
 
 logger = logging.getLogger(__name__)
 
@@ -46,11 +46,31 @@ _STATE_FILE = re.compile(r"^(?:state|record)_r\d{3,5}\.json$")
 
 @functools.lru_cache(maxsize=1)
 def _parser() -> MarkdownIt:
-    from .markdown_blocks import _math_span
+    from .markdown_blocks import _break_tag, _math_span
 
     md = MarkdownIt("commonmark", {"html": False}).enable("table").enable("strikethrough")
     md.inline.ruler.before("escape", "math_span", _math_span)
+    md.inline.ruler.before("escape", "break_tag", _break_tag)
     return md
+
+
+def _price_signs(markup: str) -> str:
+    """The page's HTML with every dollar sign that belongs to no formula in an element of its own: KaTeX pairs any two in
+    one piece of text, and "costs $5 per kg and $10 per hour" would be a formula."""
+    out, code = [], False
+    for piece in re.split(r"(<[^>]*>)", markup):
+        if piece.startswith("<"):
+            code = bool(re.match(r"<(?:code|pre|svg)\b", piece)) or (code and not re.match(r"</(?:code|pre|svg)>", piece))
+        elif not code:
+            piece = map_math(html.unescape(piece), lambda tex: html.escape(tex, quote=False),
+                             lambda prose: html.escape(dollars(prose), quote=False).replace("$", "<span>$</span>"))
+        out.append(piece)
+    return "".join(out)
+
+
+def _text(value: Any) -> str:
+    """Text of the project (its goal, a caption) as HTML, with its formulas for KaTeX."""
+    return _price_signs(html.escape(normalize_math(str(value or "")), quote=False))
 
 
 def _data_uri(path: str) -> str | None:
@@ -138,7 +158,7 @@ def _figure_html(alt: str, files_dir: str, name: str) -> str:
     path = os.path.join(files_dir, name)
     num, _, caption = alt.partition(". ")
     label = html.escape(num) if num.startswith("Figure") else ""
-    cap = html.escape(caption if label else alt)
+    cap = _text(caption if label else alt)
     if name.endswith(".svg") and os.path.exists(path):
         try:
             svg = Path(path).read_text(encoding="utf-8")
@@ -171,6 +191,7 @@ def _render_chapter(markdown: str, files_dir: str) -> str:
         return f"\n\nTRIBOSFIGURE{len(figs) - 1}\n\n"
 
     body = _parser().render(_IMG_RE.sub(keep, normalize_math(markdown)))
+    body = _price_signs(body)
     for i, f in enumerate(figs):
         body = body.replace(f"<p>TRIBOSFIGURE{i}</p>", f)
     # Theorem statements and proofs written by the thesis assembler get theorem styling.
@@ -205,10 +226,12 @@ strong { font-weight: 700; color: var(--navy); }
 a { color: var(--accent); text-decoration: none; }
 ul, ol { padding-left: 6mm; margin: 0 0 3.2mm; }
 li { margin-bottom: 1.2mm; }
-.table { margin: 4mm 0 6mm; break-inside: avoid; border: 1px solid var(--rule); border-radius: 3mm; overflow: hidden; }
+.table { margin: 4mm 0 6mm; break-inside: avoid; border: 1px solid var(--rule); border-radius: 3mm; }
 table { border-collapse: collapse; width: 100%; font-size: 8.8pt; line-height: 1.45; }
 thead th { background: var(--navy); color: #fff; text-align: left; font-weight: 500; letter-spacing: .02em;
            padding: 2.2mm 3mm; font-size: 8.4pt; }
+thead th:first-child { border-top-left-radius: 2.8mm; } thead th:last-child { border-top-right-radius: 2.8mm; }
+.wrap th, .wrap td { overflow-wrap: anywhere; }  /* set by FIT_JS on a table that is still too wide when small */
 td { padding: 2mm 3mm; border-top: 1px solid var(--rule); vertical-align: top; font-variant-numeric: tabular-nums; }
 tbody tr:nth-child(even) td { background: #fafbfd; }
 code { font-family: 'Google Sans Code', Consolas, monospace; font-size: 8.4pt; background: var(--tint); padding: .2mm 1.2mm;
@@ -232,7 +255,8 @@ p.proof em { font-weight: 500; color: var(--navy); }
 blockquote { margin: 4mm 0; padding: 1mm 5mm; border-left: 3px solid var(--rule); color: var(--muted); }
 .missing { color: var(--faint); font-style: italic; }
 .katex { font-size: 1.04em; }
-.katex-display { margin: 3mm 0; overflow: hidden; }
+.katex-display { margin: 3mm 0; }
+.katex-display.wrap > .katex { white-space: normal; } .katex-display.wrap .katex-base { margin: .5em 0; }
 
 /* Cover ------------------------------------------------------------------------------------------------------ */
 .cover { page: cover; height: 297mm; position: relative; overflow: hidden; background: var(--navy); color: #fff;
@@ -278,8 +302,66 @@ blockquote { margin: 4mm 0; padding: 1mm 5mm; border-left: 3px solid var(--rule)
 .s.done, .s.supported { color: var(--replicated); } .s.partial, .s.undecided { color: #b7791f; }
 .s.open, .s.untested { color: var(--faint); } .s.refuted, .s.infeasible { color: #b23b3b; }
 .glance h3 { font-size: 10pt; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); margin: 6mm 0 2mm; font-weight: 500; }
-@media screen { body { background: #eef0f6; } .page, .cover { max-width: 210mm; margin: 0 auto; background: #fff; }
+@media screen { .table, .katex-display { overflow-x: auto; overflow-y: hidden; } body { background: #eef0f6; } .page, .cover { max-width: 210mm; margin: 0 auto; background: #fff; }
                 .page { padding: 16mm 22mm; } .cover { height: auto; min-height: 297mm; } h2.chapter { margin-top: 14mm; } }
+"""
+
+# Paper has no scroll bar: a formula or a table wider than the page is made smaller, and below a readable size it breaks
+# over lines, or its cells do. Widths are measured with the page at its printed width, whatever the window has.
+FIT_JS = """
+function tribosFit(root) {
+  var page = root.querySelector(".page");
+  if (!page) return;
+  var kept = page.getAttribute("style");
+  page.style.width = "210mm";
+  page.style.maxWidth = "none";
+  // Makes a piece smaller until need() is no more than room(), or until the size `least`. True when it fits.
+  var shrink = function (need, room, resize, least) {
+    for (var i = 0, size = 1; ; i++) {
+      var over = need() / room();
+      if (!(over > 1.001) || size <= least || i > 5) return !(over > 1.001);
+      size = Math.max(least, size / over * 0.99);
+      resize(size);
+    }
+  };
+  var width = function (el) { return el.getBoundingClientRect().width; };
+  root.querySelectorAll(".katex-display").forEach(function (el) {
+    var need = function () {
+      // The number at the right edge: a centred formula has to leave its width free on both sides.
+      var tag = 0, left = Infinity, right = -Infinity;
+      el.querySelectorAll(".katex-tag").forEach(function (t) { tag = Math.max(tag, width(t)); });
+      el.querySelectorAll(".katex-html > .katex-base").forEach(function (b) {
+        var r = b.getBoundingClientRect();
+        left = Math.min(left, r.left);
+        right = Math.max(right, r.right);
+      });
+      return right > left ? right - left + 2 * tag : 0;
+    };
+    var room = function () { return width(el); };
+    var resize = function (size) { el.style.fontSize = size + "em"; };
+    if (shrink(need, room, resize, 0.65)) return;
+    el.classList.add("wrap");
+    resize(1);
+    shrink(need, room, resize, 0.05);
+  });
+  root.querySelectorAll(".katex").forEach(function (el) {  // a formula in a line breaks between its parts, not inside one
+    if (el.closest(".katex-display, .table")) return;
+    var box = el.parentElement;
+    while (box && getComputedStyle(box).display === "inline") box = box.parentElement;
+    if (!box) return;
+    shrink(function () { return Math.max.apply(null, [0].concat(Array.from(el.querySelectorAll(".katex-base"), width))); },
+      function () { return box.clientWidth; }, function (size) { el.style.fontSize = (1.04 * size) + "em"; }, 0.05);
+  });
+  root.querySelectorAll(".table").forEach(function (el) {
+    var table = el.querySelector("table");
+    var need = function () { return el.scrollWidth; }, room = function () { return el.clientWidth; };
+    var resize = function (size) { table.style.zoom = size; };
+    if (shrink(need, room, resize, 0.72)) return;
+    el.classList.add("wrap");
+    shrink(need, room, resize, 0.05);
+  });
+  if (kept === null) page.removeAttribute("style"); else page.setAttribute("style", kept);
+}
 """
 
 _RINGS = ("<svg class='rings' viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'>"
@@ -332,13 +414,13 @@ def _glance_html(campaign: dict[str, Any]) -> str:
         if len(tiles) >= 9:
             break
     deliver = "".join(f'<li><span class="s {html.escape(d.get("status", "open"))}">{html.escape(d.get("status", "open"))}</span>'
-                      f'<span><b>{html.escape(str(d["id"]))}</b> {html.escape(d["title"])}'
-                      + (f' <span style="color:var(--muted)">— {html.escape(d["note"])}</span>' if d.get("note") else "")
+                      f'<span><b>{html.escape(str(d["id"]))}</b> {_text(d["title"])}'
+                      + (f' <span style="color:var(--muted)">— {_text(d["note"])}</span>' if d.get("note") else "")
                       + "</span></li>" for d in charter.get("deliverables") or [])
     hyps = "".join(f'<li><span class="s {html.escape(h.get("verdict", "untested"))}">{html.escape(h.get("verdict", "untested"))}</span>'
-                   f'<span><b>{html.escape(str(h["id"]))}</b> {html.escape(h["statement"])}</span></li>' for h in charter.get("hypotheses") or [])
+                   f'<span><b>{html.escape(str(h["id"]))}</b> {_text(h["statement"])}</span></li>' for h in charter.get("hypotheses") or [])
     return ('<section class="glance" id="glance"><h2>At a glance</h2>'
-            + (f'<p class="headline">{html.escape(headline)}</p>' if headline else "")
+            + (f'<p class="headline">{_text(headline)}</p>' if headline else "")
             + (f'<h3>Key results</h3><div class="tiles">{"".join(tiles)}</div>' if tiles else "")
             + (f'<h3>Deliverables</h3><ul class="checklist">{deliver}</ul>' if deliver else "")
             + (f'<h3>Hypotheses</h3><ul class="checklist">{hyps}</ul>' if hyps else "") + "</section>")
@@ -385,7 +467,7 @@ def thesis_html(campaign: dict[str, Any], files_dir: str, *, katex_href: str | N
                           re.sub(r"^(\d+ |Appendix [A-Z]\. )", "", c["title"]), f"ch-{i}"))
         if c.get("key") == "abstract":
             toc_items.append(("", "At a glance", "glance"))
-    toc = "".join(f'<li><span class="n">{html.escape(n)}</span><a href="#{a}">{html.escape(t)}</a></li>' for n, t, a in toc_items)
+    toc = "".join(f'<li><span class="n">{html.escape(n)}</span><a href="#{a}">{_text(t)}</a></li>' for n, t, a in toc_items)
     body = []
     for i, c in enumerate(chapters):
         m = re.match(r"^(\d+) (.*)$", c["title"])
@@ -393,7 +475,7 @@ def thesis_html(campaign: dict[str, Any], files_dir: str, *, katex_href: str | N
         kicker = f"Chapter {m.group(1)}" if m else (f"Appendix {app.group(1)}" if app else "")
         name = m.group(2) if m else (app.group(2) if app else c["title"])
         body.append(f'<h2 class="chapter" id="ch-{i}">' + (f'<span class="num">{kicker}</span>' if kicker else "")
-                    + f'{html.escape(name)}</h2>' + _render_chapter(c["markdown"], files_dir))
+                    + f'{_text(name)}</h2>' + _render_chapter(c["markdown"], files_dir))
         if c.get("key") == "abstract":
             body.append(_glance_html(campaign))
     mark, word = _brand_uri("tribos-mark.png"), _brand_uri("tribos-wordmark.png")
@@ -407,13 +489,18 @@ def thesis_html(campaign: dict[str, Any], files_dir: str, *, katex_href: str | N
 <script nonce="{nonce}" defer src="{base}/{'contrib/' if remote else ''}auto-render.min.js"{_integrity("auto-render.min.js", remote)}></script>
 <script nonce="{nonce}">
 window.__mathDone = false;
+{FIT_JS}
 document.addEventListener("DOMContentLoaded", function () {{
   try {{
     renderMathInElement(document.body, {{delimiters: [{{left: "$$", right: "$$", display: true}},
       {{left: "$", right: "$", display: false}}], throwOnError: false, ignoredTags: ["script", "noscript", "style",
       "textarea", "pre", "code", "svg"]}});
   }} catch (e) {{ console.error(e); }}
-  (document.fonts ? document.fonts.ready : Promise.resolve()).then(function () {{ window.__mathDone = true; }});
+  document.body.offsetWidth;  // asks for the fonts of the formulas, so that "ready" waits for them
+  (document.fonts ? document.fonts.ready : Promise.resolve()).then(function () {{
+    try {{ tribosFit(document); }} catch (e) {{ console.error(e); }}
+    window.__mathDone = true;
+  }});
 }});
 </script></head>
 <body>
@@ -421,8 +508,8 @@ document.addEventListener("DOMContentLoaded", function () {{
   {_RINGS}
   <div class="brand"><img class="mark" src="{mark}" alt=""><img class="word" src="{word}" alt="Tribos"></div>
   <div class="kicker">Research thesis</div>
-  <h1>{title}</h1>
-  <div class="goal">{html.escape(campaign.get('goal') or '')}</div>
+  <h1>{_text(thesis.get("title") or campaign.get("title") or "Research project")}</h1>
+  <div class="goal">{_text(campaign.get('goal'))}</div>
   <div class="facts">{facts_html}</div>
   <div class="foot"><span>{when} · Research ID <code>{html.escape(campaign.get('campaign_id') or '')}</code></span>
   <span>{html.escape(stop)}{(' · ' + html.escape(note)) if note else ''}</span></div>
@@ -500,9 +587,19 @@ def _join_pdfs(*parts: bytes) -> bytes:
 def _fpdf_pdf(campaign: dict[str, Any], files_dir: str) -> bytes:
     """A plainer PDF without a browser: headings, paragraphs, formulas, tables and PNG figures."""
     from fpdf import FPDF
+    from fpdf.fonts import TextStyle
 
     from .equation_renderer import replace_equations_in_html
-    from .markdown_blocks import dejavu_font_dir
+    from .markdown_blocks import (
+        dejavu_font_dir,
+        default_cmap,
+        font_cmap,
+        render_html,
+        strip_unsupported_glyphs,
+        system_fallback_fonts,
+        unprintable_notice,
+    )
+    from .pdf_tables import fit_tables, tables_as_lists
 
     thesis = campaign.get("thesis") or {}
     pdf = FPDF(format="A4")
@@ -510,39 +607,54 @@ def _fpdf_pdf(campaign: dict[str, Any], files_dir: str) -> bytes:
     pdf.set_auto_page_break(True, 18)
     font_dir = dejavu_font_dir()
     family = "Helvetica"
+    title = thesis.get("title") or campaign.get("title") or "Research project"
+    words = "\n".join([title, campaign.get("goal") or "", *(c["title"] + "\n" + c["markdown"] for c in thesis.get("chapters") or [])])
+    cmap = default_cmap() or set()
     if font_dir:
         pdf.add_font("DejaVu", "", os.path.join(font_dir, "DejaVuSans.ttf"))
         pdf.add_font("DejaVu", "B", os.path.join(font_dir, "DejaVuSans-Bold.ttf"))
         pdf.add_font("DejaVu", "I", os.path.join(font_dir, "DejaVuSans-Oblique.ttf"))
         pdf.add_font("DejaVu", "BI", os.path.join(font_dir, "DejaVuSans-BoldOblique.ttf"))
         family = "DejaVu"
+        for n, path in enumerate(system_fallback_fonts(words, cmap)):  # Chinese letters, for example
+            pdf.add_font(f"System{n}", "", path)
+            pdf.set_fallback_fonts([f"System{i}" for i in range(n + 1)], exact_match=False)
+            cmap |= font_cmap(path)
 
     def shown(text: str) -> str:
         """The built-in font has Latin letters only: another letter is shown as "?" and does not end the export."""
+        text = strip_unsupported_glyphs(text, cmap) if family == "DejaVu" else text
         return text if family == "DejaVu" else text.encode("latin-1", "replace").decode("latin-1")
 
     pdf.add_page()
     pdf.set_font(family, "B", 20)
-    pdf.multi_cell(0, 10, shown(thesis.get("title") or campaign.get("title") or "Research project"), new_x="LMARGIN", new_y="NEXT")
+    pdf.multi_cell(0, 10, shown(math_as_plain_text(title)), new_x="LMARGIN", new_y="NEXT")
     pdf.set_font(family, "", 10)
-    pdf.multi_cell(0, 5, shown(campaign.get("goal") or ""), new_x="LMARGIN", new_y="NEXT")
+    pdf.multi_cell(0, 5, shown(math_as_plain_text(campaign.get("goal") or "")), new_x="LMARGIN", new_y="NEXT")
     pdf.ln(4)
     pdf.set_font(family, "I", 8)
     pdf.multi_cell(0, 4, "Plain rendering (the typeset PDF needs Chromium); formulas inside a line are set as text.", new_x="LMARGIN", new_y="NEXT")
+    if family == "DejaVu" and (unprintable := unprintable_notice(words, cmap)):
+        pdf.multi_cell(0, 4, unprintable, new_x="LMARGIN", new_y="NEXT")
     for c in thesis.get("chapters") or []:
         pdf.add_page()
         pdf.set_font(family, "B", 15)
-        pdf.multi_cell(0, 8, shown(c["title"]), new_x="LMARGIN", new_y="NEXT")
+        pdf.multi_cell(0, 8, shown(math_as_plain_text(c["title"])), new_x="LMARGIN", new_y="NEXT")
         pdf.ln(2)
         md = c["markdown"]
         figures = [m.group("src").split("/", 1)[-1] for m in _IMG_RE.finditer(md)]
         text = _IMG_RE.sub("", md)
-        body = shown(replace_equations_in_html(_parser().render(normalize_math(text))))
+        body = shown(replace_equations_in_html(render_html(normalize_math(text), _parser())))
         body = re.sub(r"<(/?)(h[1-6])>", r"<\1b>", body)
+        fitted = fit_tables(pdf, body, family, 9.5)
         pdf.set_font(family, "", 9.5)
+        indents = {"dd": TextStyle(l_margin=5), "dt": TextStyle(l_margin=10)}
         try:
-            pdf.write_html(body, font_family=family)
+            pdf.write_html(fitted, font_family=family, tag_styles=indents)
         except Exception:  # noqa: BLE001 - fall back to plain text for HTML fpdf2 cannot lay out
+            pdf.set_left_margin(20)
+            pdf.ln()
+            body = tables_as_lists(body)
             pdf.multi_cell(0, 5, html.unescape(re.sub(r"<[^>]+>", "", body)), new_x="LMARGIN", new_y="NEXT")
         for name in figures:
             p = os.path.join(files_dir, name)
@@ -583,12 +695,12 @@ def thesis_docx(campaign: dict[str, Any], files_dir: str) -> bytes:
     style = doc.styles["Normal"]
     style.font.name = "Georgia"
     style.font.size = Pt(10.5)
-    doc.add_heading(thesis.get("title") or campaign.get("title") or "Research project", level=0)
-    doc.add_paragraph().add_run(campaign.get("goal") or "").italic = True
+    doc.add_heading(math_as_plain_text(thesis.get("title") or campaign.get("title") or "Research project"), level=0)
+    doc.add_paragraph().add_run(math_as_plain_text(campaign.get("goal") or "")).italic = True
     doc.add_paragraph(f"Research ID {campaign.get('campaign_id')}")
     for c in thesis.get("chapters") or []:
         doc.add_page_break()
-        doc.add_heading(c["title"], level=1)
+        doc.add_heading(math_as_plain_text(c["title"]), level=1)
         md = normalize_math(c["markdown"])
         pos = 0
         for m in _IMG_RE.finditer(md):
@@ -599,7 +711,7 @@ def thesis_docx(campaign: dict[str, Any], files_dir: str) -> bytes:
                 _printed_picture(doc.add_paragraph(), Path(path).read_bytes(), 5.8)
             elif _SAFE_FILE.match(name) and os.path.exists(path):  # Word files take no SVG drawing through this library
                 doc.add_paragraph(f"[Figure: files/{name} of the bundle, and the PDF, show this drawing.]")
-            doc.add_paragraph().add_run(m.group("alt")).italic = True
+            doc.add_paragraph().add_run(math_as_plain_text(m.group("alt"))).italic = True
             pos = m.end()
         add_markdown(doc, md[pos:], base_level=2)
     out = io.BytesIO()

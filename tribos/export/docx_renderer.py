@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import html
 import io
+import re
 from typing import Any
 
 from .answer_blocks import figure_title, split_figures
 from .markdown_blocks import Block, Run, parse_blocks
-from .math_text import math_as_plain_text, normalize_math
+from .math_text import latex_to_text, math_as_plain_text, normalize_math, split_math
 from .pdf_renderer import BRAND_MARK, BRAND_WORDMARK
 from .report_model import (
     ReportModel,
@@ -46,13 +48,36 @@ def _printed_size(w_px: int, h_px: int) -> tuple[float, float]:
     return w_px * scale, h_px * scale
 
 
-def _add_runs(par: Any, runs: list[Run], *, force_bold: bool = False) -> None:
+# Each picture makes the next one slower to add (python-docx compares it with all before): 1,500 took a minute.
+_MAX_TABLE_PICTURES = 200
+
+
+def _add_formula_text(par: Any, tex: str, bold: bool | None) -> bool:
+    """The formula as text with real subscripts and superscripts; False when text cannot hold it (a matrix)."""
+    markup = latex_to_text(tex, markup=True)
+    if not markup:
+        return False
+    on: set[str] = set()
+    for piece in re.split(r"(</?(?:i|b|sub|sup)>)", markup):
+        if tag := re.fullmatch(r"<(/?)(\w+)>", piece):
+            (on.discard if tag.group(1) else on.add)(tag.group(2))
+        elif piece:
+            run = par.add_run(html.unescape(piece))
+            run.italic, run.bold = "i" in on or None, bold or "b" in on or None
+            if "sub" in on:
+                run.font.subscript = True
+            elif "sup" in on:
+                run.font.superscript = True
+    return True
+
+
+def _add_runs(par: Any, runs: list[Run], *, force_bold: bool = False, formulas_as_text: bool = False) -> None:
     import io
 
     from docx.shared import Pt
     from PIL import Image
 
-    from .equation_renderer import MATH_TOKEN_RE, render_latex_to_png
+    from .equation_renderer import render_latex_to_png
 
     for r in runs:
         if not r.text:
@@ -69,14 +94,10 @@ def _add_runs(par: Any, runs: list[Run], *, force_bold: bool = False) -> None:
                 run.underline = True
             continue
 
-        pieces = MATH_TOKEN_RE.split(r.text)
-        for piece in pieces:
-            if not piece:
-                continue
-            is_math = (piece.startswith("$$") and piece.endswith("$$") and len(piece) >= 4) or (
-                piece.startswith("$") and piece.endswith("$") and len(piece) >= 2
-            )
+        for is_math, piece in split_math(r.text):
             if is_math:
+                if formulas_as_text and _add_formula_text(par, piece, r.bold or force_bold or None):
+                    continue
                 png = render_latex_to_png(piece)
                 if png:
                     try:
@@ -112,6 +133,7 @@ def _add_table(doc: Any, header: list[Any], rows: list[list[Any]], *, runs_mode:
     ncols = max([len(header)] + [len(r) for r in rows] + [1])
     table = doc.add_table(rows=0, cols=ncols)
     table.style = "Table Grid"
+    as_text = runs_mode and sum(run.text.count("$") for row in rows for cell in row for run in cell) > 2 * _MAX_TABLE_PICTURES
     if header:
         cells = table.add_row().cells
         for i, value in enumerate(header):
@@ -125,7 +147,7 @@ def _add_table(doc: Any, header: list[Any], rows: list[list[Any]], *, runs_mode:
         for i, value in enumerate(row[:ncols]):
             par = cells[i].paragraphs[0]
             if runs_mode:
-                _add_runs(par, value)
+                _add_runs(par, value, formulas_as_text=as_text)
             else:
                 par.add_run(str(value))
     _style_table(table, has_header=bool(header))
@@ -436,6 +458,9 @@ def render_docx(report: ReportModel) -> bytes:
         for line in task_lines(report.task):
             doc.add_paragraph(line, style="List Bullet")
 
+    if report.results_markdown:
+        doc.add_heading(report.results_title, 1)
+        add_markdown(doc, report.results_markdown, figures=report.figures)
     doc.add_heading("Answer", 1)
     add_markdown(doc, report.answer_markdown or "_No answer text._", figures=report.figures)
 

@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from tribos.sources.names import version_label
 from tribos.utils.source_authority import SOURCE_AUTHORITY_LABELS, source_authority
 
-from .answer_blocks import expand_ui_blocks, figures_as_text, run_figures
+from .answer_blocks import expand_ui_blocks, figures_as_text, results_panel, run_figures
 from .math_text import normalize_math
 
 REPORT_TITLE = "Tribos Investigation Report"
@@ -187,6 +187,8 @@ class ReportModel(BaseModel):
     title: str = REPORT_TITLE
     generated_at: str
     question: str = ""
+    results_title: str = ""  # the results panel shown above the answer, "" without one
+    results_markdown: str = ""
     answer_markdown: str = ""
     provenance: Literal["server_store", "client_supplied"] = "client_supplied"
     content_matches_run: bool | None = None
@@ -194,7 +196,7 @@ class ReportModel(BaseModel):
     run_id: str | None = None
     model: str = ""
     plot_png: bytes | None = Field(default=None, exclude=True)
-    figures: dict[str, bytes] = Field(default_factory=dict, exclude=True)  # the pictures answer_markdown names
+    figures: dict[str, bytes] = Field(default_factory=dict, exclude=True)  # the pictures the two texts above name
     task: TaskSection | None = None
     simulation: SimulationSection | None = None
     data_tables: list[DataTable] = Field(default_factory=list)
@@ -1016,6 +1018,11 @@ def build_report_model(
         manifest = client_view(manifest)
     artifacts = msg.execution_artifacts if isinstance(msg.execution_artifacts, dict) else {}
     figures: dict[str, bytes] = {}
+    results_title, results = results_panel(artifacts, figures)
+    if results:
+        results = normalize_math(results) + "\n\n_This is the results panel that stands above the answer in the app._"
+        if provenance == "server_store":
+            results = results[:-1] + " It was not compared with the stored run._"
     answer = expand_ui_blocks(strip_verification_banner(msg.content).strip(), figures)
     drawn = run_figures(artifacts, decode_plot, figures)
     answer = normalize_math("\n\n".join([answer, *drawn]))
@@ -1065,6 +1072,8 @@ def build_report_model(
         generated_at=datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
         question=shown_question,
         answer_markdown=answer,
+        results_title=results_title,
+        results_markdown=results,
         artifacts=artifacts,
         provenance=provenance,
         content_matches_run=matches,
@@ -1189,7 +1198,7 @@ def question_is_title(report: ReportModel) -> bool:
 def report_markdown(report: ReportModel, plot_path: str | None = None) -> str:
     """The whole report as Markdown. plot_path names the simulation image next to it (the bundle's simulation.png);
     without one, the .md says where the plot is instead of linking a file that is not there."""
-    question = (report.question or "").strip()
+    question = normalize_math((report.question or "").strip())
     in_title = question_is_title(report)
     title = (question[:1].upper() + question[1:]) if in_title else report.title
     out: list[str] = [f"**Tribos** · {report_kind(report)}", "", f"# {_md_heading(title)}", ""]
@@ -1203,8 +1212,9 @@ def report_markdown(report: ReportModel, plot_path: str | None = None) -> str:
     if report.task:
         out += ["## Task status", ""] + [f"- {line}" for line in task_lines(report.task)] + [""]
     # The bundle (plot_path given) holds the figure files next to the report.
-    out += ["## Answer", "", report.answer_markdown if plot_path or not report.figures
-            else figures_as_text(report.answer_markdown, report.figures), ""]
+    for title, text in ((report.results_title, report.results_markdown), ("Answer", report.answer_markdown)):
+        if text or title == "Answer":
+            out += [f"## {title}", "", text if plot_path or not report.figures else figures_as_text(text, report.figures), ""]
     if report.simulation and (report.simulation.rows or report.plot_png):
         sim = report.simulation
         out += ["## Simulation", ""]

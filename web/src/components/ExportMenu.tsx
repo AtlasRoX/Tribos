@@ -9,7 +9,7 @@ import styles from "@/components/Export.module.css";
 import { exportEverything, exportMessage } from "@/services/exportService";
 import type { Message } from "@/types/chat";
 import type { ExportFormat } from "@/types/runs";
-import { latexDocument, markdownToLatex } from "@/lib/markdownToLatex";
+import { answerDocument } from "@/lib/markdownToLatex";
 import { trajectoryCsv } from "@/components/ReproductionFiles";
 import { stripVerificationBanner } from "@/components/VerificationNotice";
 import type { ZipEntry } from "@/lib/zip";
@@ -54,7 +54,7 @@ function renderedHtml(messageId: string): string | null {
 async function runClient(key: ClientKey, message: Message, question: string): Promise<void> {
   const md = stripVerificationBanner(message.content || ""); // the notice is shown by the UI, not part of the answer
   if (key === "copy-md") return navigator.clipboard.writeText(md);
-  if (key === "copy-latex") return navigator.clipboard.writeText(latexDocument(question || "Tribos answer", markdownToLatex(md)));
+  if (key === "copy-latex") return navigator.clipboard.writeText(answerDocument(question, md, message.execution_artifacts?.answer_ui));
   if (key === "copy-rich") {
     const html = renderedHtml(message.id);
     if (html && typeof ClipboardItem !== "undefined") {
@@ -101,7 +101,7 @@ export function ExportMenu({ message, question, backendUrl, authHeaders, disable
         const extras: ZipEntry[] = [
           { name: "question.txt", content: question },
           { name: "answer.md", content: stripVerificationBanner(message.content || "") },
-          { name: "answer.tex", content: latexDocument(question || "Tribos answer", markdownToLatex(stripVerificationBanner(message.content || ""))) },
+          { name: "answer.tex", content: answerDocument(question, stripVerificationBanner(message.content || ""), message.execution_artifacts?.answer_ui) },
         ];
         const arts = message.execution_artifacts;
         const script = arts?.ode_verification?.script;

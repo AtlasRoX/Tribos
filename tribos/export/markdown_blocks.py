@@ -10,12 +10,16 @@ from __future__ import annotations
 import functools
 import os
 import re
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
 from markdown_it import MarkdownIt
 from markdown_it.common.utils import escapeHtml
+from markdown_it.token import Token
+
+from .math_text import DOLLAR, dollars, formula_end
 
 
 def _image_as_text(self: Any, tokens: Any, idx: int, options: Any, env: Any) -> str:
@@ -25,22 +29,31 @@ def _image_as_text(self: Any, tokens: Any, idx: int, options: Any, env: Any) -> 
     return f"<i>[{escapeHtml(alt)}]</i>"
 
 
-# The delimiters the equation renderer reads (equation_renderer.MATH_TOKEN_RE): $$...$$, and $...$ with no space just
-# inside either dollar, so "$5 and $10" stays text.
-_MATH_SPAN = re.compile(r"\$\$[\s\S]+?\$\$|\$(?!\s)(?:\\\$|[^\$\n])+?(?<!\s)\$")
-
-
 def _math_span(state: Any, silent: bool) -> bool:
     """Keep $...$ and $$...$$ as literal text: without this, "*" and "_" in "$a_1 * b_2 * c$" become emphasis and
-    "\\{" loses its backslash, so the PDF export cannot find or render the equation."""
-    if state.src[state.pos] != "$":
+    "\\{" loses its backslash, so the PDF export cannot find or render the equation. An escaped dollar sign gets a
+    mark of its own, so that no renderer pairs it with a later one."""
+    escaped = state.src.startswith("\\$", state.pos)
+    if state.src[state.pos] != "$" and not escaped:
         return False
-    m = _MATH_SPAN.match(state.src, state.pos)
-    if m is None:
-        return False
+    end = 0 if escaped else formula_end(state.src, state.pos)
     if not silent:
         token = state.push("text", "", 0)
-        token.content = m.group(0)
+        token.content = state.src[state.pos:end] if end else DOLLAR if escaped else "$"
+    state.pos = end or state.pos + 1 + escaped
+    return True
+
+
+_BREAK_TAG = re.compile(r"<br\s*/?>[ \t]*\n?", re.I)
+
+
+def _break_tag(state: Any, silent: bool) -> bool:
+    """<br>, which answers use in table cells, is a line break as on screen; any other tag stays text."""
+    m = _BREAK_TAG.match(state.src, state.pos)
+    if not m:
+        return False
+    if not silent:
+        state.push("hardbreak", "br", 0)
     state.pos = m.end()
     return True
 
@@ -50,12 +63,38 @@ def markdown_parser() -> MarkdownIt:
     # breaks: a single newline is a line break, as on screen (two written lines export as two lines, not one).
     md = MarkdownIt("commonmark", {"html": False, "breaks": True}).enable("table").enable("strikethrough")
     md.inline.ruler.before("escape", "math_span", _math_span)
+    md.inline.ruler.before("escape", "break_tag", _break_tag)
     md.add_render_rule("image", _image_as_text)
     return md
 
 
-def render_html(text: str) -> str:
-    return markdown_parser().render(text or "")
+def render_html(text: str, parser: MarkdownIt | None = None) -> str:
+    """The Markdown as HTML for fpdf2, which prints the number or bullet of <li>text but loses that of <li><p>text (a
+    list with blank lines). So the paragraphs of an item stand in it bare, with a line break between two of them, and an
+    item that begins with a formula, a table or code gets a line for its marker."""
+    md = parser or markdown_parser()
+    tokens = md.parse(text or "")
+    items: list[list[int]] = []  # per open item: its level, and how many blocks it holds so far
+    out: list[Token] = []
+    for i, t in enumerate(tokens):
+        if t.type in ("fence", "code_block"):
+            t.content = t.content.expandtabs(4)  # fpdf2 prints no tab: the indentation of the code would be lost
+        if t.type == "list_item_open":
+            items.append([t.level, 0])
+        elif t.type == "list_item_close":
+            items.pop()
+        elif items and t.level == items[-1][0] + 1:
+            if t.type in ("paragraph_open", "paragraph_close"):
+                t.hidden = True
+            if t.nesting >= 0:
+                text = t.type == "paragraph_open" and not tokens[i + 1].content.lstrip().startswith("$$")
+                if not items[-1][1] and not text:
+                    out.append(Token("html_block", "", 0, content="&nbsp;"))
+                elif items[-1][1] and t.type == "paragraph_open":
+                    out.append(Token("html_block", "", 0, content="<br>"))
+                items[-1][1] += 1
+        out.append(t)
+    return md.renderer.render(out, md.options, {})
 
 
 @dataclass
@@ -108,7 +147,7 @@ def inline_runs(token: Any) -> list[Run]:
             link = str(ch.attrs.get("href") or "") or None
             link_text_start = len(runs)
         elif t == "link_close":
-            text = "".join(r.text for r in runs[link_text_start:])
+            text = dollars("".join(r.text for r in runs[link_text_start:]))
             if link and text.strip() != link:
                 runs.append(Run(text=f" ({link})", italic=italic, bold=bold))
             link = None
@@ -227,6 +266,56 @@ def report_font_path(key: str) -> str | None:
     return path if os.path.isfile(path) else None
 
 
+# Windows fonts for letters that the bundled fonts lack: (file, a test for the text that needs it first).
+_SYSTEM_FONTS = (
+    ("YuGothM.ttc", "[\u3040-\u30ff]"),  # kana: Japanese forms of the Chinese characters
+    ("malgun.ttf", "[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]"),  # Hangul
+    ("msyh.ttc", ""), ("msgothic.ttc", ""), ("malgun.ttf", ""), ("YuGothM.ttc", ""), ("seguisym.ttf", ""), ("segoeui.ttf", ""),
+    ("Nirmala.ttc", ""),
+)
+# Scripts whose letters have to be joined or set from right to left, which needs a text shaper.
+_SHAPED = re.compile("[\u0590-\u08ff\u0900-\u0dff\u0e00-\u109f\u1780-\u17ff\ufb1d-\ufdff\ufe70-\ufeff]")
+_PLAIN_SIGNS = str.maketrans({"✅": "✓", "❌": "✗", "❎": "✗", "➡": "→", "⬅": "←", "⭐": "★"})
+
+
+def system_fallback_fonts(text: str, covered: Iterable[int]) -> list[str]:
+    """Fonts of this computer that together have the characters of the text that `covered` lacks (as far as there are any)."""
+    folder = os.path.join(os.environ.get("SYSTEMROOT") or "", "Fonts")
+    missing = {ord(ch) for ch in text if ord(ch) > 127} - set(covered) - _NEVER_DRAWN
+    found: list[str] = []
+    for name, wanted_by in _SYSTEM_FONTS:
+        path = os.path.join(folder, name)
+        if not missing or path in found or not os.path.isfile(path) or not re.search(wanted_by, text):
+            continue
+        try:
+            has = missing & font_cmap(path)
+        except Exception:  # noqa: BLE001 - a font that cannot be read is no fallback
+            continue
+        if has:
+            found.append(path)
+            missing -= has
+    return found
+
+
+def unprintable_notice(text: str, cmap: Iterable[int] | None) -> str:
+    """What the PDF cannot show of the text, in words, or "" when it shows all of it. Pictures such as emoji are not named."""
+    covered = set(cmap or ())
+    lost: dict[str, int] = {}
+    for ch in text:
+        if ord(ch) > 127 and unicodedata.category(ch)[0] in "LMN" and ch != DOLLAR and ord(ch) not in _NEVER_DRAWN and not _drawable(ch, covered):
+            word = unicodedata.name(ch, "UNKNOWN").split()[0]
+            script = {"CJK": "Chinese", "HIRAGANA": "Japanese", "KATAKANA": "Japanese", "HANGUL": "Korean"}.get(word, word.capitalize())
+            lost[script] = lost.get(script, 0) + 1
+    notes = []
+    if lost:
+        names = ", ".join(f"{script} ({count})" for script, count in sorted(lost.items()))
+        notes.append(f"Some characters cannot be shown in this PDF and were left out: {names}.")
+    if _SHAPED.search(text):
+        notes.append("Text in Arabic, Hebrew, Hindi, Bengali, Thai or a similar script is not set correctly in this PDF: its letters are "
+                     "not joined or stand in the wrong order.")
+    return " ".join([*notes, "The Word file has the text as it was written."]) if notes else ""
+
+
 def report_cmap() -> set[int] | None:
     """Code points the report fonts can draw: Google Sans plus the DejaVu fallback."""
     covered: set[int] = set()
@@ -249,11 +338,11 @@ def dejavu_font_dir() -> str | None:
     return path if os.path.isfile(os.path.join(path, "DejaVuSans.ttf")) else None
 
 
-@functools.lru_cache(maxsize=4)
+@functools.lru_cache(maxsize=12)
 def font_cmap(font_path: str) -> frozenset:
     from fontTools.ttLib import TTFont
 
-    font = TTFont(font_path, lazy=True)
+    font = TTFont(font_path, lazy=True, fontNumber=0)
     try:
         return frozenset((font.getBestCmap() or {}).keys())
     finally:
@@ -270,21 +359,34 @@ def default_cmap() -> set[int] | None:
         return None
 
 
+# Variation selectors, the joiner and the box of the number emoji: marks of the sign before them.
+_NEVER_DRAWN = {0xFE0F, 0xFE0E, 0x200D, 0x20E3}
 _SPACE_BEFORE_CLOSE = re.compile(r"([(\[]) +| +([)\]])")
 
 
+def _drawable(ch: str, covered: set[int]) -> str:
+    """The character, or the plain ones it stands for ("𝔼" is E, "✅" is ✓), or "" when the fonts have neither."""
+    for form in (ch, ch.translate(_PLAIN_SIGNS), unicodedata.normalize("NFKC", ch)):
+        if all(ord(c) in covered or ord(c) < 128 for c in form):
+            return form
+    return ""
+
+
 def strip_unsupported_glyphs(text: str, cmap: Iterable[int] | None = None) -> str:
-    """Drop characters the font cannot draw (astral emoji, variation selectors); keeps ⚠ ≥ ± µ × → and Greek."""
+    """Drop characters the font cannot draw (emoji, variation selectors); keeps ⚠ ≥ ± µ × → and Greek. A letter that is
+    dropped here has to be named by `unprintable_notice`."""
     covered = set(cmap) if cmap is not None else default_cmap()
     out = []
     for ch in text or "":
         cp = ord(ch)
         if cp < 128 or ch in "\n\t":
             out.append(ch)
-        elif cp > 0xFFFF or cp in (0xFE0F, 0xFE0E, 0x200D):
+        elif cp in _NEVER_DRAWN:
             continue
         elif covered is None or cp in covered:
             out.append(ch)
+        else:
+            out.append(_drawable(ch, covered))
     cleaned = "".join(out)
     return _SPACE_BEFORE_CLOSE.sub(lambda m: m.group(1) or m.group(2), cleaned)
 

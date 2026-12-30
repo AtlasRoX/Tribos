@@ -13,7 +13,7 @@ so every section that the stored manifest can confirm is compared with it here:
 - the task status (the stored one is used) and the question (the stored query is used).
 
 Rows that do not match are marked in the table itself; mismatches become notices; sections the manifest cannot
-confirm (plots, claim lists, retraction flags) are listed as "not checked".
+confirm (plots, claim lists, retraction flags, the results panel) are listed as "not checked".
 """
 
 from __future__ import annotations
@@ -329,6 +329,10 @@ def check_report(
         out.unchecked.append("simulation plot")
     if isinstance(sim, dict) and (sim.get("initial_concentrations") or sim.get("steady_state")):
         out.unchecked.append("initial and steady-state simulation values")
+
+    # The results panel: its values are computed outside the recorded tool calls, so the manifest cannot confirm them.
+    if artifacts.get("answer_ui"):
+        out.unchecked.append("results panel")
 
     # Citations.
     rows = list(citation_rows)

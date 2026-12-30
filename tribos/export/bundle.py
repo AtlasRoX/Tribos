@@ -14,7 +14,8 @@ logger = logging.getLogger(__name__)
 
 
 def _answer_markdown(report: ReportModel) -> str:
-    return f"# {report.question or 'Question'}\n\n{report.answer_markdown}\n"
+    panel = f"## {report.results_title}\n\n{report.results_markdown}\n\n## Answer\n\n" if report.results_markdown else ""
+    return f"# {report.question or 'Question'}\n\n{panel}{report.answer_markdown}\n"
 
 
 def _reproduce_md(report: ReportModel, manifest: dict[str, Any] | None, notes: list[str]) -> str:
