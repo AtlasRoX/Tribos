@@ -2,7 +2,7 @@
 
 // What Tribos remembers (the Memory dialog): loading, searching, and forgetting one chat or everything.
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { pushAlert } from "@/lib/alerts";
 import { askConfirm } from "@/lib/confirm";
 import { ApiError, apiFetch, errorMessage, jsonInit, requestJson, type AuthHeaders, type RequestOptions } from "@/services/apiClient";
@@ -54,7 +54,7 @@ export function useMemoryVault({ backendUrl, authToken, authHeaders, pageApi, cr
     }
   }, [open]);
 
-  const handleSearchMemory = async (e: React.FormEvent) => {
+  const handleSearchMemory = async (e: FormEvent) => {
     e.preventDefault();
     if (!memorySearchQuery.trim()) return;
     setIsSearchingMemory(true);

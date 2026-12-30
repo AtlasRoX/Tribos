@@ -8,7 +8,7 @@ import { messageImageContext } from "../src/components/questionInputs.ts";
 const root = new URL("../src/", import.meta.url);
 const source = (path: string) => readFileSync(new URL(path, root), "utf8").replace(/\r\n/g, "\n");
 // The page and the hooks it is made of.
-const page = ["app/page.tsx", "hooks/useComposerImages.ts", "hooks/useFileDrop.ts"].map(source).join("\n");
+const page = ["app/page.tsx", "hooks/useComposerImages.ts", "hooks/useFileDrop.ts", "hooks/useChatRuns.ts"].map(source).join("\n");
 /** The page's text from `start` up to the next `end`. */
 const part = (start: string, end: string): string => {
   const at = page.indexOf(start);
