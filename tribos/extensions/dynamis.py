@@ -85,7 +85,8 @@ def register_tools(registry: Any) -> None:
         ),
         (
             "dynamis_simulate_ode",
-            "Simulate a system of ordinary differential equations (ODEs) dx_i/dt = f_i(t, x; p) or a named physical preset over time using SciPy solve_ivp.",
+            "Simulate a system of ordinary differential equations (ODEs) dx_i/dt = f_i(t, x; p) or a named physical preset over time. "
+            "method \"auto\" picks the solver that fits the equations (stiff or not, few or many oscillations).",
             DynamisSimulateOdeInput,
             dynamis_simulate_ode,
             ["numerical", "ode", "simulation", "dynamics", "solve_ivp", "time_course", "scipy"],

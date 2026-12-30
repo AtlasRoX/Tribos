@@ -8,7 +8,9 @@ import hashlib
 import json
 import math
 import re
+import time
 from collections.abc import Iterable
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -17,8 +19,10 @@ from scipy import optimize
 
 from tribos.axiom.engine import safe_parse_equation, safe_parse_expr
 from tribos.axiom.safe_expr import check_math_text
+from tribos.dynamis.choice import FREE, Choice, after_failure, choose
 from tribos.dynamis.limits import ARRAY_MODULES
-from tribos.dynamis.pieces import solve_pieces, switch_times
+from tribos.dynamis.methods import method_of
+from tribos.dynamis.pieces import passed_cases, solve_pieces, switch_times
 
 ODE_PRESETS: dict[str, dict[str, Any]] = {
     "harmonic_oscillator": {
@@ -201,45 +205,53 @@ def _dense_times(dense: Any, t0: float, tf: float, count: int) -> np.ndarray:
     return np.unique(np.concatenate([even, fine, steps]))
 
 
-_EXPLICIT = frozenset({"RK23", "RK45", "DOP853"})
-_MANY_STEPS = 30_000  # an explicit method that needs more than this only to stay stable is the wrong one
+def _between_the_points(dense: Any, times: np.ndarray, values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """More places to look for extremes at, and the values there. An extreme lies between two points of the grid; the vertex of
+    the parabola through the best point and its neighbours is far nearer. For each state its three lowest and highest places,
+    since the best of the grid need not be the best."""
+    places = []
+    for row in values:
+        for side in (row, -row):
+            low = np.flatnonzero((side[1:-1] <= side[:-2]) & (side[1:-1] <= side[2:])) + 1
+            for k in low[np.argsort(side[low])[:3]] if len(low) > 3 else low:
+                left, right = times[k] - times[k - 1], times[k + 1] - times[k]
+                down, up = (side[k] - side[k - 1]) / left, (side[k + 1] - side[k]) / right
+                if up > down:
+                    places.append(np.clip((times[k - 1] + times[k]) / 2 - down * (left + right) / 2 / (up - down), times[k - 1], times[k + 1]))
+    more = np.unique(np.array(places, dtype=float))
+    return more, dense(more) if len(more) else np.empty((len(values), 0))
+
+
+def _add_up_to_zero(expressions: list[sp.Expr], t: sp.Symbol, states: list[sp.Symbol], times: np.ndarray, values: np.ndarray) -> bool:
+    """Whether the rates add up to zero, so that the sum of the states is conserved. Numbers show in a moment when they do not;
+    simplify() alone took 70 s on the equations of a nerve cell."""
+    function = sp.lambdify((t, states), expressions, modules=ARRAY_MODULES)
+    for k in np.linspace(0, len(times) - 1, 5).astype(int):
+        with np.errstate(all="ignore"):
+            # A little beside the solution: on it the rates can all be zero.
+            rates = np.asarray(function(np.float64(times[k]), values[:, k] * (1 + 0.01 * np.arange(1, len(states) + 1))), dtype=float).ravel()
+        if np.isfinite(rates).all() and abs(math.fsum(rates)) > 1e-6 * float(np.abs(rates).sum()):
+            return False
+    return bool(sp.simplify(sum(expressions)) == 0)
 
 
 def has_jumps(expressions: Any) -> bool:
     """Whether an equation switches between cases, so that its right-hand side can jump."""
-    return any(e.has(sp.Piecewise, sp.Heaviside, sp.sign, sp.floor, sp.ceiling) for e in expressions)
+    return any(e.has(sp.Piecewise, sp.Heaviside, sp.sign, sp.floor, sp.ceiling, sp.Mod) for e in expressions)
 
 
 def suited_method(rhs: dict[str, str], names: list[str], parameters: dict[str, float] | None, initial: dict[str, float],
                   t_span: tuple[float, float], method: str) -> tuple[str, str | None]:
-    """The solver to use, and why it is not the one asked for. Two cases where the asked one is wrong or very slow:
+    """The solver to use, and why it is not the one asked for (tribos.dynamis.choice). "auto" leaves the choice free. Another
+    method is kept unless it is wrong or very slow on these equations:
 
     - Radau and BDF take a step across a jump of the equations without noticing it (a motor held by friction got 94 A
       instead of 87.8 A). LSODA and the explicit methods reduce their step there.
-    - An explicit method on a fast decay in a long run takes its small steps to the end: about 3.3 / |rate| each.
+    - An explicit method on a fast decay in a long run takes its small steps to the end, also when the decay only gets
+      fast later: about 3.3 / |rate| each.
     """
-    upper = method.upper()
-    try:
-        t, symbols, expressions = _build_ode_exprs(rhs, names, parameters)
-        if upper in ("RADAU", "BDF"):
-            return ("LSODA", f"{method} can step over a sudden switch in the equations; LSODA was used") if has_jumps(expressions) else (method, None)
-        if upper not in _EXPLICIT:
-            return method, None
-        function = sp.lambdify((t, symbols), expressions, modules=ARRAY_MODULES)
-        start, y = float(t_span[0]), np.array([float(initial[n]) for n in names])
-        base = np.asarray(function(start, y), dtype=float).ravel()
-        columns = []
-        for i, value in enumerate(y):
-            moved, h = y.copy(), 1e-6 * max(1.0, abs(value))
-            moved[i] += h
-            columns.append((np.asarray(function(start, moved), dtype=float).ravel() - base) / h)
-        rates = np.linalg.eigvals(np.array(columns).T)
-    except Exception:  # noqa: BLE001 - the method asked for then reports what is wrong with the equations
-        return method, None
-    fastest = float(max(0.0, -np.min(rates.real)))
-    if np.isfinite(fastest) and fastest * (t_span[1] - t_span[0]) / 3.3 > _MANY_STEPS:
-        return "LSODA", f"the equations are stiff (a decay rate of {fastest:.3g} over a span of {t_span[1] - t_span[0]:g}); LSODA was used instead of {method}"
-    return method, None
+    chosen = choose(rhs, names, parameters, initial, t_span, asked=method)
+    return chosen.method, chosen.reason if chosen.changed or not chosen.asked else None
 
 
 class FiniteTimeBlowUp(RuntimeError):
@@ -250,34 +262,50 @@ class FiniteTimeBlowUp(RuntimeError):
         self.t_last, self.growth = t_last, growth
 
 
+def _slopes(t: sp.Symbol, states: list[sp.Symbol], expressions: list[sp.Expr]) -> Any:
+    """The right-hand side as function(t, y). The time goes in as a number of NumPy: with one of Python, which LSODA gives,
+    the unused case of "1/(50 - t) if t < 20 else 0" raises ZeroDivisionError at t = 50 instead of being infinite."""
+    function = sp.lambdify((t, states), expressions, modules=ARRAY_MODULES)
+
+    def slopes(time: float, y: np.ndarray) -> np.ndarray:
+        return np.asarray(function(np.float64(time), y), dtype=float).ravel()
+
+    return slopes
+
+
 def integrate_system(
     rhs: dict[str, str], initial_state: dict[str, float], t_span: tuple[float, float],
     parameters: dict[str, float] | None, method: str, times: np.ndarray, *, dense_output: bool = False,
     step_size: float | None = None, num_steps: int | None = None,
 ) -> tuple[Any, list[sp.Expr], list[sp.Symbol]]:
-    """Shared safe integrator for trajectories and parameter estimation."""
+    """Shared safe integrator for trajectories and parameter estimation. method: any name of tribos.dynamis.methods, or "auto"."""
     names = list(rhs)
+    if str(method).strip().lower() in FREE:
+        method = suited_method(rhs, names, parameters, initial_state, t_span, "auto")[0]
+    entry = method_of(method)
     t_sym, syms, exprs = _build_ode_exprs(rhs, names, parameters)
-    function = sp.lambdify((t_sym, syms), exprs, modules=ARRAY_MODULES)
-    if method.upper() == "RK4":
-        from .fixed_step import rk4_integrate
+    slopes = _slopes(t_sym, syms, exprs)
+    if entry.fixed is not None:
+        more: dict[str, Any] = {}
+        if entry.needs == "separable":
+            from .methods.structure import separable_pairs
 
-        solution = rk4_integrate(
-            lambda t, y: np.asarray(function(t, y), dtype=float).ravel(),
-            [float(initial_state[n]) for n in names], t_span, step_size=step_size, num_steps=num_steps,
-        )
+            if (pairs := separable_pairs(rhs, names, parameters)) is None:
+                raise ValueError(f"{entry.name} holds only for x' = v, v' = f(t, x), which these equations are not. Use GaussLegendre4 or RK4.")
+            more["pairs"] = pairs
+        solution = entry.fixed(slopes, [float(initial_state[n]) for n in names], t_span, step_size=step_size, num_steps=num_steps, **more)
         return solution, exprs, syms
     from .stepping import Watch, refuse_undefined_start, sized_tolerances
 
     start = np.array([float(initial_state[n]) for n in names])
-    refuse_undefined_start(np.asarray(function(float(t_span[0]), start), dtype=float), names)
+    refuse_undefined_start(slopes(float(t_span[0]), start), names)
     switches = switch_times(exprs, t_sym, t_span)
     watch = Watch(names, t_span)
 
     def run(atol: Any, counted: Any) -> tuple[Any, np.ndarray]:
-        watched = Watch(names, t_span)
+        watched = Watch(names, t_span)  # switches: as they are known when it is called
         done = solve_pieces(
-            counted(lambda t, y: np.asarray(function(t, y), dtype=float).ravel()), t_span, start, switches, t_eval=times, method=method,
+            counted(slopes), t_span, start, switches, t_eval=times, method=entry.name,
             rtol=1e-8, atol=atol, dense_output=dense_output, events=watched,
         )
         if watch.steps and not done.success:
@@ -285,8 +313,22 @@ def integrate_system(
         watch.__dict__.update(watched.__dict__)
         return done, watched.largest if done.success else np.ones(len(names))
 
-    solution, solution_atol = sized_tolerances(run)
-    solution.atol, solution.switches = solution_atol, switches
+    solution, solution_atol = sized_tolerances(run, start)
+    passed: list[float] = []
+    for _ in range(MOST_LOOKS if dense_output else 0):
+        if not solution.success or not (passed := passed_cases(exprs, t_sym, syms, solution.sol)):
+            break
+        switches = sorted({*switches, *passed})
+        try:
+            solution, solution_atol = sized_tolerances(run, start)
+        except RuntimeError:
+            break  # the run without them stands, and says that it passed over them
+        passed = []
+    else:
+        passed = passed_cases(exprs, t_sym, syms, solution.sol) if dense_output and solution.success else []
+    solution.atol, solution.switches, solution.passed_over = solution_atol, switches, passed
+    solution.too_coarse = [n for n, size, tolerance, first in zip(names, watch.largest, np.broadcast_to(solution_atol, start.shape), np.abs(start), strict=True)
+                           if tolerance > 1e-3 * size > 0 and (first > 0 or size > 1e-12 * float(np.max(watch.largest)))]
     if not solution.success or solution.y.shape[1] != len(times) or not np.isfinite(solution.y).all():
         # The step size collapsing while |y| has grown by many orders of magnitude is a singularity, not a solver
         # fault: y' = y^3 from y(0) = 1 stops at t = 1/2 whatever the tolerance.
@@ -295,12 +337,23 @@ def integrate_system(
         t_last = float(dense.ts[-1]) if dense is not None and len(dense.ts) > 1 else None
         if solution.status == -1 and t_last is not None and t_last > t_span[0]:
             peak = float(np.max(np.abs(dense(t_last))))
-            if not np.isfinite(peak) or peak > 1e6 * y0:
+            if not np.isfinite(peak):  # it says nothing about growth: the root of a negative number is no number either
+                peak = float(np.max(watch.largest))
+            if peak > 1e6 * y0:
                 raise FiniteTimeBlowUp(t_last, peak / y0, solution.message)
-        raise RuntimeError(f"ODE integration failed ({solution.message}) {watch.where()}. {watch.advice()}")
+        advice = watch.advice()
+        if watch.y is not None:
+            with np.errstate(all="ignore"):
+                beyond = slopes(watch.t + 1e-6 * (float(t_span[1]) - float(t_span[0])), watch.y)
+            if bad := [n for n, v in zip(names, beyond, strict=True) if not np.isfinite(v)]:
+                advice = (f"The equation of {' and '.join(bad)} has no real, finite value beyond t = {watch.t:.6g}: a root or power of a negative "
+                          "number, or a division by zero. End the run before it, with a shorter t_span or stop_when.")
+        raise RuntimeError(f"ODE integration failed ({solution.message}) {watch.where()}. {advice}")
     return solution, exprs, syms
 
 
+MOST_LOOKS = 3  # at cases that a run passed over
+MORE_METHODS = 2  # tried after one that failed
 _SWITCH = re.compile(r"\bif\b|\bPiecewise\b|\bHeaviside\b|\bsign\b")
 
 
@@ -321,8 +374,10 @@ def dynamis_simulate_ode(
     left_out: dict[str, str] | None = None,
     report_at: list[float] | None = None,
 ) -> dict[str, Any]:
-    """Integrate a stated ODE system, using fixed-step RK4 or SciPy's adaptive solvers as requested.
+    """Integrate a stated ODE system with the method asked for.
 
+    method: "auto" for the one that fits the equations (tribos.dynamis.choice), or a name of tribos.dynamis.methods. RK4 and
+    the other fixed-step methods need step_size or num_steps.
     definitions: helper quantities worked out from the states, usable in rhs and stop_when. stop_when: an expression of the
     states; the run ends at the first time after the start at which it becomes zero, and the final values are those there.
     units: of t, the states and the parameters. An equation whose units contradict each other is not solved (unit_check).
@@ -363,7 +418,10 @@ def _simulate_ode(
     left_out: dict[str, str] | None = None,
     report_at: list[float] | None = None,
     check_again: bool = True,
+    choice: Choice | None = None,
 ) -> dict[str, Any]:
+    """check_again: False for a run that is itself part of a check. choice: the method to take after another one failed."""
+    given, begun = dict(locals()), time.monotonic()
     invariant_expr_str: str | None = None
     preset_defaults: dict[str, float] = {}
     given_state = dict(initial_state or {})
@@ -393,7 +451,7 @@ def _simulate_ode(
     if not initial_state or not isinstance(initial_state, dict):
         raise ValueError("initial_state must be a non-empty dict of state variable -> initial float value.")
 
-    from .stepping import IntegrationStopped, StandsStill, run_until
+    from .stepping import IntegrationStopped, StandsStill, run_until, time_limit_since
     from .switches import solve_with_narrow_switches
     from .unit_check import check_units
 
@@ -411,17 +469,47 @@ def _simulate_ode(
 
     n_pts = max(2, min(10000, int(num_points)))
     t_eval = np.linspace(t0, tf, n_pts)
-    fixed = str(method).upper() == "RK4"
-    if not fixed and (step_size is not None or num_steps is not None):
-        raise ValueError("A fixed step/count requires method='RK4'; adaptive output samples are not solver steps.")
     asked_method, method_note = str(method), None
-    if not fixed:
-        method, method_note = suited_method(rhs, state_names, parameters, initial_state, (t0, tf), str(method))
+    stepped = step_size is not None or num_steps is not None
+    if asked_method.strip().lower() in FREE:
+        asked_method = "auto"
+        method = "RK4" if stepped else "auto"
+        method_note = "RK4 was used, since a step was given." if stepped else None
+    else:
+        method = method_of(asked_method).name  # ValueError for an unknown name
+    fixed = method != "auto" and not method_of(method).adaptive
+    if stepped and not fixed:
+        raise ValueError("A fixed step/count requires method='RK4' or another fixed-step method; adaptive output samples are not solver steps.")
+    # Fixed steps are asked for to see that method, so only one that does not hold for the equations is replaced. The runs of
+    # solve_with_narrow_switches keep LSODA, since Radau checks it there.
+    if choice is None and (method_of(method).needs if fixed else check_again or method != "LSODA"):
+        choice = choose(rhs, state_names, parameters, initial_state, (t0, tf), asked=method)
+    if choice is not None:
+        method = choice.method
+        if choice.changed or choice.tried or asked_method == "auto":
+            method_note = choice.reason
     stopped: dict[str, Any] | None = None
     equations_end = False
     requested_end = tf
     related = bool(stop_when) and _as_zero(str(stop_when)) != str(stop_when)
     reached = str(stop_when) if related else f"{stop_when} = 0"
+
+    def with_another_method(stall: Exception) -> dict[str, Any]:
+        """The same run with the next method that can help, within the same time limit. Where this one failed, a result counts only
+        when the second integration confirms it: a method can also step over the place where the equations end."""
+        following = after_failure(choice, stall) if choice is not None and check_again and not fixed and len(choice.tried) < MORE_METHODS else None
+        if following is None:
+            raise stall
+        if choice is not None and choice.tried:
+            following = replace(following, reason=f"{choice.reason} {following.reason}")
+        try:
+            with time_limit_since(begun):
+                done = _simulate_ode(**{**given, "choice": following})
+        except (RuntimeError, ValueError, ArithmeticError):
+            raise stall from None
+        if (done.get("cross_check") or {}).get("agrees") is not True:
+            raise stall
+        return done
 
     def on_the_switch(stall: RuntimeError) -> dict[str, Any]:
         """The run again with its switches spread over a narrow band (tribos.dynamis.switches), reported for the equations as given."""
@@ -429,12 +517,12 @@ def _simulate_ode(
         done = solve_with_narrow_switches(_simulate_ode, rhs, initial_state, parameters, t_span=(t0, requested_end),
                                           num_points=num_points, stop_when=ends, report_at=report_at)
         if done is None:
-            raise stall
+            return with_another_method(stall)
         if done.get("stopped"):
             done["stopped"]["when"] = reached
         done["spec"] = {**done["spec"], "rhs": dict(rhs), "model_name": model_name}
         if asked_method.upper() != "LSODA":
-            done.update(requested_method=asked_method, method_note=method_note or "LSODA was used for a system that stays on a switch")
+            done.update(requested_method=asked_method, method_note=(method_note if method == "LSODA" else None) or "LSODA was used for a system that stays on a switch")
         done["canonical_id"] = _canonical_id("dynamis_simulate_ode", {"rhs": rhs, "initial_state": initial_state, "t_span": done["t_span"],
                                                                       "parameters": parameters or {}, "switches": done["switches"]["rhs"]})
         return {**done, "units": dict(units or {}), "model_name": model_name,
@@ -443,16 +531,15 @@ def _simulate_ode(
 
     if stop_when:
         if fixed:
-            raise ValueError("stop_when needs an adaptive method such as DOP853, not RK4.")
+            raise ValueError(f"stop_when needs an adaptive method such as DOP853, not {method}.")
         t_symbol, symbols, derivatives = _build_ode_exprs(rhs, state_names, parameters)
         text = inline_definitions({"stop_when": _as_zero(str(stop_when))}, definitions)["stop_when"]
         condition = safe_parse_expr(text, local_dict={**{str(k): sp.Float(float(v)) for k, v in (parameters or {}).items()},
                                                       **dict(zip(state_names, symbols, strict=True))})
         if not condition.free_symbols or condition.free_symbols - set(symbols):
             raise ValueError(f"stop_when {stop_when!r} must be an expression of the states, such as \"y\" for the moment y is zero again.")
-        slope = sp.lambdify((t_symbol, symbols), derivatives, modules=ARRAY_MODULES)
         try:
-            found, how = run_until(lambda t, y: np.asarray(slope(t, y), dtype=float).ravel(), sp.lambdify(symbols, condition, modules=ARRAY_MODULES),
+            found, how = run_until(_slopes(t_symbol, symbols, derivatives), sp.lambdify(symbols, condition, modules=ARRAY_MODULES),
                               [float(initial_state[n]) for n in state_names], (t0, tf), str(method), state_names,
                               rtol=1e-8, switches=switch_times(derivatives, t_symbol, (t0, tf)))
             equations_end = how == "ends"
@@ -460,6 +547,8 @@ def _simulate_ode(
             if isinstance(stall, IntegrationStopped) and not isinstance(stall, StandsStill):
                 raise  # out of time
             return on_the_switch(stall)
+        except ValueError as failed:
+            return with_another_method(failed)  # a matrix that cannot be inverted; raises it again where the equations are at fault
         if found is None:
             raise ValueError(f"{'The condition ' + reached + ' is not met' if related else str(stop_when) + ' does not become zero'} between t = "
                              f"{t0:g} and {tf:g}. " + ("It comes nearer to zero than the solver can tell. Give a higher level, a longer t_span, or the "
@@ -505,6 +594,8 @@ def _simulate_ode(
                                                  dense_output=True)
     except RuntimeError as stall:
         return on_the_switch(stall)  # a solver can also give up at once on a switch; raises it again where there is none
+    except ValueError as failed:
+        return with_another_method(failed)
     n_pts = len(sol.t)
     # The output samples are where the solution is reported, not where the solver stepped: extremes between samples
     # are found on the solver's dense (interpolating) output over a fine grid, and both are reported.
@@ -512,6 +603,9 @@ def _simulate_ode(
     t_dense = _dense_times(sol.sol, t0, tf, n_dense)
     n_dense = len(t_dense)
     y_dense = sol.sol(t_dense) if sol.sol is not None else None
+    if y_dense is not None:
+        t_more, y_more = _between_the_points(sol.sol, t_dense, y_dense)
+        t_dense, y_dense = np.concatenate([t_dense, t_more]), np.concatenate([y_dense, y_more], axis=1)  # only for the extremes: out of order
     internal_steps = n_pts - 1 if fixed else (int(len(sol.sol.ts) - 1) if sol.sol is not None and hasattr(sol.sol, "ts") else None)
 
     t_list = sol.t.tolist()
@@ -555,18 +649,28 @@ def _simulate_ode(
 
     from .cross_check import second_integration
 
-    again = sp.lambdify((sp.Symbol("t"), state_syms), exprs, modules=ARRAY_MODULES)
     cross_check = None if blow_up is not None or not check_again else second_integration(
-        lambda t, y: np.asarray(again(t, y), dtype=float).ravel(), [float(initial_state[n]) for n in state_names], (t0, tf),
+        _slopes(sp.Symbol("t"), state_syms, exprs), [float(initial_state[n]) for n in state_names], (t0, tf),
         str(method), state_names, summary, extrema, jumps=has_jumps(exprs), switches=getattr(sol, "switches", ()),
-        sizes=1.0 if fixed else sol.atol / 1e-10)
+        sizes=1.0 if fixed else sol.atol / 1e-10, stiff=choice is not None and choice.facts.stiff,
+        calls=None if fixed else int(sol.nfev), path=sol.sol, needed=choice is not None and bool(choice.tried))
+    coarse, passed = getattr(sol, "too_coarse", []), getattr(sol, "passed_over", [])
+    checks = []
+    if coarse:
+        checks.append({"name": "tolerance", "ok": False, "detail":
+                       f"{' and '.join(coarse)} is smaller than the absolute tolerance the solver could work with (a finer one took too many steps "
+                       f"with {method}), so its values are not reliable. Use another method, such as RK45 or Radau, or a larger unit for it"})
+    if passed:
+        checks.append({"name": "cases", "ok": False, "detail":
+                       f"a case of the equations holds only for a short time near t = {passed[0]:.6g} and could not be followed, so it may be missing "
+                       "in the result"})
 
     atol = None if fixed else float(np.min(sol.atol))
 
     # Check conservation law (either explicit preset invariant or sum of derivatives == 0)
     conserved_check: dict[str, Any] = {"checked": False, "conserved": True, "drift": 0.0}
     try:
-        if check_again and invariant_expr_str is None and len(exprs) > 1 and sp.simplify(sum(exprs)) == 0:
+        if check_again and invariant_expr_str is None and len(exprs) > 1 and _add_up_to_zero(exprs, sp.Symbol("t"), state_syms, sol.t, sol.y):
             invariant_expr_str = " + ".join(state_names)
         if invariant_expr_str is not None:
             local_env: dict[str, Any] = dict(zip(state_names, state_syms, strict=False))
@@ -616,17 +720,19 @@ def _simulate_ode(
             "method": str(method), "rtol": None if fixed else 1e-8, "atol": atol, "t_span": [t0, tf],
             "output_samples": n_pts, "output_spacing": (tf - t0) / (n_pts - 1),
             "internal_steps": internal_steps, "function_evaluations": int(sol.nfev),
-            "step_control": "fixed; output times are the actual RK4 steps" if fixed else "adaptive (error-controlled); output times are interpolated, not solver steps",
-            "extrema_note": "sampled_* are over the actual RK4 steps; no dense interpolant" if fixed else "sampled_* are over the output samples; dense_* over the solver's dense output on a fine grid",
+            "step_control": f"fixed; output times are the actual {method} steps" if fixed else "adaptive (error-controlled); output times are interpolated, not solver steps",
+            "extrema_note": f"sampled_* are over the actual {method} steps; no dense interpolant" if fixed else "sampled_* are over the output samples; dense_* over the solver's dense output on a fine grid",
         },
         "conserved_check": conserved_check,
         # A fixed step has the error of its step by design; the second run states it and does not call the run wrong.
-        "verified": bool(sol.success and conserved_check.get("conserved", True)
+        "verified": bool(sol.success and not checks and conserved_check.get("conserved", True)
                          and (fixed or cross_check is None or cross_check["agrees"] is not False)),
         "canonical_id": cid,
     }
     if cross_check is not None:
         result["cross_check"] = cross_check
+    if checks:
+        result["checks"] = checks
     if unit_check is not None:
         result["unit_check"] = unit_check
     if blow_up is not None:

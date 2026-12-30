@@ -40,6 +40,9 @@ def _ode(call: dict[str, Any], index: int, artifacts: dict[str, Any]) -> tuple[s
         spec = {**preset, **spec}
         for key in ("parameters", "initial_state"):
             spec[key] = {**preset.get(key, {}), **spec.get(key, {})}
+    from tribos.dynamis.cross_check import AGREE
+    from tribos.dynamis.methods import scipy_method
+
     rhs, initial = spec.get("rhs"), spec.get("initial_state")
     if not rhs or not initial or not spec.get("t_span"):
         raise ValueError("the exact ODE specification was not recorded")
@@ -57,6 +60,10 @@ def _ode(call: dict[str, Any], index: int, artifacts: dict[str, Any]) -> tuple[s
     recorded_t = output.get("t") or artifact.get("t")
     grid = repr(recorded_t) if recorded_t else f"np.linspace({span[0]!r}, {span[1]!r}, 200)"
     var = f"ode_{index}"
+    # The notebook runs with SciPy alone. Another method gives other last digits, and a fixed step has an error of its own size.
+    used = str(spec.get("method") or "RK45")
+    method = scipy_method(used)
+    same, fixed = method.upper() == used.upper(), spec.get("num_steps") or spec.get("step_size")
     code = (
         "import numpy as np\nfrom scipy.integrate import solve_ivp\n"
         f"states_{index} = {names!r}\n"
@@ -64,7 +71,7 @@ def _ode(call: dict[str, Any], index: int, artifacts: dict[str, Any]) -> tuple[s
         f"{sp.srepr(sp.Tuple(*exprs))}, modules='numpy')\n"
         f"{var} = solve_ivp(lambda t, y: np.asarray(rhs_{index}(t, y), dtype=float).ravel(), "
         f"{span!r}, {[float(initial[n]) for n in names]!r}, t_eval={grid}, "
-        f"method={spec.get('method', 'RK45')!r}, rtol=1e-8, atol=1e-10)\n"
+        f"method={method!r}, rtol=1e-8, atol=1e-10)\n"
         f"assert {var}.success, {var}.message\n"
         f"print(dict(zip(states_{index}, {var}.y[:, -1])))\n"
     )
@@ -72,8 +79,10 @@ def _ode(call: dict[str, Any], index: int, artifacts: dict[str, Any]) -> tuple[s
     summary = output.get("summary") or artifact.get("summary") or {}
     for i, name in enumerate(names):
         final = summary.get(name, {}).get("final")
-        if final is not None:
-            assertions.append(f"assert np.isclose({var}.y[{i}, -1], {float(final)!r}, rtol=1e-6, atol=1e-8)")
+        if final is not None and not fixed:
+            size = max(abs(float(summary[name].get(k) or 0.0)) for k in ("min", "max", "final"))
+            near = "rtol=1e-6, atol=1e-8" if same else f"rtol={AGREE!r}, atol={AGREE * 1e-2 * size!r}"
+            assertions.append(f"assert np.isclose({var}.y[{i}, -1], {float(final)!r}, {near})")
     return code, assertions
 
 

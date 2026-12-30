@@ -115,7 +115,8 @@ def fit_ode(
     bounds: dict[str, tuple[float, float]] | None, n_starts: int, loss: str,
     fit_initial_state: bool | list[str], seed: int, max_nfev: int, method: str,
 ) -> dict[str, Any]:
-    from .engine import ODE_PRESETS, integrate_system, refuse_unused_names
+    from .engine import ODE_PRESETS, integrate_system, refuse_unused_names, suited_method
+    from .methods import solver_of
 
     preset = ODE_PRESETS.get(model_name or "", {})
     if model_name and not preset:
@@ -161,6 +162,9 @@ def fit_ode(
     x0 = np.clip(x0, lower + 1e-10, upper - 1e-10)
     span = (float(times[0]), float(times[-1]))
     indices = [list(rhs).index(s) for s in mapping]
+    if str(method).strip().lower() == "auto":  # once, for the starting values, and not again for every set of parameters
+        method = suited_method(rhs, list(rhs), {**params, **dict(zip(names, map(float, x0), strict=False))}, initial, span, "auto")[0]
+    solver_of(method)  # ValueError for a method with fixed steps, which has no step size here
     deadline = time.monotonic() + 45
 
     def predict(theta: np.ndarray) -> np.ndarray:

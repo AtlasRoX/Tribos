@@ -14,7 +14,7 @@ Dynamis provides quantitative numerical verification and simulation for continuo
 ```mermaid
 flowchart TD
     SystemSpec["ODEs, Fixed Points, or Optimization Problem"] --> DynamisEngine["Dynamis Simulation Engine"]
-    DynamisEngine --> ODESolver["SciPy solve_ivp (RK45, DOP853, Radau, BDF, LSODA)"]
+    DynamisEngine --> ODESolver["Chosen or named method (SciPy solve_ivp and tribos.dynamis.methods)"]
     DynamisEngine --> EquilibriumSolver["Equilibrium & Stability (fsolve, Jacobian, Eigenvalues)"]
     DynamisEngine --> ParamScan["Parameter Continuation & Sensitivity Sweeps"]
     DynamisEngine --> Optimizer["SciPy optimize.minimize (Bounds, Constraints)"]
@@ -28,7 +28,7 @@ flowchart TD
 
 ### Key Capabilities
 
-1. **Stiff & Non-Stiff ODE Time-Course Integration**: Solves initial value problems using adaptive explicit (`RK45`, `DOP853`) and implicit/stiff solvers (`Radau`, `BDF`, `LSODA`).
+1. **Stiff & Non-Stiff ODE Time-Course Integration**: Solves initial value problems with 41 methods (`tribos/dynamis/methods`): explicit Runge-Kutta (`RK45`, `DOP853`, `Tsit5`, `Vern6` to `Vern9`), stiff (`Radau`, `BDF`, `LSODA`, `Rodas5P`, `ESDIRK43`), energy-preserving (`Verlet`, `BlanesMoan6`, `GaussLegendre6`) and fixed-step ones. `method="auto"` looks at the equations and chooses among the adaptive ones; a second method checks the run.
 2. **Built-in Physical & Circuit Presets**: Instant access to canonical systems: `harmonic_oscillator`, `damped_oscillator`, `lorenz`, `lotka_volterra`, `van_der_pol`, `sir`, `pendulum`, `rc_circuit`, and `rlc_circuit`.
 3. **Fixed-Point & Stability Classification**: Finds equilibrium states where $f(x^*) = 0$, evaluates the exact Jacobian matrix at the fixed point, computes complex eigenvalues, and classifies stability (stable node, unstable node, saddle point, center, stable/unstable spiral).
 4. **Trajectory-Wide Parameter Sweeps**: Automatically steps a physical parameter across a designated range, running complete simulations and recording final states, peaks, minima, and time-weighted means.
@@ -55,7 +55,7 @@ Simulates a custom system of differential equations $dx_i/dt = f_i(t, x; p)$ or 
 | `initial_state` | `dict[str, float]` | No | `None` | Initial state at $t_0$ (e.g., `{"x": 1.0, "v": 0.0}`). |
 | `t_span` | `tuple[float, float]` | No | `(0.0, 10.0)` | Integration time horizon `(t0, tf)`. |
 | `parameters` | `dict[str, float]` | No | `None` | Numerical parameter constants (e.g., `{"k": 10.0, "m": 1.0, "b": 0.2}`). |
-| `method` | `str` | No | `'RK45'` | Integration method: `'RK45'`, `'RK23'`, `'DOP853'`, `'Radau'`, `'BDF'`, `'LSODA'`. |
+| `method` | `str` | No | `'RK45'` | `'auto'` (the method that fits the equations), or any name of `tribos.dynamis.methods`: SciPy's `'RK45'`, `'RK23'`, `'DOP853'`, `'Radau'`, `'BDF'`, `'LSODA'`, further adaptive ones such as `'Tsit5'`, `'Vern8'`, `'Rodas5P'`, and fixed-step ones (`'RK4'`, `'Verlet'`, `'GaussLegendre4'`), which need `step_size` or `num_steps`. |
 | `num_points` | `int` | No | `200` | Number of evaluation points across `t_span` (2–10,000). |
 | `model_name` | `str` | No | `None` | Optional preset: `'lorenz'`, `'harmonic_oscillator'`, `'van_der_pol'`, `'pendulum'`, etc. |
 

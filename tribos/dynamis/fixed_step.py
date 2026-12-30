@@ -3,12 +3,58 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from types import SimpleNamespace
 from typing import Any, Callable
 
 import numpy as np
 
 MAX_FIXED_STEPS = 9999
+
+
+def fixed_grid(
+    name: str,
+    initial: Sequence[float],
+    t_span: tuple[float, float],
+    step_size: float | None,
+    num_steps: int | None,
+) -> tuple[float, int, np.ndarray, np.ndarray]:
+    """What every fixed-step method checks before it starts: (step, number of steps, times, values).
+
+    Only the first column of values is filled. name is the method that the messages speak of."""
+    start, end = map(float, t_span)
+    if not all(map(math.isfinite, (start, end))) or end <= start:
+        raise ValueError(f"{name} needs a finite increasing time span.")
+    if step_size is None and num_steps is None:
+        raise ValueError(
+            f"Fixed-step {name} needs step_size or num_steps; an output-sample count is not a step count."
+        )
+    if step_size is not None:
+        if not math.isfinite(step_size) or step_size <= 0:
+            raise ValueError(f"{name} step_size must be positive and finite.")
+        count = (end - start) / step_size
+        if not math.isclose(count, round(count), rel_tol=1e-10, abs_tol=1e-9):
+            raise ValueError(
+                f"The time span must contain an integer number of the requested {name} steps."
+            )
+        if num_steps is not None and num_steps != round(count):
+            raise ValueError(
+                f"{name} step_size, num_steps and t_span disagree; no value was substituted."
+            )
+        num_steps = round(count)
+    if (
+        isinstance(num_steps, bool)
+        or not isinstance(num_steps, int)
+        or not 1 <= num_steps <= MAX_FIXED_STEPS
+    ):
+        raise ValueError(f"{name} num_steps must be an integer from 1 to {MAX_FIXED_STEPS}.")
+    h = (end - start) / num_steps
+    times = np.linspace(start, end, num_steps + 1, dtype=np.float64)
+    values = np.empty((len(initial), len(times)), dtype=np.float64)
+    values[:, 0] = initial
+    if not np.isfinite(values[:, 0]).all():
+        raise ValueError(f"{name} initial values must be finite.")
+    return h, num_steps, times, values
 
 
 def rk4_integrate(
@@ -19,38 +65,7 @@ def rk4_integrate(
     step_size: float | None = None,
     num_steps: int | None = None,
 ) -> Any:
-    start, end = map(float, t_span)
-    if not all(map(math.isfinite, (start, end))) or end <= start:
-        raise ValueError("RK4 needs a finite increasing time span.")
-    if step_size is None and num_steps is None:
-        raise ValueError(
-            "Fixed-step RK4 needs step_size or num_steps; an output-sample count is not a step count."
-        )
-    if step_size is not None:
-        if not math.isfinite(step_size) or step_size <= 0:
-            raise ValueError("RK4 step_size must be positive and finite.")
-        count = (end - start) / step_size
-        if not math.isclose(count, round(count), rel_tol=1e-10, abs_tol=1e-9):
-            raise ValueError(
-                "The time span must contain an integer number of the requested RK4 steps."
-            )
-        if num_steps is not None and num_steps != round(count):
-            raise ValueError(
-                "RK4 step_size, num_steps and t_span disagree; no value was substituted."
-            )
-        num_steps = round(count)
-    if (
-        isinstance(num_steps, bool)
-        or not isinstance(num_steps, int)
-        or not 1 <= num_steps <= MAX_FIXED_STEPS
-    ):
-        raise ValueError(f"RK4 num_steps must be an integer from 1 to {MAX_FIXED_STEPS}.")
-    h = (end - start) / num_steps
-    times = np.linspace(start, end, num_steps + 1, dtype=np.float64)
-    values = np.empty((len(initial), len(times)), dtype=np.float64)
-    values[:, 0] = initial
-    if not np.isfinite(values[:, 0]).all():
-        raise ValueError("RK4 initial values must be finite.")
+    h, num_steps, times, values = fixed_grid("RK4", initial, t_span, step_size, num_steps)
     for i in range(num_steps):
         t, y = float(times[i]), values[:, i]
         k1 = np.asarray(rhs(t, y), dtype=np.float64)

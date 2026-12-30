@@ -327,6 +327,7 @@ def script(data: dict[str, Any]) -> str:
     from sympy.printing.numpy import NumPyPrinter
 
     from ...axiom.engine import safe_parse_expr
+    from ...dynamis.methods import scipy_method
 
     spec = data.get("spec") or {}
     rhs, start, parameters = (data.get("switches") or {}).get("rhs") or spec.get("rhs") or {}, spec.get("initial_state") or {}, spec.get("parameters") or {}
@@ -358,7 +359,7 @@ def rhs(t, state):
 
 
 t = np.linspace({t0!r}, {t1!r}, {min(len(data['t']), 4001)})
-sol = solve_ivp(rhs, (t[0], t[-1]), {[start[n] for n in names]!r}, t_eval=t, method={"LSODA" if str(data.get("method") or "").upper() in ("LSODA", "RADAU", "BDF") else "DOP853"!r}, rtol=1e-10, atol=1e-12)
+sol = solve_ivp(rhs, (t[0], t[-1]), {[start[n] for n in names]!r}, t_eval=t, method={"LSODA" if scipy_method(str(data.get("method") or "")) in ("LSODA", "Radau", "BDF") else "DOP853"!r}, rtol=1e-10, atol=1e-12)
 
 fig, axes = plt.subplots({panels}, 1, sharex=True, figsize=(8.6, {2.1 + 1.75 * panels:g}), squeeze=False)
 for i, name in enumerate(names):

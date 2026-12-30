@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import threading
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from typing import Any
 
 import numpy as np
@@ -83,18 +83,37 @@ def lsoda_turn(method: str) -> contextlib.AbstractContextManager[Any]:
     return _LSODA_IN_USE if method.upper() == "LSODA" else contextlib.nullcontext()
 
 
+@contextlib.contextmanager
+def lsoda_within(seconds: float) -> Iterator[bool]:
+    """Whether LSODA could be had within this many seconds. It is then held to the end of the block."""
+    held = _LSODA_IN_USE.acquire(timeout=seconds)
+    try:
+        yield held
+    finally:
+        if held:
+            _LSODA_IN_USE.release()
+
+
 def solve_pieces(function: Callable[[float, np.ndarray], Any], t_span: tuple[float, float], initial: Sequence[float],
                  switches: Sequence[float] = (), *, method: str, t_eval: np.ndarray | None = None, dense_output: bool = False,
                  **options: Any) -> Any:
-    """scipy's solve_ivp, started again at each switch. The result has the same fields."""
-    with lsoda_turn(method):
-        return _solve_pieces(function, t_span, initial, switches, method=method, t_eval=t_eval, dense_output=dense_output, **options)
+    """scipy's solve_ivp, started again at each switch. The result has the same fields. method: the name of an adaptive method."""
+    from .methods import method_of, solver_of
+
+    solver = solver_of(method)
+    with lsoda_turn(method_of(method).name):
+        return _solve_pieces(function, t_span, initial, switches, method=solver, t_eval=t_eval, dense_output=dense_output, **options)
 
 
 def _solve_pieces(function: Callable[[float, np.ndarray], Any], t_span: tuple[float, float], initial: Sequence[float],
-                  switches: Sequence[float], *, method: str, t_eval: np.ndarray | None, dense_output: bool, **options: Any) -> Any:
+                  switches: Sequence[float], *, method: type[Any], t_eval: np.ndarray | None, dense_output: bool, **options: Any) -> Any:
+    # At the end of a step the polynomials of BDF and LSODA are right on its left side only. SciPy knows that of its own classes.
+    from_the_left = issubclass(method, (integrate.BDF, integrate.LSODA))
     if not switches:
-        return integrate.solve_ivp(function, t_span, initial, method=method, t_eval=t_eval, dense_output=dense_output, **options)
+        run = integrate.solve_ivp(function, t_span, initial, method=method, t_eval=t_eval, dense_output=dense_output, **options)
+        if from_the_left and run.sol is not None and len(run.sol.interpolants):
+            run.sol = integrate.OdeSolution(run.sol.ts, run.sol.interpolants, alt_segment=True)
+        return run
     pieces = bounds_of_pieces(t_span, switches)
     state = np.asarray(initial, dtype=float)
     times, values, grid, paths, evaluations = [], [], [float(t_span[0])], [], 0
@@ -119,8 +138,49 @@ def _solve_pieces(function: Callable[[float, np.ndarray], Any], t_span: tuple[fl
             break
     part.t, part.y, part.nfev = np.concatenate(times), np.concatenate(values, axis=1), evaluations
     if dense_output and paths:
-        part.sol = integrate.OdeSolution(grid, paths, alt_segment=method.upper() in ("BDF", "LSODA"))
+        part.sol = integrate.OdeSolution(grid, paths, alt_segment=from_the_left)
     return part
 
 
-__all__ = ["bounds_of_pieces", "inside", "lsoda_turn", "solve_pieces", "switch_times"]
+_MOST_STEPS_LOOKED_AT, _MOST_PASSED, _INNER = 50_000, 50, 8
+
+
+def passed_cases(expressions: Iterable[sp.Expr], t: sp.Symbol, states: Sequence[sp.Symbol], path: Any) -> list[float]:
+    """The times around every case that held only within one step of the solver: "1000 if 5 < x < 5.001 else 0" while x goes from 4
+    to 9 in a step. None of the places where the step looked was in it, so it was passed over without an error. The times come
+    from the path that was found without the case; starting a new piece at them lets the solver see it."""
+    changes = {r.lhs - r.rhs for e in expressions for r in e.atoms(sp.core.relational.Relational)}
+    changes |= {f.args[0] for e in expressions for f in e.atoms(sp.Heaviside, sp.sign)}
+    changes = {c for c in changes if c.free_symbols & set(states)}
+    ends = np.asarray(getattr(path, "ts", ()), dtype=float)
+    if not changes or not 2 <= len(ends) <= _MOST_STEPS_LOOKED_AT:
+        return []
+    values = sp.lambdify((t, list(states)), list(changes), modules=["scipy", "numpy"])
+
+    def signs(times: np.ndarray) -> np.ndarray:
+        with np.errstate(all="ignore"):
+            return np.sign(np.array([np.broadcast_to(np.asarray(v, dtype=float), times.shape) for v in values(times, path(times))]))
+
+    times = (ends[:-1, None] + np.diff(ends)[:, None] * (np.arange(_INNER + 1) / _INNER)).ravel()
+    seen = signs(times).reshape(len(changes), len(ends) - 1, _INNER + 1)
+    found: list[float] = []
+    for step in np.flatnonzero((seen[:, :, 1:] != seen[:, :, :-1]).any(axis=(0, 2))):
+        crossings: list[float] = []
+        places = times.reshape(-1, _INNER + 1)[step]
+        for i in range(len(changes)):
+            for k in np.flatnonzero(seen[i, step, 1:] * seen[i, step, :-1] < 0):
+                crossings.append(float(optimize.brentq(lambda s, i=i: float(np.asarray(values(s, path(s))[i])), places[k], places[k + 1], xtol=1e-300, rtol=1e-14)))
+        crossings = sorted(set(crossings))
+        if len(crossings) < 2:
+            continue
+        between = signs((np.array(crossings[1:]) + np.array(crossings[:-1])) / 2)
+        first, last = seen[:, step, 0], seen[:, step, -1]
+        for k in range(len(crossings) - 1):
+            if (between[:, k] != first).any() and (between[:, k] != last).any():
+                found += [crossings[k], crossings[k + 1]]
+        if len(found) > _MOST_PASSED:
+            return []  # it goes to and fro on a switch, which is another matter (switches.py)
+    return sorted(set(found))
+
+
+__all__ = ["bounds_of_pieces", "inside", "lsoda_turn", "lsoda_within", "passed_cases", "solve_pieces", "switch_times"]
