@@ -25,7 +25,7 @@ test("nothing is loaded before the address and the token are known", () => {
   const page = source("app/page.tsx");
   assert.match(page, /useProjects\(backendUrl, authHeaders, credentialsLoaded && Boolean\(backendUrl\)\)/);
   assert.match(page, /ready=\{credentialsLoaded && Boolean\(backendUrl\)\}/);
-  assert.match(page, /if \(!credentialsLoaded \|\| !backendUrl\) return;[^\n]*\n\s*fetchMemoryVault\(\);/);
+  assert.match(source("hooks/useMemoryVault.ts"), /if \(!credentialsLoaded \|\| !backendUrl\) return;[^\n]*\n\s*fetchMemoryVault\(\);/);
 });
 
 test("the short view shows the check of an answer without steps, and says when it is partial", () => {

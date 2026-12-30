@@ -55,13 +55,7 @@ import {
   imageContext,
   isAcceptedImage,
   isPdf,
-  makeThumbnail,
-  precheckImage,
-  readImage,
-  cropImage,
-  rotateImage,
   sentImages,
-  type ComposerImage,
 } from "@/services/visionService";
 import { messageImageContext } from "@/components/questionInputs";
 import { AgentOptionsSettings } from "@/components/agentic/AgentOptionsSettings";
@@ -95,6 +89,10 @@ import { useProjects } from "@/hooks/useProjects";
 import { useSidebarState } from "@/hooks/useSidebarState";
 import { usePanelWidth } from "@/hooks/usePanelWidth";
 import { useThreads } from "@/hooks/useThreads";
+import { useTheme } from "@/hooks/useTheme";
+import { useMemoryVault } from "@/hooks/useMemoryVault";
+import { useComposerImages } from "@/hooks/useComposerImages";
+import { useFileDrop } from "@/hooks/useFileDrop";
 import {
   DEFAULT_HISTORY_PREFS,
   localStorageService,
@@ -105,7 +103,7 @@ import {
 } from "@/services/localStorageService";
 import { JobFailedError, StreamServerError, cancelRun, createJob, fetchConversationTitle, fetchFrameworks, getJob, normalizeAgentOptions, skipRunStep, steerRun, streamJobEvents, toAgentOptions } from "@/services/agentService";
 import { ApiContext } from "@/components/ApiContext";
-import { ApiError, apiFetch, errorMessage, errorStatus, jsonInit, readSseEvents, requestJson, type RequestOptions } from "@/services/apiClient";
+import { ApiError, apiFetch, errorMessage, errorStatus, readSseEvents, requestJson, type RequestOptions } from "@/services/apiClient";
 import { ArtifactRenderFallback, ErrorBoundary, MessageRenderFallback } from "@/components/ErrorBoundary";
 import { useFocusTrap } from "@/lib/useFocusTrap";
 import { liveRemaining, searchRunning, stepAfterDraft } from "@/lib/liveStep";
@@ -128,11 +126,6 @@ import type { AgentOptionsSettings as AgentOptionsState, FrameworkInfo, JobSumma
 import type {
   BackendHealth,
   ChatResult,
-  MemoryEntitiesResponse,
-  MemoryEntity,
-  MemorySearchResponse,
-  MemorySearchResult,
-  MemoryStats,
   ModelInfo,
   StreamEvent,
 } from "@/types/api";
@@ -146,8 +139,6 @@ export default function TribosAssistant() {
   const [inputMessage, setInputMessage] = useState("");
   // Datasets attached to the next question; they stay attached after sending until removed.
   const [attachedDatasets, setAttachedDatasets] = useState<MessageAttachment[]>([]);
-  // Question images: each is read into text on the server and reviewed before sending (visionService).
-  const [composerImages, setComposerImages] = useState<ComposerImage[]>([]);
   const imageInputRef = useRef<HTMLInputElement>(null);
   // Composer assists: the highlighted slash command and the formula editor (Ctrl+M).
   const [slashIndex, setSlashIndex] = useState(0);
@@ -411,19 +402,13 @@ export default function TribosAssistant() {
   // One function per token: effects that load data depend on it, and a new one at every render made them load again.
   const authHeaders = useCallback((extra: Record<string, string> = {}): Record<string, string> =>
     authToken ? { ...extra, Authorization: `Bearer ${authToken}` } : extra, [authToken]);
-  const [theme, setTheme] = useState<"dark" | "light">("dark");
+  const { theme, toggleTheme } = useTheme();
 
   // Memory Vault State
   const [showMemoryVault, setShowMemoryVault] = useState(false);
   // The research view (null: closed; id null: the list and new-project form). Mirrored in the URL: /research[/<id>].
   const [research, setResearch] = useState<{ id: string | null } | null>(null);
   const routeReadyRef = useRef(false);
-  const [memoryStats, setMemoryStats] = useState<MemoryStats | null>(null);
-  const [memoryEntities, setMemoryEntities] = useState<MemoryEntity[]>([]);
-  const [memorySearchQuery, setMemorySearchQuery] = useState("");
-  const [memorySearchResults, setMemorySearchResults] = useState<MemorySearchResult[]>([]);
-  const [isSearchingMemory, setIsSearchingMemory] = useState(false);
-  const [memoryError, setMemoryError] = useState<string | null>(null);
 
   /** Records an auth problem from any API response status so the banner can explain it. */
   const noteAuthStatus = (status: number, detail = "") => {
@@ -477,109 +462,14 @@ export default function TribosAssistant() {
   // Page calls note auth problems and keep the browser's own network error text ("Failed to fetch").
   const pageApi: RequestOptions = { onStatus: noteAuthStatus, wrapNetworkErrors: false };
   const cardApi = { backendUrl, authHeaders, options: pageApi };
+  const { composerImages, setComposerImages, addImages, editImage, removeImage, clearComposerImages } =
+    useComposerImages({ backendUrl, authHeaders, noteAuthStatus });
 
-  /** "<what> (status N)." for an HTTP failure, "<what>: <reason>." for a network failure. */
-  const describeFailure = (what: string, err: unknown): string =>
-    err instanceof ApiError && err.status > 0 ? `${what} (status ${err.status}).` : `${what}: ${errorMessage(err, "backend unreachable")}.`;
-
-  const fetchMemoryVault = async () => {
-    const [stats, entities] = await Promise.allSettled([
-      requestJson<MemoryStats | null>(`${backendUrl}/api/memory/stats`, { headers: authHeaders() }, pageApi),
-      requestJson<MemoryEntitiesResponse | null>(`${backendUrl}/api/memory/entities`, { headers: authHeaders() }, pageApi),
-    ]);
-    if (stats.status === "fulfilled") setMemoryStats(stats.value);
-    if (entities.status === "fulfilled") setMemoryEntities(entities.value?.entities || []);
-    const failed = stats.status === "rejected" ? stats.reason : entities.status === "rejected" ? entities.reason : null;
-    setMemoryError(failed ? describeFailure("Memory could not be loaded", failed) : null);
-  };
-
-  useEffect(() => {
-    if (!credentialsLoaded || !backendUrl) return; // the address and the token are not known yet
-    fetchMemoryVault();
-  }, [backendUrl, authToken, credentialsLoaded]);
-
-  useEffect(() => {
-    if (showMemoryVault) {
-      fetchMemoryVault();
-    }
-  }, [showMemoryVault]);
-
-  const handleSearchMemory = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!memorySearchQuery.trim()) return;
-    setIsSearchingMemory(true);
-    try {
-      const data = await requestJson<MemorySearchResponse | null>(
-        `${backendUrl}/api/memory/search`,
-        jsonInit("POST", { query: memorySearchQuery }, authHeaders),
-        pageApi
-      );
-      setMemorySearchResults(data?.results || []);
-      setMemoryError(null);
-    } catch (err: unknown) {
-      setMemoryError(describeFailure("Memory search failed", err));
-    } finally {
-      setIsSearchingMemory(false);
-    }
-  };
-
-  /** Deletes one thread's server-side memory; returns whether the server confirmed it. */
-  const deleteServerThreadMemory = async (id: string): Promise<boolean> => {
-    try {
-      await apiFetch(`${backendUrl}/api/memory/thread/${encodeURIComponent(id)}`, { method: "DELETE", headers: authHeaders() }, pageApi);
-      return true;
-    } catch (err: unknown) {
-      setMemoryError(describeFailure("This chat was not forgotten", err));
-      return false;
-    }
-  };
-
-  const handleClearCurrentThreadMemory = async () => {
-    if (!(await askConfirm({ title: "Forget what Tribos remembers from this chat?", detail: "This cannot be undone. The chat itself stays.", confirmLabel: "Forget this chat" }))) return;
-    if (!(await deleteServerThreadMemory(threadId))) return; // reading the memory again would clear the message
-    setMemoryError(null);
-    pushAlert({ tone: "success", title: "This chat was forgotten" });
-    fetchMemoryVault();
-  };
-
-  const handleClearAllMemory = async () => {
-    if (!(await askConfirm({ title: "Forget everything Tribos remembers?", detail: "This cannot be undone. Your chats stay.", confirmLabel: "Forget everything" }))) return;
-    try {
-      await apiFetch(`${backendUrl}/api/memory/clear`, { method: "DELETE", headers: authHeaders() }, pageApi);
-      setMemorySearchResults([]);
-      setMemoryError(null);
-      pushAlert({ tone: "success", title: "Tribos has forgotten everything" });
-      fetchMemoryVault();
-    } catch (err: unknown) {
-      setMemoryError(describeFailure("Memory was not cleared", err));
-    }
-  };
-
-  // Sync theme with localStorage & document root
-  useEffect(() => {
-    try {
-      const active = (document.documentElement.getAttribute("data-theme") as "dark" | "light") ||
-        (localStorage.getItem("tribos-theme") as "dark" | "light") ||
-        "dark";
-      setTheme(active);
-    } catch {
-      // Fallback
-    }
-  }, []);
-
-  const toggleTheme = () => {
-    const current = (document.documentElement.getAttribute("data-theme") as "dark" | "light") || theme;
-    const nextTheme = current === "dark" ? "light" : "dark";
-    setTheme(nextTheme);
-    try {
-      localStorage.setItem("tribos-theme", nextTheme);
-    } catch {
-      // ignore storage error
-    }
-    document.documentElement.classList.remove("light", "dark");
-    document.documentElement.classList.add(nextTheme);
-    document.documentElement.setAttribute("data-theme", nextTheme);
-  };
+  const {
+    memoryStats, memoryEntities, memorySearchQuery, setMemorySearchQuery, memorySearchResults, setMemorySearchResults,
+    isSearchingMemory, memoryError, fetchMemoryVault, handleSearchMemory, deleteServerThreadMemory,
+    handleClearCurrentThreadMemory, handleClearAllMemory,
+  } = useMemoryVault({ backendUrl, authToken, authHeaders, pageApi, credentialsLoaded, open: showMemoryVault, threadId });
 
   // Live thinking state during active streaming
   const [liveThoughts, setLiveThoughts] = useState<ThoughtStep[]>([]);
@@ -1835,78 +1725,6 @@ export default function TribosAssistant() {
   // While an agentic run streams in this thread, the composer steers it instead of asking a new question.
   const liveHere = isProcessing && streamingThreadId === activeThreadId;
   const canSteer = liveHere && !!liveRunId && !stoppingRun;
-  /** Adds images to the question and reads each one into text on the server. */
-  const addImages = (files: File[]) => {
-    const room = MAX_IMAGES - composerImages.length;
-    const picked = files.filter(isAcceptedImage).slice(0, Math.max(0, room));
-    const left = files.filter((f) => !picked.includes(f));
-    if (left.length) {
-      pushAlert({
-        tone: "error",
-        title: left.length === 1 ? `${left[0].name} was not added` : `${left.length} files were not added`,
-        detail: left.some(isAcceptedImage) ? `A question takes at most ${MAX_IMAGES} images.` : "Use a PNG, JPEG, WebP, BMP or TIFF image, or a PDF.",
-      });
-    }
-    for (const file of picked) {
-      const problem = precheckImage(file);
-      const key = `img_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-      const name =
-        file.name && file.name !== "image.png"
-          ? file.name
-          : `pasted-${new Date().toISOString().slice(11, 19).replace(/:/g, "")}.png`;
-      const item: ComposerImage = {
-        key,
-        name,
-        kind: file.type === "application/pdf" ? "pdf" : "image",
-        file,
-        previewUrl: URL.createObjectURL(file),
-        thumbUrl: "",
-        status: problem ? "error" : "reading",
-        text: "",
-        error: problem ?? undefined,
-      };
-      setComposerImages((prev) => [...prev, item]);
-      const patch = (p: Partial<ComposerImage>) =>
-        setComposerImages((prev) => prev.map((i) => (i.key === key ? { ...i, ...p } : i)));
-      void makeThumbnail(file).then((thumbUrl) => patch({ thumbUrl }));
-      if (item.kind === "image") void makeThumbnail(file, 1400).then((viewUrl) => patch({ viewUrl }));
-      if (problem) continue;
-      readImage(backendUrl, authHeaders, file, { onStatus: noteAuthStatus })
-        .then((reading) => patch({ status: "ready", reading, text: reading.text }))
-        .catch((err: unknown) => patch({ status: "error", error: err instanceof Error ? err.message : String(err) }));
-    }
-  };
-
-  /** Rotates or crops an attached image in the browser and reads the result again. */
-  const editImage = async (key: string, edit: { rotate: true } | { crop: { x: number; y: number; w: number; h: number } }) => {
-    const current = composerImages.find((i) => i.key === key);
-    if (!current?.file || current.kind === "pdf") return;
-    const file = "rotate" in edit ? await rotateImage(current.file) : await cropImage(current.file, edit.crop);
-    const previewUrl = URL.createObjectURL(file);
-    URL.revokeObjectURL(current.previewUrl);
-    const patch = (p: Partial<ComposerImage>) =>
-      setComposerImages((prev) => prev.map((i) => (i.key === key ? { ...i, ...p } : i)));
-    patch({ file, previewUrl, status: "reading", reading: undefined, text: "", error: undefined });
-    void makeThumbnail(file).then((thumbUrl) => patch({ thumbUrl }));
-    void makeThumbnail(file, 1400).then((viewUrl) => patch({ viewUrl }));
-    readImage(backendUrl, authHeaders, file, { onStatus: noteAuthStatus })
-      .then((reading) => patch({ status: "ready", reading, text: reading.text }))
-      .catch((err: unknown) => patch({ status: "error", error: err instanceof Error ? err.message : String(err) }));
-  };
-
-  const removeImage = (key: string) =>
-    setComposerImages((prev) => {
-      const gone = prev.find((i) => i.key === key);
-      if (gone) URL.revokeObjectURL(gone.previewUrl);
-      return prev.filter((i) => i.key !== key);
-    });
-
-  const clearComposerImages = () =>
-    setComposerImages((prev) => {
-      prev.forEach((i) => URL.revokeObjectURL(i.previewUrl));
-      return [];
-    });
-
   useEffect(() => {
     if (!isProcessing) setSkipRequested(false);
   }, [isProcessing]);
@@ -2072,77 +1890,9 @@ export default function TribosAssistant() {
   };
   const isAgenticFramework = selectedFramework !== ORCHESTRATION_FRAMEWORK;
 
-  // Images can be dropped anywhere on the page and pasted while focus is outside the composer; the latest addImages
-  // is read through a ref so the window listeners are installed once.
-  const addImagesRef = useRef(addImages);
-  const imageInputBlockedRef = useRef(canSteer);
-  useEffect(() => {
-    addImagesRef.current = addImages;
-    imageInputBlockedRef.current = canSteer;
-  });
-  const [imageDragActive, setImageDragActive] = useState(false);
-  // Dropped data files, taken one after the other: each has its own form.
-  const [droppedFiles, setDroppedFiles] = useState<File[]>([]);
-  const droppedTaken = useCallback(() => setDroppedFiles((files) => files.slice(1)), []);
-  // A dropped PDF is a paper to read or a scanned problem: only the user knows, and the two are read differently.
-  const [droppedPdfs, setDroppedPdfs] = useState<File[]>([]);
+  const { imageDragActive, droppedFiles, setDroppedFiles, droppedPdfs, setDroppedPdfs, droppedTaken } =
+    useFileDrop({ addImages, blocked: canSteer, textareaRef });
   const filePickerRef = useRef<(() => void) | null>(null);
-  useEffect(() => {
-    let depth = 0;
-    // Any file: Windows gives a CSV the type of Excel and an HDF5 file none, so the name decides after the drop.
-    const hasFile = (e: DragEvent) => Array.from(e.dataTransfer?.items ?? []).some((it) => it.kind === "file");
-    const onEnter = (e: DragEvent) => {
-      if (!hasFile(e) || imageInputBlockedRef.current) return;
-      depth += 1;
-      setImageDragActive(true);
-    };
-    const onOver = (e: DragEvent) => {
-      if (hasFile(e)) e.preventDefault(); // also while blocked: the browser would open the file instead
-    };
-    const onLeave = () => {
-      depth = Math.max(0, depth - 1);
-      if (!depth) setImageDragActive(false);
-    };
-    const onDrop = (e: DragEvent) => {
-      depth = 0;
-      setImageDragActive(false);
-      if (e.defaultPrevented) return; // the composer handled it
-      const dropped = Array.from(e.dataTransfer?.files ?? []);
-      if (!dropped.length) return;
-      e.preventDefault();
-      if (imageInputBlockedRef.current) {
-        pushAlert({ tone: "info", title: "An answer is still being written", detail: "Add the file when it is finished." });
-        return;
-      }
-      const files = dropped.filter((f) => isAcceptedImage(f) && !isPdf(f));
-      if (files.length) addImagesRef.current(files);
-      setDroppedPdfs(dropped.filter(isPdf));
-      const data = dropped.filter((f) => !isAcceptedImage(f) && !isPdf(f));
-      if (data.length) setDroppedFiles((waiting) => [...waiting, ...data]);
-      textareaRef.current?.focus();
-    };
-    const onPaste = (e: ClipboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target && (target.closest("input, textarea, [contenteditable='true']") || imageInputBlockedRef.current)) return;
-      const files = Array.from(e.clipboardData?.files ?? []).filter(isAcceptedImage);
-      if (!files.length) return;
-      e.preventDefault();
-      addImagesRef.current(files);
-      textareaRef.current?.focus();
-    };
-    window.addEventListener("dragenter", onEnter);
-    window.addEventListener("dragover", onOver);
-    window.addEventListener("dragleave", onLeave);
-    window.addEventListener("drop", onDrop);
-    document.addEventListener("paste", onPaste);
-    return () => {
-      window.removeEventListener("dragenter", onEnter);
-      window.removeEventListener("dragover", onOver);
-      window.removeEventListener("dragleave", onLeave);
-      window.removeEventListener("drop", onDrop);
-      document.removeEventListener("paste", onPaste);
-    };
-  }, []);
 
   const skipSearch = () => {
     if (!liveRunId) return;
