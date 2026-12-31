@@ -8,6 +8,8 @@
 
 - **agents**: A solver that is missing and was not asked for does not make an answer incomplete
 
+- **agents**: A value that the answer says it does not have is reported as missing
+
 - **agents**: The place of a value is no item of its own that could be missing
 
 - **axiom**: A condition after "from", "at" or "for" is read and not taken into the equation
@@ -21,6 +23,8 @@
 - **verify**: The condition for a fixed point is not checked with the end of the run
 
 - **web**: Axis numbers of a finding can be read in the dark, and check names are not covered
+
+- **writer**: A named system takes the equation, the constants and the start of the question
 
 ## v1.8.0 (2026-12-31)
 
