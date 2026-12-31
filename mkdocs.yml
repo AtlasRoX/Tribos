@@ -6,16 +6,18 @@ repo_url: https://github.com/AtlasRoX/Tribos
 
 theme:
   name: material
+  custom_dir: website/docs-theme
+  font: false
   palette:
     - scheme: slate
-      primary: indigo
-      accent: cyan
+      primary: custom
+      accent: custom
       toggle:
         icon: material/brightness-4
         name: Switch to light mode
     - scheme: default
-      primary: indigo
-      accent: cyan
+      primary: custom
+      accent: custom
       toggle:
         icon: material/brightness-7
         name: Switch to dark mode
@@ -62,6 +64,12 @@ markdown_extensions:
   - attr_list
   - md_in_html
   - tables
+
+extra:
+  homepage: https://atlasrox.github.io/Tribos/
+
+extra_css:
+  - stylesheets/tribos.css
 
 extra_javascript:
   - javascripts/mathjax.js

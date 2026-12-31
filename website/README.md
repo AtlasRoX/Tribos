@@ -32,6 +32,7 @@ partial or placeholder or a formula KaTeX cannot read.
 | `src/world.js` | The scenes, drawn live on canvases with the code of the launch film. They run only while they can be seen, and stand still with `prefers-reduced-motion` |
 | `src/unreleased.md` | Changes not yet released, in the format of `CHANGELOG.md` |
 | `src/assets/` | Logos, icons, fonts, a silent part of the film (`film-loop.mp4`), and the answers for wide screens (`answer-*.webp`) |
+| `docs-theme/`, [`docs/stylesheets/tribos.css`](../docs/stylesheets/tribos.css) | The look of the documentation (MkDocs Material). It takes the fonts and `world.js` from the homepage beside it, so a preview with `mkdocs serve` alone shows a plain sky and the fonts of the system |
 
 ## What the build does
 

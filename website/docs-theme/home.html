@@ -1,0 +1,21 @@
+{% extends "main.html" %}
+{# The start page of the documentation: the shore of the website (world.js, which lies beside the homepage), then the page itself. #}
+{% block tabs %}{% endblock %}
+{% block content %}{{ page.content }}{% endblock %}
+{% block hero %}
+{% include "partials/tabs.html" %}
+<section class="opening">
+  <canvas class="scene" data-shore aria-hidden="true"></canvas>
+  <div class="words">
+    <h1>Read the<br>whole road.</h1>
+    <p>How Tribos plans, calculates and checks: the engines, the settings, and the way to run and extend it.</p>
+    <a class="brick ink" href="{{ 'agentic/' | url }}">Start with the architecture</a>
+    <a class="brick" href="{{ 'developer/' | url }}">Set up the source code</a>
+  </div>
+  <canvas class="shoreline" data-shoreline aria-hidden="true"></canvas>
+</section>
+{% endblock %}
+{% block scripts %}
+  {{ super() }}
+  <script src="{{ '../assets/world.js' | url }}" defer></script>
+{% endblock %}
