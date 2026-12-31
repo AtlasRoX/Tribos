@@ -24,7 +24,11 @@
   // ---------------------------------------------------------------- the header stands on the sky, then on the night
   var header = document.querySelector("[data-header]");
   if (header) {
-    var edge = function () { header.classList.toggle("solid", window.scrollY > 24); };
+    var opening = document.querySelector("[data-hero-root]");
+    var edge = function () {
+      var room = opening ? opening.offsetHeight - opening.firstElementChild.offsetHeight : 0; // it stands still for so long
+      header.classList.toggle("solid", window.scrollY > room + 24);
+    };
     window.addEventListener("scroll", edge, { passive: true });
     edge();
   }

@@ -144,14 +144,6 @@ function piece(g, i, x, y, s, rot, t, { ink = 0, col = C.white, p = 1, depth = 0
     g.restore(); }
   g.restore();
 }
-function causeway(g, t, { vx = 1272, vy = 742, ox = -640, hw = 350, dh = 345, sc = t * .55 } = {}) {                            // a paved road to the horizon; then a light runs all the way back along it
-  const P = (u, z) => [vx + (ox + u * hw) / z, vy + dh / z], far = lerp(H + 10, vy + 5, E.io(seg(t, .12, 1.35))), back = lerp(vy - 20, H + 100, E.in(seg(t, 1.75, 1.0)) * .55 + .45 * seg(t, 1.75, 1.0)), pal = PAVE.dayblue;
-  const poly = (p, c) => { g.fillStyle = c; g.beginPath(); p.forEach(q => g.lineTo(...q)); g.fill(); };
-  g.save(); g.beginPath(); g.rect(0, far, W, H - far); g.clip(); poly([P(-1.07, .9), P(1.07, .9), P(1.07, 80), P(-1.07, 80)], '#08304f');
-  for (let k = 70; k >= -2; k--) { const n = k + Math.floor(sc), z0 = .9 + (k - sc % 1) * .34, z1 = z0 + .34; if (z1 < .9) continue; const a = Math.max(.88, z0 + .02), b = z1 - .02, off = n % 2 ? .25 : 0;
-    for (let c = -1; c < 4; c++) { const u0 = Math.max(-1, -1 + (c + off * 2) * .5 + .018), u1 = Math.min(1, -1 + (c + 1 + off * 2) * .5 - .018); if (u1 <= u0) continue; const y = P(0, (a + b) / 2)[1], hit = t > 1.75 ? Math.exp(-(((y - back) / (14 + (y - vy) * .22)) ** 2)) : 0, h = hash2(n, c); poly([P(u0, a), P(u1, a), P(u1, b), P(u0, b)], mix(h < .3 ? mix(pal[1], pal[2], .5) : h > .72 ? mix(pal[1], pal[0], .5) : pal[1], '#e9fff6', hit)); } }
-  g.restore();
-}
 // One land for each scene: a small canvas of its own that the browser enlarges. Sky, hills and cliffs are drawn once. After that
 // only the lake and the grass change, ten times a second, and the lake repeats itself after five seconds.
 function makeLand({ cam = 0, chasm = null, horizon = 176, sunx = 318, suny = 118, ground = 200 } = {}) {
@@ -202,7 +194,7 @@ const SKY = '#6d95ab';
  *  On a narrow box at least `need` units stay visible: the scene then stands at the bottom, and the sky goes on above it.
  *  `paint` gets the time, the time since the last picture, and the view: its scale and the highest scene line that can be seen. */
 function stage(cv, { focus, need, paint, land }) {
-  const g = cv.getContext('2d'), ground = document.createElement('div'), view = { scale: 1, unit: 1, top: 0, id: 0 }; ground.className = 'ground'; ground.append(land.cv); cv.before(ground);
+  const g = cv.getContext('2d'), ground = document.createElement('div'), view = { scale: 1, unit: 1, top: 0, id: 0, at: (a, b) => `${x + a * view.unit}px ${y + b * view.unit}px` }; ground.className = 'ground'; ground.append(land.cv); cv.before(ground);
   let seen = false, t0 = null, before = 0, w = 0, h = 0, k = 1, best = 1.5, slow = 0, x = 0, y = 0;
   const place = () => { const s = view.unit, nx = clamp(w / 2 - focus() * s, w - W * s, 0); y = h - H * s; if (nx !== x || !land.cv.style.width) { x = nx; } land.cv.style.width = W * s + 'px'; land.cv.style.height = H * s + 'px'; land.cv.style.transform = `translate(${x}px, ${y}px)`; };
   const fit = () => {
@@ -235,30 +227,82 @@ function emblem(g, t, x, y, s) {
 }
 /** Birds, but none behind the words on the left of a wide page. */
 function flock(g, t, n, y0, yr, from) { g.save(); if (innerWidth >= 900) { g.beginPath(); g.rect(from, 0, W, H); g.clip(); } birds(g, t, n, C.ink, y0, yr); g.restore(); }
-const roadTime = t => t < 1.75 ? t : 1.75 + ((t - 1.75) % 9);      // laid once; then a light runs back along it every nine seconds
-const ROAD = { vx: 1408, vy: 742, ox: -560, hw: 330, dh: 345 };
-
-/** The road to the horizon. Its stones are drawn once and kept; each picture adds only the light that runs along them. */
+/** The road to the horizon, laid from stones. `u` runs across it from -1 to 1, `z` is the distance. */
+const ROAD = { vx: 1408, vy: 742, ox: -560, hw: 345, dh: 345 }, on = (u, z) => [ROAD.vx + (ROAD.ox + u * ROAD.hw) / z, ROAD.vy + ROAD.dh / z];
+const quad = (g, p, c) => { g.fillStyle = c; g.beginPath(); for (const q of p) g.lineTo(q[0], q[1]); g.fill(); };
+const ROWS = Array.from({ length: 72 }, (_, k) => { const z = .9 + k * .34, a = z + .02, b = z + .32, off = k % 2 ? .25 : 0, list = []; for (let c = -1; c < 4; c++) { const l = Math.max(-1, -1 + (c + off * 2) * .5 + .018), r = Math.min(1, -1 + (c + 1 + off * 2) * .5 - .018); if (r > l) list.push({ l, r, h: hash2(k, c), open: r - l > .3 && hash2(k + 40, c * 3) < .2 }); } return { k, a, b, y: on(0, (a + b) / 2)[1], list }; });
+const STONE = PAVE.dayblue, stoneBlue = h => h < .3 ? mix(STONE[1], STONE[2], .5) : h > .72 ? mix(STONE[1], STONE[0], .5) : STONE[1];
+/** The body of the road: its flank towards the eye, with piers that stand in the water, and the dark bed under the stones. */
+function bed(g, near = .9, far = 80) {
+  for (let k = 26; k >= 0; k--) { const a = 1.05 + k * .9, b = a + .3; if (a < near || a > far) continue; const p = on(1.06, a), q = on(1.06, b); quad(g, [[p[0], p[1] + 30 / a], [q[0], q[1] + 30 / b], [q[0], q[1] + 150 / b], [p[0], p[1] + 150 / a]], '#0a2a42'); quad(g, [[p[0] - 46 / a, p[1] + 30 / a], p, [p[0], p[1] + 150 / a], [p[0] - 46 / a, p[1] + 150 / a]], '#123f5e'); }
+  const p = on(1.06, near), q = on(1.06, far); quad(g, [p, q, [q[0], q[1] + 44 / far], [p[0], p[1] + 44 / near]], '#0d3552'); quad(g, [p, q, [q[0], q[1] + 9 / far], [p[0], p[1] + 9 / near]], '#5fa6de');
+  quad(g, [on(-1.06, near), on(1.06, near), on(1.06, far), on(-1.06, far)], '#08304f');
+}
+/** One stone. `kind`: 0 as laid, 1 walked on and checked, or left open where nothing could be checked. */
+function stone(g, row, s, kind, dy = 0) {
+  const { a, b } = row, { l, r, h } = s, at = (u, v) => { const p = on(lerp(l, r, u), lerp(a, b, v)); p[1] += dy; return p; }, face = kind ? (s.open ? (h > .5 ? '#f0b45b' : '#e5a544') : h < .3 ? '#2fae86' : h > .72 ? '#5fd9b0' : '#43c499') : stoneBlue(h);
+  quad(g, [at(0, 0), at(1, 0), at(1, 1), at(0, 1)], face); if (a > 7) return;
+  quad(g, [at(0, .88), at(1, .88), at(1, 1), at(0, 1)], mix(face, '#ffffff', .28));
+  if (!kind || r - l < .3) return;
+  g.lineCap = g.lineJoin = 'round'; g.lineWidth = 12 / a; g.strokeStyle = s.open ? '#6b3a00' : '#f4f9fc'; g.beginPath();
+  if (s.open) { g.setLineDash([16 / a, 17 / a]); for (let i = 0; i <= 20; i++) g.lineTo(...at(.5 + .17 * Math.cos(i * .314), .46 + .27 * Math.sin(i * .314))); } else for (const [u, v] of [[.36, .46], [.46, .24], [.66, .7]]) g.lineTo(...at(u, v));
+  g.stroke(); g.setLineDash([]);
+}
+/** The road as it lies, twice: blue, and as it looks once he has walked it. Both are drawn once and kept. */
 function makeRoad() {
-  let kept = null, id = -1;
-  return (g, t, view) => {
-    if (id !== view.id) { id = view.id; kept = canvas(Math.ceil(W * view.scale), Math.ceil((H - ROAD.vy) * view.scale)); const q = kept.getContext('2d'); q.scale(view.scale, view.scale); q.translate(0, -ROAD.vy); causeway(q, 1.7, { ...ROAD, sc: 0 }); }
-    const far = lerp(H + 10, ROAD.vy + 5, E.io(seg(t, .12, 1.35))); g.save(); g.beginPath(); g.rect(0, far, W, H - far); g.clip(); g.drawImage(kept, 0, ROAD.vy, W, kept.height / view.scale); g.restore();
-    if (t <= 1.75) return;
-    const u = seg(t, 1.75, 1.6), back = lerp(ROAD.vy - 20, H + 100, E.in(u) * .55 + .45 * u), P = (a, z) => [ROAD.vx + (ROAD.ox + a * ROAD.hw) / z, ROAD.vy + ROAD.dh / z]; if (u >= 1) return;
-    for (let k = 0; k <= 70; k++) { const z0 = .9 + k * .34, a = Math.max(.88, z0 + .02), b = z0 + .32, y = P(0, (a + b) / 2)[1], hit = Math.exp(-(((y - back) / (14 + (y - ROAD.vy) * .22)) ** 2)); if (hit < .03) continue;
-      g.globalAlpha = hit * .8; g.fillStyle = '#e9fff6'; const off = k % 2 ? .25 : 0; for (let c = -1; c < 4; c++) { const l = Math.max(-1, -1 + (c + off * 2) * .5 + .018), r = Math.min(1, -1 + (c + 1 + off * 2) * .5 - .018); if (r <= l) continue; g.beginPath(); for (const q of [P(l, a), P(r, a), P(r, b), P(l, b)]) g.lineTo(...q); g.fill(); } }
-    g.globalAlpha = 1;
+  let id = -1, kept = [];
+  const keep = view => { id = view.id; kept = [0, 1].map(kind => { const c = canvas(Math.ceil(W * view.scale), Math.ceil((H - ROAD.vy) * view.scale)), q = c.getContext('2d'); q.scale(view.scale, view.scale); q.translate(0, -ROAD.vy); bed(q); for (let i = ROWS.length - 1; i >= 0; i--) for (const s of ROWS[i].list) stone(q, ROWS[i], s, kind); return c; }); };
+  const show = (g, c, y0, y1, view) => { if (y1 <= y0) return; g.save(); g.beginPath(); g.rect(0, y0, W, y1 - y0); g.clip(); g.drawImage(c, 0, ROAD.vy, W, c.height / view.scale); g.restore(); };
+  return (g, t, view, feet, wave) => {
+    if (id !== view.id) keep(view);
+    if (t < LAID) {                                                   // the stones fall into place, from the eye to the horizon
+      const front = lerp(.9, 80, seg(t, .1, 1.5) ** 3); bed(g, .9, Math.max(1, front));
+      for (let i = ROWS.length - 1; i >= 0; i--) { const row = ROWS[i]; row.list.forEach((s, c) => { const u = t - .15 - Math.min(i, 34) * .036 - s.h * .14; if (u <= 0) return; const p = spring(u, 2.3, .55); g.globalAlpha = clamp(u * 7); stone(g, row, s, 0, -(1 - p) * 330 / Math.sqrt(row.a));
+        const w = u - .13; if (i < 12 && w > 0 && w < .55 && (c === 0 || c === row.list.length - 1)) for (let n = 0; n < 7; n++) { const e = on(c ? 1.06 : -1.06, row.a), x = e[0] + (c ? 1 : -1) * (hash2(i, n) * 260 * w + 6) / row.a ** .5, y = e[1] + (20 - 420 * hash2(n, i) * w + 900 * w * w) / row.a ** .5, z = Math.max(3, 9 / row.a ** .5); g.fillStyle = n % 3 ? '#9fd0f2' : '#f4f9fc'; g.globalAlpha = 1 - w / .55; g.fillRect(x, y, z, z); }
+        g.globalAlpha = 1; }); }
+      return;
+    }
+    show(g, kept[0], ROAD.vy, feet, view); show(g, kept[1], feet, H, view);
+    if (wave > 0) for (const row of ROWS) { const hit = Math.exp(-((Math.log(row.a / wave) / .17) ** 2)); if (hit < .04) continue; g.globalAlpha = hit * .85; for (const s of row.list) quad(g, [on(s.l, row.a), on(s.r, row.a), on(s.r, row.b), on(s.l, row.b)], '#fff6dc'); g.globalAlpha = 1; }
   };
 }
+const LAID = 2.5, LAMPS = [1.42, 2.05, 3, 4.4, 6.6, 10, 15];
+/** A lantern at the edge of the road. `lit` grows from 0 to 1 when the light of the staff has reached it. */
+function lantern(g, side, z, up, lit, t) {
+  const [x, y] = on(side * 1.03, z), q = 1 / z, top = y - 236 * q * up; if (up <= 0) return; const box = (a, b, w, h, c) => { g.fillStyle = c; g.fillRect(x + a * q, top + b * q, w * q, h * q); };
+  if (side > 0 && lit > 0) for (let i = 0; i < 9; i++) { const w = (30 - i * 2 + 12 * Math.sin(t * 3 + i * 1.7 + z)) * q; g.globalAlpha = lit * (.75 - i * .07); g.fillStyle = '#f6d58a'; g.fillRect(x + (34 + 5 * Math.sin(t * 2 + i)) * q - w / 2, y + (62 + i * 17) * q, w, 7 * q); } g.globalAlpha = 1;
+  box(-6, 40, 12, 196 * up, C.ink); box(-15, 226 * up, 30, 14, C.ink); const s = 1 + .22 * Math.sin(Math.PI * clamp(lit)) ; box(-24 * s, 2, 48 * s, 58 * s, C.ink); box(-15 * s, 11, 30 * s, 40 * s, lit > .5 ? '#ffe3a0' : '#3c6178'); if (lit > .5) box(-7, 20 + Math.round(Math.sin(t * 7 + z * 5)) * 2, 14, 24, '#fffaea'); box(-32, -8, 64, 12, C.ink); box(-13, -20, 26, 13, C.ink);
+}
+/** The long end of the scarf in the wind. */
+function scarfEnd(g, x, y, u, t, wind) {
+  for (let i = 0; i < 19; i++) { const f = i / 18, a = -5 - i * (.72 + .3 * wind), b = -32 + i * lerp(.62, .12, wind) + Math.sin(t * lerp(4, 9, wind) - i * .5) * (.2 + f * 2.6), n = i > 15 ? 2 : i > 8 ? 3 : 4; for (let j = 0; j < n; j++) { g.fillStyle = j === n - 1 ? '#c78a30' : '#f0b45b'; g.fillRect(Math.round(x / u + a) * u, Math.round(y / u + b + j) * u, u + .6, u + .6); } }
+}
 
+/** He enters, strikes the road with his staff, and light runs to the horizon. The scroll position then takes him all the way along it:
+ *  behind him the stones are checked, or left open where nothing could be checked. */
 function hero(cv) {
-  const paveRoad = makeRoad(); let go = 0, wasX = 0, pace = 0;                 // he walks on, and the mark drifts, while the page scrolls
+  const root = cv.closest('[data-hero-root]'), hold = cv.parentElement, words = [...root.querySelectorAll('[data-say]')], pave = makeRoad(), START = 3.15; let go = 0, was = 0, pace = 0, ph = 0, struck = START, said = 0, ended = -9;
+  let now = 0; hold.addEventListener('click', e => { if (!still && !e.target.closest('a, button') && now > START + 1) struck = now + .34; });
+  const ground = () => cv.previousElementSibling;
   stage(cv, { land: makeLand({ cam: 420, sunx: 352, suny: 116 }), focus: () => innerWidth < 900 ? 1400 : 960, need: 1040, paint: (g, t, dt, view) => {
-    const phone = innerWidth < 900; flock(g, t + 74, 9, 60, 300, 980); paveRoad(g, roadTime(t), view);
-    // The mark stands between the menu and the water, whatever the shape of the window.
-    const up = view.top + 96 / view.unit, room = 716 - up, s = phone ? 1.28 : clamp(room / 432, .5, 1.28); go = lerp(go, still ? 0 : clamp(scrollY / innerHeight), 1 - Math.exp(-dt * 9)); emblem(g, t, 1408, (phone ? 420 : up + 240 * s + (room - 432 * s) / 2) + go * 60, s);
-    const w = seg(t, .2, 5), x = lerp(phone ? 860 : -80, phone ? 1080 : 640, E.sine(w)) + go * (phone ? 260 : 620), v = Math.abs(x - wasX) / Math.max(dt, .001); wasX = x; pace = lerp(pace, v > 12 ? 1 : 0, 1 - Math.exp(-dt * 12)); traveller(g, x, 1036, x / 12, { u: 5, scarf: '#f0b45b', moving: still ? 0 : pace });
+    now = t; const phone = innerWidth < 900, pinned = root.offsetHeight > hold.offsetHeight + 9, span = pinned ? root.offsetHeight - innerHeight : innerHeight * .8, aim = still ? 0 : clamp((scrollY - root.offsetTop) / span);
+    go = Math.abs(aim - go) < .0004 ? aim : lerp(go, aim, 1 - Math.exp(-dt * 7)); const say = pinned && go > .5 ? 1 : 0; if (say !== said) { said = say; words.forEach((el, i) => el.toggleAttribute('data-off', i !== say)); }
+    // The eye follows him a little. Both layers grow round the point where the road ends.
+    const zoom = 1 + .13 * E.sine(go); for (const el of [cv, ground()]) { el.style.transformOrigin = view.at(ROAD.vx, ROAD.vy); el.style.transform = zoom > 1.0005 ? `scale(${zoom.toFixed(4)})` : ''; }
+    flock(g, t + 74, 9, 60, 300, 980);
+    const home = phone ? 1.5 : 1.19, enter = still ? 1 : E.cub(seg(t, 1.35, 1.5)), way = clamp((go - .03) / .87), z = lerp(home * .66, home, enter) * Math.pow(9.5 / home, way), hop = seg(t, struck - .34, .34), [x, y0] = on(0, z), size = 6.2 * 1.19 / z, y = y0 - Math.sin(Math.PI * hop) * 15 * size * (hop < 1 ? 1 : 0);
+    const step = Math.abs(Math.log(z / (was || z))); was = z; pace = lerp(pace, step > .0006 ? 1 : 0, 1 - Math.exp(-dt * 12)); ph += step * 15;
+    const since = t - struck, turn = since > 9 ? since % 9 : since, wave = since > 0 && turn < 1.5 ? 1.1 * Math.exp(turn / 1.4 * 3.4) : 0;
+    pave(g, still ? 99 : t, view, way > .004 ? y0 + 6 / z : H, wave);
+    const lamps = far => { for (let i = LAMPS.length - 1; i >= 0; i--) { const d = LAMPS[i]; if (d > z !== far) continue; const lit = still ? 1 : seg(t, START + Math.log(d / 1.1) / 3.4 * 1.4, .3), up = still ? 1 : spring(t - .9 - i * .13, 1.9, .6); for (const m of [-1, 1]) lantern(g, m, d, up, lit, t); } };
+    lamps(true);
+    // The mark stands between the menu and the water, whatever the shape of the window. It answers when the light arrives, and when he does.
+    if (way >= 1 && ended < 0) ended = t; if (way < .97) ended = -9; const beat = b => b > 0 ? .11 * Math.exp(-4 * b) * Math.sin(b * 13) : 0, top = ROAD.vy + (view.top + 96 / view.unit - ROAD.vy) / zoom, room = 716 - top, s = phone ? 1.28 : clamp(room / 432, .4, 1.28), k = s * (1 + beat(t - struck - 1.25) + beat(ended > 0 ? t - ended : 0));
+    emblem(g, t, 1408, phone ? 420 : top + 240 * s + (room - 432 * s) / 2, k);
+    if (since > 0 && since < .8) for (const [d, c] of [[0, '#fffaea'], [.12, '#f0b45b']]) { const p = seg(since, d, .65); if (p <= 0 || p >= 1) continue; const r = E.out(p) * 1.15; g.globalAlpha = 1 - p; g.strokeStyle = c; g.lineWidth = 16 * (1 - p) / z; g.beginPath(); for (let i = 0; i <= 40; i++) g.lineTo(...on(.12 + Math.cos(i * .1571) * r, Math.max(.5, z + Math.sin(i * .1571) * r * .42))); g.stroke(); g.globalAlpha = 1; }
+    if (since > 0 && since < .7) for (let i = 0; i < 16; i++) { const a = hash(i) * 6.28, v = 60 + hash(i + 30) * 150; g.globalAlpha = 1 - since / .7; g.fillStyle = i % 3 ? '#f0b45b' : '#fffaea'; g.fillRect(x + (60 + Math.cos(a) * v * since * 2) / z, y0 + (-Math.abs(Math.sin(a)) * v * 4 * since + 620 * since * since) / z, 9 / z, 9 / z); } g.globalAlpha = 1;
+    if (enter > 0) { if (pace > .3) for (let i = 0; i < 5; i++) { const f = (ph * .32 + i / 5) % 1; g.globalAlpha = (1 - f) * .5 * pace; g.fillStyle = '#dcebf5'; g.fillRect(x - (30 + f * 110) / z, y0 - (4 + f * 40 * hash(i)) / z, 9 / z, 9 / z); } g.globalAlpha = 1; scarfEnd(g, x, y, size, t, .35 + .65 * Math.max(pace, hop < 1 && hop > 0 ? 1 : 0)); traveller(g, x, y, ph, { u: size, scarf: '#f0b45b', moving: still ? 0 : pace }); }
+    lamps(false);
   } });
 }
 

@@ -19,7 +19,7 @@ python -m http.server 8080 --directory website/dist
 ```
 
 There is no watch mode and no separate test suite: run the build again after a change. The build stops on an unknown
-partial or placeholder, a formula KaTeX cannot read, or benchmark figures that disagree with the page.
+partial or placeholder or a formula KaTeX cannot read.
 
 ## Where things are
 
@@ -30,7 +30,6 @@ partial or placeholder, a formula KaTeX cannot read, or benchmark figures that d
 | `src/partials/` | Shared parts (head, navigation, footer) and the larger sections of the homepage |
 | `src/styles.css`, `src/site.js` | Styles, and the small script for tabs, menu, copy buttons and the film |
 | `src/world.js` | The scenes, drawn live on canvases with the code of the launch film. They run only while they can be seen, and stand still with `prefers-reduced-motion` |
-| `src/benchmarks.json` | The figures of the benchmark table |
 | `src/unreleased.md` | Changes not yet released, in the format of `CHANGELOG.md` |
 | `src/assets/` | Logos, icons, fonts, a silent part of the film (`film-loop.mp4`), and the answers for wide screens (`answer-*.webp`) |
 
@@ -54,15 +53,12 @@ and the MkDocs documentation under `/docs/`. It runs on a push to `main` that ch
 
 ## Content rules
 
-- Benchmark figures come only from `src/benchmarks.json`, whose `_about` field names the runs and the record behind them.
-  The summary tiles are written by hand in `src/index.html`, and the build fails if they disagree with it. Never show
-  GPQA question text.
 - Every claim matches the README and the code; the version in the footer comes from `CHANGELOG.md`.
 - No model and no model vendor is named on the site ("the same language model"). `build.mjs` (`REDACT`) strips such names
   from older changelog lines.
 - The app screenshots come from `docs/assets/readme/`, so that the site and the README show the same answers. Their list is
   `ANSWERS` in `build.mjs`. `answer-*.webp` are cut from the same pictures: text on the left, figure on the right, one size.
-- In a wide window the answers, the engines and the 41 methods stand still while the scroll position turns their pages
+- In a wide window the opening, the answers, the engines and the 41 methods stand still while the scroll position turns their pages
   (`data-scrub`, `--n` pages). On phones, in low windows and with reduced motion they are ordinary parts with buttons.
 - The page loads nothing from other sites. The film excerpt has no sound; the whole film is a link to YouTube.
 - Colours keep the meaning that they have in [docs/design/README.md](../docs/design/README.md): green is only for what was

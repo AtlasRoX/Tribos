@@ -94,6 +94,16 @@
   .plate { overflow: hidden; background: #0c161e; box-shadow: 0 0 0 2px var(--color-rule); }
   .scenario:not([hidden]) { animation: appear 0.5s cubic-bezier(0.16, 1, 0.3, 1); }
 
+  /* The opening: the traveller walks the road while the page scrolls. It stands still where the window can hold all of it. */
+  .say { display: grid; }
+  .say > * { grid-area: 1 / 1; transition: opacity 0.45s ease 0.12s, transform 0.7s cubic-bezier(0.16, 1, 0.3, 1) 0.12s, visibility 0s; }
+  .say > [data-off] { opacity: 0; visibility: hidden; transform: translateY(26px); transition: opacity 0.2s ease, transform 0.2s ease, visibility 0s 0.2s; }
+  .opening .hold { overflow: hidden; }
+  @media (min-width: 900px) and (min-height: 600px) and (prefers-reduced-motion: no-preference) {
+    .js .opening { height: 260vh; }
+    .js .opening .hold { position: sticky; top: 0; height: 100vh; min-height: 0; }
+  }
+
   /* The crossing: the page scrolls, the scene stays. */
   .crossing { height: 620vh; }
   .crossing .hold { position: sticky; top: 0; height: 100vh; height: 100svh; overflow: hidden; }

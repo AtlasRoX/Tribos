@@ -188,65 +188,6 @@ const states = STATES.map(([id, name, text]) =>
   `        <div><dt class="flex items-center gap-3 text-xl font-medium text-white"><img src="assets/state-${id}-dark.svg" width="64" height="32" alt="">${name}</dt><dd class="mt-1">${text}</dd></div>`).join("\n");
 
 // ---------------------------------------------------------------------------------------------------------------
-// Benchmarks
-// ---------------------------------------------------------------------------------------------------------------
-
-// Amber and blue stay apart for colour-blind readers, and both stand out from the sheet.
-const BASE_COLOUR = "#f0b45b";
-const TRIBOS_COLOUR = "#6fb4ec";
-const SURFACE = "#101e2a";
-const AXIS_MIN = 80;
-
-const pct = (k, n) => (100 * k) / n;
-const fmt = (v) => (Math.abs(v - Math.round(v)) < 0.05 ? `${Math.round(v)}%` : `${v.toFixed(1)}%`);
-const axis = (v) => Math.max(0, Math.min(100, ((v - AXIS_MIN) / (100 - AXIS_MIN)) * 100));
-
-function benchmarkRow(name, what, n, base, tribos, total = false) {
-  const b = pct(base, n);
-  const t = pct(tribos, n);
-  // The difference of the values as shown (97.5% - 94.5% reads +3.0, not the unrounded +2.9).
-  const delta = Math.round(t * 10) / 10 - Math.round(b * 10) / 10;
-  const deltaHtml = Math.abs(delta) >= 0.05
-    ? `<span class="ml-1.5 text-sm ${delta > 0 ? "text-checked" : "text-wrong"}">${delta > 0 ? "+" : "−"}${Math.abs(delta).toFixed(1)}</span>`
-    : "";
-  const [lo, hi] = [Math.min(axis(b), axis(t)), Math.max(axis(b), axis(t))];
-  const label = `${name}: same model alone ${fmt(b)} (${base} of ${n}), Tribos ${fmt(t)} (${tribos} of ${n})`;
-  const grid = [25, 50, 75].map((x) => `<span class="absolute inset-y-0 w-px bg-rule" style="left:${x}%"></span>`).join("");
-  const ring = `box-shadow:0 0 0 2px ${SURFACE}`;
-  const dot = (v, colour, who, k) =>
-    `<span class="absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full" style="left:${axis(v)}%;background:${colour};${ring}" title="${who}: ${fmt(v)} (${k} of ${n})"></span>`;
-  // A tie is one split dot, so neither system's mark hides under the other's.
-  const dots = base === tribos
-    ? `<span class="absolute top-1/2 size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full" style="left:${axis(t)}%;background:linear-gradient(90deg, ${BASE_COLOUR} 50%, ${TRIBOS_COLOUR} 50%);${ring}" title="Both: ${fmt(t)} (${tribos} of ${n})"></span>`
-    : dot(b, BASE_COLOUR, "Same model, alone", base) + dot(t, TRIBOS_COLOUR, "Tribos", tribos);
-  return `          <tr class="${total ? "bg-field text-white" : ""}">
-            <th scope="row" class="px-5 py-4 font-normal sm:px-6"><span class="block ${total ? "font-bold" : "font-medium"} text-white">${escapeHtml(name)}</span><span class="block text-sm text-muted">${escapeHtml(what)}</span></th>
-            <td class="hidden px-3 py-4 text-right text-muted sm:table-cell">${n}</td>
-            <td class="px-3 py-4 text-right tabular-nums">${fmt(b)}</td>
-            <td class="py-4 pr-5 pl-3 text-right tabular-nums whitespace-nowrap sm:pr-3 ${total ? "font-bold" : "font-medium"}">${fmt(t)}${deltaHtml}</td>
-            <td class="hidden py-4 pr-8 pl-8 md:table-cell">
-              <span class="relative block h-6" role="img" aria-label="${escapeHtml(label)}">${grid}
-                <span class="absolute top-1/2 h-0.5 -translate-y-1/2 rounded-full bg-muted" style="left:${lo}%;width:${hi - lo}%"></span>
-                ${dots}
-              </span>
-            </td>
-          </tr>`;
-}
-
-function renderBenchmarks(data, page) {
-  const rows = data.suites.map((s) => benchmarkRow(s.name, s.what, s.n, s.base, s.tribos));
-  const n = data.suites.reduce((a, s) => a + s.n, 0);
-  const base = data.suites.reduce((a, s) => a + s.base, 0);
-  const tribos = data.suites.reduce((a, s) => a + s.tribos, 0);
-  rows.push(benchmarkRow("All five", "paired, same problems for both", n, base, tribos, true));
-  // The summary tiles are written in index.html: they must agree with the data.
-  for (const expected of [`${tribos} of ${n}`, `${base} of ${n}`, fmt(pct(tribos, n)), fmt(pct(base, n)), `p = ${data.mcnemar_p}`]) {
-    if (!page.includes(expected)) throw new Error(`benchmark tiles disagree with benchmarks.json: "${expected}" not on the page`);
-  }
-  return rows.join("\n");
-}
-
-// ---------------------------------------------------------------------------------------------------------------
 // Pages
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -342,10 +283,6 @@ async function main() {
         answer_panels: answerPanels,
         states,
         changelog_teaser: renderTeaser(releases, version),
-        benchmark_rows: renderBenchmarks(
-          JSON.parse(fs.readFileSync(path.join(src, "benchmarks.json"), "utf8")),
-          fs.readFileSync(path.join(src, "index.html"), "utf8"),
-        ),
       },
     },
     {
