@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 40" width="240" height="40" role="img" aria-labelledby="t d">
+<title id="t">Working</title>
+<desc id="d">A dot goes along a path.</desc>
+<style>
+  @keyframes go92{0%{stroke-dashoffset:0;opacity:0}4%{opacity:1}88%{opacity:1}92%,100%{stroke-dashoffset:-100;opacity:0}}
+  @media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<path d="M8 20C48 20 48 8 80 8S112 32 144 32S192 20 232 20" fill="none" stroke="#afc0cc" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="232" cy="20" r="5" fill="#f3f6f8" stroke="#0a4c86" stroke-width="3"/>
+<path d="M8 20C48 20 48 8 80 8S112 32 144 32S192 20 232 20" fill="none" stroke="#0a4c86" stroke-width="11" stroke-linecap="round" pathLength="100" stroke-dasharray="0.01 200" opacity="0" style="animation:go92 2.8s linear 0s infinite"/>
+</svg>

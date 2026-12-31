@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 32" width="120" height="32" role="img" aria-labelledby="t d">
+<title id="t">Sourced</title>
+<desc id="d">A dashed line that starts at a post: taken from a cited source.</desc>
+<path d="M4 3V29" fill="none" stroke="#f0b45b" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M18 16h9.4M38.4 16h9.4M58.8 16h9.4M79.2 16h9.4M99.6 16h9.4" fill="none" stroke="#f0b45b" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
