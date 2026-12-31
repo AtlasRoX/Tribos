@@ -18,7 +18,7 @@ problem. Tribos plans the work and runs real tools: computer algebra, equation s
 constants, the literature and the Lean 4 proof checker. The answer shows its formulas, and says **which claims were
 checked, and how**.
 
-**Watch the [launch film on YouTube](https://youtu.be/Rz-IhVKA4a4).**
+**See the [website](https://atlasrox.github.io/Tribos/), or watch the [launch film on YouTube](https://youtu.be/Rz-IhVKA4a4).**
 
 The name is Greek. A *τρίβος* is a path worn by many feet, and also diligent inquiry. In the pictures on this page a line
 stands for a claim, and its form shows how often that way was walked. The
