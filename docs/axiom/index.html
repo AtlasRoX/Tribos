@@ -79,7 +79,7 @@
     <div data-md-component="skip">
       
         
-        <a href="#axiom-symbolic-mathematics-computer-algebra-formal-verification-engine" class="md-skip">
+        <a href="#axiom-symbolic-mathematics-computer-algebra-engine" class="md-skip">
           Skip to content
         </a>
       
@@ -2200,15 +2200,16 @@
   
 
 
-<h1 id="axiom-symbolic-mathematics-computer-algebra-formal-verification-engine">Axiom — Symbolic Mathematics, Computer Algebra &amp; Formal Verification Engine</h1>
+<h1 id="axiom-symbolic-mathematics-computer-algebra-engine">Axiom — Symbolic Mathematics &amp; Computer Algebra Engine</h1>
 <blockquote>
 <p><strong>Tribos Symbolic Specialist</strong><br />
 <strong>Made by ChronoStrider Engineering</strong></p>
 </blockquote>
-<p><strong>Axiom</strong> is Tribos's exact computer algebra and formal verification engine. Powered by SymPy, mpmath arbitrary-precision arithmetic, and rigorous back-substitution solvers, Axiom computes closed-form solutions, evaluates calculus operations, performs symbolic linear algebra, verifies mathematical identities, and formats equations into canonical LaTeX.</p>
+<p><strong>Axiom</strong> is Tribos's computer algebra engine. It is built on SymPy and on the arbitrary-precision arithmetic of mpmath. It solves equations in closed form, does calculus and symbolic linear algebra, tests identities, and writes equations in LaTeX. Formal proofs are not made here: they are checked by Lean.</p>
 <hr />
 <h2 id="1-role-architectural-overview">1. Role &amp; Architectural Overview</h2>
-<p>Axiom provides infallible mathematical precision to Tribos, eliminating algebraic errors, hallucinated roots, and invalid analytical steps in scientific derivations.</p>
+<p>Axiom does the algebra, so the language model does not have to. It calculates with exact numbers and symbols, and does not round where an exact form exists. It puts each solution back into the equations and says separately whether the list of solutions is complete.</p>
+<p>This has limits. Axiom answers the equation it is given: if the model set up the wrong equation, the exact solution is still the wrong answer. SymPy can also fail to find a solution, or to simplify an expression. What Axiom could not check, it reports as not checked.</p>
 <pre class="mermaid"><code>flowchart TD
     DerivationRequest["Mathematical Expression / Equation System"] --&gt; AxiomEngine["Axiom Symbolic Engine"]
     AxiomEngine --&gt; CoreAlgebra["SymPy Core Algebra (Simplify, Factor, Expand)"]
@@ -2216,7 +2217,7 @@
     AxiomEngine --&gt; Calculus["Calculus Suite (Diff, Integral, Limit, Series, Sum)"]
     AxiomEngine --&gt; ODESolver["Symbolic ODE Solver (dsolve with Boundary Conditions)"]
     AxiomEngine --&gt; LinearAlgebra["Exact Linear Algebra (Eigenvalues, Jordan, Det, Inv)"]
-    AxiomEngine --&gt; IdentityChecker["Dual Symbolic &amp; Numerical Identity Prover"]
+    AxiomEngine --&gt; IdentityChecker["Symbolic &amp; Numerical Identity Test"]
 
     EquationSolvers &amp; ODESolver --&gt; BackSub["Automated Back-Substitution Verification"]
     Calculus --&gt; MpmathCheck["Arbitrary-Precision mpmath Quadrature Verification"]
@@ -2225,11 +2226,11 @@
     BackSub &amp; MpmathCheck &amp; RandomPoints --&gt; CanonicalOutput["Canonical SymPy AST + Formatted LaTeX"]</code></pre>
 <h3 id="key-capabilities">Key Capabilities</h3>
 <ol>
-<li><strong>Exact Symbolic Computer Algebra</strong>: Computes exact rational, radical, and transcendental simplifications without floating-point truncation or round-off error.</li>
-<li><strong>Analytical Equation &amp; System Solving</strong>: Solves linear, polynomial, and nonlinear systems over complex (<span class="arithmatex">\(\mathbb{C}\)</span>) or real (<span class="arithmatex">\(\mathbb{R}\)</span>) domains, with automatic verification by back-substituting solutions into original equations.</li>
+<li><strong>Exact Symbolic Computer Algebra</strong>: Computes exact rational, radical, and transcendental simplifications without floating-point round-off. Numbers that enter as measured decimals stay as inexact as they were.</li>
+<li><strong>Analytical Equation &amp; System Solving</strong>: Solves linear, polynomial, and nonlinear systems over complex (<span class="arithmatex">\(\mathbb{C}\)</span>) or real (<span class="arithmatex">\(\mathbb{R}\)</span>) domains, and puts each solution back into the original equations. <code>verified</code> says whether that worked; <code>complete</code> says whether the list is known to hold every solution.</li>
 <li><strong>Analytical Calculus &amp; Differential Equations</strong>: Evaluates derivatives, definite/indefinite integrals, limits, Taylor/Laurent series expansions, and closed-form ODE solutions with initial/boundary conditions.</li>
 <li><strong>Exact Linear Algebra &amp; Spectral Analysis</strong>: Computes exact matrix determinants, inverses, eigenvalues with algebraic/geometric multiplicities, eigenvectors, and Jordan canonical forms.</li>
-<li><strong>Dual-Tier Identity Verification</strong>: Proves or refutes equivalence <span class="arithmatex">\(LHS \equiv RHS\)</span> by checking if <span class="arithmatex">\(\text{simplify}(LHS - RHS) = 0\)</span> symbolically and sampling random test points in <span class="arithmatex">\(\mathbb{C}\)</span> at high numerical precision via <code>mpmath</code>.</li>
+<li><strong>Identity Tests</strong>: Compares <span class="arithmatex">\(LHS\)</span> and <span class="arithmatex">\(RHS\)</span> in two ways and says which one decided. <code>symbolic</code>: the difference simplifies to 0. <code>refuted</code>: a point was found where the sides differ. <code>numerical</code>: both sides agree at the random points tried, which supports the identity but does not prove it. <code>inconclusive</code>: neither way gave an answer.</li>
 <li><strong>Canonical LaTeX Generation</strong>: Parses raw mathematical strings and outputs standardized LaTeX representations for frontend KaTeX rendering.</li>
 </ol>
 <hr />
@@ -2634,9 +2635,9 @@
 <hr />
 <h2 id="3-integration-with-tribos-reasoning-pipeline">3. Integration with Tribos Reasoning Pipeline</h2>
 <ul>
-<li><strong>Derivation Construction</strong>: When synthesizing responses to mathematical or physical questions, Axiom provides exact steps and intermediate symbolic reductions.</li>
-<li><strong>Reflexion Verification</strong>: The <code>TribosVerifier</code> passes all claimed equations through <code>axiom_verify_identity</code> and <code>axiom_solve</code> to ensure no false mathematical claims survive auditing.</li>
-<li><strong>Dimensional Coordination</strong>: Works in tandem with Physis to ensure that symbolic variables in differential equations maintain physical dimensional homogeneity.</li>
+<li><strong>Derivation Construction</strong>: When synthesizing responses to mathematical or physical questions, Axiom provides the symbolic results and the intermediate forms that the answer is written from.</li>
+<li><strong>Reflexion Verification</strong>: The <code>TribosVerifier</code> compares statements in the draft with the results of the tools, and tests the equations it can read. An equation that it cannot read, or that nothing calculated, is not confirmed by this step.</li>
+<li><strong>Dimensional Coordination</strong>: Physis checks the units of an equation when the units of its symbols are stated. Without stated units, no unit check is made.</li>
 </ul>
 <hr />
 <h2 id="4-concrete-usage-examples">4. Concrete Usage Examples</h2>

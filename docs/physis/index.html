@@ -2127,10 +2127,10 @@
 <p><strong>Tribos Reference Specialist</strong><br />
 <strong>Made by ChronoStrider Engineering</strong></p>
 </blockquote>
-<p><strong>Physis</strong> (<em>φύσις</em> — "nature, physical reality") is Tribos's authoritative scientific reference engine for physical constants, unit conversions, dimensional homogeneity verification, integer sequences, materials properties, and encyclopedic scientific concepts.</p>
+<p><strong>Physis</strong> (<em>φύσις</em> — "nature, physical reality") is Tribos's reference engine for physical constants, unit conversions, unit checks of equations, integer sequences, materials properties, and encyclopedic scientific concepts.</p>
 <hr />
 <h2 id="1-role-architectural-overview">1. Role &amp; Architectural Overview</h2>
-<p>Physis acts as the empirical grounding engine for Tribos, ensuring calculations and theoretical derivations are anchored in verified fundamental constants, correct physical dimensions, and established materials data.</p>
+<p>Physis looks values up, so that the language model does not quote them from memory. Constants come from CODATA with their uncertainties. A unit check finds equations whose sides cannot be equal; it cannot find a wrong factor without a unit, such as a missing ½.</p>
 <pre class="mermaid"><code>flowchart TD
     UserQuery["User Inquiries &amp; Derivations"] --&gt; PhysisEngine["Physis Reference Engine"]
     PhysisEngine --&gt; Constants["NIST CODATA 2022 (via SciPy)"]
@@ -2141,17 +2141,17 @@
     PhysisEngine --&gt; Wolfram["Wolfram|Alpha LLM API (Keyed)"]</code></pre>
 <h3 id="key-capabilities">Key Capabilities</h3>
 <ol>
-<li><strong>Exact Fundamental Physical Constants</strong>: Direct access to NIST CODATA 2022 constants (speed of light, Planck constant, gravitational constant, elementary charge, Rydberg constant, etc.) with physical units and standard uncertainties.</li>
-<li><strong>Dimensional Analysis &amp; Unit Conversions</strong>: Complete SI and non-SI conversion using Pint, including dimensional homogeneity checks of analytical equations (<span class="arithmatex">\([M^a L^b T^c I^d \Theta^e N^f J^g]\)</span>).</li>
+<li><strong>Physical Constants</strong>: NIST CODATA 2022 constants (speed of light, Planck constant, gravitational constant, elementary charge, Rydberg constant, etc.) with units and standard uncertainties. A few are exact by definition, such as the speed of light; the others are measured.</li>
+<li><strong>Dimensional Analysis &amp; Unit Conversions</strong>: Conversion between SI and other units with Pint, and dimensional homogeneity checks of analytical equations (<span class="arithmatex">\([M^a L^b T^c I^d \Theta^e N^f J^g]\)</span>).</li>
 <li><strong>Integer Sequences (OEIS)</strong>: Automated query of the On-Line Encyclopedia of Integer Sequences by A-number, term sequences, or combinatorial concepts.</li>
 <li><strong>Materials Science Properties</strong>: Electronic, structural, and mechanical properties via Materials Project API v2 (band gaps, crystal systems, density) backed by a 25-material curated engineering reference table.</li>
-<li><strong>Encyclopedic Grounding</strong>: Real-time retrieval of mathematical definitions, physical laws, and theorems from Wikipedia.</li>
-<li><strong>Computational Fact Checking</strong>: Optional Wolfram|Alpha querying when <code>TRIBOS_WOLFRAM_APPID</code> is configured.</li>
+<li><strong>Encyclopedic Grounding</strong>: Looks up definitions, laws and theorems on Wikipedia, as a starting point and not as proof.</li>
+<li><strong>Wolfram|Alpha</strong>: An optional second source, asked when <code>TRIBOS_WOLFRAM_APPID</code> is configured.</li>
 </ol>
 <hr />
 <h2 id="2-registered-tools-schemas">2. Registered Tools &amp; Schemas</h2>
 <h3 id="physis_constants"><code>physis_constants</code></h3>
-<p>Looks up exact NIST CODATA 2022 physical constants, symbols, units, and uncertainties.</p>
+<p>Looks up NIST CODATA 2022 physical constants, symbols, units, and uncertainties.</p>
 <ul>
 <li><strong>Domain</strong>: <code>physis</code></li>
 <li><strong>Adapter Type</strong>: <code>LOCAL_COMPUTE</code></li>

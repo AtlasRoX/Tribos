@@ -1552,13 +1552,13 @@
 <li>
 <p><strong><a href="archivon/">Archivon</a></strong></p>
 <p>Scientific Literature &amp; Citations</p>
-<p>Federated multi-source search across arXiv, zbMATH Open, Crossref, OpenAlex, Semantic Scholar, and NASA ADS; reciprocal rank fusion (RRF), cross-encoder reranking, claim-level citation grounding, and retraction verification.</p>
+<p>Federated multi-source search across arXiv, zbMATH Open, Crossref, OpenAlex, Semantic Scholar, and NASA ADS; duplicates merged, ranked by relevance, claim-level citation grounding, and retraction verification.</p>
 <p><code>archivon_literature_search</code>, <code>archivon_paper_details</code>, <code>archivon_recommend</code></p>
 </li>
 <li>
 <p><strong><a href="axiom/">Axiom</a></strong></p>
 <p>Symbolic Mathematics &amp; Formal Verification</p>
-<p>Exact computer algebra via SymPy: closed-form equation solving, calculus (differentiation, integration, limits, series), ODE <code>dsolve</code>, exact linear algebra, and dual symbolic/mpmath identity verification.</p>
+<p>Exact computer algebra via SymPy: closed-form equation solving, calculus (differentiation, integration, limits, series), ODE <code>dsolve</code>, exact linear algebra, and identity tests by symbols and by numbers.</p>
 <p><code>axiom_simplify</code>, <code>axiom_solve</code>, <code>axiom_calculus</code>, <code>axiom_dsolve</code>, <code>axiom_linalg</code>, <code>axiom_verify_identity</code>, <code>axiom_latex</code></p>
 </li>
 <li>
@@ -1588,13 +1588,13 @@
 <li><strong>Authoritative ReAct Compiler (<code>authoritative-react-compiler</code>)</strong>: Structured deterministic pipeline executing parallel Stage 1 evidence gathering followed by Stage 2 numerical/symbolic computation and Reflexion auditing.</li>
 <li><strong>Centralized Supervisor (<code>multi-agent-supervisor</code>)</strong>: Magentic-One-style progress ledger delegating subtasks dynamically to Archivon, Axiom, Dynamis, Calcula, and Physis.</li>
 <li><strong>Specialist Swarm (<code>multi-agent-swarm</code>)</strong>: Peer-to-peer delegation where specialist agents directly hand off context and intermediate findings to each other until synthesis is complete.</li>
-<li><strong>Multi-Agent Debate (<code>multi-agent-debate</code>)</strong>: Multi-agent peer debate where mathematical, physical, and computational claims undergo rigorous cross-agent critique before finalizing the derivation.</li>
+<li><strong>Multi-Agent Debate (<code>multi-agent-debate</code>)</strong>: Multi-agent peer debate where mathematical, physical, and computational claims are criticized by other agents before the derivation is finished.</li>
 </ol>
 <h2 id="the-derivation-comes-with-the-answer">The derivation comes with the answer</h2>
-<p>Scientific responses emitted by Tribos adhere strictly to a derivation-first structure:
-- <strong>Result</strong>: Immediate, unambiguous answer to the inquiry with dimensional units.
+<p>Scientific answers are asked to follow this structure:
+- <strong>Result</strong>: The answer first, with its units.
 - <strong>Derivation</strong>: Step-by-step mathematical derivation formatted in LaTeX notation, rendered on the frontend via KaTeX and documented via MathJax.
-- <strong>Verification</strong>: Exact symbolic back-substitution, dimensional homogeneity verification (<span class="arithmatex">\(LHS \equiv RHS\)</span>), or numerical simulation checks.
+- <strong>Verification</strong>: What was checked and how: solutions put back into the equations, units, or a simulation. What could not be checked is said.
 - <strong>Assumptions &amp; Limits</strong>: Physical regimes of validity (e.g., non-relativistic, laminar, low Reynolds number, ideal gas).
 - <strong>References</strong>: Inline grounded citations to preprints (<code>arXiv:</code>), journals (<code>doi:</code>), theorem databases (<code>zbl:</code>), or constants (<code>nist:</code>).</p>
 <h2 id="where-to-go-next">Where to go next</h2>

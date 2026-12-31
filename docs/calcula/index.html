@@ -1859,14 +1859,14 @@
 <p><strong>Tribos Computation Specialist</strong><br />
 <strong>Made by ChronoStrider Engineering</strong></p>
 </blockquote>
-<p><strong>Calcula</strong> is Tribos's sandboxed scientific computing and experimental dataset analysis engine. Operating within a secure, network-isolated subprocess sandbox, Calcula executes arbitrary scientific Python code (NumPy, SciPy, SymPy, Pandas, Pint, Matplotlib, NetworkX, mpmath, and statsmodels) and automatically inspects, summarizes, and validates uploaded experimental datasets (<code>CSV</code>, <code>TSV</code>, <code>HDF5</code>, <code>MAT</code>, <code>Parquet</code>, <code>XLSX</code>).</p>
+<p><strong>Calcula</strong> is Tribos's sandboxed scientific computing and experimental dataset analysis engine. Calcula runs scientific Python code in a sandbox (NumPy, SciPy, SymPy, Pandas, Pint, Matplotlib, NetworkX, mpmath, and statsmodels) and inspects and summarizes uploaded datasets (<code>CSV</code>, <code>TSV</code>, <code>HDF5</code>, <code>MAT</code>, <code>Parquet</code>, <code>XLSX</code>).</p>
 <hr />
 <h2 id="1-role-architectural-overview">1. Role &amp; Architectural Overview</h2>
 <p>Calcula enables Program-Aided Language (PAL) and CodeAct execution patterns, allowing Tribos to write and execute self-contained computational scripts to perform empirical analyses, Monte Carlo simulations, signal processing, and statistical tests.</p>
 <pre class="mermaid"><code>flowchart TD
     AnalysisRequest["Analytical Code or Dataset Upload"] --&gt; SandboxManager["Calcula Sandbox Controller"]
-    SandboxManager --&gt; SecurityPolicy["Security Boundaries: Zero Network, Subprocess Sandbox, AST Filter"]
-    SecurityPolicy --&gt; PythonRunner["Isolated Python Subprocess Environment"]
+    SandboxManager --&gt; SecurityPolicy["Limits: No Network, Sandbox, AST Filter"]
+    SecurityPolicy --&gt; PythonRunner["Python in a Separate Process"]
 
     PythonRunner --&gt; ScientificStack["NumPy, SciPy, SymPy, Pandas, Pint, Matplotlib, mpmath, statsmodels"]
     PythonRunner --&gt; DatasetHandler["Dataset Ingestion (CSV, TSV, HDF5, MAT, Parquet)"]
@@ -1876,11 +1876,11 @@
     DatasetHandler --&gt; Schema["Column Profiles, Summary Statistics &amp; Outlier Metrics"]</code></pre>
 <h3 id="key-capabilities">Key Capabilities</h3>
 <ol>
-<li><strong>Subprocess Sandbox Security</strong>: Runs Python code in a sandboxed subprocess without network access, subject to memory ceilings (<code>TRIBOS_SANDBOX_MEMORY_MB</code>, default 1024 MB) and wall-clock execution cutoffs (<code>TRIBOS_SANDBOX_TIMEOUT_S</code>, default 60s).</li>
-<li><strong>Comprehensive Scientific Software Stack</strong>: Out-of-the-box availability of NumPy, SciPy, SymPy, Pandas, Pint, Matplotlib, NetworkX, mpmath, scikit-learn, and statsmodels.</li>
+<li><strong>Sandbox</strong>: Runs Python code in a process of its own, with network access blocked, subject to memory ceilings (<code>TRIBOS_SANDBOX_MEMORY_MB</code>, default 1024 MB) and wall-clock execution cutoffs (<code>TRIBOS_SANDBOX_TIMEOUT_S</code>, default 60s). How strong the wall is depends on the backend: a container or a Windows AppContainer isolates the code, while the plain subprocess backend is defence in depth only. See <a href="../agentic/sandbox-security/">Sandbox security</a> for what each one does not stop.</li>
+<li><strong>Scientific Python Packages</strong>: Comes with NumPy, SciPy, SymPy, Pandas, Pint, Matplotlib, NetworkX, mpmath, scikit-learn, and statsmodels.</li>
 <li><strong>Automated Dataset Profiling</strong>: Ingests uploaded data files (<code>CSV</code>, <code>TSV</code>, <code>XLSX</code>, <code>Parquet</code>, <code>JSON</code>, <code>HDF5</code>, and <code>MAT</code>), extracting row counts, column data types, missing value percentages, distributions, and summary statistics.</li>
 <li><strong>Program-Aided Reasoning &amp; Plotting</strong>: Executes custom data transforms, FFT spectral analyses, and Monte Carlo uncertainty propagations, returning open Matplotlib figures as base64-encoded PNGs.</li>
-<li><strong>Cryptographic Provenance</strong>: Computes SHA-256 digests over code and input dataset IDs, tagging every result with an immutable canonical ID (<code>comp:calcula_run_python:&lt;hash&gt;</code>).</li>
+<li><strong>Cryptographic Provenance</strong>: Computes SHA-256 digests over code and input dataset IDs, tagging every result with a canonical ID that changes when the code or the data change (<code>comp:calcula_run_python:&lt;hash&gt;</code>).</li>
 </ol>
 <hr />
 <h2 id="2-registered-tools-schemas">2. Registered Tools &amp; Schemas</h2>
@@ -2032,9 +2032,9 @@
 <hr />
 <h2 id="3-integration-with-tribos-reasoning-pipeline">3. Integration with Tribos Reasoning Pipeline</h2>
 <ul>
-<li><strong>Program-Aided Verification</strong>: When an empirical verification cannot be evaluated symbolically by Axiom or analytically through Dynamis ODE presets, the agentic planner writes a self-contained Python script to verify numerical bounds.</li>
-<li><strong>Reflexion Numerical Checking</strong>: <code>TribosVerifier</code> verifies that numbers asserted in the final report match the <code>result</code> dictionary values emitted by <code>calcula_run_python</code>.</li>
-<li><strong>Dataset Provenance</strong>: Uploaded datasets are verified for integrity upon ingestion and cited as immutable data artifacts in final reports.</li>
+<li><strong>Program-Aided Verification</strong>: When an empirical verification cannot be evaluated symbolically by Axiom or analytically through Dynamis ODE presets, the agentic planner writes a self-contained Python script to calculate the numbers. The model writes this script, so a mistake in it is possible.</li>
+<li><strong>Reflexion Numerical Checking</strong>: <code>TribosVerifier</code> compares numbers in the final report with the values in the <code>result</code> dictionary of <code>calcula_run_python</code>. This shows that the report repeats the calculation correctly, not that the calculation was the right one.</li>
+<li><strong>Dataset Provenance</strong>: An uploaded file is checked for its type, size and structure, and the report cites it by its dataset ID. Whether the measurements in it are right is not checked.</li>
 </ul>
 <hr />
 <h2 id="4-concrete-usage-examples">4. Concrete Usage Examples</h2>

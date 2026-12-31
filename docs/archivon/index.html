@@ -1893,10 +1893,10 @@
 <p><strong>Tribos Literature Specialist</strong><br />
 <strong>Made by ChronoStrider Engineering</strong></p>
 </blockquote>
-<p><strong>Archivon</strong> is Tribos's scholarly retrieval and evidence-grounding engine for mathematics, physics, and engineering. It executes federated retrieval across preprint servers, peer-reviewed journals, mathematical review indexes, and citation graphs, verifying research integrity and grounding factual claims with immutable identifiers.</p>
+<p><strong>Archivon</strong> is Tribos's scholarly retrieval and evidence-grounding engine for mathematics, physics, and engineering. It executes federated retrieval across preprint servers, peer-reviewed journals, mathematical review indexes, and citation graphs, looks for retractions and corrections, and gives each paper with its identifier, so that a reader can look it up.</p>
 <hr />
 <h2 id="1-role-architectural-overview">1. Role &amp; Architectural Overview</h2>
-<p>Archivon serves as the primary scientific literature grounding layer for Tribos, ensuring that all theoretical derivations, experimental bounds, and engineering parameters are anchored in peer-reviewed literature or established preprints.</p>
+<p>Archivon finds the papers that an answer can lean on. An answer that needs no literature is written without it. A citation shows where a statement comes from; it does not show that the paper is right, and a preprint has not been reviewed.</p>
 <pre class="mermaid"><code>flowchart TD
     UserQuery["Scientific Query &amp; STEM Entities"] --&gt; ArchivonEngine["Archivon Literature Engine"]
     ArchivonEngine --&gt; Arxiv["arXiv API (math.*, physics.*, cs.*, eess.*)"]
@@ -1906,16 +1906,16 @@
     ArchivonEngine --&gt; ZbMATH["zbMATH Open API (Theorems, Reviews &amp; Zbl IDs)"]
     ArchivonEngine --&gt; NASA["NASA ADS API (Astrophysics &amp; Space Science)"]
 
-    Arxiv &amp; S2 &amp; OpenAlex &amp; Crossref &amp; ZbMATH &amp; NASA --&gt; Fusion["Reciprocal Rank Fusion (RRF) &amp; Cross-Encoder Reranker"]
-    Fusion --&gt; Integrity["Retraction &amp; Erratum Verification"]
+    Arxiv &amp; S2 &amp; OpenAlex &amp; Crossref &amp; ZbMATH &amp; NASA --&gt; Fusion["Merge Duplicates &amp; Rank by Relevance"]
+    Fusion --&gt; Integrity["Retraction &amp; Erratum Lookup"]
     Integrity --&gt; GroundedEvidence["Claim-Level Grounded Evidence with DOIs / arXiv IDs"]</code></pre>
 <h3 id="key-capabilities">Key Capabilities</h3>
 <ol>
 <li><strong>Federated STEM Multi-Source Search</strong>: Queries arXiv, Semantic Scholar, OpenAlex, Crossref, zbMATH Open, and NASA ADS concurrently with rate-limited, cached HTTP adapters and circuit breakers.</li>
 <li><strong>STEM Entity &amp; Concept Extraction</strong>: Identifies mathematical equations, theorem names (e.g., <em>Navier-Stokes existence</em>, <em>Noether's theorem</em>, <em>Poincaré conjecture</em>), physical parameters, and authors via specialized STEM tokenizers.</li>
-<li><strong>Hybrid Dense + Lexical Reranking</strong>: Merges lexical BM25 retrieval with dense scientific embeddings (<code>SPECTER2</code> / <code>Nomic-Embed</code>), followed by cross-encoder passage-level reranking.</li>
-<li><strong>Claim-Level Citation Grounding</strong>: Every theoretical statement or empirical constant in synthesized responses is mapped to verified <code>arXiv:</code>, <code>doi:</code>, or <code>zbl:</code> identifiers.</li>
-<li><strong>Academic Integrity &amp; Retraction Auditing</strong>: Validates publication status against Crossref and Retraction Watch databases to flag retractions, errata, or expressions of concern.</li>
+<li><strong>Ranking</strong>: Merges the records that several sources have of one paper, then orders the papers by how many words of the question their title and abstract share, by the kind of study, by citations, and by whether an abstract is there. There is no embedding model or cross-encoder in this step.</li>
+<li><strong>Citations with Identifiers</strong>: Papers come with their <code>arXiv:</code>, <code>doi:</code> or <code>zbl:</code> identifier, and the verifier compares cited statements with the text that was retrieved. A statement without a source is not given one.</li>
+<li><strong>Retraction Lookup</strong>: Asks Crossref (which carries the Retraction Watch notices) and OpenAlex for retractions, errata and expressions of concern. When neither can be asked, the status is <code>unchecked</code>, not clean.</li>
 </ol>
 <hr />
 <h2 id="2-registered-tools-schemas">2. Registered Tools &amp; Schemas</h2>
@@ -2003,7 +2003,7 @@
 </code></pre></div>
 <hr />
 <h3 id="archivon_paper_details"><code>archivon_paper_details</code></h3>
-<p>Fetches comprehensive bibliographic metadata, abstract, citation graph statistics, open-access PDF links, and retraction status for a specific scientific document by canonical identifier.</p>
+<p>Fetches bibliographic metadata, abstract, citation graph statistics, open-access PDF links, and retraction status for a specific scientific document by canonical identifier.</p>
 <ul>
 <li><strong>Domain</strong>: <code>archivon</code></li>
 <li><strong>Adapter Type</strong>: <code>DIRECT_REST</code></li>
