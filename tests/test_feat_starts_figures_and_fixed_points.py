@@ -365,7 +365,7 @@ def test_the_largest_value_of_a_run_is_not_its_steady_peak():
     run = _facts(VDP + "with mu = 5, x(0) = 2, x'(0) = 1 up to t = 60.")["figure_run"]
     line = measured(run).split("\n")[0]
     assert "steady peak = 2.0215" in line and "period = 11.612" in line
-    assert float(re.search(r"largest value of the run = ([\d.]+)", line)[1]) == pytest.approx(max(run["trajectories"]["x"]), rel=1e-5)
+    assert "largest value of the run = 2.0465 at t = 0.138" in line  # 2.046465 at 0.13828: Radau at rtol 1e-10 with an event at x' = 0
 
 
 def test_the_plan_does_not_name_tools_to_the_writer():

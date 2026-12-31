@@ -440,7 +440,11 @@ def measured(data: dict[str, Any]) -> str:
             curve, line = np.asarray(values, dtype=float), f"{name}: steady peak = {settled['peak']:.6g}, period = {settled['period']:.6g}"
             top = int(np.argmax(curve))
             if curve[top] - settled["peak"] > 1e-3 * abs(settled["peak"]):  # "the largest x" is the overshoot at the start, not the steady peak
-                line += f", largest value of the run = {curve[top]:.6g} at t = {t[top]:.4g}"
+                when, highest = float(t[top]), float(curve[top])
+                if 0 < top < t.size - 1 and (bend := curve[top - 1] - 2 * curve[top] + curve[top + 1]) < 0:
+                    aside = float((curve[top - 1] - curve[top + 1]) / (2 * bend))  # the top of the parabola through the three points there
+                    when, highest = when + aside * float(t[top + 1] - t[top]), highest - float(curve[top - 1] - curve[top + 1]) * aside / 4
+                line += f", largest value of the run = {highest:.5g} at t = {when:.3g}"
             lines.append(line)
     return "\n".join(lines)
 
