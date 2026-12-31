@@ -59,6 +59,11 @@ _TAIL_RE = re.compile(
     r"\b(?:using|with|via|in order|so that|by|under|within|governed|defined|whose)\b.*$",
     re.I,
 )
+# "the largest stress with its place": where a value is belongs to the value. An answer says "at the edge of the hole, theta = 90
+# degrees" and not the word "place", so it is no item of its own that could be found missing.
+_ITS_PLACE_RE = re.compile(
+    r"(?i)\s+(?:(?:along\s+|together\s+)?with|and)\s+(?:its|their|the)\s+(?:exact\s+|corresponding\s+)?"
+    r"(?:places?|locations?|whereabouts|positions?(?<!and its position)(?<!and their positions))(?=\s*(?:$|[,.;:)]|and\b))")
 _GENERIC_OVER_FOR = re.compile(
     r"\b(?:over|for)\s+(?!(?:each|every|all|nonnegative|positive|negative|integer|integers|real|reals|complex|rational|rationals|[a-z]\b|\d))\w+.*$",
     re.I,
@@ -379,6 +384,7 @@ def requested_items(question: str, limit: int = 24) -> list[dict[str, str]]:
 
     for verb, rest in _clauses(cleaned_q):
         found = False
+        rest = _ITS_PLACE_RE.sub("", rest)
         m_container = re.search(r"\b(?:containing|including|with|consisting of|that contains|that includes)\s+", rest, flags=re.I)
         if (m_container and m_container.group(0).lower().startswith("with")
                 and _DONE_WITH_RE.search(rest[:m_container.start()])):
