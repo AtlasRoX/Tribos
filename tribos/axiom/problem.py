@@ -726,6 +726,9 @@ def _parse_ode(text: str, low: str, spec: ProblemSpec) -> bool:
     start, said = stated_start(t, orders)
     for phrase in said:
         t = t.replace(phrase, ", ", 1)
+    # "from x(0) = 2", "starting at x(0) = 2", "for x(0) = 2": the word before a condition ends the equation. ("at" may
+    # already be read as a product.)
+    t = re.sub(rf"\s(?:(?:start|begin|releas)\w*\s+)?(?:from|at|a\*t|for|when|if|using|under)\s+(?=(?:{'|'.join(map(re.escape, orders))})'*\s*\(\s*[-+0-9.]+\s*\)\s*=)", ", ", t)
     if len(orders) > 1:
         start = {}  # a system: this is one equation of it
     pieces = re.split(r"[,;\n]|\band\b|\bwith\b|\bgiven\b|\bwhere\b|\bsubject to\b|"

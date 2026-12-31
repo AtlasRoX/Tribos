@@ -53,6 +53,9 @@ def test_positions_alone_leave_the_velocities_open():
     ("starting from x = 1, x' = -2 for 10 seconds.", {"x": 1.0, "v": -2.0}),
     ("released from rest at x = 1 for 10 s.", {"x": 1.0, "v": 0.0}),
     ("with x(0) = 3, x'(0) = 0 for 10 s.", {"x": 3.0, "v": 0.0}),
+    ("from x(0) = 3, x'(0) = 0 up to t = 10.", {"x": 3.0, "v": 0.0}),
+    ("starting at x(0) = 3 and x'(0) = 0 for 10 s.", {"x": 3.0, "v": 0.0}),
+    ("for x(0) = 3, x'(0) = 0 up to t = 10.", {"x": 3.0, "v": 0.0}),
 ])
 def test_one_equation_is_simulated_from_the_stated_start(start, state):
     spec = parse_problem(SPRING + start)
