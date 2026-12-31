@@ -1,11 +1,12 @@
-"""Five faults seen in answers of 1.8.0: a start written as a point was asked for again, "the largest stress with its place" was
+"""Faults seen in answers of 1.8.0: a start written as a point was asked for again, "the largest stress with its place" was
 reported as unanswered, the condition for a fixed point was checked with the end of the run, labels were black on a dark figure,
-and the orbit of a chaotic run was a polygon."""
+the orbit of a chaotic run was a polygon, and a solver that nobody asked for made a complete answer "not completed"."""
 
 from __future__ import annotations
 
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -208,3 +209,35 @@ def test_the_app_asks_for_as_many_points_as_the_api_gives():
 
     service = (Path(__file__).parents[1] / "web" / "src" / "services" / "simulateService.ts").read_text(encoding="utf-8")
     assert f"EXPLORE_POINTS = {MAX_NUM_POINTS};" in service
+
+
+# 6. A solver that is not on this computer --------------------------------------------------------------------------
+
+@pytest.mark.parametrize("question, python_ran, settled", [
+    ("A plate with a hole is pulled with 100 MPa. Give the largest stress.", True, True),
+    ("A plate with a hole is pulled with 100 MPa. Give the largest stress.", False, False),
+    ("Give the largest stress and check it with a finite element model.", True, False),
+    ("Simulate the plate with a hole and give the largest stress.", True, False),
+])
+def test_a_second_look_that_nobody_asked_for_leaves_no_gap(question, python_ran, settled):
+    from tribos.agents.authoritative_orchestrator import AuthoritativeOrchestrator
+    from tribos.agents.orchestration.codeact_stage import settle_failed_steps
+    from tribos.tools.registry import ToolResult
+
+    results = {"agent.gaps.3.calcula": ToolResult(tool_name="calcula_run_python", success=python_ran, data={"stdout": "300.0"}),
+               "agent.gaps.7.continuum": ToolResult(tool_name="continuum_run_fea", success=False, data={}, metadata={"status": "solver_unavailable"},
+                                                    error="solver_unavailable: podman is installed but not running"),
+               "agent.gaps.8.papersearch": ToolResult(tool_name="archivon_literature_synthesis", success=True, data={"n": 1})}
+    settle_failed_steps(SimpleNamespace(query=question, execution_artifacts={}, agent_state=None, tool_results=results))
+    outcome = AuthoritativeOrchestrator._task_outcome(SimpleNamespace(), None, results, None, True)
+    assert (outcome.task_status == "completed") == settled
+    assert bool(outcome.unresolved_failures) != settled
+
+
+def test_a_solver_that_ran_and_failed_stays_a_gap():
+    from tribos.agents.orchestration.codeact_stage import settle_failed_steps
+
+    failed = SimpleNamespace(tool_name="continuum_run_fea", success=False, metadata={"status": "diverged"})
+    results = {"calcula": SimpleNamespace(tool_name="calcula_run_python", success=True, metadata={}), "fea": failed}
+    settle_failed_steps(SimpleNamespace(query="Give the largest stress.", execution_artifacts={}, agent_state=None, tool_results=results))
+    assert "recovered_by" not in failed.metadata
