@@ -147,6 +147,51 @@ _GREEK = {"alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "theta": "�
 _RAISED = str.maketrans("-0123456789", "⁻⁰¹²³⁴⁵⁶⁷⁸⁹")
 
 
+_SMOOTH_TURN = 0.12  # radians between two pieces of a drawn curve; above about twice that the eye sees corners
+_MOST_POINTS = 20_001
+_MOST_WORK = 100_000  # calls of the equations in the run: a few seconds
+
+
+def finer(data: dict[str, Any]) -> dict[str, Any]:
+    """The same run with more points where its samples draw a polygon: 300 points of a chaotic run of 60 s are five in each turn.
+    The equations are solved again as they were, and the new curve counts only when it goes through every sample of the run."""
+    from ...dynamis.engine import integrate_system
+    from ...dynamis.methods import method_of
+
+    spec, t = data.get("spec") or {}, np.asarray(data["t"], dtype=float)
+    names = list(data["trajectories"])
+    values = np.array([data["trajectories"][n] for n in names], dtype=float)
+    size = np.ptp(values, axis=1) if values.ndim == 2 and values.shape[1] == t.size and np.isfinite(values).all() else np.zeros(1)
+    if data.get("joints") or not spec.get("rhs") or t.size < 5 or not size.any():
+        return data
+    pieces = np.diff(values[size > 0] / size[size > 0, None], axis=1)
+    if len(pieces) == 1:
+        pieces = np.vstack([np.diff(t) / (t[-1] - t[0]), pieces])
+    length = np.linalg.norm(pieces, axis=0)
+    moving = (length[1:] > 1e-4) & (length[:-1] > 1e-4)  # noise about a state of rest has no direction
+    if not moving.any():
+        return data
+    cosine = (pieces[:, 1:] * pieces[:, :-1]).sum(axis=0)[moving] / (length[1:] * length[:-1])[moving]
+    turn = float(np.quantile(np.arccos(np.clip(cosine, -1, 1)), 0.9))
+    more = min(math.ceil(turn / _SMOOTH_TURN), (_MOST_POINTS - 1) // (t.size - 1))
+    if turn <= 2 * _SMOOTH_TURN or more < 2 or not np.allclose(np.diff(t), (t[-1] - t[0]) / (t.size - 1), rtol=1e-6):
+        return data
+    try:
+        method = str(data.get("method") or spec.get("method") or "auto")
+        cost = data.get("solver") or {}
+        if not method_of(method).adaptive or (cost.get("function_evaluations") or 0) > _MOST_WORK or (cost.get("internal_steps") or 0) > _MOST_WORK / 10:
+            return data  # with fixed steps the steps are the result, and a run that took long is not made twice for its figure
+        rhs = (data.get("switches") or {}).get("rhs") or spec["rhs"]
+        times = np.linspace(t[0], t[-1], more * (t.size - 1) + 1)
+        solved = integrate_system(rhs, spec["initial_state"], (float(t[0]), float(t[-1])), spec.get("parameters"), method, times, dense_output=True)[0].y
+        curve = {n: solved[list(rhs).index(n)] for n in names}
+        if any(np.abs(curve[n][::more] - v).max() > 1e-3 * (s or 1.0) for n, v, s in zip(names, values, size, strict=True)):
+            return data
+    except Exception:  # noqa: BLE001 - the samples of the run are drawn
+        return data
+    return {**data, "t": times.tolist(), "trajectories": {n: v.tolist() for n, v in curve.items()}}
+
+
 def _label(name: str, units: dict[str, str]) -> str:
     unit = re.sub(r"\bdeg(?:rees?)?[ _]?C(?:elsius)?\b", "°C", str(units.get(name) or ""))
     unit = re.sub(r"(?:\*\*|\^)(-?\d+)", lambda m: m[1].translate(_RAISED), unit).replace("*", "·")
@@ -551,6 +596,8 @@ async def run_simulation_figures(run: RunContext) -> None:
         return
     try:
         phases = phases_of(run, data)
+        phases = [await asyncio.to_thread(finer, d) for d in phases]
+        data = phases[0] if len(phases) == 1 else data
         whole = joined(phases) if len(phases) > 1 else data
         figures = await asyncio.to_thread(draw, whole)
         # A script of the last phase alone would draw another picture than the one shown.

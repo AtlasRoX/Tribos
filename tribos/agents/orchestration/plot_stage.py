@@ -50,6 +50,9 @@ Rules:
   there are none. Never invent or pick points to have something to mark.
 - Label every axis (with units when the question has them), give a short title, add ax.grid(alpha=0.3), a legend when
   there is more than one curve, and fig.tight_layout() at the end.
+- On a dark background all words and lines around the data are light: ax.tick_params(colors="w"), axis labels, title, spines, legend
+  text, and the colour bar's label and numbers (cb.ax.tick_params(colors="w"), cb.set_label(..., color="w"), cb.outline.set_edgecolor("w")).
+- A colour bar has a label that says what it shows, with its unit.
 - Mark every point the user names: a marker (ax.plot(x0, y0, "o", ms=7, zorder=5)) plus ax.annotate with its value.
 - Print the key numbers a reader would check (a value at a marked point, a maximum, a root, a final state), one per
   line as "name = value". Keep it fast (a few seconds) and seed any randomness.

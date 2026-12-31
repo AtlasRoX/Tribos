@@ -1168,6 +1168,65 @@ def _table(name, df):
             "n_rows": int(df.shape[0]), "n_columns": int(df.shape[1])}
 
 
+def _brightness(color, under=1.0):
+    r, g, b, a = _sys.modules["matplotlib.colors"].to_rgba(color)
+    linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in (r, g, b)]
+    return a * (0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]) + (1 - a) * under
+
+
+def _readable(fig):
+    """Labels, tick numbers, titles and frames that cannot be told from what is behind them (matplotlib's black on a background that
+    the script made dark) get a colour that can. What the script gave a visible colour stays as it is."""
+    page = _brightness(fig.get_facecolor())
+
+    def lost(color, *behind):
+        shown = [max(at, _brightness(color, at)) + 0.05 for at in behind]
+        dark = [min(at, _brightness(color, at)) + 0.05 for at in behind]
+        return all(high / low < 2 for high, low in zip(shown, dark))
+
+    def seen_on(behind):
+        return "#e8edf2" if behind < 0.18 else "#1b2733"
+
+    def text(item, behind):
+        if item is not None and item.get_text() and lost(item.get_color(), behind):
+            item.set_color(seen_on(behind))
+
+    for item in fig.texts:
+        text(item, page)
+    for ax in fig.get_axes():
+        inside = _brightness(ax.get_facecolor(), page) if ax.patch.get_visible() and ax.axison else page
+        for name in ("x", "y", "z"):
+            axis = getattr(ax, name + "axis", None)
+            if axis is None:
+                continue
+            behind = inside if ax.name == "3d" or (ax.name == "polar" and name == "y") else page
+            text(axis.label, behind)
+            text(axis.get_offset_text(), behind)
+            labels = axis.get_ticklabels()
+            if labels and lost(labels[0].get_color(), behind):
+                ax.tick_params(axis=name, which="both", labelcolor=seen_on(behind))
+            marks = axis.get_ticklines()
+            if marks and lost(marks[0].get_color(), behind):
+                ax.tick_params(axis=name, which="both", color=seen_on(behind))
+            line = getattr(axis, "line", None)
+            if line is not None and lost(line.get_color(), behind):
+                line.set_color(seen_on(behind))
+        for item in (ax.title, getattr(ax, "_left_title", None), getattr(ax, "_right_title", None)):
+            text(item, inside if ax.name == "3d" else page)
+        for spine in ax.spines.values():
+            if spine.get_visible() and lost(spine.get_edgecolor(), page, inside):
+                spine.set_edgecolor(seen_on(page))
+        if not ax.images and not ax.collections:  # over a map the words may stand on any colour
+            for item in ax.texts:
+                if item.get_bbox_patch() is None:
+                    text(item, inside)
+        legend = ax.get_legend()
+        if legend is not None:
+            behind = _brightness(legend.get_frame().get_facecolor(), inside) if legend.get_frame_on() else inside
+            for item in [legend.get_title(), *legend.get_texts()]:
+                text(item, behind)
+
+
 def _figures(limit):
     plt = _sys.modules.get("matplotlib.pyplot")
     out = []
@@ -1189,6 +1248,10 @@ def _figures(limit):
                     "ylabel": str(ax.get_ylabel() or ""),
                 })
             width, height = fig.get_size_inches()
+            try:
+                _readable(fig)
+            except Exception:
+                pass
 
             buf_png = _io.BytesIO()
             fig.savefig(buf_png, format="png", dpi=dpi, bbox_inches="tight")

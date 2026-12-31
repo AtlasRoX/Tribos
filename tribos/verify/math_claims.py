@@ -1529,6 +1529,12 @@ _WORKED_OUT_FOR_RE = re.compile(
     r"[^=.;:\n]{0,24}[,:][ \t*]*)?\$*\s*$")
 
 
+# Where an answer looks for the states in which nothing changes any more.
+_FIXED_POINT_RE = re.compile(
+    r"(?i)\b(?:fixed|stationary|critical|equilibrium|rest)[- ]points?\b|\bequilibri(?:um|a)\b|\bsteady[- ]states?\b|\bnullclines?\b"
+    r"|\b(?:right[- ]hand[- ]sides?|derivatives?|rates?)\b[^.\n]{0,40}\b(?:zero|vanish)|\bzero\b[^.\n]{0,20}\b(?:right[- ]hand[- ]sides?|derivatives?|rates?)\b")
+
+
 # A heading about one moment or stage: "the speed at t = 1.0 s", "after 600 s", "the final steady state".
 _NAMES_A_MOMENT = re.compile(r"(?i)(?<![A-Za-z])t\s*=\s*\d|\b(?:after|at)\s+[\d.]+\s*(?:ms|s|min|h|days?|years?)\b|\b(?:final|initial|steady|peak|starting)\b")
 
@@ -3065,6 +3071,8 @@ class _Auditor:
                 status, detail = INCONCLUSIVE, "a symbol still stands for the value of another case"
             if status == FAILED and rel != "ne" and not defined and self._solved_again_below(a, b, st):
                 status, detail = INCONCLUSIVE, "this part of the answer works out a new value for one of the symbols"
+            if status == FAILED and rel in ("eq", "approx") and self._at_a_fixed_point(a, b, st):
+                status, detail = INCONCLUSIVE, "a condition for a fixed point, and not for the values of the run"
             if status == FAILED and rel in ("eq", "approx") and self._holds_in_the_units_as_written(a, b, st.unit):
                 status, detail = PASSED, "in the units in which the values are stated"
             if status == FAILED and rel in ("lt", "gt", "le", "ge") and self._is_a_range(terms, rels):
@@ -3570,6 +3578,23 @@ class _Auditor:
             and (self.env.bound_heading.get(n) or "").split(" · ")[0] != here
             and re.search(rf"(?<![\w\\{{]){n}\s*(?:&\s*)?(?:=|\\approx)", below)
             for n in names)
+
+    def _at_a_fixed_point(self, a: _Term, b: _Term, st: _Statement) -> bool:
+        """"Setting the right-hand sides to zero, xy - 8z/3 = 0" after the end of the run, x = 2.47, y = -6.46, z = 31.8: x, y and
+        z are the ones of the fixed point here. Its numbers put in ("72 - 8(27)/3 = 0") are checked as any others, and so is a value
+        worked out from one that this part states ("omega = 333.2 rad/s, T + b omega = 1.267 N m")."""
+        text = getattr(self, "document", "")
+        here = _heading_before(text, st.position)
+        if not _FIXED_POINT_RE.search(f"{here}\n{st.context or ''}\n{st.lead[-160:]}"):
+            return False
+        terms = [t.expr for t in (a, b) if t.expr is not None]
+        names = {canonical_name(s.name) for e in terms for s in e.free_symbols} | {
+            canonical_name(type(f).__name__) for e in terms for f in e.atoms(AppliedUndef)}
+        if here and any(e.is_number and e != 0 for e in terms):
+            above = text[max((m.start() for m in re.finditer(r"(?m)^\s{0,3}#{1,6}\s", text[:st.position])), default=0):st.position]
+            names = {n for n in names if not re.search(
+                rf"(?<![A-Za-z])(?<!dot )(?<!dot\\)(?<!dot{{){re.escape(n)}\s*(?:&\s*)?(?:=|\\approx)\s*[-+−]?\s*\d", above)}
+        return any(n in self.changing and (n in self.env.values or n in self.env.at_one_moment) for n in names)
 
     def _gives_the_start(self, a: _Term, b: _Term) -> bool:
         """"h(0) = 0.40 m" after "h(t) = 0.95 h_ss = 1.4807 m": the second is an equation for one moment t, no constant

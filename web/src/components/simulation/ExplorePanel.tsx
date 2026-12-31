@@ -13,7 +13,7 @@ import { useApi } from "../ApiContext";
 import { TrajectoryCharts } from "../TrajectoryCharts";
 import { type SimSpec, type SliderRange, createLatestRunner, exploredSpec, fromSlider, inferRange, timeCourse, toSlider } from "@/lib/simulationExplore";
 import { onTabListKeyDown } from "@/lib/tabKeys";
-import { shownError, simulate } from "@/services/simulateService";
+import { EXPLORE_POINTS, shownError, simulate } from "@/services/simulateService";
 import { BifurcationTab } from "./BifurcationTab";
 import { NumberField } from "./NumberField";
 import { PhasePortrait } from "./PhasePortrait";
@@ -73,7 +73,7 @@ export function ExplorePanel({ spec, original, timeUnit = "s" }: { spec: SimSpec
 
   const runner = useMemo(
     () => api && createLatestRunner<SimSpec, unknown>(
-      (s, signal) => simulate(api, s, 400, signal),
+      (s, signal) => simulate(api, s, EXPLORE_POINTS, signal),
       {
         onStart: () => setBusy(true),
         onResult: (r) => { setResult(r); setError(null); setBusy(false); },
@@ -88,6 +88,18 @@ export function ExplorePanel({ spec, original, timeUnit = "s" }: { spec: SimSpec
     if (dirty) runner?.schedule(current);
   }, [current, runner, dirty]);
 
+  const originalCourse = useMemo(() => timeCourse(original), [original]);
+  // A stored run has a few hundred samples: enough for its time course, a polygon as an orbit. The phase portrait asks for
+  // the same run with more of them, and shows the stored one until it has them.
+  const [smooth, setSmooth] = useState<ReturnType<typeof timeCourse>>(null);
+  const coarse = tab === "phase" && !smooth && originalCourse !== null && originalCourse.t.length < EXPLORE_POINTS;
+  useEffect(() => {
+    if (!api || !coarse) return;
+    const controller = new AbortController();
+    simulate(api, spec, EXPLORE_POINTS, controller.signal).then((r) => setSmooth(timeCourse(r)), () => undefined);
+    return () => controller.abort();
+  }, [api, spec, coarse]);
+
   if (!api) return null;
   const edit = <T,>(fn: (v: T) => void) => (v: T) => { setDirty(true); fn(v); };
   const reset = () => {
@@ -100,8 +112,9 @@ export function ExplorePanel({ spec, original, timeUnit = "s" }: { spec: SimSpec
     setError(null);
     setBusy(false);
   };
-  const originalCourse = timeCourse(original);
-  const course = timeCourse(result) ?? originalCourse;
+  const explored = timeCourse(result);
+  const course = explored ?? originalCourse;
+  const orbit = smooth ?? originalCourse;
   const states = Object.keys(spec.rhs ?? baseInitial);
 
   return (
@@ -152,7 +165,7 @@ export function ExplorePanel({ spec, original, timeUnit = "s" }: { spec: SimSpec
         <TrajectoryCharts t={course.t} series={course.series} timeUnit={timeUnit} overlay={result ? originalCourse : null} />
       )}
       {tab === "phase" && course && (
-        <PhasePortrait api={api} spec={current} course={course} original={result ? originalCourse : null} states={states} />
+        <PhasePortrait api={api} spec={current} course={explored ?? orbit ?? course} original={result ? orbit : null} states={states} />
       )}
       {tab === "bifurcation" && <BifurcationTab api={api} spec={current} />}
       {result != null && tab === "time" && <p className={ui.note}>The dashed line is the original run.</p>}

@@ -59,6 +59,11 @@ _TAIL_RE = re.compile(
     r"\b(?:using|with|via|in order|so that|by|under|within|governed|defined|whose)\b.*$",
     re.I,
 )
+# "the largest stress with its place": where a value is belongs to the value. An answer says "at the edge of the hole, theta = 90
+# degrees" and not the word "place", so it is no item of its own that could be found missing.
+_ITS_PLACE_RE = re.compile(
+    r"(?i)\s+(?:(?:along\s+|together\s+)?with|and)\s+(?:its|their|the)\s+(?:exact\s+|corresponding\s+)?"
+    r"(?:places?|locations?|whereabouts|positions?(?<!and its position)(?<!and their positions))(?=\s*(?:$|[,.;:)]|and\b))")
 _GENERIC_OVER_FOR = re.compile(
     r"\b(?:over|for)\s+(?!(?:each|every|all|nonnegative|positive|negative|integer|integers|real|reals|complex|rational|rationals|[a-z]\b|\d))\w+.*$",
     re.I,
@@ -379,6 +384,7 @@ def requested_items(question: str, limit: int = 24) -> list[dict[str, str]]:
 
     for verb, rest in _clauses(cleaned_q):
         found = False
+        rest = _ITS_PLACE_RE.sub("", rest)
         m_container = re.search(r"\b(?:containing|including|with|consisting of|that contains|that includes)\s+", rest, flags=re.I)
         if (m_container and m_container.group(0).lower().startswith("with")
                 and _DONE_WITH_RE.search(rest[:m_container.start()])):
@@ -467,6 +473,31 @@ def _passages(answer: str) -> list[str]:
         else:
             out.append(block)
     return out
+
+
+_NOT_GIVEN_RE = re.compile(
+    r"(?i)\bno\s+(?:[\w-]+\s+){0,4}?(?:was|were|is|could\s+be|can\s+be|has\s+been)\s+(?:produced|computed|calculated|determined|obtained|found|available|given)\b"
+    r"|\b(?:was|were|is|are|has|have|could|can)\s*(?:not|n't)\s+(?:yet\s+)?(?:been\s+|be\s+)?(?:produced|computed|calculated|determined|obtained|available)\b")
+
+
+def _says_not_given(item_stems: list[str], answer: str) -> bool:
+    """The answer names the value only to say that it has none: "No period value was produced." Without this the heading
+    "Period" above that sentence counted as an answer. A value of it anywhere else in the answer is an answer."""
+    refused = False
+    for section in re.split(r"(?m)^(?=#{1,6}\s)", answer or ""):
+        said, rest = False, []
+        for sentence in re.split(r"(?<=[.!?])\s+|\n\s*\n", re.sub(r"(?m)^#{1,6}\s.*$", "", section)):
+            stems = {_stem(w) for w in _words(sentence)}
+            if _NOT_GIVEN_RE.search(sentence) and all(_has(stems, s) for s in item_stems):
+                said = True
+            elif any(_has(stems, s) for s in item_stems) and re.search(r"\d", sentence):
+                return False
+            else:
+                rest.append(sentence)
+        if said and re.search(r"(?:=|\\approx|≈)\s*[-+−]?\s*\d", " ".join(rest)):
+            return False
+        refused = refused or said
+    return refused
 
 
 def _expression(text: str) -> Any:
@@ -619,6 +650,8 @@ def assess(
         needs_work = is_point_eval or is_verdict_query or is_derivation_item or is_subst_item or is_num_checks_item
         if is_missing and quantities_asked == 1 and verb in _QUANTITY_VERBS and not needs_work and boxed(answer or ""):
             is_missing = False  # the one value that is asked for is in the box ("\\boxed{16}" for "the value of t")
+        if verb in _QUANTITY_VERBS and item_stems and not needs_work and _says_not_given(item_stems, answer or ""):
+            is_missing = True
 
         if is_missing:
             results.append({

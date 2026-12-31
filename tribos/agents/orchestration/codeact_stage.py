@@ -197,6 +197,7 @@ def cells_print_a_number(data: dict[str, Any]) -> bool:
 def settle_failed_steps(run: RunContext) -> None:
     """Every part of the question has its value: a step that failed on the way was replaced by another one, whatever tool that
     used. Without this the page said "Part of the question was not completed" over an answer with all parts."""
+    settle_missing_solvers(run)
     record, session = _record(run), session_answered(run)
     left = record.get("not_done") or record.get("open_parts") or record.get("flags")
     if not record.get("answered") or (left and not session):
@@ -206,6 +207,23 @@ def settle_failed_steps(run: RunContext) -> None:
     for result in steps.values():
         if instead and not result.success and not (result.metadata or {}).get("recovered_by"):
             result.metadata = {**(result.metadata or {}), "recovered_by": instead}
+
+
+_ASKS_FOR_A_SOLVER = re.compile(r"\b(finite[- ]elements?|finite[- ]volumes?|fe[ma]|cfd|mesh\w*|simulat\w*|numerical\w*|calculix|gmsh|openfoam|"
+                                r"ngspice|spice|cad|cadquery|step file|3-?d (?:model|part)|podman|docker)\b", re.IGNORECASE)
+
+
+def settle_missing_solvers(run: RunContext) -> None:
+    """An agent may add a solver run that the question does not ask for, as a second look at a formula. On a computer without the
+    solver that run cannot start. The calculation in Python stands for it, so the answer is not called incomplete."""
+    if _ASKS_FOR_A_SOLVER.search(str(getattr(run, "query", "") or "")):
+        return
+    instead = next((k for k, r in run.tool_results.items() if r is not None and r.success
+                    and str(getattr(r, "tool_name", "") or "").startswith(("calcula_run", "codeact"))), None)
+    for result in run.tool_results.values():
+        meta = getattr(result, "metadata", None) or {}
+        if instead and not result.success and meta.get("status") == "solver_unavailable" and not meta.get("recovered_by"):
+            result.metadata = {**meta, "recovered_by": instead}
 
 
 def simulation_note(run: RunContext) -> list[str]:

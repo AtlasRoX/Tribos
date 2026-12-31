@@ -159,6 +159,7 @@ def missing_initial_conditions(query: str) -> list[str]:
     """The initial conditions a written ODE needs for a numerical run but the question does not give ("x(0)",
     "x'(0)" for a second-order equation with none stated). [] when no ODE is written or all are given."""
     from ..axiom.problem import parse_problem
+    from ..axiom.stated_start import stated_start
 
     try:
         spec = parse_problem(query or "")
@@ -173,6 +174,7 @@ def missing_initial_conditions(query: str) -> list[str]:
     order = max(1, min(max([int(spec.order or 1), *primes, *leibniz]), 4))
     needed = [f"{name}{chr(39) * k}(0)" for k in range(order)]
     given = {k.replace(" ", "") for k in (spec.ics or {})}
+    given |= stated_start(query or "")[0].keys() & set(needed)  # "from (1, 1, 1)", "from x = 1, y = 0"
     return [n for n in needed if n not in given] if len(given) < order else []
 
 
