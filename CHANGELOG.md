@@ -12,9 +12,13 @@
 
 - **agents**: The place of a value is no item of its own that could be missing
 
+- **agents**: The writer is not told which tool belongs to a part
+
 - **axiom**: A condition after "from", "at" or "for" is read and not taken into the equation
 
 - **clarify**: A start written as a point is read and no longer asked for
+
+- **figures**: A system that code integrates gets smooth figures, and a chaotic end state no seal
 
 - **figures**: The orbit of a fast or chaotic run is a smooth curve
 
