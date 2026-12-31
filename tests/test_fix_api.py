@@ -299,7 +299,7 @@ def test_health_cache_expires(api, monkeypatch):
     client.get("/api/health")
     assert len(calls) == 3
     details = client.get("/api/health/details", headers=ALICE).json()
-    assert "service_readiness" in details and "literature_service_service_readiness" not in details
+    assert "service_readiness" in details and "literature_service_readiness" not in details
 
 
 def test_heuristic_titles_keep_stem_acronyms():

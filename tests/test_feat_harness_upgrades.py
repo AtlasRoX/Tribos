@@ -1,4 +1,4 @@
-"""Harness upgrades from docs/plans/tribos-harness-landscape.md: CodeAct session, construct mode, Lean premises,
+"""Harness upgrades: CodeAct session, construct mode, Lean premises,
 blueprint, lemma library, default Mathlib imports, Poisson FEM, skills, MCP client, PDF full text, reviser."""
 
 from __future__ import annotations

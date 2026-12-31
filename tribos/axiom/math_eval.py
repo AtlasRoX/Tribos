@@ -1,6 +1,5 @@
 """
-Benchmark, grader and calibration for the verified mathematics agent (Stage 0 / Phase 1 gate of
-math_agent_research_recommendations.md).
+Benchmark, grader and calibration for the verified mathematics agent.
 
     python -m tribos.axiom.math_eval                     # run the benchmark, print the report
     python -m tribos.axiom.math_eval --json report.json  # also write the full per-case report
@@ -9,7 +8,7 @@ math_agent_research_recommendations.md).
 - BENCHMARK: hand-checked problems stratified by domain, difficulty and phrasing (prose, LaTeX, Unicode), each with
   a gold answer. Grading compares against the gold answer only, never against the agent's own verifier, so the
   verifier itself is measured: its precision (no false accepts) and its recall (correct answers it could not
-  verify), as the research recommends (rule-based verifiers trade recall for precision).
+  verify), because rule-based verifiers trade recall for precision.
 - ADVERSARIAL: known-wrong candidates (wrong equation, wrong root, wrong derivative, false identity, fake
   counterexample, ...) fed straight to the verifier; any acceptance is a false accept.
 - Calibration: each final status maps to the empirical probability that an answer with that status is correct

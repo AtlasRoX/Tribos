@@ -105,8 +105,8 @@ docs = [
 [tool.uv]
 # Minimum versions for transitive dependencies with published security advisories (AUDIT-009, AUDIT-109). Remaining
 # advisories (transformers 4.x, sentence-transformers 3.x, torch 2.10, mem0ai 0.1, pylint 3, pytest 8) need major
-# upgrades that change APIs Tribos uses, the numpy 1.26 pin or the CUDA 12 torch wheels; they are tracked in
-# the internal notes. The langchain 0.3 advisories were cleared in November 2026: langchain, langchain-core and
+# upgrades that change APIs Tribos uses, the numpy 1.26 pin or the CUDA 12 torch wheels, so they stay open
+# for now. The langchain 0.3 advisories were cleared in November 2026: langchain, langchain-core and
 # langchain-openai moved to 1.x (with the openai SDK 2.x); langchain itself is needed by mem0's embedder.
 # filelock is 4.x for its advisory fixes; safety, which capped it below 4, was dropped (pip-audit is the CI gate).
 # langsmith stays below 0.12
@@ -172,8 +172,6 @@ ignore_merge_commits = true
 core-metadata-version = "2.4"
 packages = ["tribos"]
 exclude = [
-  "tribos/targetgraph/tests/files",
-  "tribos/targetgraph/tests/files/**/*",
   "tribos/**/tests/files/**/*",
   "dist/*",
   ".venv/*",
@@ -184,8 +182,6 @@ exclude = [
 [tool.hatch.build.targets.sdist]
 core-metadata-version = "2.4"
 exclude = [
-  "tribos/targetgraph/tests/files",
-  "tribos/targetgraph/tests/files/**/*",
   "tribos/**/tests/files/**/*",
   "dist/*",
   ".venv/*",

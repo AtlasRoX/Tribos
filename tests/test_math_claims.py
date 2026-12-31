@@ -3,7 +3,7 @@
 Oracles are independent of the checker: closed-form values are computed here with `math` from textbook formulas
 (steady-state amplitude F0/sqrt((k - m w^2)^2 + (c w)^2), phase atan2(c w, k - m w^2), ...), and the regression
 fixtures are the captured answer (transcribed from the 2026-10-24 capture) and the same answer with the reference values
-given in the remediation brief. Nothing here asserts a value the checker itself computed.
+put in. Nothing here asserts a value the checker itself computed.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ QUESTION = (
     "including transient and steady-state components. Calculate the natural frequency, damping ratio, damped natural "
     "frequency, steady-state amplitude, and phase."
 )
-# Reference values from the remediation brief (independent of the code).
+# Reference values from the closed-form solution (independent of the code).
 REF_X = 5 / math.sqrt(117)  # 0.462250164 m
 REF_PHI = math.atan2(12, 18)  # 0.588002604 rad
 

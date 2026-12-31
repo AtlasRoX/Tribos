@@ -1,14 +1,10 @@
 """Second round of fixes and enhancements (2026-11-07): the system-facts timeout, the auditor's values at named points,
-molecular point groups, bridged and spiro names, option SMILES numbered alike, opt-in majority voting and the public
-mirror sync."""
+molecular point groups, bridged and spiro names, option SMILES numbered alike and opt-in majority voting."""
 
 from __future__ import annotations
 
 import asyncio
-import importlib.util
-import json
 import time
-from pathlib import Path
 
 import pytest
 
@@ -172,41 +168,6 @@ def test_the_majority_option_replaces_the_first_draft(monkeypatch, tmp_path) -> 
         restore_phases(saved)
     vote = res.execution_artifacts["mc_vote"]
     assert vote["first"] == "A" and vote["chosen"] == "B" and vote["replaced"] is True
-
-
-# --- the public mirror sync ------------------------------------------------------------------------------------------------------
-
-def _sync_module():
-    path = Path(__file__).resolve().parents[1] / "scripts" / "sync_public.py"
-    spec = importlib.util.spec_from_file_location("sync_public", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def test_the_sync_leaves_out_internal_material() -> None:
-    sync = _sync_module()
-    for internal in ("the internal notes", "CLAUDE.md", "docs/benchmarks/x.md", "docs/history/a.md", "docs/plans/p.md",
-                     ".agent/rules/tribos.md", "docs/CHANGES_SUMMARY.md"):
-        assert sync.EXCLUDE.match(internal), internal
-    for public in ("README.md", "tribos/physis/chemistry.py", "docs/physis/index.md", "website/src/index.html"):
-        assert not sync.EXCLUDE.match(public), public
-
-
-def test_the_sync_strips_private_blocks_links_and_internal_entries() -> None:
-    sync = _sync_module()
-    roadmap = b"## T13\n\nDone.\n\n<!-- private -->\nMeasured: 17 of 19.\n<!-- /private -->\n\nOpen follow-ups:\n"
-    out = sync.transform("docs/FEATURE_ROADMAP.md", roadmap).decode()
-    assert "Measured" not in out and "private" not in out and "Open follow-ups" in out
-    changelog = ("## v1.3.0 (2026-11-07)\n\n### Documentation\n\n- Benchmark failure analysis and roadmap entry T12\n"
-                 "\n\n### Features\n\n"
-                 "- **agents**: Chemeia\n\n")
-    out = sync.transform("CHANGELOG.md", changelog.encode()).decode()
-    assert "Tribos" not in out and "failure analysis" not in out and "### Documentation" not in out
-    assert "- **agents**: Chemeia" in out
-    fake = "API_KEY = " + '"' + "abcdefghij" + "klmnopqrstu" + '"'  # built here so this file holds no key-like line
-    assert sync.SECRET.search(fake) and not sync.SECRET.search("api_key = None")
-    assert json.loads(json.dumps({"ok": True}))  # the module imports cleanly
 
 
 # --- "the difference between" is a positive amount ---------------------------------------------------------------------------

@@ -231,6 +231,50 @@ def mark(p: Picture, x: float, y: float, scale: float, halo: float = 0) -> None:
           f'<path d="{LEFT}"/>', f'<path transform="scale(-1 1)" d="{LEFT}"/>', f'<path d="{BOTTOM}"/>', "</g>")
 
 
+# The parts of the mark in colour, as in the launch film: what each part does runs inside it. (path, mirrored, centre, face, edge)
+EMBLEM = (
+    ("read", LEFT, False, (-122, -66), "#6fb4ec", "#1c5a8f"),
+    ("prove", LEFT, True, (122, -66), "#a29cf0", "#5a4bb0"),
+    ("compute", BOTTOM, False, (0, 112), "#4fd1a5", "#17775a"),
+)
+
+
+def inside(kind: str) -> tuple[str, str]:
+    """The lines inside one part, about its centre: quiet ones, and the few that stand out."""
+    quiet, bright = [], []
+    if kind == "read":  # lines of a paper, one of them found
+        rows = ((-152, -8, 78), (-116, -22, 88), (-86, 0, 104), (-56, -44, 92), (-26, -56, 98), (4, -76, 98), (34, -92, 84),
+                (64, -104, 74), (96, -100, 34), (126, -112, 10))
+        for i, (y, a, b) in enumerate(rows):
+            (bright if i in (2, 6) else quiet).append(f"M{a} {y}H{b}")
+    elif kind == "prove":  # steps, most of them ticked
+        for row in range(-4, 5):
+            for column in range(-3, 4):
+                x, y = column * 44, row * 40
+                (bright if (row * 3 + column * 5) % 7 in (0, 3) else quiet).append(f"M{x - 12} {y + 1}L{x - 4} {y + 10}L{x + 13} {y - 9}")
+    else:  # a computed curve among others
+        for k in range(4):
+            wave = [(u, (k - 1.5) * 27 + math.sin(u * .035 + k * .9 + 1.2) * 20 * math.exp(-((u / 170) ** 2))) for u in range(-220, 221, 20)]
+            (bright if k == 1 else quiet).append(smooth(wave))
+    return "".join(quiet), "".join(bright)
+
+
+def emblem(p: Picture, x: float, y: float, scale: float, halo: float) -> None:
+    """The mark in colour: three solid parts with a lower edge."""
+    p.add(f'<g transform="translate({n(x)} {n(y)}) scale({scale:g})" stroke-linecap="round" stroke-linejoin="round">')
+    for kind, d, mirrored, (cx, cy), face, edge in EMBLEM:
+        turn = ' transform="scale(-1 1)"' if mirrored else ""
+        quiet, bright = inside(kind)
+        p.add(f'<clipPath id="{kind}"><path{turn} d="{d}"/></clipPath>',
+              f'<g transform="translate(0 9)"><path{turn} d="{d}" fill="{edge}" stroke="{p.ink["ground"]}" '
+              f'stroke-width="{n(halo / scale)}" paint-order="stroke"/></g>',
+              f'<path{turn} d="{d}" fill="{face}"/>',
+              f'<g clip-path="url(#{kind})"><g transform="translate({cx} {cy})" fill="none">'
+              f'<path d="{quiet}" stroke="{edge}" stroke-width="8" opacity=".5"/>'
+              f'<path d="{bright}" stroke="#f4f9fc" stroke-width="10"/></g></g>')
+    p.add("</g>")
+
+
 TREADS = {
     "argued": ("faint", "Argued", "A row of separate dots: an argument alone."),
     "sourced": ("care", "Sourced", "A dashed line that starts at a post: taken from a cited source."),
@@ -297,14 +341,16 @@ def state(p: Picture, kind: str, x: float, y: float) -> None:
 
 # --- The banners ----------------------------------------------------------------------------------------------------------------
 
-HERO_DESC = ("A map with level lines. The Tribos mark lies where three valleys meet. Three paths, marked look up, compute and "
+HERO_DESC = ("A map with level lines. The Tribos mark, in blue, violet and green, lies where three valleys meet. Three paths, marked look up, compute and "
              "prove, run through its three gaps and meet at a green point: the checked answer.")
 
 
 def junction(p: Picture, x: float, y: float, scale: float, routes: Sequence[str], seconds: float = 10) -> None:
     """The mark with three paths that meet in it. Each route is the outer part of a path and ends in a valley."""
     middle = f"L{n(x)} {n(y)}"
-    mark(p, x, y, scale, halo=14)
+    emblem(p, x, y, scale, halo=14)
+    for route in routes:  # a rim, so that a path never touches the parts beside it
+        p.line(route + middle, "ground", max(5, 11 * scale) + 7)
     for i, route in enumerate(routes):
         p.drawn(route + middle, 3.2, .3 + .35 * i, "walk", max(5, 11 * scale))
     p.motion["@keyframes arrive"] = "from{transform:scale(0)}to{transform:scale(1)}"

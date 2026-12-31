@@ -147,7 +147,8 @@ The 10-task subset is for trying things out. It is too small for most verdicts.
 
 ## Tasks of v2
 
-`tasks/v2` has 180 tasks in two files, each pinned by its own SHA-256:
+`tasks/v2` has 180 tasks in two files, each pinned by its own SHA-256. Only `dev` is published. The maintainers hold back
+`sealed_test`, so that no model learns its questions from this repository:
 
 | Stratum | `dev` | `sealed_test` | Reference |
 |---|---|---|---|
@@ -160,8 +161,6 @@ The 10-task subset is for trying things out. It is too small for most verdicts.
 ```bash
 uv run python -m tribos.eval.ablation.cli run --model <model id> --benchmark v2 --smoke         # 10 dev tasks
 uv run python -m tribos.eval.ablation.cli run --model <model id> --benchmark v2                 # all 60 dev tasks
-uv run python -m tribos.eval.ablation.cli run --model <model id> --benchmark v2 --split sealed_test
-uv run python -m tribos.eval.ablation.build_v2 --check    # the files are still what the code gives
 ```
 
 **The rule for `sealed_test`: never tune on it.** Prompts, conventions, verification rules, thresholds, tool choices and
@@ -172,16 +171,14 @@ suite of the outer loop. Whoever does has turned it into a second `dev`: build a
 The code enforces what it can:
 
 - The sealed split has to be named, the command says what it is for, and it has no smoke subset.
-- Both files are checked against the manifest each time, whichever split is read.
+- Each file is checked against the manifest. Without the sealed file, `dev` still loads and `sealed_test` is refused.
 - Loading stops when the splits share an id, a question or the numbers of a task, or when `dev` holds a task of one of the
   six families that belong to the sealed split alone (`leaks` in `config.py`). A rule tuned to the shape of a dev question
   cannot help on those.
 - Two splits, and two versions, are never compared.
 
-It cannot see who reads the file. The sealed tasks are in the repository in plain text, so the rule rests on discipline.
-
-The computed tasks come from 26 families in `build_v2.py`, each a question with numbers drawn by a fixed seed.
-`tests/eval/test_tasks_v2.py` works out all 120 references again by another route. The literature values were read in the
+The computed tasks come from 26 families, each a question with numbers drawn by a fixed seed. All
+120 references were worked out again by another route. The literature values were read in the
 abstracts of the papers; the names of the traps are for the maintainer. The theorems were tested on small numbers and not
 compiled, because no Lean was at hand.
 
@@ -260,4 +257,3 @@ seed, budgets, layers, mode, whether Lean was there, the platform and the time.
 | `metering.py` | Counting and limiting tokens, model calls and tool calls |
 | `stats.py`, `report.py` | Paired statistics, transfer, the scorecard |
 | `tasks/v1/`, `tasks/v2/` | The pinned tasks and their manifests |
-| `build_v2.py`, `v2_curated.py` | The families of the computed v2 tasks, the literature traps and the theorems |

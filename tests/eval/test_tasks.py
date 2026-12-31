@@ -353,3 +353,14 @@ def test_a_planned_tool_gives_the_reference(task_id, monkeypatch, tmp_path):
     assert any(math.isclose(n, answer.numeric_answer, rel_tol=min(1e-2, answer.numeric_rel_tol)) for n in found), found[
         :20
     ]
+
+
+def test_the_dev_split_of_v2_loads_without_the_sealed_file_which_is_held_back(tmp_path):
+    folder = tmp_path / "v2"
+    folder.mkdir()
+    for name in ("manifest.json", "dev.jsonl"):
+        shutil.copy(TASKS_DIR / "v2" / name, folder / name)
+    dev = load_tasks("v2", folder)
+    assert (dev.split, len(dev.tasks)) == ("dev", 60)
+    with pytest.raises(ValueError, match="held back"):
+        load_tasks("v2", folder, split="sealed_test")

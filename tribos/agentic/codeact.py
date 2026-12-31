@@ -1,6 +1,6 @@
 """
-Code-as-action problem solving (docs/plans/tribos-harness-landscape.md item 5; OpenHands CodeAct, NeMo-Skills
-tool-integrated reasoning).
+Code-as-action problem solving (after OpenHands CodeAct and the tool-integrated reasoning of
+NeMo-Skills).
 
 The model works the problem in a persistent Python session: each reply is a short piece of reasoning and one Python
 cell; the cell runs in the sandbox (tribos.agentic.sandbox.session) and its output is the next observation. It stops

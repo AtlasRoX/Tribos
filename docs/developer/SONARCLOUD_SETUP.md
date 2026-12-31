@@ -1,11 +1,11 @@
 # SonarCloud Integration Setup Guide — Tribos
 
-> **Tribos** — Biomedical Research Assistant  
+> **Tribos** — Research partner for engineering, physics and mathematics  
 > **Made by ChronoStrider Engineering**
 
 ## Overview
 
-SonarCloud provides advanced code quality analysis, security scanning, and technical debt tracking for the **Tribos** project, made by **ChronoStrider Engineering** (**ChronoStrider Engineering**). This document outlines the setup and configuration process.
+SonarCloud provides advanced code quality analysis, security scanning, and technical debt tracking for the **Tribos** project, made by **ChronoStrider Engineering**. This document outlines the setup and configuration process.
 
 ## Setup Steps
 
@@ -111,7 +111,6 @@ PR/Push → SonarCloud Analysis
 - **Security Hotspots**: All reviewed
 - **Bandit Issues**: Critical issues must be resolved
 - **Dependency Security**: pip-audit and safety scans clean
-- **File Upload Security**: Streamlit uploads validated and secure
 
 ### Maintainability
 - **Maintainability Rating**: A

@@ -417,7 +417,7 @@ def _looks_partial(data: Any) -> bool:
     """A 'successful' payload that reports a failed sub-source, or an upstream error, must not be replayed for hours.
 
     Recognised: ``partial: true``; ``upstream_failed: true`` or a top-level ``error`` (error-as-data executors such
-    as the LiteratureService client, ORC-001), unless it is marked ``error_type: NOT_FOUND`` (a real "no match" answer);
+    as the service clients do, ORC-001), unless it is marked ``error_type: NOT_FOUND`` (a real "no match" answer);
     per-source statuses in ``sources`` / ``source_status`` given as a list of ``{"status": ...}`` items or as a
     mapping ``{source: status}`` (the entity resolver's shape, ORC-012)."""
     if not isinstance(data, dict):

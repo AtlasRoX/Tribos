@@ -1,4 +1,4 @@
-// Types for the agentic system (docs/plans/agentic-system.md §3 artifact contracts, §2 F13/F15/F16 routes).
+// Types for the agentic system: the artifacts of a run, and the run, job and project routes.
 // Every field is optional: cards must render whatever subset the backend sends.
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -303,7 +303,7 @@ export interface NewFactInput {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// §3 artifacts
+// Artifacts
 // ---------------------------------------------------------------------------------------------------------------
 
 export interface SubQuestion {

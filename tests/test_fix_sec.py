@@ -1,6 +1,6 @@
 """Regression tests for the security and configuration fixes (SEC-1/3/4/6/7, CI-3/5/6, sandbox polish).
 
-These assert the escapes in docs/history/CODEBASE_AUDIT.md stay closed and the configuration wiring stays correct. The
+These assert the sandbox escapes that an audit found stay closed and the configuration wiring stays correct. The
 sandbox cases run real subprocesses, so they are slower; they match the style of tests/test_sandbox.py.
 """
 
@@ -140,15 +140,6 @@ def test_short_test_tokens_do_not_break_non_strict_startup():
     # The common test token is shorter than 32 chars; it must surface as a problem but not raise.
     problems = settings.validate_environment({"TRIBOS_API_TOKENS": "alice-token:alice"})
     assert any("TRIBOS_API_TOKENS" in p for p in problems)
-
-
-def test_legacy_tribos_env_vars_warn_but_do_not_fail_strict():
-    problems = settings.legacy_problems({"TRIBOS_DATA_DIR": "/x", "TRIBOS_NONSENSE": "y"}, check_dirs=False)
-    joined = "\n".join(problems)
-    assert "TRIBOS_DATA_DIR" in joined and "TRIBOS_NONSENSE" in joined
-    # validate_environment logs them as warnings, so they are not returned (strict mode must not fail on them).
-    returned = settings.validate_environment({"TRIBOS_DATA_DIR": "/x"})
-    assert not any("TRIBOS_DATA_DIR" in p for p in returned)
 
 
 def test_auth_wrapper_delegates_to_settings(monkeypatch):

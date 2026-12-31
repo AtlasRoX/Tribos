@@ -1,5 +1,5 @@
 """
-A client for external MCP tool servers (docs/plans/tribos-harness-landscape.md item 10).
+A client for external MCP tool servers.
 
 Tribos already serves MCP; this lets it *call* MCP servers, for example lean-lsp-mcp (Lean goals, diagnostics and
 Mathlib search) or LeanExplore. Servers are configured in TRIBOS_MCP_CLIENT_SERVERS as JSON:

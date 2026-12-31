@@ -19,7 +19,6 @@
 
 import type { Message } from "../types/chat";
 import type { AgentOptionsSettings } from "../types/agentic";
-import { normalizeLegacyAgentName } from "../lib/legacyNames.ts";
 import { afterProjectDeleted, migrateThreads, moveThread } from "../lib/sidebarData.ts";
 import { IdbHistoryStore } from "./idbHistoryStore.ts";
 
@@ -103,47 +102,6 @@ const STORAGE_KEYS = {
   /** Set once the database has opened in this browser: a start in which it does not open is then worth a notice. */
   DATABASE_SEEN: "tribos-history-db",
 };
-
-/** Key prefix of the release before the rename (tribos -> tribos): "tribos_*" and "tribos-*" keys. */
-const LEGACY_PREFIX = "tribos";
-
-/**
- * One-time rename migration (CI-6 / SUP-8): copies every "tribos_*" / "tribos-*" key (history, settings,
- * drafts, access token, backend URL, theme) to its "tribos_*" / "tribos-*" name, never overwriting a value the
- * current version already saved, then deletes the old key so it stops using quota. Returns the migrated new keys.
- * Storage that throws (private mode, blocked) is left alone.
- */
-export function migrateLegacyKeys(storage: KV | null | undefined): string[] {
-  const migrated: string[] = [];
-  if (!storage) return migrated;
-  try {
-    const legacy: string[] = [];
-    for (let i = 0; i < storage.length; i++) {
-      const key = storage.key(i);
-      if (key && (key.startsWith(`${LEGACY_PREFIX}_`) || key.startsWith(`${LEGACY_PREFIX}-`) || key === `__${LEGACY_PREFIX}_storage_test__`)) {
-        legacy.push(key);
-      }
-    }
-    for (const oldKey of legacy) {
-      try {
-        const value = storage.getItem(oldKey);
-        if (oldKey.startsWith(`${LEGACY_PREFIX}_`) || oldKey.startsWith(`${LEGACY_PREFIX}-`)) {
-          const newKey = `tribos${oldKey.slice(LEGACY_PREFIX.length)}`;
-          if (value !== null && storage.getItem(newKey) === null) {
-            storage.setItem(newKey, value);
-            migrated.push(newKey);
-          }
-        }
-        storage.removeItem(oldKey);
-      } catch {
-        // A key that does not fit stays under its old name; the next load tries again.
-      }
-    }
-  } catch {
-    // storage unavailable
-  }
-  return migrated;
-}
 
 const LEGACY_DUMMY_IDS = new Set(["thread-kras", "thread-her2", "thread-insulin", "thread-nsclc"]);
 
@@ -436,21 +394,6 @@ export class LocalStorageService {
 
   private draftKey(threadId: string): string {
     return this.k(`${STORAGE_KEYS.DRAFT_PREFIX}${threadId}`);
-  }
-
-  /** Runs the tribos -> tribos key migration on device and session storage (call once, before reading). */
-  public migrateLegacyStorage(): string[] {
-    const w = this.win();
-    if (!w) return [];
-    const out: string[] = [];
-    for (const name of ["localStorage", "sessionStorage"] as const) {
-      try {
-        out.push(...migrateLegacyKeys(w[name] as KV | undefined));
-      } catch {
-        // storage unavailable
-      }
-    }
-    return out;
   }
 
   /** Listen for slimming / pruning / expiry notices; returns an unsubscribe function. */
@@ -928,7 +871,7 @@ export class LocalStorageService {
       if (!raw) return [];
       const parsed = JSON.parse(raw);
       if (!Array.isArray(parsed)) return [];
-      return parsed.map((m: Message) => ({ ...m, agent: normalizeLegacyAgentName(m.agent) || "Tribos Orchestrator" }));
+      return parsed.map((m: Message) => ({ ...m, agent: m.agent || "Tribos Orchestrator" }));
     } catch (e) {
       console.warn(`TribosLocalStorage: failed to get messages for ${threadId}`, e);
       return [];

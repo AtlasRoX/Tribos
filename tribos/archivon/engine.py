@@ -485,7 +485,7 @@ class ArchivonEngine:
         """Body paragraphs of the top arXiv papers (arxiv.org/html), most relevant first, as extra passages.
 
         Abstracts rarely state the values and status claims an answer cites, so a claim checked only against them is
-        "unsupported" although the paper says it (docs/plans/tribos-research-upgrade-plan.md 2.8). A paper without an
+        "unsupported" although the paper says it. A paper without an
         HTML version, or a failed fetch, adds nothing."""
         from ..config.settings import get_bool
         from ..sources.keys import _ARXIV_ID_RE

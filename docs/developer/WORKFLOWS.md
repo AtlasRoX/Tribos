@@ -230,7 +230,7 @@ BREAKING CHANGE:     → Major version bump (1.0.0 → 2.0.0)
 
 ### MkDocs Deploy
 
-**File:** `mkdocs-deploy.yml`
+**File:** `mkdocs_deploy.yml`
 
 **Purpose:** Automated documentation deployment to GitHub Pages
 

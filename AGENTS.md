@@ -7,13 +7,11 @@ Tribos is a multi-agent research assistant for engineering, physics and mathemat
 - **Frontend:** Next.js 16 / React 19 in `web/`. Read [web/AGENTS.md](web/AGENTS.md) before any web work, because this Next.js version differs from older ones.
 - **Windows app:** a Tauri 2 shell in `desktop/` around the same frontend and backend. See [desktop/README.md](desktop/README.md).
 
-Work to pick up next is in [docs/FEATURE_ROADMAP.md](docs/FEATURE_ROADMAP.md). The audit of version 1.49.1 and its remediation log are in [the internal notes](the internal notes); earlier audits and repair reports are in [docs/history/](docs/history/).
-
 ## Setup and commands
 
 ```bash
 uv sync --extra dev                      # Python deps (.venv); on Windows the interpreter is .venv/Scripts/python.exe
-uv run pytest -q -p no:cacheprovider     # full suite; baseline 9064 passed, 51 skipped, 0 failed
+uv run pytest -q -p no:cacheprovider     # full suite; baseline 9062 passed, 42 skipped, 0 failed
 uv run ruff check tribos app tests scripts --select F,E9   # blocking CI gate
 uv run bandit -c pyproject.toml -r tribos app --severity-level high   # blocking CI gate
 uv run python scripts/gen_env_reference.py   # regenerate docs/configuration.md + .env.example after adding settings
@@ -86,11 +84,6 @@ Never commit `.env`. Tests must not need the network: use the fakes in `tests/fa
   - Majority voting over several drafts for choose-one questions is opt-in (`TRIBOS_MC_VOTES`,
     `tribos/agents/orchestration/mc_vote.py`). An independent cross-check of the answer was removed:
     measured, it only turned right answers wrong. Do not add it back without a benchmark that shows a gain.
-- **Public mirror.** github.com/AtlasRoX/Tribos is built from `main` by `scripts/sync_public.py`.
-  - The script leaves out internal material: audit reports, history, plans, the benchmark records, CLAUDE.md and the
-    agent rules.
-  - Mark any private passage inside a public file with `<!-- private -->` ... `<!-- /private -->`.
-  - Never push `main` to the public remote directly.
 - **Sandbox.** `tribos/agentic/sandbox/runner.py` and `policy.py` provide a runtime IO guard, SymPy parser hardening and resource limits. Any tool that executes code must be:
   - classified `executes_code` in `tribos/agentic/plan_graph.tool_capabilities`;
   - refused for replay in `tribos/provenance/rerun.py` (`UNSAFE_TOOL_RE`).

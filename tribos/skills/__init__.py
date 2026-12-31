@@ -1,6 +1,6 @@
 """
-Skills: short procedures added to the drafting prompt when a question matches (docs/plans/tribos-harness-landscape.md
-item 11; the Agent Skills format K-Dense's scientific skills use).
+Skills: short procedures added to the drafting prompt when a question matches (the Agent Skills format that
+K-Dense's scientific skills use).
 
 A skill is a SKILL.md file: a front matter with `name`, `description` and `triggers` (one regular expression per line,
 case-insensitive), then the procedure in Markdown. The built-in skills live in tribos/skills/builtin; TRIBOS_SKILLS_DIR

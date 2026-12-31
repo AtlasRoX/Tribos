@@ -1,5 +1,5 @@
 """
-Best-of-N drafting with the math auditor as the verifier (docs/plans/tribos-research-upgrade-plan.md 2.2).
+Best-of-N drafting with the math auditor as the verifier.
 
 When the first draft of a mathematical answer has a statement the auditor (tribos.verify.math_claims) finds false, and
 no code module already computed the answer, a few alternative drafts are written in parallel from the same prompt and

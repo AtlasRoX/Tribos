@@ -113,7 +113,6 @@ then opens by saying that the result is open, shows the values, and has no boxed
 
 ## More pages
 
-- Plan of the move from biomedicine to engineering, physics and mathematics: [`docs/plans/tribos-transformation.md`](../plans/tribos-transformation.md)
 - How Auto picks a framework for each question, and how well it does: [`auto-routing.md`](auto-routing.md)
 - What reaches the answer model, and how long an answer is: [`context-gate.md`](context-gate.md)
 - Verified references, agent loop and reasoning: [`references-agent-loop.md`](references-agent-loop.md)
@@ -133,10 +132,9 @@ then opens by saying that the result is open, shows the values, and has no boxed
 
 ## Feature to paper index
 
-The numbers are those of the original feature plan. Three rows keep the references of the biomedical release:
+The numbers are those of the original feature plan. Three rows need a note:
 
-- **11:** parameter fitting on uploaded tables now uses SciPy (`tribos/agentic/fit.py`). SBML calibration needs the
-  removed `tribos.oderun` package.
+- **11:** parameter fitting on uploaded tables uses SciPy (`tribos/agentic/fit.py`).
 - **12:** chemistry is now Chemeia, which checks structures with RDKit (`tribos/agentic/chem_agent.py`).
 - **20:** the listed databases are not connected. Archivon (literature) and Physis (reference data) are the current sources.
 

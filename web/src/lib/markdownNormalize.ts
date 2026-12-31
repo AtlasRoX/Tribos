@@ -340,22 +340,9 @@ export function preprocessMarkdown(raw: string, { streaming = false }: { streami
   const code = protectCode(raw.replace(/\r\n?/g, "\n"));
   let processed = code.text;
 
-  // Legacy agent and project names read as the official Tribos designations.
-  processed = processed
-    .replace(/\bKnowledgeGraph?\b/gi, "Physis")
-    .replace(/\bBioModel?\b/gi, "Dynamis")
-    .replace(/\bCellTool?\b/gi, "Calcula")
-    .replace(/\bPaperTool?\b/gi, "Archivon")
-    .replace(/\bTargetgraph\b/gi, "Physis")
-    .replace(/\bOderun\b/gi, "Dynamis")
-    .replace(/\bCelldata\b/gi, "Calcula")
-    .replace(/\bPapersearch\b/gi, "Archivon")
-    .replace(/\bTribos\b/gi, "Tribos")
-    .replace(/\bTribos\b/gi, "Tribos");
-
   // Placeholder sections of agents that did not run ("No domain-specific findings were collected...").
   processed = processed.replace(
-    /(?:^|\n)#{1,4}\s*[^#\n]*(?:Archivon|Axiom|Dynamis|Calcula|Physis|Targetgraph|Oderun|Celldata|Papersearch)[^\n]*\n+No domain-specific findings were collected[^\n]*\n*/gi,
+    /(?:^|\n)#{1,4}\s*[^#\n]*(?:Archivon|Axiom|Dynamis|Calcula|Physis)[^\n]*\n+No domain-specific findings were collected[^\n]*\n*/gi,
     "\n"
   );
   // Naming-convention boilerplate footers.

@@ -1,5 +1,5 @@
 """
-A persistent Python session for step-by-step work (CodeAct, docs/plans/tribos-harness-landscape.md item 5).
+A persistent Python session for step-by-step work (CodeAct).
 
 Each cell sees the variables, functions and imports of the cells before it, as in a notebook. The session does not
 keep a long-lived interpreter: that would sit outside the sandbox's per-run limits and guards. Instead every cell runs

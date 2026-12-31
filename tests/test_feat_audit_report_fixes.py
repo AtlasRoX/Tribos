@@ -1,4 +1,4 @@
-"""Regression tests for the defects recorded in the internal notes (AUDIT-001 ... AUDIT-024)."""
+"""Regression tests for the defects that a code audit found (AUDIT-001 ... AUDIT-024)."""
 
 from __future__ import annotations
 

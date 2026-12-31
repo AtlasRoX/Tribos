@@ -58,7 +58,7 @@ def test_the_html_thesis_is_standalone_with_title_page_contents_figures_and_math
     # SVG figures are inlined (set in Google Sans, like the text); the fonts and the Tribos marks are embedded.
     assert '<div class="art svg"><svg' in html and "<figure" in html and "auto-render.min.js" in html
     assert "font-family: 'Google Sans'" in html and html.count("data:font/ttf;base64,") >= 4
-    assert 'class="cover"' in html and 'alt="Tribos"' in html and "Tribos" not in html
+    assert 'class="cover"' in html and 'alt="Tribos"' in html
     assert "src=\"files/" not in html  # every figure is embedded
 
 

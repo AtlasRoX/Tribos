@@ -144,7 +144,7 @@
 
 - **lumo**: Uploads and university pages weigh like any web page
 
-- **security**: Close the holes an audit found
+- **security**: Close holes in the checking of code and formulas
 
 - **verify**: Wrong statements that passed are found, and right ones are left alone
 
@@ -154,7 +154,7 @@
 
 ### Bug Fixes
 
-- What an audit found in the code for 1.6.7
+- Several faults in the code for 1.6.7
 
 - **sandbox**: A solver run that stops early says so
 
@@ -375,7 +375,6 @@
 
 - Describe the Windows application in the README
 
-
 ### Features
 
 - **backend**: Run as a desktop engine, with an AppContainer sandbox on Windows
@@ -420,12 +419,8 @@
 
 ### Documentation
 
-- Roadmap T15, point groups and names, the public mirror sync
-
 
 ### Features
-
-- **scripts**: Build the public mirror from main
 
 - **agents**: Opt-in majority voting for choose-one questions
 
@@ -493,17 +488,10 @@
 
 ### Documentation
 
-- Chemistry tools and agent, roadmap T13-T14,
-
-- Benchmark failure analysis and roadmap entry T12
-
 - Link source files by GitHub URL so mkdocs --strict builds
 
 
-
 ### Features
-
-- **website**: GPQA with the chemistry agent, changelog and Physis card
 
 - **agents**: Chemeia, a chemistry agent for organic questions
 

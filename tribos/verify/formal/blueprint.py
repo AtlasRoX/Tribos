@@ -1,5 +1,5 @@
 """
-Blueprint proving (docs/plans/tribos-harness-landscape.md item 3; Goedel-Architect).
+Blueprint proving (after Goedel-Architect).
 
 When a direct Lean proof fails, the model writes a blueprint instead: lemma statements with `sorry` bodies and the main
 theorem proved from them. The skeleton must compile (only `sorry` warnings). Each lemma is then proved on its own,

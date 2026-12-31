@@ -296,7 +296,7 @@ def needs_specialised_tool(state: Any) -> bool:
         from .chem_agent import chem_agent_enabled
 
         # Stereodescriptors, stereoisomer counts and NMR environments are exact given a structure; written by hand,
-        # the CIP labels were wrong even when the geometry was right (benchmark failure analysis, items 17-18). The
+        # the CIP labels were wrong even when the geometry was right (seen in benchmark questions). The
         # chemistry agent (chem_agent.py) checks its own structures with the same code, so the plan is only needed
         # when it is off.
         if is_structure_question(query) and not chem_agent_enabled():

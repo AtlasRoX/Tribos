@@ -1,4 +1,4 @@
-"""Workstream C (memory and backend) regression tests: docs/plans/audit-repair-plan.md, report F09."""
+"""Regression tests for repairs to the memory and the backend."""
 
 from __future__ import annotations
 

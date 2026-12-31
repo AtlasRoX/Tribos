@@ -116,9 +116,6 @@ export default function TribosAssistant() {
   const [jobsRefreshKey, setJobsRefreshKey] = useState(0);
 
   useEffect(() => {
-    // Keys saved before the tribos -> tribos rename move to their new names first (SUP-8). This is the page's
-    // first effect, so every later read (settings, token, backend URL, theme, history) sees the migrated keys.
-    localStorageService.migrateLegacyStorage();
     try {
       const savedSettings = localStorageService.getSettings();
       const saved = savedSettings.selectedFramework;

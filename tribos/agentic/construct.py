@@ -1,6 +1,6 @@
 """
-Construct mode: evolutionary search for constructions, scored exactly by code (docs/plans/tribos-harness-landscape.md
-item 4; the OpenEvolve / ShinkaEvolve / AlphaEvolve pattern).
+Construct mode: evolutionary search for constructions, scored exactly by code (the
+OpenEvolve / ShinkaEvolve / AlphaEvolve pattern).
 
 The model writes Python programs `construct()` that return a candidate object; each program runs in the sandbox
 together with the problem's exact scorer, which rejects invalid candidates. A small program database keeps the best

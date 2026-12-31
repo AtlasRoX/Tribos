@@ -111,8 +111,8 @@ class LiteratureSynthesisEngine:
     """Offline fake of LiteratureSynthesisEngine for planned search tier testing."""
     MIN_TIER_S = 0.5
 
-    def __init__(self, literature_service_client: Any = None):
-        self.client = literature_service_client
+    def __init__(self, literature_client: Any = None):
+        self.client = literature_client
 
     async def _planned_search(self, search_queries: list[dict[str, Any]], max_articles: int = 8):
         found = {}
@@ -149,12 +149,12 @@ class _Client:
 async def test_planned_search_interleaves_tiers_and_widens_only_when_needed():
     plan = SearchPlan(question_type="modelling", concepts=[["Lorenz attractor"], ["Lyapunov exponent"]])
     client = _Client({"cited_by_count:desc": ["L1", "L2", "L3"], "publication_year:desc": ["R1", "R2"]})
-    engine = LiteratureSynthesisEngine(literature_service_client=client)
+    engine = LiteratureSynthesisEngine(literature_client=client)
     found, err = await engine._planned_search(plan.scholarly_queries(year=2026), max_articles=8)
     assert list(found)[:4] == ["L1", "R1", "L2", "R2"] and err is None
     assert {sort for _, sort in client.calls} == {"cited_by_count:desc", "publication_year:desc"}
     assert len(client.calls) == 2  # tier 1 sufficed
 
     sparse = _Client({})
-    await LiteratureSynthesisEngine(literature_service_client=sparse)._planned_search(plan.scholarly_queries(year=2026), 8)
+    await LiteratureSynthesisEngine(literature_client=sparse)._planned_search(plan.scholarly_queries(year=2026), 8)
     assert len(sparse.calls) == len(plan.scholarly_queries(year=2026))  # nothing found: every tier was tried

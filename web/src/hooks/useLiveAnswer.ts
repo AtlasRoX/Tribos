@@ -7,7 +7,6 @@ import { useEffect, useRef, useState } from "react";
 import { mergeThought } from "@/components/agentic/thoughts";
 import type { SteerNote } from "@/components/agentic/LiveRunControls";
 import { parseAnswerUi, type AnswerUi } from "@/lib/genui";
-import { normalizeThoughtAgents } from "@/lib/legacyNames";
 import { StreamServerError } from "@/services/agentService";
 import type { PendingApproval } from "@/types/agentic";
 import type { ChatResult, StreamEvent } from "@/types/api";
@@ -113,7 +112,7 @@ export function useLiveAnswer(isProcessing: boolean) {
     const parsed = event as StreamEvent | null;
     switch (parsed?.type) {
       case "thought": {
-        const [th] = normalizeThoughtAgents([parsed.data]);
+        const th = parsed.data;
         const idx = th.id ? accumulatedThoughts.findIndex((t) => t.id === th.id) : -1;
         // A late or replayed "running" update never reopens a step that already finished.
         if (idx >= 0) accumulatedThoughts[idx] = mergeThought(accumulatedThoughts[idx], th);

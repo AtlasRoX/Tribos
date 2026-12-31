@@ -100,9 +100,7 @@ def source_fingerprint() -> str:
     paths = sorted([
         *(root / "agents").glob("*.py"),
         root / "archivon" / "synthesis_engine.py",
-        root / "papersearch" / "synthesis_engine.py",
         root / "utils" / "stemcontext" / "entity_resolver.py",
-        root / "utils" / "literature_service" / "entity_resolver.py",
         *(Path(__file__).parent / "data").glob("*.jsonl"),
     ])
     for p in paths:

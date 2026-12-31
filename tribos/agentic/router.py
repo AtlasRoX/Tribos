@@ -1089,8 +1089,8 @@ def escalation_triggers(state: Any) -> list[str]:
     from ..config.settings import get_bool
 
     if not get_bool("TRIBOS_ESCALATE_ON_WEAK_SIGNALS"):
-        # Matched-compute studies find debate ties or loses to self-consistency at several times the tokens
-        # (docs/plans/tribos-research-upgrade-plan.md, 2.3): only a concrete conflict or a safety-critical question
+        # Matched-compute studies find debate ties or loses to self-consistency at several times the
+        # tokens: only a concrete conflict or a safety-critical question
         # is worth a 40-second critic round. The weaker signals stay available behind the setting.
         return triggers
 

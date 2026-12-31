@@ -1,10 +1,10 @@
 """
 Self-consistency for choose-one questions (opt-in: TRIBOS_MC_VOTES, the number of drafts that vote).
 
-The same question answered twice can pick different options (run-to-run variation on GPQA items, 2026-11-07). Majority
+The same question answered twice can pick different options. Majority
 voting over independent drafts (Wang et al., "Self-Consistency Improves Chain of Thought Reasoning", ICLR 2023) is a
 different mechanism from adjudicating one disagreement, which was tried as an independent cross-check and removed: it
-only overturned right answers (docs/benchmarks/2026-11-06-failure-analysis.md). Here no draft is judged, the most
+only overturned right answers. Here no draft is judged, the most
 frequent option wins, and a tie keeps the first draft.
 
 Off by default (1 vote): it multiplies the drafting cost by the number of votes. Set 3 or 5 to use it.

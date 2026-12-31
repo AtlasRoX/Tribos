@@ -1,6 +1,6 @@
 """Cheminformatics for organic-chemistry questions: structure facts and stereodescriptors from SMILES (RDKit).
 
-Two failure classes motivate it (docs/benchmarks/2026-11-06-failure-analysis.md, items 17 and 18): a model that has
+Two classes of failure in benchmark questions motivate it: a model that has
 the geometry of a product right still writes the wrong CIP descriptors, and it miscounts what a structure determines
 exactly (formula, unsaturation, stereoisomers, distinct hydrogen environments). Both are mechanical given a structure,
 so code answers them:

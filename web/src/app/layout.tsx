@@ -64,7 +64,7 @@ export default function RootLayout({
             __html: `
               (function() {
                 try {
-                  var saved = localStorage.getItem('tribos-theme') || localStorage.getItem('tribos-theme');
+                  var saved = localStorage.getItem('tribos-theme');
                   var theme = saved || (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
                   document.documentElement.classList.remove('light', 'dark');
                   document.documentElement.classList.add(theme);

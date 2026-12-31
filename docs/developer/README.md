@@ -516,8 +516,6 @@ Delete `.venv` and run `uv sync --extra dev --frozen`. Keep `uv.lock`: without i
    `fix(verify): ...`.
 5. Open a pull request.
 
-Planned work is in the [feature roadmap](../FEATURE_ROADMAP.md).
-
 ### Tool documentation
 
 - [uv](https://docs.astral.sh/uv/), [Ruff rules](https://docs.astral.sh/ruff/rules/),

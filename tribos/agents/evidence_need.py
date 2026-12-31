@@ -275,7 +275,7 @@ def assess_evidence_need(query: str, ctx: Any = None) -> EvidenceNeed:
         if not explicit and not closed and _choice_item(text):
             # "Preliminary studies indicate that X has multiple chiral centres. Which step is most crucial? (A) ...":
             # in a choose-one item these words narrate it. Searching on them returned papers that argued for a
-            # wrong option (benchmark failure analysis,. "According to" can still name a source.
+            # wrong option. "According to" can still name a source.
             closed = not any(re.match(r"according\s+to", w, re.I) for w in lit_words)
         if explicit or not closed:
             return EvidenceNeed("required", "literature", "the question asks for published sources", (explicit or lit_words)[0])
@@ -296,11 +296,11 @@ def assess_evidence_need(query: str, ctx: Any = None) -> EvidenceNeed:
     if _TEXTBOOK_REF_RE.search(text) and _EXERCISE_ASK_RE.search(text):
         # "The wave function given by Equation 9.39 ... Determine the normalization constant": a textbook exercise. A
         # search cannot recover the book's own equation; a generic page about the topic pulled one answer away from the
-        # exercise's intended reading (benchmark run 2026-11-07, scibench-9.9_4).
+        # exercise's intended reading.
         return EvidenceNeed("none", "self_contained", TEXTBOOK_REASON, _match(_TEXTBOOK_REF_RE, text))
     # A choose-one item: the answer is one of its options, decided by reasoning from what the question gives and from
     # established knowledge. Retrieval on its words ("measured", "typically", named systems) added model calls and
-    # distracting passages, and in one case the wrong option (benchmark failure analysis, 2026-11-06).
+    # distracting passages, and in one case the wrong option.
     choice = _choice_item(text)
     empirical = _match(_EMPIRICAL_RE, _PROPERTY_GIVEN_RE.sub(" ", text))
     if empirical and not choice:

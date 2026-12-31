@@ -637,23 +637,10 @@ class AuthoritativeOrchestrator:
     @staticmethod
     def _sanitize_agent_names(text: str) -> str:
         """Strip internal platform names and enforce official designations."""
-        # Only internal agent identifiers: bare words such as "S2" (spike S2 subunit) or "SCP" are science.
         # ORC-005: organisation and product names (OpenAI, NVIDIA, LangGraph) are never rewritten: they occur in
         # the literature ("GPT-4 from OpenAI", "NVIDIA BioNeMo"), and rewriting them falsifies cited statements.
         # Provider non-disclosure is the system prompt's job, not a filter over scientific prose.
-        replacements = [
-            ("graph_agent", "Targetgraph"),
-            ("graph", "Targetgraph"),
-            ("models_agent", "Oderun"),
-            ("models", "Oderun"),
-            ("scp_agent", "Celldata"),
-            ("s2_agent", "Papersearch"),
-            ("papers_agent", "Papersearch"),
-        ]
         out = text
-        for old, new in replacements:
-            out = re.sub(rf"\b{old}\b", new, out, flags=re.IGNORECASE)
-
         # Strip robotic compliance disclaimers
         out = re.sub(r"(?im)^\s*All agent references follow the official naming convention:.*$", "", out)
         out = re.sub(r"(?im)^\s*Note: All agent references adhere to.*$", "", out)

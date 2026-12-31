@@ -13,8 +13,5 @@ citations and grounding.
 | `math/` | Answers to a mass-spring question (captured, corrected and four live ones) and one to a number-theory question | `tests/test_math_claims.py`, `tests/test_execution_reporting.py`, `tests/test_feat_scientific_claims.py` |
 | `primary/` | The Europe PMC record of PMID 39369609 and three answers about it | `tests/test_verifier_grounding.py` |
 | `routing/` | Labelled questions for the Auto router: `benchmark.json` (60) and `holdout.json` (24, never used for tuning) | `tests/test_auto_router.py`, `scripts/eval_router.py` |
-| `literature/` | Europe PMC and Crossref records for evidence grading | `tests/test_evidence_grading.py`, skipped: it needs the retired `tribos.papersearch` |
-| `datasets/` | The SBML model BIOMD0000000010 | The `offline_biomd10` fixture in `tests/conftest.py`; the tests that ask for it are skipped: they need the retired `tribos.oderun` |
-| `test_atlas.h5ad` | Synthetic table of 40 cells × 10 genes, not biological data | No test reads it: `tests/test_sandbox.py` names it but builds its own CSV |
 
 The golden files are compared as exact text; only CRLF line ends are tolerated.

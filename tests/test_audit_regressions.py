@@ -1,5 +1,5 @@
 """
-Offline regression tests for the defects reported in the internal notes / the internal notes.
+Offline regression tests for the defects that an audit of the codebase reported.
 No network or LLM access is required: tool executors and the LLM are replaced with recording fakes,
 while the real tool input schemas, verifier, discovery engine, and memory engine are exercised.
 """

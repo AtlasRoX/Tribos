@@ -1,5 +1,5 @@
 """
-Premises for Lean repairs (docs/plans/tribos-harness-landscape.md items 2 and 13).
+Premises for Lean repairs.
 
 - Mathlib search: when Lean reports an unknown identifier or constant, the name is looked up in Loogle
   (loogle.lean-lang.org, the Mathlib search service lean-lsp-mcp also uses) and the closest real lemmas with their types

@@ -11,8 +11,8 @@ with nothing to compute, or a server that runs no code, gets a solution in words
 
 An agreement is a hint, not proof: the same model may misread the question twice in the same way. The wording says so.
 
-The second solution never replaces the answer: adjudicating a disagreement was tried and only overturned right answers
-(docs/benchmarks/2026-11-06-failure-analysis.md). A disagreement is reported to the reader. Measured on 34 public STEM
+The second solution never replaces the answer: adjudicating a disagreement was tried and only overturned right
+answers. A disagreement is reported to the reader. Measured on 34 public STEM
 questions answered twice (2026-12-25): where both agreed, the answer was right 28 times out of 28; they disagreed on 3,
 and each time one of the two was wrong.
 

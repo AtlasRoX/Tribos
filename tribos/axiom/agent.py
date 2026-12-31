@@ -6,7 +6,7 @@ Verified mathematics agent: a bounded ReAct controller over the Axiom tools.
           |       repair the failed step (trusted prefix kept) / switch strategy / escalate to the model
           +------------------------------------------------- independent verifier (verifier.py) -> stop
 
-Built from the patterns in math_agent_research_recommendations.md:
+Built from published patterns for agents that use tools:
 
 - ReAct: every decision is conditioned on real observations; the controller owns steps, timeouts and stop rules.
 - ToRA: each run is recorded as an interleaved decision / tool_call / observation / verification trajectory with

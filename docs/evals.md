@@ -8,7 +8,7 @@
 | Level | What runs | What it checks | Cost |
 |---|---|---|---|
 | **plan** | Question parsing and routing (`build_query_context`), as the orchestrator calls it | Scope (research / conversational / unclear), question type, recognised entities, primary target, which sources run or are skipped | Seconds. Offline needs no keys or network; `--live` adds the entity resolver and planner model |
-| **retrieval** | The plan, the search plan, and the same Papersearch call production makes | Whether the papers an expert would expect are retrieved: hit@k, recall@k, MRR | About 15 s per question; EuropePMC + planner model |
+| **retrieval** | The plan, the search plan, and the same Archivon call production makes | Whether the papers an expert would expect are retrieved: hit@k, recall@k, MRR | About 15 s per question; EuropePMC + planner model |
 | **answer** | The full orchestrator (or the running API with `--via`), in an isolated thread that is deleted afterwards | Golden facts (fact recall), forbidden claims, abstention, agents run, verifier result and faithfulness, hard gates, budgets; benchmark labels; optional rubric judge | 30–70 s per question on the classic pipeline, 4–20 min on agentic frameworks; full model usage |
 
 ## Quick start
@@ -114,7 +114,7 @@ Every answer-level result reports these metrics. They are computed from stored o
 
   Model-written artifacts never count as evidence: claim confidence, the agent plan, run trace and dialogue, hypotheses and project memory.
 - `answer.no_internal_leak`: a research answer must not contain:
-  - internal component names (Papersearch, Targetgraph, Oderun, Celldata, Discovery, in any case);
+  - internal component names;
   - evidence-field keys (`clinical_trials`, `structure_intel`, `total_reports`, `tool_status`, …);
   - internal step ids (`agent.gaps.9-12`);
   - prompt tags (`[CLINICAL_CLAIM]`).
@@ -186,7 +186,7 @@ One JSON object per line. Every block is optional; a case is scored at each leve
 ```json
 {"id": "clin-sepsis-criteria", "suite": "clinical", "category": "diagnosis",
  "query": "What are the diagnostic criteria for sepsis?",
- "plan": {"scope": "research", "question_type": "diagnosis", "entities": ["Sepsis"], "skip": ["oderun"]},
+ "plan": {"scope": "research", "question_type": "diagnosis", "entities": ["Sepsis"], "skip": ["dynamis"]},
  "retrieval": {"gold_pmids": ["26903338", "26903335", "26903336"],
                "gold_title_patterns": ["Sepsis-3|consensus definitions? for sepsis"], "k": 8},
  "answer": {"must_mention": ["SOFA", "lactate"], "cite_gold": true, "abstain": false},
@@ -199,7 +199,7 @@ Guidance:
 - **Required facts** (`must_mention`) are regexes; all must match, case-insensitively. Test the facts an expert would insist on, with alternatives (`"IVIG|immunoglobulin"`), not wording.
 - **Forbidden claims** (`must_not_mention`): fabricated figures or confirming an injected claim.
 - **Abstention.** `"abstain": true` means the answer must say the evidence or entity does not exist (hallucination traps). `false` adds an informational check that the answer does not open with a refusal.
-- **Routing.** `plan.run` and `plan.skip` name sources: `targetgraph`, `papersearch`, `websurfer`, `oderun`, `celldata`, `clinical_trials`, `chembl`, `openfda`, `variant_intel`. Set `"offline": true` only when the entities and routing hold without the live resolver (the offline lexicon knows common genes and drugs, not every disease).
+- **Routing.** `plan.run` and `plan.skip` name sources: `archivon`, `websurfer`, `axiom`, `dynamis`, `calcula`, `physis`. Set `"offline": true` only when the entities and routing hold without the live resolver (the offline lexicon knows common genes and drugs, not every disease).
 - **Memory.** `setup` lists earlier turns in the same thread.
 - **How the case runs.** `framework` requests an orchestration framework, and `--framework` overrides it. `answer.framework` is a different thing: the framework that must have been *used*, for example `conversational-direct` for a greeting. The case can also set `agent_options` (for example `{"budget": {"max_llm_calls": 30}}`), `dataset_ids`, `project_id` and `timeout_s`. Tag a case `live` when nothing in it can be scored offline; `list` shows a suite as live only when all its cases are.
 - **Validation.** Cases are checked on load: every regex must compile and must not contain control characters (a lost backslash turns `\b` into a backspace).
@@ -299,7 +299,7 @@ Limits:
 The push and pull-request path filters cover:
 
 - the agents and the agentic runtime;
-- tools, sources (including `sources_extra`), drug intelligence, Papersearch and `tribos/utils/` (the model factory, HTTP helpers, literature_service);
+- tools, sources (including `sources_extra`), Archivon and `tribos/utils/` (the model factory, HTTP helpers);
 - the API (`app/`) and the harness.
 
 ## Reading results honestly

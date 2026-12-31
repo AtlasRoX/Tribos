@@ -1,7 +1,7 @@
 # Agent platform API
 
-Run control, background jobs, research projects, the MCP server and the A2A endpoint (features 13, 15, 16, 17
-of `docs/plans/agentic-system.md`). All routes use the same bearer authentication as `/api/chat`
+Run control, background jobs, research projects, the MCP server and the A2A endpoint.
+All routes use the same bearer authentication as `/api/chat`
 (`TRIBOS_API_TOKENS`, `TRIBOS_JWT_SECRET`, or `TRIBOS_AUTH_MODE=disabled` for local development) and
 are scoped to the authenticated user: another user's run, job, project or task id answers exactly like an
 unknown one (404, or JSON-RPC `-32001` for A2A).

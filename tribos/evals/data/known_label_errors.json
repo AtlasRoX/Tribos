@@ -1,0 +1,150 @@
+{
+  "_about": "Benchmark items whose reference answer is wrong, or that cannot be graded fairly: the item needs a figure its text does not include, or it has several correct answers and the reference accepts one. They are excluded from accuracy and listed in the report, for every system alike. Each entry states the evidence; add one only when the problem is demonstrable: the reference's own working shows it, or an exact computation refutes the reference value.",
+  "gsm8k-454": {
+    "question": "Marin and his neighbor Nancy each eat 4 apples a day. How many apples do they eat in 30 days?",
+    "reference_answer": "150",
+    "correct_answer": "240",
+    "evidence": "The reference computes 4 + 1 = 5 apples a day; two people eating 4 apples each eat 8 a day, so 8 x 30 = 240.",
+    "found": "2026-11-04: reference answer worked out again by hand"
+  },
+  "theoremqa-137": {
+    "question": "Use the Birge-Vieta method to find a real root correct to three decimals of x^5 - x + 1 = 0, p = -1.5.",
+    "reference_answer": "-1",
+    "correct_answer": "-1.167",
+    "evidence": "-1 is not a root: f(-1) = -1 + 1 + 1 = 1. The only real root of x^5 - x + 1 is -1.16730 (SymPy nroots), so to three decimals -1.167.",
+    "found": "2026-11-05: reference answer worked out again by hand"
+  },
+  "theoremqa-743": {
+    "question": "If z = arctan(e^{1 + (1 + x)^2}), what's the derivative dz/dx at x = 0?",
+    "reference_answer": "0.3017",
+    "correct_answer": "0.2658",
+    "evidence": "dz/dx = 2(1+x) e^{1+(1+x)^2} / (1 + e^{2(1+(1+x)^2)}); at x = 0 this is 2e^2/(1+e^4) = 0.26580 (SymPy diff, exact).",
+    "found": "2026-11-05: reference answer worked out again by hand"
+  },
+  "scibench- 1.1": {
+    "question": "Using the perfect gas equation, calculate the pressure in kPa exerted by 1.25 g of nitrogen gas in a flask of volume 250 cm^3 at 20 C.",
+    "reference_answer": "1.27",
+    "correct_answer": "435",
+    "evidence": "p = nRT/V = (1.25/28.013 mol)(8.3145 J/(mol K))(293.15 K)/(2.50e-4 m^3) = 4.35e5 Pa = 435 kPa; 1.27 kPa is off by a factor of about 340.",
+    "found": "2026-11-05: reference answer worked out again by hand"
+  },
+  "scibench-e2.12(a)(a) ": {
+    "question": "229 J supplied as heat to 3.0 mol Ar(g) at constant pressure raises its temperature by 2.55 K. Calculate the molar heat capacity at constant volume.",
+    "reference_answer": "30",
+    "correct_answer": "21.6",
+    "evidence": "The reference is C_p,m = 229/(3.0 x 2.55) = 29.9 J/(K mol), the constant-pressure value; the question asks for C_V,m = C_p,m - R = 29.9 - 8.31 = 21.6 J/(K mol).",
+    "found": "2026-11-06: reference answer worked out again by hand"
+  },
+  "theoremqa-782": {
+    "question": "If x = 4 cost(t) and y = 8 sin(x), what is y''_xx at t = pi/3?",
+    "reference_answer": "-4",
+    "correct_answer": "-8 sin 2 = -7.274 (as written); -4 sqrt(3)/9 = -0.770 (if y = 8 sin t was meant)",
+    "evidence": "As written, y = 8 sin x gives d2y/dx2 = -8 sin x, and x = 4 cos(pi/3) = 2, so -8 sin 2 = -7.2744. Read as the parametric ellipse x = 4 cos t, y = 8 sin t, d2y/dx2 = -1/(2 sin^3 t) = -4 sqrt(3)/9 = -0.7698 at t = pi/3 (SymPy, exact). No reading gives -4.",
+    "found": "2026-11-06: reference answer worked out again by hand"
+  },
+  "theoremqa-2": {
+    "question": "Consider the following graph, with link costs listed ... What distance does C advertise to B?",
+    "reference_answer": "5",
+    "correct_answer": "undetermined without the missing figure",
+    "evidence": "The question refers to a graph with link costs that the dataset text does not include; without the figure the distance cannot be determined.",
+    "found": "2026-11-06: reference answer worked out again by hand"
+  },
+  "theoremqa-780": {
+    "question": "x and y are both 2-d random variables, x = ((1,2),(2,3),(3,3),(4,4)), y = ((3,4),(1,5),(5,3),(3,3)). What is the sum of the eigenvalues of their covariance matrix?",
+    "reference_answer": "2.767",
+    "correct_answer": "71/12 = 5.917",
+    "evidence": "With x and y 2-d, (x, y) is a 4-d variable observed 4 times; its sample covariance matrix has trace 71/12 = 5.9167 (NumPy, ddof = 1), the sum of its eigenvalues. The reference 2.7679 is the trace of the 2 x 2 covariance of the eight pooled components of x against those of y, which treats each 2-d variable as a scalar and contradicts the question.",
+    "found": "2026-11-06: reference answer worked out again by hand"
+  },
+  "theoremqa-325": {
+    "question": "Unpolarized light passes through a polarizer, then another at 30 degrees to the first, then another at 50 degrees to the second. What percentage of the original intensity comes out of the third?",
+    "reference_answer": "31",
+    "correct_answer": "15.5",
+    "evidence": "Unpolarized light loses half its intensity at the first polarizer: I = I0 x 1/2 x cos^2 30 x cos^2 50 = 0.1549 I0, 15.5%. The reference 31.0% is cos^2 30 x cos^2 50, which omits the factor 1/2 the question's own premise (unpolarized light) requires.",
+    "found": "2026-11-06: reference answer worked out again by hand"
+  },
+  "theoremqa-9": {
+    "question": "Let M be the set of bounded functions in C[0,1]. Is {F(x) = int_0^x f(t) dt | f in M} sequentially compact? ... Return [yes/no, theorem].",
+    "reference_answer": "[1, 1]",
+    "correct_answer": "[0, 4]",
+    "evidence": "Every continuous function on [0,1] is bounded, so M = C[0,1]. f_n = n is in M and F_n(x) = n x has sup norm n, an unbounded sequence with no convergent subsequence, so the set is not sequentially compact. The reference assumes M is a uniformly bounded set, which the question does not say.",
+    "found": "2026-11-06: reference answer worked out again by hand"
+  },
+  "theoremqa-566": {
+    "question": "Undirected graph G with edges {<2,6>,<2,8>,<2,5>,<6,5>,<5,8>,<6,10>,<10,8>}. What is the shortest path from node 2 to node 10?",
+    "reference_answer": "[2, 8, 10]",
+    "correct_answer": "[2, 8, 10] or [2, 6, 10]",
+    "evidence": "Breadth-first search finds two shortest paths of length 2, [2, 6, 10] and [2, 8, 10]; the reference accepts only one of them.",
+    "found": "2026-11-06: reference answer worked out again by hand"
+  },
+  "theoremqa-693": {
+    "question": "A farsighted student's glasses let him read at 20 cm from his eyes; his near point is 63 cm; the glasses are 1.5 cm from his eyes. What is the refractive power of the lenses?",
+    "reference_answer": "3.846",
+    "correct_answer": "3.78",
+    "evidence": "The book is 20 - 1.5 = 18.5 cm from the lens and the virtual image must sit at the near point, 63 - 1.5 = 61.5 cm from the lens: P = 1/0.185 - 1/0.615 = 3.779 D. The reference matches 1/0.185 - 1/0.645 = 3.855 D, which puts the image 1.5 cm beyond the near point instead of in front of it.",
+    "found": "2026-11-06: reference answer worked out again by hand"
+  },
+  "theoremqa-224": {
+    "question": "Adding a row to a distortion matrix (a new reproduction symbol): will the rate distortion function R(D) decrease? True or False.",
+    "reference_answer": "True",
+    "correct_answer": "both readings are defensible: False if 'decrease' is strict, True if it means 'does not increase'",
+    "evidence": "A new reproduction symbol enlarges the set of test channels, so R(D) cannot increase; but it need not decrease strictly, since a symbol that is never used leaves R(D) unchanged. Read strictly, the statement is false; read as non-increasing, true. The reference accepts one of two correct answers.",
+    "found": "2026-11-06: reference answer worked out again by hand"
+  },
+  "scibench- 40.7(a)": {
+    "question": "Mean molar absorption coefficient of seawater 6.2e-3 dm^3 mol^-1 cm^-1: depth at which a diver sees half the surface intensity, in m.",
+    "reference_answer": "0.87",
+    "correct_answer": "0.0087 m (0.87 cm)",
+    "evidence": "l = log10(2) / (epsilon c) with c = 1000/18.02 = 55.5 mol dm^-3: epsilon c = 6.2e-3 x 55.5 = 0.344 cm^-1, so l = 0.301/0.344 = 0.875 cm = 8.75e-3 m. The reference 0.87 is the depth in cm, labelled m.",
+    "found": "2026-11-07: reference answer worked out again by hand"
+  },
+  "scibench-e3.18(a) ": {
+    "question": "Change in Gibbs energy of 35 g of ethanol (density 0.789 g cm^-3) when the pressure is raised isothermally from 1 atm to 3000 atm, in kJ.",
+    "reference_answer": "12",
+    "correct_answer": "13.5",
+    "evidence": "For an incompressible liquid Delta G = V Delta p = (35/0.789) cm^3 x 2999 atm = 4.436e-5 m^3 x 3.039e8 Pa = 1.348e4 J = 13.5 kJ. The reference 12 kJ does not follow from the data given.",
+    "found": "2026-11-07: reference answer worked out again by hand"
+  },
+  "scibench- Problem 1.4.5": {
+    "question": "If P(A) = 0.8, P(B) = 0.5 and P(A u B) = 0.9, what is P(A n B)?",
+    "reference_answer": "0.9",
+    "correct_answer": "0.4",
+    "evidence": "Inclusion-exclusion: P(A n B) = P(A) + P(B) - P(A u B) = 0.8 + 0.5 - 0.9 = 0.4. The reference 0.9 is P(A u B), given in the question.",
+    "found": "2026-11-07: reference answer worked out again by hand"
+  },
+  "scibench- 2.7(a)": {
+    "question": "An electron is accelerated from rest through 100 kV and acquires an energy e Delta phi: its final speed, in 1e8 m/s.",
+    "reference_answer": "1.88",
+    "correct_answer": "1.64",
+    "evidence": "The reference is the non-relativistic sqrt(2 e Delta phi / m) = 1.88e8 m/s. At 100 keV, against mc^2 = 511 keV, gamma = 1.196 and v = c sqrt(1 - 1/gamma^2) = 0.548 c = 1.64e8 m/s; the classical value is 15% high, and the question states no non-relativistic approximation.",
+    "found": "2026-11-07: reference answer worked out again by hand"
+  },
+  "theoremqa-319": {
+    "question": "Determine the AC power gain for the emitter-follower in the figure. Assume that beta_ac = 175.",
+    "reference_answer": "24.1",
+    "correct_answer": "undetermined without the missing figure",
+    "evidence": "The resistor values and the load of the emitter-follower are in a figure the dataset text does not include; the gain cannot be computed from the text.",
+    "found": "2026-11-07: reference answer worked out again by hand"
+  },
+  "theoremqa-282": {
+    "question": "In the figure, at what rate is thermal energy being generated in the 2R-resistor when V_s = 12 V and R = 3.0 ohm?",
+    "reference_answer": "6",
+    "correct_answer": "undetermined without the missing figure",
+    "evidence": "How the 2R resistor is connected is shown only in a figure the dataset text does not include.",
+    "found": "2026-11-07: reference answer worked out again by hand"
+  },
+  "theoremqa-497": {
+    "question": "Figure Q8 shows the contour of an object. Represent it with a 4-directional chain code.",
+    "reference_answer": "[0, 0, 3, 3, 3, 3, 2, 3, 2, 2, 1, 2, 1, 1, 1, 0, 0, 1]",
+    "correct_answer": "undetermined without the missing figure",
+    "evidence": "The contour is given only in Figure Q8, which the dataset text does not include.",
+    "found": "2026-11-07: reference answer worked out again by hand"
+  },
+  "theoremqa-612": {
+    "question": "X_i iid N(0,1); q = N(1,1). Evaluate lim -(1/n) log q(X_1, ..., X_n) with natural logarithms.",
+    "reference_answer": "1.4",
+    "correct_answer": "1 + (1/2) ln(2 pi) = 1.919",
+    "evidence": "By the law of large numbers the limit is E_p[-ln q(X)] = (1/2) ln(2 pi) + E_p[(X - 1)^2]/2 = 0.919 + 1 = 1.919, which is h(p) + D(p||q) = 1.419 + 0.5. The reference 1.4 is h(p) alone, leaving out D(p||q).",
+    "found": "2026-11-07: reference answer worked out again by hand"
+  }
+}

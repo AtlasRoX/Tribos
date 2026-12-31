@@ -1,4 +1,4 @@
-"""Fixes from the 2026-11-06 benchmark failure analysis (docs/benchmarks/2026-11-06-failure-analysis.md).
+"""Fixes for the failures that a benchmark run of 2026-11-06 showed.
 
 Each test pins a general behaviour behind one class of failure, written with its own wording rather than a benchmark
 item's: field conventions, the evidence gate's reading of incidental words, multiple-choice detection and the

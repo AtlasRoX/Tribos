@@ -400,7 +400,8 @@ translated into the levels that each provider has. Setup: [AI providers](docs/ai
 The app holds the whole of Tribos: the interface, the Python engine and its scientific libraries. You need no Python, Node.js
 or Docker.
 
-1. Download the installer, about 226 MB, from [release 1.8.1](https://github.com/AtlasRoX/Tribos/releases/tag/v1.8.1).
+1. Download the installer, about 226 MB, from the [releases](https://github.com/AtlasRoX/Tribos/releases). If none is listed there, build it
+   yourself as described below.
 2. Run it. It installs for the current user, without administrator rights.
 3. Open **Settings** and add the key of your AI provider.
 
@@ -589,7 +590,7 @@ Mathematics from outside is read by a safe expression parser, never by `eval`. M
 | Ablation suite: which optional layers earn their cost | [ablation-suite.md](docs/agentic/ablation-suite.md) |
 | AI providers, web search | [ai-providers.md](docs/ai-providers.md), [web-search.md](docs/web-search.md) |
 | Settings | [configuration.md](docs/configuration.md) |
-| Developer guide, roadmap | [developer/README.md](docs/developer/README.md), [FEATURE_ROADMAP.md](docs/FEATURE_ROADMAP.md) |
+| Developer guide | [developer/README.md](docs/developer/README.md) |
 | The Windows app | [desktop/README.md](desktop/README.md) |
 | The design of these pictures | [design/README.md](docs/design/README.md) |
 

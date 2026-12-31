@@ -276,14 +276,6 @@ def _old_switch(name: str) -> bool:
     return "PYTEST_CURRENT_TEST" not in os.environ
 
 
-def _old_celldata_env_int(name: str, default: int) -> int:
-    # CFG-002: celldata clamps negative/zero values to 1
-    try:
-        return max(1, int(os.getenv(name, str(default))))
-    except ValueError:
-        return max(1, default)
-
-
 NUMERIC_INPUTS = (None, "", "  ", "3", " 12 ", "0", "-4", "100000", "abc", "2.5", "1e3", "1_000")
 FLAG_INPUTS = (None, "", "off", "OFF", " on ", "auto", "1", "true", "no", "bogus")
 
@@ -320,14 +312,6 @@ def test_reliability_env_helpers_match_the_old_implementation(monkeypatch):
     for raw in FLAG_INPUTS + ("YES", "0", "False"):
         _apply(monkeypatch, "TRIBOS_RELIABILITY", raw)
         assert reliability.policies_enabled() == _old_switch("TRIBOS_RELIABILITY"), raw
-
-
-def test_celldata_env_helper_matches_the_old_implementation(monkeypatch):
-    engine = pytest.importorskip("tribos.celldata.engine")
-    for raw in NUMERIC_INPUTS:
-        _apply(monkeypatch, "TRIBOS_CELLDATA_MAX_CELLS", raw)
-        assert engine._env_int("TRIBOS_CELLDATA_MAX_CELLS", 50_000) == _old_celldata_env_int(
-            "TRIBOS_CELLDATA_MAX_CELLS", 50_000), raw
 
 
 # -- validation -------------------------------------------------------------------------------------------------------

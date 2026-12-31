@@ -1,9 +1,9 @@
 # Azure OpenAI Deployment Guide — Tribos
 
-> **Tribos** — Biomedical Research Assistant  
+> **Tribos** — Research partner for engineering, physics and mathematics  
 > **Made by ChronoStrider Engineering**
 
-This guide provides instructions for configuring **Tribos** (engineered by **ChronoStrider Engineering** / **ChronoStrider Engineering**) to work with Azure OpenAI services, which is particularly useful for enterprise environments that require custom endpoints or Azure-based deployments.
+This guide provides instructions for configuring **Tribos** to work with Azure OpenAI services, which is particularly useful for enterprise environments that require custom endpoints or Azure-based deployments.
 
 ## Overview
 
@@ -95,10 +95,6 @@ In the application interface, select `Azure/gpt-4o-mini` from the LLM dropdown t
 
 Currently supported Azure OpenAI models:
 - `Azure/gpt-4o-mini` - Maps to your Azure deployment
-
-You can easily add more models by:
-1. Adding them to the `azure_openai_llms` list in the Hydra config
-2. Adding the mapping in `streamlit_utils.py`
 
 ## Troubleshooting
 

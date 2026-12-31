@@ -1,4 +1,4 @@
-"""Integration fixes found by running the roadmap features end to end with the live model."""
+"""Integration fixes found by running the new features end to end with the live model."""
 
 from __future__ import annotations
 

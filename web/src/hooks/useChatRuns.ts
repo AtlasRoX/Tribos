@@ -18,7 +18,6 @@ import { noticeFinished } from "@/lib/finishNotice";
 import { ORCHESTRATION_FRAMEWORK } from "@/lib/frameworkOptions";
 import { jobTitle } from "@/lib/jobList";
 import { jobQuestion } from "@/lib/jobs";
-import { normalizeThoughtAgents } from "@/lib/legacyNames";
 import { keyFor, type SessionKeys } from "@/lib/models";
 import { recordDuration } from "@/lib/routeTiming";
 import { JobFailedError, StreamServerError, cancelRun, createJob, fetchConversationTitle, getJob, steerRun, streamJobEvents, toAgentOptions } from "@/services/agentService";
@@ -146,7 +145,7 @@ export function useChatRuns({
       model: res.model_used || model,
       steps: res.steps || [],
       // The run is done: a step the backend left "running" must not spin forever.
-      thoughts: finalizeThoughts(normalizeThoughtAgents(res.thoughts || [])),
+      thoughts: finalizeThoughts(res.thoughts || []),
       reasoning: res.reasoning || "",
       selected_agents: res.selected_agents || [],
       duration_seconds: res.duration_seconds,
@@ -468,7 +467,7 @@ export function useChatRuns({
             agent: "Tribos Orchestrator",
             model: sendModel,
             steps: [],
-            thoughts: normalizeThoughtAgents(accumulatedThoughts).map((th) =>
+            thoughts: accumulatedThoughts.map((th) =>
               th.status === "running" ? { ...th, status: "error", text: aborted ? "Stopped" : "Interrupted" } : th
             ),
             reasoning: liveReasoningRef.current,
@@ -727,7 +726,7 @@ export function useChatRuns({
         agent: JOB_NOTE_AGENT,
         model: sendModel,
         steps: [],
-        thoughts: normalizeThoughtAgents(accumulatedThoughts).map((th) =>
+        thoughts: accumulatedThoughts.map((th) =>
           th.status === "running" ? { ...th, status: "error", text: aborted ? "Detached" : "Interrupted" } : th
         ),
         reasoning: liveReasoningRef.current,

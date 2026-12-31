@@ -1,6 +1,6 @@
 """
-Track R (backend reliability and security) of docs/plans/2026-10-17-harness-and-tech-debt.md: the shared typography
-fold and claim removal, lazy legacy imports, the tool registry's result and pool guarantees, the literature_service sync
+Backend reliability and security: the shared typography
+fold and claim removal, lazy legacy imports, the tool registry's result and pool guarantees, the coroutine sync
 wrapper, the sandbox reader path guard, the SSRF peer check, and the API hardening (title limiter, generic 401,
 disabled routers).
 
@@ -159,12 +159,7 @@ def test_provenance_failure_is_logged_not_swallowed(monkeypatch, caplog):
     assert any("run manifest" in r.getMessage() and r.exc_info for r in caplog.records)
 
 
-# 4. literature_service sync wrapper ----------------------------------------------------------------------------------
-@pytest.mark.skip(reason="LiteratureService pruned in Tribos migration")
-def test_literature_service_sync_wrapper_does_not_deadlock_inside_a_running_loop(monkeypatch):
-    pass
-
-
+# 4. coroutine sync wrapper -----------------------------------------------------------------------------------
 def test_run_coroutine_sync_works_with_and_without_a_loop():
     def _run_coroutine_sync(coro_fn, timeout=None):
         import concurrent.futures

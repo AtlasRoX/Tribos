@@ -684,50 +684,14 @@ def secret_problems(environ: Mapping[str, str] | None = None) -> list[str]:
     return problems
 
 
-# Old product name (CI-6): environment variables and default state directories that are no longer read.
-LEGACY_PREFIX = "TRIBOS_"
-LEGACY_DIRS = (".tribos_memory", ".tribos_runs", ".tribos_uploads")
-_WORKSPACE_ROOT = Path(__file__).resolve().parents[2]  # the same root as tribos.utils.paths.WORKSPACE_ROOT
-
-
-def legacy_problems(environ: Mapping[str, str] | None = None, *, check_dirs: bool = True) -> list[str]:
-    """Leftovers of the rename to Tribos: TRIBOS_* variables (with their TRIBOS_* name) and .tribos_* state
-    directories in the default locations (the workspace root and the current directory), which Tribos ignores."""
-    env = os.environ if environ is None else environ
-    problems: list[str] = []
-    for name in sorted(env):
-        if not name.upper().startswith(LEGACY_PREFIX):
-            continue
-        new = "TRIBOS_" + name[len(LEGACY_PREFIX):].upper()
-        target = f"rename it to {new}" if new in REGISTRY else f"no {new} setting exists, so remove it"
-        problems.append(f"{name} is set but is no longer read (Tribos was renamed to Tribos); {target}")
-    if check_dirs:
-        roots = dict.fromkeys((_WORKSPACE_ROOT, Path.cwd().resolve()))
-        for root in roots:
-            for legacy in LEGACY_DIRS:
-                path = root / legacy
-                try:
-                    found = path.is_dir()
-                except OSError:
-                    found = False
-                if found:
-                    current = ".tribos_" + legacy.split("_", 1)[1]
-                    problems.append(f"legacy state directory {path} is ignored; move its contents to {root / current} "
-                                    "(or set TRIBOS_DATA_DIR)")
-    return problems
-
-
 def validate_environment(environ: Mapping[str, str] | None = None) -> list[str]:
     """Human-readable configuration problems: unparsable or out-of-range numbers, unknown choices, non-boolean
     flags, TRIBOS_* variables that no code reads (likely typos, with a suggestion) and weak bearer secrets.
-    Never raises. Leftovers of the Tribos rename (TRIBOS_* variables; .tribos_* directories when reading os.environ)
-    are logged once as warnings but not returned, so TRIBOS_STRICT_CONFIG=1 does not refuse to start over them."""
+    Never raises."""
     env = os.environ if environ is None else environ
     problems: list[str] = []
     try:
         problems.extend(secret_problems(env))
-        for message in legacy_problems(env, check_dirs=environ is None):
-            _warn_once("legacy", message, f"Configuration: {message}")
     except Exception as exc:  # noqa: BLE001 - validation must never break startup
         problems.append(f"configuration check failed ({type(exc).__name__})")
     for name, setting in REGISTRY.items():

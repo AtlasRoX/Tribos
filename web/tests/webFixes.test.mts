@@ -2,11 +2,10 @@
 // Regression tests for the web fixes of the codebase audit (LOG-31..38, BRK-8, SUP-8, drafts cleanup).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { normalizeLegacyAgentName, normalizeThoughtAgents } from "../src/lib/legacyNames.ts";
 import { DEFAULT_MODEL_ID, migrateSavedModel } from "../src/lib/modelMigration.ts";
 import { jobQuestion } from "../src/lib/jobs.ts";
 import { JobFailedError, patchFact, streamJobEvents } from "../src/services/agentService.ts";
-import { LocalStorageService, migrateLegacyKeys } from "../src/services/localStorageService.ts";
+import { LocalStorageService } from "../src/services/localStorageService.ts";
 import {
   DEFAULT_DATASET_LIMITS,
   acceptAttr,
@@ -67,22 +66,6 @@ const noAuth = (extra: Record<string, string> = {}) => extra;
 
 // LOG-31 ------------------------------------------------------------------------------------------------------
 
-test("LOG-31: legacy agent names are renamed in labels only, and the bare word Clinical is left alone", () => {
-  assert.equal(normalizeLegacyAgentName("Clinical Orchestrator"), "Tribos Orchestrator");
-  assert.equal(normalizeLegacyAgentName("BioModel"), "Dynamis");
-  assert.equal(normalizeLegacyAgentName("PaperTool"), "Archivon");
-  assert.equal(normalizeLegacyAgentName("Clinical"), "Clinical");
-  assert.equal(normalizeLegacyAgentName(undefined), "");
-  const thoughts = normalizeThoughtAgents([
-    { id: "1", agent: "Clinical Orchestrator", title: "Pre-clinical testing of the clinical rig", text: "Clinical data" },
-    { id: "2", title: "No agent" },
-  ]);
-  assert.equal(thoughts[0].agent, "Tribos Orchestrator");
-  assert.equal(thoughts[0].title, "Pre-clinical testing of the clinical rig");
-  assert.equal(thoughts[0].text, "Clinical data");
-  assert.equal(thoughts[1].agent, undefined);
-});
-
 test("LOG-31: saved messages keep their answer text when read back", () => {
   const localStorage = new MapStorage();
   (globalThis as any).window = { localStorage, sessionStorage: new MapStorage() };
@@ -90,7 +73,7 @@ test("LOG-31: saved messages keep their answer text when read back", () => {
   svc.configure("http://localhost:8000", "token");
   const content = "Pre-clinical testing of the clinical rig passed.";
   svc.saveMessages("t1", [
-    { id: "a", sender: "assistant", content, agent: "Clinical Orchestrator", timestamp: "", steps: [], thoughts: [], selected_agents: [] } as any,
+    { id: "a", sender: "assistant", content, agent: "Tribos Orchestrator", timestamp: "", steps: [], thoughts: [], selected_agents: [] } as any,
   ]);
   const [m] = svc.getMessages("t1");
   assert.equal(m.content, content);
@@ -216,62 +199,6 @@ test("LOG-32 / BRK-9: dimensions and sources use STEM wording; legacy values sti
   assert.equal(sourceLabel("public_repository"), "Public repository");
   assert.equal(sourceLabel("geo"), "GEO");
   assert.equal(sourceLabel("something_new"), "something_new");
-});
-
-// SUP-8 -------------------------------------------------------------------------------------------------------
-
-test("SUP-8: tribos keys move to their tribos names once, never overwriting a current value", () => {
-  const s = new MapStorage();
-  s.setItem("tribos_investigations_v2@abc", "[1]");
-  s.setItem("tribos_thread_messages_v2_abc__t1", "[]");
-  s.setItem("tribos_user_settings_v2", '{"selectedModel":"old"}');
-  s.setItem("tribos-auth-token", "tok");
-  s.setItem("tribos-backend-url", "http://h:8000");
-  s.setItem("tribos-theme", "light");
-  s.setItem("tribos-theme", "dark");
-  s.setItem("__tribos_storage_test__", "1");
-  s.setItem("unrelated", "x");
-  const moved = migrateLegacyKeys(s);
-  assert.deepEqual(moved.sort(), [
-    "tribos-auth-token",
-    "tribos-backend-url",
-    "tribos_investigations_v2@abc",
-    "tribos_thread_messages_v2_abc__t1",
-    "tribos_user_settings_v2",
-  ]);
-  assert.equal(s.getItem("tribos-auth-token"), "tok");
-  assert.equal(s.getItem("tribos-theme"), "dark", "an existing tribos value is kept");
-  assert.equal(s.getItem("tribos_investigations_v2@abc"), "[1]");
-  assert.deepEqual(
-    Array.from(s.map.keys()).filter((k) => k.includes("tribos")),
-    [],
-    "every old key is deleted"
-  );
-  assert.equal(s.getItem("unrelated"), "x");
-  assert.deepEqual(migrateLegacyKeys(s), [], "a second run does nothing");
-});
-
-test("SUP-8: storage that throws is left alone", () => {
-  const broken = {
-    get length(): number {
-      throw new Error("SecurityError");
-    },
-  } as any;
-  assert.deepEqual(migrateLegacyKeys(broken), []);
-  assert.deepEqual(migrateLegacyKeys(null), []);
-});
-
-test("SUP-8: the service migrates device and session storage", () => {
-  const localStorage = new MapStorage();
-  const sessionStorage = new MapStorage();
-  localStorage.setItem("tribos_user_settings_v2", '{"selectedModel":"gpt-4o"}');
-  sessionStorage.setItem("tribos-auth-token", "tok");
-  (globalThis as any).window = { localStorage, sessionStorage };
-  const svc = new LocalStorageService();
-  svc.migrateLegacyStorage();
-  assert.equal(svc.getSettings().selectedModel, "gpt-4o");
-  assert.equal(sessionStorage.getItem("tribos-auth-token"), "tok");
-  assert.equal(sessionStorage.getItem("tribos-auth-token"), null);
 });
 
 // Drafts ------------------------------------------------------------------------------------------------------

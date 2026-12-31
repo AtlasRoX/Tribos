@@ -179,7 +179,7 @@ def uses_unproved(code: str) -> list[str]:
     # Every axiom declaration, whatever its name: `axiom choice : 2 + 2 = 5` is a new axiom, not Classical.choice.
     found += sorted({f"axiom {m.group(1).strip()}" for m in _AXIOM_RE.finditer(body)})
     # Escape hatches that make the kernel trust compiled code instead of checking a proof term (reward hacking in
-    # proof search; docs/plans/tribos-research-upgrade-plan.md 2.1): not a kernel-checked proof.
+    # proof search): not a kernel-checked proof.
     for pattern, label in ((r"\bnative_decide\b", "native_decide"), (r"\bimplemented_by\b", "implemented_by"),
                            (r"@\[\s*extern\b", "@[extern]"), (r"(?m)^\s*(?:private\s+|protected\s+)?unsafe\b", "unsafe"),
                            (r"\bLean\.ofReduceBool\b", "Lean.ofReduceBool")):

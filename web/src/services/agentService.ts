@@ -1,5 +1,5 @@
-// Client for the agentic platform routes: /api/frameworks, /api/agent/runs, /api/jobs and /api/projects
-// (docs/plans/agentic-system.md §2 F13, F15, F16). Every call takes the backend URL and the page's
+// Client for the agentic platform routes: /api/frameworks, /api/agent/runs, /api/jobs and /api/projects.
+// Every call takes the backend URL and the page's
 // authHeaders helper, like datasetService, so the bearer token is only ever sent to the committed URL.
 
 import { ApiError, apiFetch, delay, errorStatus, readSseEvents, requestJson, type AuthHeaders, type SseFrame } from "./apiClient.ts";

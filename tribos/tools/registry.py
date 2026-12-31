@@ -430,7 +430,7 @@ class ToolRegistry:
                         raw_out.error_type = ErrorType.VALIDATION_ERROR
                 return raw_out
 
-            # ORC-001: an executor that follows the error-as-data convention (LiteratureService client) reports a
+            # ORC-001: an executor that follows the error-as-data convention (a service client) reports a
             # transport failure as a dict with upstream_failed=True. That is a failed call, not "nothing found":
             # it must be retried, counted by the breaker, never cached, and shown as an unavailable source.
             if isinstance(raw_out, dict) and raw_out.get("upstream_failed") is True:

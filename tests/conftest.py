@@ -334,21 +334,6 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(skip)
 
 
-@pytest.fixture
-def offline_biomd10(monkeypatch, tmp_path):
-    """Serve BIOMD0000000010 from the bundled SBML fixture through a private model cache: no network."""
-    cache = tmp_path / "biomodels_cache"
-    cache.mkdir(exist_ok=True)
-    try:
-        from tribos.oderun.engine import OderunSimulationEngine
-    except ImportError:
-        return cache
-
-    shutil.copy(Path(__file__).parent / "fixtures" / "datasets" / "BIOMD0000000010_url.xml", cache / "BIOMD0000000010.xml")
-    monkeypatch.setattr(OderunSimulationEngine, "_cache_dir", staticmethod(lambda: cache))
-    return cache
-
-
 @pytest.fixture(autouse=True, scope="session")
 def _load_extensions_once():
     # load_extensions() imports each module once per process; doing it here, before any test enters

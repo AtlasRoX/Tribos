@@ -284,7 +284,7 @@ class AblationTask(BaseModel):
     lean_required: bool = False
     case: EvalCase
     offline: OfflineScript = OfflineScript()
-    family: str = ""  # the generator of a computed v2 task, and the numbers it drew (build_v2.py)
+    family: str = ""  # the generator of a computed v2 task, and the numbers it drew
     params: dict[str, float] = Field(default_factory=dict)
 
     @model_validator(mode="after")
@@ -374,7 +374,7 @@ def load_tasks(version: str = "v1", folder: Path | None = None, *, split: Split 
 
     A file that no longer has the hash of its manifest is refused: change the tasks by adding a new version, so that
     earlier results keep their meaning. Of a version with splits both files are checked each time, also for tasks that
-    the splits share."""
+    the splits share. The sealed file is not published: without it `dev` still loads, and naming the sealed split fails."""
     folder = folder or TASKS_DIR / check_id(version)
     meta = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     name = str(meta["version"])
@@ -385,7 +385,12 @@ def load_tasks(version: str = "v1", folder: Path | None = None, *, split: Split 
     if split == "all":
         raise ValueError(f"the splits of {name} are never run together: choose dev or sealed_test")
     dev = _read(folder, name, "dev", meta["splits"]["dev"])
-    sealed = _read(folder, name, "sealed_test", meta["splits"]["sealed_test"])
+    entry = meta["splits"]["sealed_test"]
+    if not (folder / str(entry["file"])).is_file():
+        if split == "sealed_test":
+            raise ValueError(f"the sealed tasks of {name} are held back and not part of this repository: use dev")
+        return dev
+    sealed = _read(folder, name, "sealed_test", entry)
     if found := leaks(dev, sealed, meta["sealed_families"]):
         raise ValueError(f"the splits of {name} are not separate: {'; '.join(found[:5])}")
     return sealed if split == "sealed_test" else dev

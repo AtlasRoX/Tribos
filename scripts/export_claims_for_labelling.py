@@ -12,8 +12,8 @@ under execution_artifacts.claim_confidence.claims is written as one line:
 
 Set "label" to 1 (the claim is correct) or 0 (it is not) and "labeller" to who judged it, then run
     python scripts/calibrate_confidence.py --labelled claims.jsonl
-which refuses to fit until enough real claims from enough answers are labelled (docs/plans/
-tribos-research-upgrade-plan.md 2.4). Rows still unlabelled are skipped there.
+which refuses to fit until enough real claims from enough answers are labelled. Rows still
+unlabelled are skipped there.
 """
 
 from __future__ import annotations

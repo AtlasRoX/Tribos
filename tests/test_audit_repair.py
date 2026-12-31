@@ -1,4 +1,4 @@
-"""Audit repair regressions (the internal notes, issues I01-I23, acceptance tests T01-T20).
+"""Audit repair regressions (issues I01-I23, acceptance tests T01-T20).
 
 Every test drives the production component the defect lived in: the query understanding, the problem parser, the
 Axiom agent and its verifier, the answer checker, the output contract, the orchestrator (offline registry, no model),

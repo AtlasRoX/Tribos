@@ -4,7 +4,6 @@ import React, { useId, useState } from "react";
 import { ChevronRight, Loader2, Play } from "lucide-react";
 
 import styles from "@/components/Export.module.css";
-import { legacyToolLabel } from "@/lib/legacyNames";
 import { rerun } from "@/services/exportService";
 import type { FieldChange, RerunMode, RerunReport, ToolDiff } from "@/types/runs";
 
@@ -172,7 +171,7 @@ function ReportView({ report }: { report: RerunReport }) {
                   const fieldChanges = changes.filter((c) => !ID_SET_PATHS.has(c.path));
                   return (
                     <tr key={`${d.key}-${rowIdx}`}>
-                      <td>{legacyToolLabel(d.tool_name)}</td>
+                      <td>{d.tool_name}</td>
                       <td className={d.status_before !== d.status_after ? styles.bad : undefined}>
                         {d.status_before === d.status_after ? d.status_after : `${d.status_before} → ${d.status_after}`}
                       </td>
