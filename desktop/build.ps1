@@ -222,7 +222,7 @@ function Build-Backend {
         [IO.File]::Copy($source, $target)
     }
     # Run manifests record the hash of the lock file (tribos/provenance/run_manifest.py).
-    Copy-Item "$repo/uv.lock", "$repo/pyproject.toml" $backend
+    Copy-Item "$repo/uv.lock", "$repo/pyproject.toml", "$repo/LICENSE", "$repo/NOTICE" $backend
     # importlib.metadata.version('tribos') reads this.
     $version = Get-ProjectVersion
     $info = New-Item -ItemType Directory "$backend/tribos-$version.dist-info"

@@ -2,6 +2,20 @@
 
 <!-- version list -->
 
+## v1.8.2 (2026-12-31)
+
+### Documentation
+
+- Tribos is licensed under the Apache License 2.0
+
+- **readme**: New banner, and a link to the launch film
+
+### Refactoring
+
+- The literature, cell data, dosing and target tools carry names that say what they do
+
+- Settings and labels of versions before 1.0 are no longer read
+
 ## v1.8.1 (2026-12-31)
 
 ### Bug Fixes

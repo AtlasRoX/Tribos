@@ -16,8 +16,10 @@
 **Tribos** is a research partner for engineering, physics and mathematics. Ask in plain language or attach a photo of a
 problem. Tribos plans the work and runs real tools: computer algebra, equation solvers, a Python sandbox, physical
 constants, the literature and the Lean 4 proof checker. The answer shows its formulas, and says **which claims were
-checked, and how**. There is also a
-[three-minute demo on YouTube](https://youtu.be/yac5XH8Yyl8).
+checked, and how**.
+
+**Watch:** the [launch film](https://youtu.be/Rz-IhVKA4a4), or the
+[three-minute demo](https://youtu.be/yac5XH8Yyl8), both on YouTube.
 
 The name is Greek. A *τρίβος* is a path worn by many feet, and also diligent inquiry. In the pictures on this page a line
 stands for a claim, and its form shows how often that way was walked. The
@@ -601,3 +603,7 @@ Mathematics from outside is read by a safe expression parser, never by `eval`. M
 Made by **ChronoStrider Engineering**.
 
 Tribos stands on SymPy, SciPy, mpmath, Pint, Lean 4, Tesseract, KaTeX, FastAPI, Next.js and Tauri.
+
+## License
+
+Tribos is licensed under the [Apache License 2.0](LICENSE). The fonts and the libraries it uses keep their own licenses.
