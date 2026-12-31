@@ -400,7 +400,7 @@ translated into the levels that each provider has. Setup: [AI providers](docs/ai
 The app holds the whole of Tribos: the interface, the Python engine and its scientific libraries. You need no Python, Node.js
 or Docker.
 
-1. Download the installer, about 226 MB, from [release 1.8.0](https://github.com/AtlasRoX/Tribos/releases/tag/v1.8.0).
+1. Download the installer, about 226 MB, from [release 1.8.1](https://github.com/AtlasRoX/Tribos/releases/tag/v1.8.1).
 2. Run it. It installs for the current user, without administrator rights.
 3. Open **Settings** and add the key of your AI provider.
 

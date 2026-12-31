@@ -2,6 +2,24 @@
 
 <!-- version list -->
 
+## v1.8.1 (2026-12-31)
+
+### Bug Fixes
+
+- **agents**: A solver that is missing and was not asked for does not make an answer incomplete
+
+- **agents**: The place of a value is no item of its own that could be missing
+
+- **clarify**: A start written as a point is read and no longer asked for
+
+- **figures**: The orbit of a fast or chaotic run is a smooth curve
+
+- **sandbox**: Labels on a dark figure are light
+
+- **verify**: The condition for a fixed point is not checked with the end of the run
+
+- **web**: Axis numbers of a finding can be read in the dark, and check names are not covered
+
 ## v1.8.0 (2026-12-31)
 
 ### Bug Fixes
