@@ -20,6 +20,8 @@
 
 - **figures**: A system that code integrates gets smooth figures, and a chaotic end state no seal
 
+- **figures**: The largest value of a run is read between its samples
+
 - **figures**: The orbit of a fast or chaotic run is a smooth curve
 
 - **sandbox**: Labels on a dark figure are light
