@@ -122,6 +122,7 @@ class RunContext:
 
     # gather
     task_names: list[str] = field(default_factory=list)
+    stated_run: dict[str, Any] | None = None  # the trajectory of a system that code integrated (computed_results), for its figures
     requested_plan: Any = None  # the SimulationPlan as asked, kept for the task status even if rejected
     successful_sources: list[Any] = field(default_factory=list)
     discovery_report: Any = None

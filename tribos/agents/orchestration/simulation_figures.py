@@ -46,6 +46,7 @@ NOTE = "#4a5e6d"
 def simulation_of(run: RunContext) -> dict[str, Any] | None:
     """The simulation the answer rests on: the one shown with it, else the last one that ran."""
     found = [getattr(run.tool_results.get(DYNAMIS), "data", None) if getattr(run.tool_results.get(DYNAMIS), "success", False) else None]
+    found.append(getattr(run, "stated_run", None))
     found += [r.data for r in reversed(list(run.tool_results.values()))
               if getattr(r, "success", False) and getattr(r, "tool_name", "") == "dynamis_simulate_ode"]
     for data in found:
@@ -436,7 +437,11 @@ def measured(data: dict[str, Any]) -> str:
     t, lines = np.asarray(data["t"], dtype=float), []
     for name, values in list(data["trajectories"].items())[:PANELS]:
         if len(values) == t.size and (settled := oscillation(t, np.asarray(values, dtype=float))):
-            lines.append(f"{name}: steady peak = {settled['peak']:.6g}, period = {settled['period']:.6g}")
+            curve, line = np.asarray(values, dtype=float), f"{name}: steady peak = {settled['peak']:.6g}, period = {settled['period']:.6g}"
+            top = int(np.argmax(curve))
+            if curve[top] - settled["peak"] > 1e-3 * abs(settled["peak"]):  # "the largest x" is the overshoot at the start, not the steady peak
+                line += f", largest value of the run = {curve[top]:.6g} at t = {t[top]:.4g}"
+            lines.append(line)
     return "\n".join(lines)
 
 
@@ -595,7 +600,7 @@ async def run_simulation_figures(run: RunContext) -> None:
     if data is None:
         return
     try:
-        phases = phases_of(run, data)
+        phases = [data] if data is getattr(run, "stated_run", None) else phases_of(run, data)
         phases = [await asyncio.to_thread(finer, d) for d in phases]
         data = phases[0] if len(phases) == 1 else data
         whole = joined(phases) if len(phases) > 1 else data
@@ -608,6 +613,12 @@ async def run_simulation_figures(run: RunContext) -> None:
     if not figures:
         return
     run.execution_artifacts[ARTIFACT] = {"source": "simulation", "code": code, "stdout": printed, "figures": figures}
+    panel = run.execution_artifacts.get("answer_ui")
+    if data is getattr(run, "stated_run", None) and isinstance(panel, dict) and len(figures) > 1:
+        # The figure shows the orbit better than the small chart of the panel. The time series stays: it has the table of values.
+        panel = {**panel, "blocks": [b for b in panel.get("blocks") or [] if not b.get("parametric")]}
+        run.execution_artifacts["answer_ui"] = panel
+        await run.send({"type": "answer_ui", "ui": panel})
     run.scope_notes = [*(getattr(run, "scope_notes", None) or []),
                        "Figures of the simulation (time course" + (", phase portrait" if len(figures) > 1 else "") + ") are shown with "
                        "the answer: do not draw ASCII plots or chart blocks and do not say you cannot plot."

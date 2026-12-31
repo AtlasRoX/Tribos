@@ -29,6 +29,9 @@ _SUB = str.maketrans("₀₁₂₃₄₅₆₇₈₉⁰¹²³⁴⁵⁶⁷⁸⁹"
 _GREEK = {"σ": "sigma", "ρ": "rho", "β": "beta", "μ": "mu", "α": "alpha", "γ": "gamma", "δ": "delta", "ω": "omega",
           "κ": "kappa", "λ": "lam", "ε": "epsilon", "τ": "tau"}
 CURVE_POINTS = 600
+FIGURE_POINTS = 12_001  # at most, for the figures: the orbit of a chaotic run of 60 s has about ninety turns
+CHART_POINTS = 2000  # at most, for a chart of the results panel (web/src/lib/genui.ts cuts there)
+AGREE = 1e-3  # of a state's largest value: two solutions that are this close are the same curve
 
 # Named systems: equations, default parameters, initial state, span, invariants a reader expects.
 PRESETS: dict[str, dict[str, Any]] = {
@@ -231,14 +234,17 @@ def compute_system_facts(question: str) -> dict[str, Any] | None:
     else:
         t_eval = np.linspace(0.0, span, CURVE_POINTS)
 
-    def run(method: str, rtol: float, atol: float) -> np.ndarray:
+    def run(method: str, rtol: float, atol: float, times: list[np.ndarray] | None = None) -> np.ndarray:
         kw = {"jac": lambda tt, yy: np.asarray(jac(tt, yy), float)} if method in ("Radau", "BDF", "LSODA") else {}
         with lsoda_turn(method):
-            sol = solve_ivp(lambda tt, yy: np.asarray(f(tt, yy), float), (0.0, span), y0, method=method, t_eval=t_eval,
-                            rtol=rtol, atol=atol, **kw)
+            sol = solve_ivp(lambda tt, yy: np.asarray(f(tt, yy), float), (0.0, span), y0, method=method, rtol=rtol, atol=atol,
+                            dense_output=True, **kw)
         if not sol.success:
             raise RuntimeError(f"{method}: {sol.message}")
-        return sol.y.T
+        if times is not None:  # as many points for the figures as the run has turns: its steps say how fast it moves
+            fine = np.linspace(0.0, span, max(CURVE_POINTS + 1, min(FIGURE_POINTS, 4 * len(sol.t))))
+            times += [fine, sol.sol(fine).T]
+        return sol.sol(t_eval).T
 
     if stiff:
         primary, tight, second = ("Radau", 1e-6, 1e-10), ("Radau", 1e-9, 1e-14), ("BDF", 1e-8, 1e-12)
@@ -247,11 +253,16 @@ def compute_system_facts(question: str) -> dict[str, Any] | None:
         # 32 s on the Lorenz system over 100 s at these tolerances and pushed the facts past their time limit; LSODA
         # takes under a second.
         primary, tight, second = ("DOP853", 1e-9, 1e-12), ("DOP853", 1e-12, 1e-14), ("LSODA", 1e-10, 1e-12)
-    ya, yt, yb = run(*primary), run(*tight), run(*second)
+    curve: list[np.ndarray] = []
+    ya, yt, yb = run(*primary), run(*tight, curve), run(*second)
     scale = np.maximum(np.abs(yt).max(axis=0), 1e-12)
     tol_change = float(np.max(np.abs(ya[-1] - yt[-1]) / scale))
     method_gap = float(np.max(np.abs(yb[-1] - yt[-1]) / scale))
-    chaotic = spec["preset"] == "lorenz" or (len(states) >= 3 and method_gap > 1e-3 and tol_change > 1e-3)
+    chaotic = (spec["preset"] == "lorenz" and spec["params"].get("rho", 0) > 24.74) or (len(states) >= 3 and method_gap > 1e-3 and tol_change > 1e-3)
+    # How long the three solutions are one curve: the end of a chaotic run beyond that time is one of many.
+    apart = (np.maximum(np.abs(ya - yt), np.abs(yb - yt)) / scale).max(axis=1)
+    open_end = chaotic and bool((apart >= AGREE).any())
+    agree_until = float(t_eval[max(int(np.argmax(apart >= AGREE)) - 1, 0)]) if open_end else span
 
     invariants = []
     for inv in _linear_invariants(rhs, states):
@@ -267,6 +278,9 @@ def compute_system_facts(question: str) -> dict[str, Any] | None:
          "passed": method_gap < 1e-3 or chaotic},
         {"name": "all values finite over the run", "passed": bool(np.isfinite(yt).all())},
     ]
+    if open_end:
+        checks[:2] = [{"name": f"{primary[0]} at two tolerances and {second[0]} give the same curve up to t = {agree_until:.3g} (to {AGREE:g}, relative); "
+                               f"at t = {span:g} they differ by {max(tol_change, method_gap):.2g}, as chaotic solutions do", "passed": agree_until > 0}]
     for inv in invariants:
         checks.append({"name": f"invariant {inv['label']} = {inv['initial']:.10g} conserved: max drift {inv['max_drift']:.2e}",
                        "passed": inv["max_drift"] < 1e-6 * max(1.0, abs(inv["initial"]))})
@@ -293,9 +307,11 @@ def compute_system_facts(question: str) -> dict[str, Any] | None:
     if chaotic:
         notes.append("The system is chaotic: nearby trajectories separate exponentially, so solutions at long times "
                      "agree between methods only in their statistics, not pointwise; the short-time agreement and "
-                     "the invariants are the meaningful checks.")
+                     "the invariants are the meaningful checks."
+                     + (f" Here the solutions agree up to t = {agree_until:.3g}; the state at t = {span:g} is one of many possible "
+                        "ones and depends on the method." if open_end else ""))
     final = {s: float(v) for s, v in zip(states, yt[-1], strict=True)}
-    params = [{"name": f"{s}({span:g})", "value": f"{v:.9g}", "unit": "", "aliases": [f"{s}(t)", s]} for s, v in final.items()]
+    params = [{"name": f"{s}({span:g})", "value": f"{v:.3g}" if open_end else f"{v:.9g}", "unit": "", "aliases": [f"{s}(t)", s]} for s, v in final.items()]
     params += [{"name": f"invariant {inv['label']}", "value": f"{inv['initial']:.10g}", "unit": "",
                 "aliases": ["conserved", "mass conservation", "invariant"]} for inv in invariants]
     params.append({"name": "solver", "value": f"{tight[0]} ({'stiff' if stiff else 'non-stiff'}), checked by {second[0]}",
@@ -314,14 +330,23 @@ def compute_system_facts(question: str) -> dict[str, Any] | None:
                      "damping forces -b dtheta_i/dt; W(t) integrates the damping power b(w1^2 + w2^2), so E + W must "
                      "stay at E(0).")
     step = max(1, len(t_eval) // 300)
+    shown, values = (t_eval[::step], yt[::step]) if spec["log_time"] else (curve[0], curve[1])
+    if len(shown) > CHART_POINTS:
+        every = math.ceil(len(shown) / CHART_POINTS)
+        shown, values = shown[::every], values[::every]
+    figure_run = None if spec["log_time"] or spec.get("energy") is not None else {
+        "t": curve[0].tolist(), "trajectories": {s: curve[1][:, i].tolist() for i, s in enumerate(states)}, "method": tight[0],
+        "spec": {"rhs": {s: sp.sstr(rhs[s]) for s in states}, "initial_state": dict(spec["init"]), "t_span": [0.0, span], "parameters": {}}}
     return {
         "kind": "dynamical_system", "label": spec["label"], "states": states,
         "equations_latex": [rf"\frac{{d{s}}}{{dt}} = {sp.latex(rhs[s])}" for s in states],
         "initial": spec["init"], "span": span, "stiff": stiff, "chaotic": chaotic, "log_time": spec["log_time"],
         "parameters": params, "checks": checks, "notes": notes, "invariants": invariants,
         "methods": [f"{primary[0]} rtol {primary[1]:g}", f"{tight[0]} rtol {tight[1]:g}", f"{second[0]} rtol {second[1]:g}"],
-        "series": {"t": [float(v) for v in t_eval[::step]],
-                   **{s: [float(v) for v in yt[::step, i]] for i, s in enumerate(states)}},
+        "agree_until": agree_until, "end_is_open": open_end,
+        "series": {"t": [float(f"{v:.6g}") for v in shown],
+                   **{s: [float(f"{v:.6g}") for v in values[:, i]] for i, s in enumerate(states)}},
+        "figure_run": figure_run,  # taken out before the facts are stored (presentation.compute_results)
     }
 
 
