@@ -253,12 +253,12 @@ function makeRoad() {
 }
 
 function hero(cv) {
-  const paveRoad = makeRoad();
+  const paveRoad = makeRoad(); let go = 0, wasX = 0, pace = 0;                 // he walks on, and the mark drifts, while the page scrolls
   stage(cv, { land: makeLand({ cam: 420, sunx: 352, suny: 116 }), focus: () => innerWidth < 900 ? 1400 : 960, need: 1040, paint: (g, t, dt, view) => {
     const phone = innerWidth < 900; flock(g, t + 74, 9, 60, 300, 980); paveRoad(g, roadTime(t), view);
     // The mark stands between the menu and the water, whatever the shape of the window.
-    const up = view.top + 96 / view.unit, room = 716 - up, s = phone ? 1.28 : clamp(room / 432, .5, 1.28); emblem(g, t, 1408, phone ? 420 : up + 240 * s + (room - 432 * s) / 2, s);
-    const w = seg(t, .2, 5); traveller(g, lerp(phone ? 860 : -80, phone ? 1080 : 640, E.sine(w)), 1036, t * 10, { u: 5, scarf: '#f0b45b', moving: w < .97 && !still ? 1 : 0 });
+    const up = view.top + 96 / view.unit, room = 716 - up, s = phone ? 1.28 : clamp(room / 432, .5, 1.28); go = lerp(go, still ? 0 : clamp(scrollY / innerHeight), 1 - Math.exp(-dt * 9)); emblem(g, t, 1408, (phone ? 420 : up + 240 * s + (room - 432 * s) / 2) + go * 60, s);
+    const w = seg(t, .2, 5), x = lerp(phone ? 860 : -80, phone ? 1080 : 640, E.sine(w)) + go * (phone ? 260 : 620), v = Math.abs(x - wasX) / Math.max(dt, .001); wasX = x; pace = lerp(pace, v > 12 ? 1 : 0, 1 - Math.exp(-dt * 12)); traveller(g, x, 1036, x / 12, { u: 5, scarf: '#f0b45b', moving: still ? 0 : pace });
   } });
 }
 
@@ -295,12 +295,17 @@ function road(box) {
   const cv = box.querySelector('[data-road]'), who = box.querySelector('[data-walker]'), tabs = [...box.querySelectorAll('[role=tab]')];
   const draw = () => { const w = cv.clientWidth, h = cv.clientHeight, k = Math.min(devicePixelRatio || 1, 2); if (!w || !h) return; cv.width = w * k; cv.height = h * k; const g = cv.getContext('2d'); g.scale(k, k);
     const up = h > w; paved(g, up ? new Line([[w / 2, 0], [w / 2, h]]) : new Line([[0, h / 2], [w, h / 2]]), up ? 14 : 26, 0, up ? h : w, { slab: up ? 40 : 64, pal: PAVE.dayblue }); };
-  const u = 2, g = who.getContext('2d'); who.width = who.height = 56 * u; let x = null, goal = 0, ph = 0, before = 0, face = 1, running = false;
+  const u = 2, g = who.getContext('2d'); who.width = who.height = 56 * u; let x = null, goal = 0, ph = 0, before = 0, face = 1, running = false, stops = [], led = false;
   const show = moving => { g.clearRect(0, 0, 56 * u, 56 * u); traveller(g, 28 * u, 52 * u, ph, { u, moving, col: '#d5e2ec', scarf: '#f0b45b', face: '#0b1a25', flip: face }); who.style.transform = `translate3d(${x - 28 * u}px, 0, 0)`; };
   const walk = now => { const dt = Math.min(.05, (now - before) / 1000), d = goal - x; before = now; if (Math.abs(d) < 1) { x = goal; show(0); running = false; return; }
-    const v = Math.min(Math.abs(d), clamp(Math.abs(d) * 3.2, 60, 760) * dt); face = d < 0 ? -1 : 1; x += face * v; ph += v / 11; show(1); requestAnimationFrame(walk); };
-  const aim = jump => { const t = tabs.find(e => e.getAttribute('aria-selected') === 'true'), r = t.querySelector('.stop').getBoundingClientRect(); goal = r.left + r.width / 2 - box.getBoundingClientRect().left; if (x === null || jump || still) { x = goal; show(0); return; } if (!running) { running = true; before = performance.now(); requestAnimationFrame(walk); } };
-  new ResizeObserver(() => { draw(); aim(true); }).observe(cv); box.addEventListener('pick', () => aim(false));
+    const v = Math.min(Math.abs(d), clamp(Math.abs(d) * (led ? 9 : 3.2), 60, led ? 2400 : 760) * dt); face = d < 0 ? -1 : 1; x += face * v; ph += v / 11; show(1); requestAnimationFrame(walk); };
+  const measure = () => { const l = box.getBoundingClientRect().left; stops = tabs.map(t => { const r = t.querySelector('.stop').getBoundingClientRect(); return r.left + r.width / 2 - l; }); };
+  const head = (to, jump) => { goal = to; if (x === null || jump || still) { x = goal; show(0); return; } if (!running) { running = true; before = performance.now(); requestAnimationFrame(walk); } };
+  const chosen = () => stops[tabs.findIndex(e => e.getAttribute('aria-selected') === 'true')], all = box.closest('[data-tabs]');
+  new ResizeObserver(() => { draw(); measure(); led = false; head(chosen(), true); }).observe(cv);
+  // Led by the scroll position he walks between the stops and rests at each; otherwise he goes to the one that was chosen.
+  all.addEventListener('scrub', e => { if (!stops.length) return; led = true; const f = clamp(e.detail, 0, stops.length - 1), i = Math.min(stops.length - 2, Math.floor(f)); head(lerp(stops[i], stops[i + 1], E.sine((f - i - .18) / .64)), false); });
+  all.addEventListener('pick', () => { if (!led && stops.length) head(chosen(), false); });
 }
 
 const block = () => innerWidth < 700 ? 2 : 4;

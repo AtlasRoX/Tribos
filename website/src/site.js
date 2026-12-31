@@ -102,33 +102,75 @@
     }
   }
 
+  // ---------------------------------------------------------------- parts that stand still while the page scrolls
+  // The scroll position chooses one of n pages. The query is the same as in styles.css.
+  var wide = window.matchMedia("(min-width: 1024px) and (min-height: 720px) and (prefers-reduced-motion: no-preference)");
+  var scrub = function (box, n, show) {
+    var now = null;
+    var read = function () {
+      if (!wide.matches) { now = null; return; }
+      var r = box.getBoundingClientRect();
+      if (r.top > window.innerHeight * 1.5 || r.bottom < -window.innerHeight * 0.5) return;
+      var p = Math.min(1, Math.max(0, -r.top / Math.max(1, r.height - window.innerHeight)));
+      var index = r.top > window.innerHeight * 0.35 ? -1 : Math.min(n - 1, Math.floor(p * n));
+      if (index !== now) { now = index; show(index); }
+      box.dispatchEvent(new CustomEvent("scrub", { detail: p * n - 0.5 }));
+    };
+    window.addEventListener("scroll", read, { passive: true });
+    window.addEventListener("resize", read);
+    read();
+    // Go to a page. While the part stands still this moves only the scroll position, so nothing jumps on the screen.
+    return function (index) {
+      if (!wide.matches) return false;
+      var r = box.getBoundingClientRect();
+      var pinned = r.top <= 1 && r.bottom >= window.innerHeight - 1;
+      window.scrollTo({ top: window.scrollY + r.top + ((r.height - window.innerHeight) * (index + 0.5)) / n, behavior: pinned ? "instant" : "smooth" });
+      return true;
+    };
+  };
+
   // ---------------------------------------------------------------- tabs: the questions, and the stops on the road
   document.querySelectorAll("[data-tabs]").forEach(function (box) {
     var all = Array.prototype.slice.call(box.querySelectorAll("[role=tab]"));
-    var pick = function (index, focus) {
+    var panels = all.map(function (t) { return document.getElementById(t.getAttribute("aria-controls")); });
+    var pick = function (index) {
       all.forEach(function (t, i) {
         t.setAttribute("aria-selected", String(i === index));
         t.tabIndex = i === index ? 0 : -1;
-        document.getElementById(t.getAttribute("aria-controls")).hidden = i !== index;
+        panels[i].hidden = false;
+        panels[i].toggleAttribute("data-off", i !== index);
       });
-      if (focus) all[index].focus();
       box.dispatchEvent(new Event("pick"));
     };
+    pick(0);
+    var go = scrub(box, all.length, function (i) { pick(Math.max(0, i)); });
+    // The pictures of the other pages are fetched when the part comes near.
+    if ("IntersectionObserver" in window) {
+      var near = new IntersectionObserver(function (e) {
+        if (!e[0].isIntersecting) return;
+        near.disconnect();
+        box.querySelectorAll("img").forEach(function (img) { img.loading = "eager"; });
+      }, { rootMargin: "900px" });
+      near.observe(box);
+    }
     all.forEach(function (t, i) {
       t.addEventListener("click", function () {
+        if (go(i)) return;
         pick(i);
         // Show the whole panel: under its tabs on a wide page, alone on a phone.
-        var panel = document.getElementById(t.getAttribute("aria-controls"));
-        var r = panel.getBoundingClientRect();
+        var r = panels[i].getBoundingClientRect();
         var how = reduced ? "auto" : "smooth";
         if (window.innerWidth >= 640 && r.bottom > window.innerHeight) box.scrollIntoView({ block: "start", behavior: how });
-        else if (r.top < 64 || r.top > window.innerHeight * 0.75) panel.scrollIntoView({ block: "center", behavior: how });
+        else if (r.top < 64 || r.top > window.innerHeight * 0.75) panels[i].scrollIntoView({ block: "center", behavior: how });
       });
       t.addEventListener("keydown", function (e) {
         var n = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
         if (!n) return;
         e.preventDefault();
-        pick((i + n + all.length) % all.length, true);
+        var next = (i + n + all.length) % all.length;
+        pick(next);
+        all[next].focus({ preventScroll: true });
+        go(next);
       });
     });
   });
@@ -136,16 +178,16 @@
   // ---------------------------------------------------------------- the wall of methods
   document.querySelectorAll("[data-methods]").forEach(function (box) {
     var wall = box.querySelector("[data-wall]");
-    var picks = box.querySelectorAll("[data-pick]");
-    picks.forEach(function (b) {
-      b.addEventListener("click", function () {
-        var on = b.getAttribute("aria-pressed") !== "true";
-        picks.forEach(function (x) { x.setAttribute("aria-pressed", String(on && x === b)); });
-        wall.classList.toggle("picked", on);
-        wall.querySelectorAll("[data-kind]").forEach(function (t) {
-          t.classList.toggle("hot", on && t.getAttribute("data-kind") === b.getAttribute("data-pick"));
-        });
-      });
+    var picks = Array.prototype.slice.call(box.querySelectorAll("[data-pick]"));
+    var light = function (index) {
+      var kind = index < 0 ? null : picks[index].getAttribute("data-pick");
+      picks.forEach(function (x, i) { x.setAttribute("aria-pressed", String(i === index)); });
+      wall.classList.toggle("picked", kind !== null);
+      wall.querySelectorAll("[data-kind]").forEach(function (t) { t.classList.toggle("hot", t.getAttribute("data-kind") === kind); });
+    };
+    var go = scrub(box, picks.length, light);
+    picks.forEach(function (b, i) {
+      b.addEventListener("click", function () { if (!go(i)) light(b.getAttribute("aria-pressed") === "true" ? -1 : i); });
     });
   });
 

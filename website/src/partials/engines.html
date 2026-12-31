@@ -1,4 +1,6 @@
-  <div class="relative mt-10 lg:mt-6" data-tabs data-roadside>
+  <div class="scrub mt-10 lg:mt-0" style="--n: 7" data-tabs data-scrub>
+  <div class="pin">
+  <div class="relative" data-roadside>
     <canvas class="pointer-events-none absolute left-[0.8rem] h-[29rem] w-8 lg:inset-x-0 lg:top-[6.5rem] lg:left-0 lg:h-10 lg:w-full" data-road aria-hidden="true"></canvas>
     <canvas class="walker pointer-events-none absolute top-0 left-0 hidden lg:block" data-walker aria-hidden="true"></canvas>
     <div class="wrap relative grid gap-1 lg:grid-cols-7 lg:gap-0 lg:pt-[7rem]" role="tablist" aria-label="The seven engines">
@@ -10,7 +12,7 @@
       <button type="button" class="station lg:flex-col lg:gap-4" role="tab" id="eng-5" aria-controls="engp-5" aria-selected="false" tabindex=-1><span class="stop"></span><span class="flex items-center gap-3 lg:flex-col lg:gap-1"><svg viewBox="-104 -96 208 192" aria-hidden="true"><path d="M-46-76V76M-46 0H62"/></svg><span class="lg:text-center"><span class="block text-xl font-medium text-white">Proofs</span><span class="block text-muted">Formal</span></span></span></button>
       <button type="button" class="station lg:flex-col lg:gap-4" role="tab" id="eng-6" aria-controls="engp-6" aria-selected="false" tabindex=-1><span class="stop"></span><span class="flex items-center gap-3 lg:flex-col lg:gap-1"><svg viewBox="-104 -96 208 192" aria-hidden="true"><path d="M0-78L68-39V39L0 78L-68 39V-39ZM0 0L68-39M0 0L-68-39M0 0V78"/></svg><span class="lg:text-center"><span class="block text-xl font-medium text-white">3D parts</span><span class="block text-muted">Continuum</span></span></span></button>
     </div>
-    <div class="wrap mt-8 lg:mt-0">
+    <div class="wrap stack mt-8 lg:mt-0">
       <div role="tabpanel" id="engp-0" aria-labelledby="eng-0" class="sheet grid gap-8 p-6 sm:p-9 lg:grid-cols-[1fr_1.25fr] lg:items-center">
         <div><h3 class="text-3xl font-bold tracking-tight">Axiom</h3><p class="mt-3 lead">Equations, calculus, linear algebra, number theory and identities, in exact arithmetic. It does not round, so an identity is true or it is not.</p></div>
         <div class="relative grid min-h-60 grid-cols-[minmax(0,1fr)] place-items-center bg-night px-6 pt-10 pb-16 text-white"><div class="max-w-full overflow-x-auto text-[1.2rem] sm:text-[1.65rem]"><tex>\displaystyle\int_{0}^{\infty} e^{-x^{2}}\,dx=\frac{\sqrt{\pi}}{2}</tex></div><span class="chip absolute bottom-5 left-5 chip-ok">exact</span></div>
@@ -40,4 +42,6 @@
         <div class="relative grid min-h-60 grid-cols-[minmax(0,1fr)] place-items-center bg-night px-6 pt-10 pb-16 text-white"><div class="max-w-full overflow-x-auto text-[1.2rem] sm:text-[1.65rem]"><span class="block text-left text-[1.05rem] sm:text-[1.3rem]">Geometry, then a mesh, then the solver. The study keeps every file.</span></div><span class="chip absolute bottom-5 left-5 chip-dim">optional</span></div>
       </div>
     </div>
+  </div>
+  </div>
   </div>

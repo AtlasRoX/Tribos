@@ -62,6 +62,8 @@ and the MkDocs documentation under `/docs/`. It runs on a push to `main` that ch
   from older changelog lines.
 - The app screenshots come from `docs/assets/readme/`, so that the site and the README show the same answers. Their list is
   `ANSWERS` in `build.mjs`. `answer-*.webp` are cut from the same pictures: text on the left, figure on the right, one size.
+- In a wide window the answers, the engines and the 41 methods stand still while the scroll position turns their pages
+  (`data-scrub`, `--n` pages). On phones, in low windows and with reduced motion they are ordinary parts with buttons.
 - The page loads nothing from other sites. The film excerpt has no sound; the whole film is a link to YouTube.
 - Colours keep the meaning that they have in [docs/design/README.md](../docs/design/README.md): green is only for what was
   checked.

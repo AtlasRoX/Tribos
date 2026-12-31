@@ -43,11 +43,13 @@
   <div class="wrap">
     <h2 class="big rise max-w-4xl">Ask it like a person. Get it like a paper.</h2>
     <p class="lead rise mt-5 max-w-2xl">Parts of real answers, with nothing inside the pictures changed. Choose a question.</p>
-    <div class="mt-12 grid gap-8" data-tabs>
+  </div>
+  <div class="scrub mt-12 lg:mt-0" style="--n: 6" data-tabs data-scrub>
+    <div class="pin wrap grid gap-8">
       <div class="grid gap-x-8 gap-y-2 sm:grid-cols-2 lg:grid-cols-3" role="tablist" aria-label="Questions">
 {{answer_tabs}}
       </div>
-      <div class="min-w-0 max-sm:order-first">
+      <div class="stack min-w-0 max-sm:order-first">
 {{answer_panels}}
       </div>
     </div>
@@ -55,7 +57,7 @@
 </section>
 
 <!-- The road of tools -->
-<section id="engines" class="night bg-night pt-24 pb-60 sm:pt-32 sm:pb-72">
+<section id="engines" class="night bg-night pt-24 pb-60 sm:pt-32 sm:pb-72 lg:pb-52">
   <div class="wrap">
     <h2 class="big rise">The model plans.<br>The tools calculate.</h2>
     <p class="lead rise mt-5 max-w-2xl">You choose the language model. It reads the question and writes the answer, but seven engines do the arithmetic. Pick a stop on the road.</p>
@@ -103,8 +105,10 @@
 </section>
 
 <!-- 41 methods -->
-<section class="night lines py-24 sm:py-32">
-  <div class="wrap grid gap-14 lg:grid-cols-[0.72fr_1fr] lg:items-center" data-methods>
+<section class="night bg-night">
+ <div class="scrub" style="--n: 4" data-methods data-scrub>
+  <div class="pin night lines max-lg:py-24">
+  <div class="wrap grid w-full gap-14 lg:grid-cols-[0.72fr_1fr] lg:items-center">
     <div>
       <h2><span class="rise block text-[clamp(8rem,20vw,16rem)] leading-[0.8] font-bold tracking-[-0.06em]">41</span><span class="rise mt-6 block text-3xl font-bold tracking-tight sm:text-4xl">ways to integrate.</span></h2>
       <p class="mt-4 text-xl text-checked">It picks the one that fits.</p>
@@ -119,6 +123,8 @@
 {{> methods}}
     </div>
   </div>
+  </div>
+ </div>
 </section>
 
 <!-- Research -->
