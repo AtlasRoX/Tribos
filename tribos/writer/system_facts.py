@@ -21,6 +21,7 @@ import sympy as sp
 
 from ..axiom.engine import safe_parse_expr
 from ..axiom.safe_expr import SPLIT_SYMBOLS
+from ..axiom.stated_start import stated_start
 from ..dynamis.pieces import lsoda_turn
 
 _NUM = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
@@ -35,9 +36,10 @@ PRESETS: dict[str, dict[str, Any]] = {
                   "rhs": {"y1": "-0.04*y1 + 1e4*y2*y3", "y2": "0.04*y1 - 1e4*y2*y3 - 3e7*y2**2", "y3": "3e7*y2**2"},
                   "init": {"y1": 1.0, "y2": 0.0, "y3": 0.0}, "span": 4e10, "log_time": True},
     "lorenz": {"label": "Lorenz system", "rhs": {"x": "sigma*(y - x)", "y": "x*(rho - z) - y", "z": "x*y - beta*z"},
-               "params": {"sigma": 10.0, "rho": 28.0, "beta": 8.0 / 3.0}, "init": {"x": 1.0, "y": 1.0, "z": 1.0}, "span": 25.0},
+               "params": {"sigma": 10.0, "rho": 28.0, "beta": 8.0 / 3.0}, "init": {"x": 1.0, "y": 1.0, "z": 1.0}, "span": 25.0,
+               "also": {"r": "rho", "b": "beta", "s": "sigma"}},
     "van der pol": {"label": "Van der Pol oscillator", "rhs": {"x": "y", "y": "mu*(1 - x**2)*y - x"},
-                    "params": {"mu": 1.0}, "init": {"x": 2.0, "y": 0.0}, "span": 20.0},
+                    "params": {"mu": 1.0}, "init": {"x": 2.0, "y": 0.0}, "span": 20.0, "rates": {"x'": "y"}},
     "lotka": {"label": "Lotka-Volterra predator-prey", "rhs": {"x": "alpha*x - beta*x*y", "y": "delta*x*y - gamma*y"},
               "params": {"alpha": 1.1, "beta": 0.4, "delta": 0.1, "gamma": 0.4}, "init": {"x": 10.0, "y": 10.0},
               "span": 50.0},
@@ -52,7 +54,9 @@ def _normalise(text: str) -> str:
 
 
 _DERIV_RE = re.compile(r"(?:\bd\s*([A-Za-z]\w?)\s*/\s*dt|\b([A-Za-z]\w?)\s*'|\\dot\s*\{?\s*([A-Za-z]\w?)\s*\}?)\s*=\s*([^,;\n]+)")
-_IC_RE = re.compile(rf"\b([A-Za-z]\w?)\s*\(\s*0\s*\)\s*=\s*({_NUM})")
+_IC_RE = re.compile(rf"\b([A-Za-z]\w?'?)\s*\(\s*0\s*\)\s*=\s*({_NUM})")
+# An equation that the question writes itself: "x'' - 8(1 - x^2)x' + x = 0", "d^2x/dt^2 = ...", "\ddot{x} = ...". "x'(0) = 0" is none.
+_OWN_EQUATION = re.compile(r"\b[A-Za-z]\w?\s*'+(?!\s*\(\s*0)(?![A-Za-z])|\bd\s*\^?\s*\{?2?\}?\s*[A-Za-z]\w?\s*/\s*d\s*t|\\d?dot\b|\\frac\s*\{\s*d")
 _PARAM_RE = re.compile(rf"(?<![\w(])([A-Za-z]\w{{0,7}})\s*=\s*({_NUM})(?:\s*/\s*({_NUM}))?(?![\w(])")
 
 
@@ -125,20 +129,30 @@ def parse_system(question: str) -> dict[str, Any] | None:
                 preset = key
                 rhs_text = dict(spec["rhs"])
                 break
-        if preset is None:
-            return None
+        if preset is None or _OWN_EQUATION.search(q):
+            return None  # the name stands beside another equation than the usual one: that one is asked for
     spec = PRESETS.get(preset or "", {})
     params = dict(spec.get("params", {}))
     init = dict(spec.get("init", {}))
     states = list(rhs_text)
-    for m in _IC_RE.finditer(q):
-        if m.group(1) in rhs_text:
-            init[m.group(1)] = float(m.group(2))
+    rates = spec.get("rates", {})  # "x'(0) = 1" of an equation of second order is the start of its second state
+    given = {m.group(1): float(m.group(2)) for m in _IC_RE.finditer(q)}
+    if not given:
+        for place, value in stated_start(q, dict.fromkeys(states, 1))[0].items():  # "from (1, 1, 1)", "from x = 1, y = 0"
+            top, _, bottom = value.partition("/")
+            if bottom and not float(bottom):
+                return None
+            given[place.removesuffix("(0)")] = float(top) / float(bottom or 1)
+    for name, value in given.items():
+        if rates.get(name, name) in rhs_text:
+            init[rates.get(name, name)] = value
     for m in _PARAM_RE.finditer(q):
         divisor = float(m.group(3)) if m.group(3) else 1.0
         if not divisor:
             return None  # "k = 1/0"
-        name, value = m.group(1), float(m.group(2)) / divisor
+        name, value = spec.get("also", {}).get(m.group(1), m.group(1)), float(m.group(2)) / divisor
+        if preset and name not in params and name not in rhs_text and (name in _GREEK.values() or re.fullmatch(r"[A-Za-gi-mo-su-z]", name)):
+            return None  # a constant that the usual equations do not have: another form of them is meant
         if name not in rhs_text and name not in ("t", "T") and not re.fullmatch(r"[a-z]\(0\)", name):
             params[name] = value
     if any(s not in init for s in states):
