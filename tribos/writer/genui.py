@@ -285,10 +285,16 @@ def _system_ui(facts: dict[str, Any]) -> dict[str, Any] | None:
         return None
     log_t = bool(facts.get("log_time"))
     t = series["t"]
+
+    def one_of_many(p: dict[str, Any]) -> bool:
+        """The end state of a chaotic run that the methods do not share: no seal for it."""
+        return bool(facts.get("end_is_open")) and str(p["name"]) in {f"{s}({facts['span']:g})" for s in states}
+
     blocks: list[dict[str, Any]] = [
-        {"type": "stats", "title": f"{facts.get('label', 'System')}: values at t = {facts.get('span'):g}",
-         "items": [{"label": str(p["name"])[:80], "value": str(p["value"]), "unit": "", "exact_latex": "", "verified": True}
-                   for p in params][:MAX_ITEMS]},
+        {"type": "stats", "title": f"{str(facts.get('label') or 'System')[:1].upper()}{str(facts.get('label') or 'System')[1:]}: values at t = {facts.get('span'):g}"
+                                   + (" (chaotic: they depend on the method)" if facts.get("end_is_open") else ""),
+         "items": [{"label": str(p["name"])[:80], "value": str(p["value"]), "unit": "", "exact_latex": "",
+                    "verified": not one_of_many(p)} for p in params][:MAX_ITEMS]},
         {"type": "equation", "title": "Equations integrated (as stated)",
          "latex": r"\begin{aligned}" + r" \\ ".join(e.replace(" = ", " &= ", 1) for e in facts.get("equations_latex") or [])
                   + r"\end{aligned}", "parts": [], "checks": []},

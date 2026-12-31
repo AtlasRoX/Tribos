@@ -137,6 +137,7 @@ async def compute_results(run: RunContext) -> None:
         data = await run_construct(run, question)
     if not data or not (data.get("exact_solution_latex") or data.get("parameters") or data.get("rk4")):
         return
+    run.stated_run = data.pop("figure_run", None)  # thousands of points: for the figures only, never stored with the answer
     run.tool_results[COMPUTED_RESULTS] = ToolResult(success=True, tool_name=COMPUTED_RESULTS, data=data)
     run.execution_artifacts[COMPUTED_RESULTS] = data
     ui = build_answer_ui(data)

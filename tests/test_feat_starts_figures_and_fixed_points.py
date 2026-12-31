@@ -1,6 +1,7 @@
 """Faults seen in answers of 1.8.0: a start written as a point was asked for again, "the largest stress with its place" was
 reported as unanswered, the condition for a fixed point was checked with the end of the run, labels were black on a dark figure,
-the orbit of a chaotic run was a polygon, and a solver that nobody asked for made a complete answer "not completed"."""
+the orbit of a chaotic run was a polygon, a solver that nobody asked for made a complete answer "not
+completed", and a named system was solved with its usual constants instead of those of the question."""
 
 from __future__ import annotations
 
@@ -288,3 +289,87 @@ def test_a_named_system_takes_the_constants_and_the_start_of_the_question(questi
 def test_a_value_that_the_answer_only_names_is_missing(answer, missing):
     items = assess("Simulate x'' + x = 0 from (1, 0). Give the period.", answer)
     assert [i["status"] == "missing" for i in items if i["item"] == "period"] == [missing]
+
+
+# 8. A system that code integrates directly --------------------------------------------------------------------------
+
+def _facts(question: str) -> dict:
+    from tribos.writer.system_facts import compute_system_facts
+
+    return compute_system_facts(question)
+
+
+def test_the_end_of_a_chaotic_run_carries_no_seal():
+    from tribos.writer.genui import build_answer_ui
+
+    facts = _facts(LORENZ + "from (1, 1, 1) up to t = 40.")
+    assert facts["end_is_open"] and 15 < facts["agree_until"] < 30
+    assert "same curve up to t = 2" in facts["checks"][0]["name"] and "they differ by" in facts["checks"][0]["name"]
+    stats = build_answer_ui(facts)["blocks"][0]
+    ends = [i for i in stats["items"] if i["label"].endswith("(40)")]
+    assert len(ends) == 3 and not any(i["verified"] for i in ends) and all(len(i["value"].lstrip("-")) <= 5 for i in ends)
+
+
+def test_a_run_that_the_methods_share_keeps_its_digits_and_its_seal():
+    from tribos.writer.genui import build_answer_ui
+
+    facts = _facts("Simulate the Lorenz system with rho = 10 up to t = 30.")
+    assert not facts["chaotic"] and not facts["end_is_open"]
+    assert build_answer_ui(facts)["blocks"][0]["items"][0] == {"label": "x(30)", "value": facts["parameters"][0]["value"], "unit": "", "exact_latex": "", "verified": True}
+
+
+@pytest.mark.asyncio
+async def test_its_orbit_is_a_smooth_figure_and_its_points_are_not_stored(monkeypatch):
+    from tribos.agents.orchestration import presentation, simulation_figures
+
+    facts = _facts(LORENZ + "from (1, 1, 1) up to t = 40.")
+
+    async def computed(module, question, deadline):
+        return facts
+
+    async def nothing(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(presentation, "_computed", computed)
+    monkeypatch.setattr(presentation, "option_stereo", nothing)
+    sent = []
+
+    async def send(event):
+        sent.append(event)
+
+    run = SimpleNamespace(query=LORENZ, clean_query=LORENZ, resolved_query=LORENZ, ctx=SimpleNamespace(scope="research", clean_query=LORENZ), tool_results={},
+                          execution_artifacts={}, send=send, emit=nothing, scope_notes=[], stated_run=None, answer_outline=[])
+    await presentation.compute_results(run)
+    assert "figure_run" not in run.execution_artifacts["computed_results"]
+    path = np.array(list(run.stated_run["trajectories"].values()))
+    steps = np.diff(path / np.ptp(path, axis=1)[:, None], axis=1)
+    cosine = (steps[:, 1:] * steps[:, :-1]).sum(axis=0) / np.linalg.norm(steps[:, 1:], axis=0) / np.linalg.norm(steps[:, :-1], axis=0)
+    assert np.quantile(np.arccos(np.clip(cosine, -1, 1)), 0.9) < 0.12
+    await simulation_figures.run_simulation_figures(run)
+    assert [f["name"] for f in run.execution_artifacts["plot"]["figures"]][-1] == "orbit.png"
+    kinds = [(b["type"], bool(b.get("parametric"))) for b in sent[-1]["ui"]["blocks"]]
+    assert ("chart", False) in kinds and ("chart", True) not in kinds
+
+
+def test_a_part_that_code_simulated_was_run():
+    from tribos.agents.task_plan import close_plan
+
+    plan = [{"id": "step-1", "kind": "simulate", "title": "Simulate the Lorenz system", "tool": "", "status": "planned"}]
+    assert close_plan(plan, {"computed_results": {"kind": "dynamical_system"}}, "x")[0]["status"] == "done"
+    assert close_plan(plan, {"computed_results": {"kind": "polynomial_roots"}}, "x")[0]["status"] == "not_run"
+
+
+def test_the_largest_value_of_a_run_is_not_its_steady_peak():
+    from tribos.agents.orchestration.simulation_figures import measured
+
+    run = _facts(VDP + "with mu = 5, x(0) = 2, x'(0) = 1 up to t = 60.")["figure_run"]
+    line = measured(run).split("\n")[0]
+    assert "steady peak = 2.0215" in line and "period = 11.612" in line
+    assert "largest value of the run = 2.0465 at t = 0.138" in line  # 2.046465 at 0.13828: Radau at rtol 1e-10 with an event at x' = 0
+
+
+def test_the_plan_does_not_name_tools_to_the_writer():
+    from tribos.agents.task_plan import build_task_plan, writer_note
+
+    note = writer_note(build_task_plan(LORENZ + "from (1, 1, 1) up to t = 60. Give the fixed points and say whether they are stable."))
+    assert "1. Simulate the Lorenz system" in note and "SymPy" not in note and "SciPy" not in note
