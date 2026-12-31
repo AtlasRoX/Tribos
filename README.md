@@ -317,19 +317,28 @@ flowchart LR
 <details name="research" open>
 <summary><b>Overview of a project</b></summary>
 <br>
-<img src="docs/assets/readme/s3-overview.jpg" width="100%" alt="A finished project on the stopping time of the Collatz map: its rounds as rings, its status and where the research stands">
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/assets/readme/shot-project-phone.webp">
+  <img src="docs/assets/readme/shot-project.webp" width="100%" alt="A finished project on period doubling and chaos: its deliverables, hypotheses and tests as rings, two of three deliverables settled, 37 minutes of research, and what is still open">
+</picture>
 </details>
 
 <details name="research">
 <summary><b>Findings with their numbers and seals</b></summary>
 <br>
-<img src="docs/assets/readme/s3-findings.jpg" width="100%" alt="Findings with the seal Replicated, their quantities and charts">
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/assets/readme/shot-findings-phone.webp">
+  <img src="docs/assets/readme/shot-findings.webp" width="100%" alt="Two findings of the project: the bifurcation diagram of the logistic map from r = 2.8 to 4, and the period-doubling points of the sine map with the seal Replicated, whose ratio reaches 4.6674, 0.04 percent from the Feigenbaum constant">
+</picture>
 </details>
 
 <details name="research">
 <summary><b>The thesis</b></summary>
 <br>
-<img src="docs/assets/readme/s3-thesis.jpg" width="100%" alt="The thesis reader with a table of contents, figures and buttons for each export format">
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/assets/readme/shot-thesis-phone.webp">
+  <img src="docs/assets/readme/shot-thesis.webp" width="100%" alt="The thesis reader: a table of contents, buttons for PDF, Word, Markdown and HTML, and the proof that the fixed point of the logistic map loses its stability at r = 3">
+</picture>
 </details>
 
 <br>
