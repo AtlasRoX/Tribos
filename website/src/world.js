@@ -103,19 +103,33 @@ function bridge(g, st, a, t) {
 const LOBE = new Path2D('M-10.3-186C-10.3-191.1-10-230.5-10.3-232C-10.7-233.6-11.5-235.1-12.8-236.1C-16.2-239.1-23.6-237.3-27.8-236.3C-62.5-228.6-96.1-205.1-109.3-171.2C-112.4-163.2-114.1-153.2-116.1-144.8C-123-115.8-128.7-97.5-145.4-72C-154.3-58.4-167.4-42.7-179.2-31.6C-199-12.9-223.4 1.7-232.6 28C-240.4 50.3-238.8 70.8-229.2 92.2C-227.5 96-224.3 102.9-221 105.3C-218.6 107.1-215.3 107.4-212.5 106.6C-207.8 105.1-117.4 54.6-109 49.1C-99.4 42.8-89.3 34.6-81 26.8C-59.8 6.6-42.5-17.9-30.5-44.5C-7.3-95.9-10.3-131.9-10.3-186Z');
 const FOOT = new Path2D('M0 45.8C-8.4 45.4-21.2 46.6-29.8 47.6C-86.5 53.9-118.2 76.3-166.8 102.7C-172.4 105.8-202.9 121.7-205.1 124.8C-207.7 128.5-205.8 132.9-203.6 136.2C-190.3 156.9-166.9 174.4-142.2 178.4C-91.2 186.6-65.5 151.4 0 148.5C65.5 151.4 91.2 186.6 142.2 178.4C166.9 174.4 190.3 156.9 203.6 136.2C205.8 132.9 207.7 128.5 205.1 124.8C202.9 121.7 172.4 105.8 166.8 102.7C118.2 76.3 86.5 53.9 29.8 47.6C21.2 46.6 8.4 45.4 0 45.8Z');
 // ---- pixel sprites: drawn small, hardened, enlarged without smoothing ----
-const spr = canvas(56, 56), sg = spr.getContext('2d', { willReadFrequently: true });
-function traveller(g, x, y, ph, { u = 4, moving = 1, col = C.ink, scarf = '#2f7dbd', face = '#e9d3b0', flip = 1 } = {}) {
-  sg.clearRect(0, 0, 56, 56); sg.save(); sg.translate(28, 52); const st = Math.sin(ph) * moving, bob = Math.abs(Math.cos(ph)) * 1.4 * moving;
-  sg.strokeStyle = col; sg.lineWidth = 3.4; sg.lineCap = 'round';
-  for (const m of [-1, 1]) { const a = st * m, lift = Math.max(0, Math.cos(ph) * m) * 3 * moving; sg.beginPath(); sg.moveTo(0, -15 - bob); sg.lineTo(a * 3.6 + 1, -8 - lift * .4); sg.lineTo(a * 7, -1.5 - lift); sg.lineTo(a * 7 + 2.4, -1.5 - lift); sg.stroke(); }
-  sg.translate(0, -bob); sg.fillStyle = col; sg.beginPath(); sg.moveTo(-5, -33); sg.lineTo(5, -33); sg.lineTo(8 - st, -12); sg.lineTo(-9 - st * 2, -11); sg.fill();
-  sg.fillStyle = face; sg.beginPath(); sg.arc(1.6, -37, 4.2, 0, 7); sg.fill();
-  sg.fillStyle = col; sg.beginPath(); sg.ellipse(1, -40, 9.5, 2.2, 0, 0, 7); sg.fill(); sg.beginPath(); sg.moveTo(-4.5, -40); sg.lineTo(1, -48); sg.lineTo(6, -40); sg.fill();
-  sg.fillStyle = scarf; sg.fillRect(-5, -34, 11, 3.6); sg.beginPath(); sg.moveTo(-4, -34); sg.lineTo(-13 - st, -31 + Math.sin(ph * 1.3) * 2.4); sg.lineTo(-12 - st, -27 + Math.sin(ph * 1.3 + 1) * 2.4); sg.lineTo(-4, -30); sg.fill();
-  sg.strokeStyle = col; sg.lineWidth = 1.7; sg.beginPath(); sg.moveTo(12 + st * 2.4, -37); sg.lineTo(10 + st * 5, 0 + bob); sg.stroke(); sg.lineWidth = 3; sg.beginPath(); sg.moveTo(3, -28); sg.lineTo(11 + st * 2.6, -24); sg.stroke(); sg.restore();
-  const d = sg.getImageData(0, 0, 56, 56); for (let i = 3; i < d.data.length; i += 4) d.data[i] = d.data[i] > 118 ? 255 : 0; sg.putImageData(d, 0, 0);
+const spr = canvas(112, 112), sg = spr.getContext('2d', { willReadFrequently: true });
+/** The traveller: hat, scarf, coat, a pack with a rolled paper, and a staff with a lamp. `u` is the size of one unit; a pixel is half of it.
+ *  The shades come from `col`, so he can be dark by day and light at night. `tail` 0 leaves out the short end of the scarf. */
+function traveller(g, x, y, ph, { u = 4, moving = 1, col = C.ink, scarf = '#2f7dbd', face = '#e9d3b0', flip = 1, tail = 1, lamp = 1 } = {}) {
+  const st = Math.sin(ph) * moving, bob = Math.abs(Math.cos(ph)) * 1.4 * moving, mid = mix(col, '#5f8aa6', .3), lit = mix(col, '#a9cfe6', .62), wool = mix(scarf, C.ink, .28), hide = '#8a6238';
+  const poly = (c, ...p) => { sg.fillStyle = c; sg.beginPath(); for (let i = 0; i < p.length; i += 2) sg.lineTo(p[i], p[i + 1]); sg.fill(); }, rect = (c, ...p) => { sg.fillStyle = c; sg.fillRect(...p); }, line = (c, w, ...p) => { sg.strokeStyle = c; sg.lineWidth = w; sg.beginPath(); for (let i = 0; i < p.length; i += 2) sg.lineTo(p[i], p[i + 1]); sg.stroke(); };
+  sg.clearRect(0, 0, 112, 112); sg.save(); sg.scale(2, 2); sg.translate(28, 52); sg.lineCap = sg.lineJoin = 'round';
+  for (const m of [-1, 1]) { const a = st * m, lift = Math.max(0, Math.cos(ph) * m) * 3 * moving, c = m < 0 ? col : mix(col, mid, .6); line(c, 3.4, (1 - moving) * m * 1.8, -15 - bob, a * 3.6 + 1 + (1 - moving) * m * 1.8, -8 - lift * .4, a * 7 + (1 - moving) * m * 2, -2 - lift); line(m < 0 ? col : mix(hide, col, .55), 3, a * 7 + (1 - moving) * m * 2, -1.5 - lift, a * 7 + 2.6 + (1 - moving) * m * 2, -1.5 - lift); }
+  sg.translate(0, -bob);
+  rect(hide, -11.5, -31.5, 7.5, 11.5); rect(mix(hide, C.ink, .35), -11.5, -23, 7.5, 3); rect(mix(hide, '#ffffff', .25), -11.5, -31.5, 7.5, 1); rect('#f2ead6', -13, -35.5, 9.5, 3.5); rect('#c9bb96', -13, -33, 9.5, 1); rect(hide, -9.5, -35.5, 1.5, 3.5);
+  poly(col, -5, -33, 4.6, -33, 6.4, -23, 8.6 - st, -11, 3, -9.4, -4, -10.4, -10 - st * 2, -9);
+  poly(mid, -3, -21, -.6, -21, -1.6 - st, -10, -5 - st * 1.6, -10.4); poly(mid, 2, -31, 3.4, -31, 5 - st * .6, -11, 3.2 - st * .6, -10.4); poly(lit, 3.8, -32, 4.8, -32, 6.6, -23, 8.8 - st, -11.4, 7.4 - st, -11, 5.4, -23);
+  line(hide, 1.4, -3.4, -32, 3.6, -22.6); rect(hide, -5.6, -22.6, 12, 1.8); rect('#f0b45b', 2.4, -22.9, 2, 2.4);
+  sg.fillStyle = face; sg.beginPath(); sg.arc(1.6, -37, 4.2, 0, 7); sg.fill(); rect(face, 5, -38, 1.6, 1.6); rect(mix(face, '#7a4a30', .42), -2.4, -40.4, 8, 2.2); rect(mix(face, '#7a4a30', .42), -2.6, -38.5, 1.6, 5); rect(mix(face, C.ink, .85), 3.4, -37.8, 1, 1.4);
+  poly(col, -5, -40, -3, -45.4, -2.4, -48.4, 1.6, -50.6, 3, -48, 4, -45.4, 6.4, -40); poly(lit, 3, -47.6, 4, -45.4, 6.4, -40.4, 4.8, -40.4); poly(mid, -1.6, -47.6, .2, -49, .6, -43, -1.6, -43); rect(scarf, -4.4, -43, 10, 2); sg.fillStyle = col; sg.beginPath(); sg.ellipse(1, -40, 10.4, 1.9, 0, 0, 7); sg.fill(); rect(lit, 2, -41.6, 8, .9);
+  rect(scarf, -5, -34.6, 11, 4.4); rect(wool, -5, -31.6, 11, 1.4); rect(mix(scarf, '#ffffff', .4), .5, -34.6, 5.5, 1); rect(wool, -1.6, -34.6, 1, 3);
+  if (tail) { poly(scarf, -4, -34, -13 - st, -31 + Math.sin(ph * 1.3) * 2.4, -12 - st, -27 + Math.sin(ph * 1.3 + 1) * 2.4, -4, -30); poly(wool, -4, -31, -12.5 - st, -28.4 + Math.sin(ph * 1.3 + .7) * 2.4, -12 - st, -27 + Math.sin(ph * 1.3 + 1) * 2.4, -4, -30); }
+  const hx = 11.6 + st * 3.4, wood = mix('#6b4a2b', col, .25); line(wood, 1.9, 12.6 + st * 2.4, -43, 10 + st * 5, bob); line('#b98a55', .6, 13 + st * 2.4, -43, 10.5 + st * 5, bob);
+  line(col, 4, 2.6, -29.6, 5.6, -24.4, hx - 2, -25); line(mid, 1.6, 3.2, -29.8, 6, -25.4, hx - 2.4, -26); rect(scarf, hx - 2.8, -26.6, 1.2, 3.6); sg.fillStyle = face; sg.beginPath(); sg.arc(hx, -25, 1.7, 0, 7); sg.fill();
+  const lx = 12.6 + st * 2.4; rect(col, lx - 3, -50, 6, 7.4); rect(lamp ? '#ffe3a0' : '#3c6178', lx - 2, -48.6, 4, 4.8); if (lamp) rect('#fffaea', lx - 1, -47.6, 2, 2.8); rect(col, lx - 3.6, -50, 7.2, 1.2); rect(col, lx - 1, -51.4, 2, 1.6);
+  sg.restore();
+  const d = sg.getImageData(0, 0, 112, 112); for (let i = 3; i < d.data.length; i += 4) d.data[i] = d.data[i] > 118 ? 255 : 0; sg.putImageData(d, 0, 0);
   g.save(); g.imageSmoothingEnabled = false; g.translate(Math.round(x / u) * u, Math.round(y / u) * u); g.scale(flip, 1); g.drawImage(spr, -28 * u, -52 * u, 56 * u, 56 * u); g.restore();
 }
+/** Lamplight: one patch of dots that grow fewer from the middle outwards, enlarged like the land. */
+const HALO = (() => { const n = 48, c = canvas(n, n), q = c.getContext('2d'); q.fillStyle = '#ffe3a0'; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const v = 1 - Math.hypot(x - 23.5, y - 23.5) / 24; if (v > 0 && v * v * 1.1 > BAYER[y & 7][x & 7]) q.fillRect(x, y, 1, 1); } return c; })();
+const halo = (g, x, y, r, a) => { g.save(); g.imageSmoothingEnabled = false; g.globalAlpha = a; g.drawImage(HALO, x - r, y - r, 2 * r, 2 * r); g.restore(); };
 function birds(g, t, n = 7, col = C.ink, y0 = 90, yr = 330) {
   for (let i = 0; i < n; i++) { const u = i % 3 ? 4 : 6, x = ((hash(i) * 2300 + t * (34 + 26 * hash(i + 9))) % 2300) - 150, y = y0 + hash(i + 4) * yr + Math.sin(t * .8 + i) * 14, f = Math.round(Math.sin(t * 9 + i * 2) * 1.6); g.fillStyle = col;
     [[-3, f], [-2, f * .6], [-1, 0], [0, 1], [1, 0], [2, f * .6], [3, f]].forEach(([a, b]) => g.fillRect(Math.round(x / u + a) * u, Math.round(y / u - b) * u, u, u)); }
@@ -241,8 +255,9 @@ function bed(g, near = .9, far = 80) {
 /** One stone. `kind`: 0 as laid, 1 walked on and checked, or left open where nothing could be checked. */
 function stone(g, row, s, kind, dy = 0) {
   const { a, b } = row, { l, r, h } = s, at = (u, v) => { const p = on(lerp(l, r, u), lerp(a, b, v)); p[1] += dy; return p; }, face = kind ? (s.open ? (h > .5 ? '#f0b45b' : '#e5a544') : h < .3 ? '#2fae86' : h > .72 ? '#5fd9b0' : '#43c499') : stoneBlue(h);
-  quad(g, [at(0, 0), at(1, 0), at(1, 1), at(0, 1)], face); if (a > 7) return;
-  quad(g, [at(0, .88), at(1, .88), at(1, 1), at(0, 1)], mix(face, '#ffffff', .28));
+  const sun = clamp((a - 3.2) / 13), tone = mix(face, '#ffe2ae', .62 * sun * (.6 + .4 * h)); quad(g, [at(0, 0), at(1, 0), at(1, 1), at(0, 1)], tone); if (a > 7) return;
+  for (let i = 0; i < (a < 4.5 ? 7 : 3); i++) { const u = .05 + .8 * hash2(h * 91, i), v = .16 + .6 * hash2(i, h * 57), w = .03 + .11 * hash2(h * 13, i + 5); quad(g, [at(u, v), at(u + w, v), at(u + w, v + .07), at(u, v + .07)], mix(tone, i % 3 ? '#0b2b44' : '#ffffff', i % 3 ? .16 : .13)); }
+  quad(g, [at(0, 0), at(1, 0), at(1, .09), at(0, .09)], mix(tone, '#06263c', .3)); quad(g, [at(0, .88), at(1, .88), at(1, 1), at(0, 1)], mix(tone, '#ffffff', .3)); quad(g, [at(1 - .02 / (r - l), 0), at(1, 0), at(1, 1), at(1 - .02 / (r - l), 1)], mix(tone, '#ffe2ae', .4));
   if (!kind || r - l < .3) return;
   g.lineCap = g.lineJoin = 'round'; g.lineWidth = 12 / a; g.strokeStyle = s.open ? '#6b3a00' : '#f4f9fc'; g.beginPath();
   if (s.open) { g.setLineDash([16 / a, 17 / a]); for (let i = 0; i <= 20; i++) g.lineTo(...at(.5 + .17 * Math.cos(i * .314), .46 + .27 * Math.sin(i * .314))); } else for (const [u, v] of [[.36, .46], [.46, .24], [.66, .7]]) g.lineTo(...at(u, v));
@@ -271,11 +286,13 @@ const LAID = 2.5, LAMPS = [1.42, 2.05, 3, 4.4, 6.6, 10, 15];
 function lantern(g, side, z, up, lit, t) {
   const [x, y] = on(side * 1.03, z), q = 1 / z, top = y - 236 * q * up; if (up <= 0) return; const box = (a, b, w, h, c) => { g.fillStyle = c; g.fillRect(x + a * q, top + b * q, w * q, h * q); };
   if (side > 0 && lit > 0) for (let i = 0; i < 9; i++) { const w = (30 - i * 2 + 12 * Math.sin(t * 3 + i * 1.7 + z)) * q; g.globalAlpha = lit * (.75 - i * .07); g.fillStyle = '#f6d58a'; g.fillRect(x + (34 + 5 * Math.sin(t * 2 + i)) * q - w / 2, y + (62 + i * 17) * q, w, 7 * q); } g.globalAlpha = 1;
-  box(-6, 40, 12, 196 * up, C.ink); box(-15, 226 * up, 30, 14, C.ink); const s = 1 + .22 * Math.sin(Math.PI * clamp(lit)) ; box(-24 * s, 2, 48 * s, 58 * s, C.ink); box(-15 * s, 11, 30 * s, 40 * s, lit > .5 ? '#ffe3a0' : '#3c6178'); if (lit > .5) box(-7, 20 + Math.round(Math.sin(t * 7 + z * 5)) * 2, 14, 24, '#fffaea'); box(-32, -8, 64, 12, C.ink); box(-13, -20, 26, 13, C.ink);
+  if (lit > 0) { halo(g, x, top + 30 * q, 130 * q * lit, .36 * lit); g.globalAlpha = .1 * lit; g.fillStyle = '#ffe3a0'; for (const r of [1, .62]) { g.beginPath(); for (let i = 0; i <= 24; i++) { const c = Math.cos(i * .2618) * .5 * r, e = on(side * .92 + c, z * (1 + Math.sin(i * .2618) * .17 * r)); if (Math.abs(side * .92 + c) > 1) e[0] = on(side, z)[0] + (e[1] - y) * (ROAD.ox + side * ROAD.hw) / ROAD.dh; g.lineTo(...e); } g.fill(); } g.globalAlpha = 1; }
+  const steel = '#35566b'; box(-6, 40, 12, 196 * up, C.ink); box(2, 62, 3, 160 * up, steel); box(-10, 84, 20, 7, C.ink); box(-15, 222 * up, 30, 18, C.ink); box(-10, 214 * up, 20, 10, C.ink); box(-15, 222 * up, 30, 4, steel); const s = 1 + .22 * Math.sin(Math.PI * clamp(lit)); box(-24 * s, 2, 48 * s, 58 * s, C.ink); box(-16, 58, 32, 9, C.ink);
+  box(-17 * s, 11, 34 * s, 40 * s, lit > .5 ? '#ffd27a' : '#3c6178'); if (lit > .5) { box(-12, 15, 24, 32, '#ffe9b4'); box(-6, 20 + Math.round(Math.sin(t * 7 + z * 5)) * 2, 12, 24, '#fffaea'); } box(-1.5, 11, 3, 40 * s, C.ink); box(-17 * s, 27, 34 * s, 3, C.ink); box(-32, -8, 64, 12, C.ink); box(-32, -8, 64, 3, steel); box(-20, -17, 40, 10, C.ink); box(-9, -26, 18, 10, C.ink); box(-3, -34, 6, 9, C.ink);
 }
 /** The long end of the scarf in the wind. */
 function scarfEnd(g, x, y, u, t, wind) {
-  for (let i = 0; i < 19; i++) { const f = i / 18, a = -5 - i * (.72 + .3 * wind), b = -32 + i * lerp(.62, .12, wind) + Math.sin(t * lerp(4, 9, wind) - i * .5) * (.2 + f * 2.6), n = i > 15 ? 2 : i > 8 ? 3 : 4; for (let j = 0; j < n; j++) { g.fillStyle = j === n - 1 ? '#c78a30' : '#f0b45b'; g.fillRect(Math.round(x / u + a) * u, Math.round(y / u + b + j) * u, u + .6, u + .6); } }
+  const p = u / 2; for (let i = 0; i < 40; i++) { const f = i / 39, a = -5 - i / 2 * (.98 + .2 * wind), b = -33 + i / 2 * lerp(.62, .1, wind) + Math.sin(t * lerp(4, 9, wind) - i * .25) * (.2 + f * 2.8), n = i > 36 ? 4 : 8 - Math.floor(f * 2); for (let j = 0; j < n; j++) { if (i > 36 && j % 2) continue; g.fillStyle = j === 0 ? '#ffd899' : j > n - 3 ? '#c78a30' : i % 13 === 11 ? '#fff0cf' : '#f0b45b'; g.fillRect(Math.round(x / u) * u + Math.round(a * 2) * p, Math.round(y / u) * u + Math.round(b * 2 + j) * p, p * 1.7, p + .6); } }
 }
 
 /** He enters, strikes the road with his staff, and light runs to the horizon. The scroll position then takes him all the way along it:
@@ -301,7 +318,8 @@ function hero(cv) {
     emblem(g, t, 1408, phone ? 420 : top + 240 * s + (room - 432 * s) / 2, k);
     if (since > 0 && since < .8) for (const [d, c] of [[0, '#fffaea'], [.12, '#f0b45b']]) { const p = seg(since, d, .65); if (p <= 0 || p >= 1) continue; const r = E.out(p) * 1.15; g.globalAlpha = 1 - p; g.strokeStyle = c; g.lineWidth = 16 * (1 - p) / z; g.beginPath(); for (let i = 0; i <= 40; i++) g.lineTo(...on(.12 + Math.cos(i * .1571) * r, Math.max(.5, z + Math.sin(i * .1571) * r * .42))); g.stroke(); g.globalAlpha = 1; }
     if (since > 0 && since < .7) for (let i = 0; i < 16; i++) { const a = hash(i) * 6.28, v = 60 + hash(i + 30) * 150; g.globalAlpha = 1 - since / .7; g.fillStyle = i % 3 ? '#f0b45b' : '#fffaea'; g.fillRect(x + (60 + Math.cos(a) * v * since * 2) / z, y0 + (-Math.abs(Math.sin(a)) * v * 4 * since + 620 * since * since) / z, 9 / z, 9 / z); } g.globalAlpha = 1;
-    if (enter > 0) { if (pace > .3) for (let i = 0; i < 5; i++) { const f = (ph * .32 + i / 5) % 1; g.globalAlpha = (1 - f) * .5 * pace; g.fillStyle = '#dcebf5'; g.fillRect(x - (30 + f * 110) / z, y0 - (4 + f * 40 * hash(i)) / z, 9 / z, 9 / z); } g.globalAlpha = 1; scarfEnd(g, x, y, size, t, .35 + .65 * Math.max(pace, hop < 1 && hop > 0 ? 1 : 0)); traveller(g, x, y, ph, { u: size, scarf: '#f0b45b', moving: still ? 0 : pace }); }
+    if (enter > 0) { g.globalAlpha = .4; g.beginPath(); g.fillStyle = '#04202f'; const su = (x - ROAD.vx) * z; for (const [du, dz] of [[-9, 1.01], [-16, .93], [-30, .8], [-44, .74], [-26, .7], [-24, .62], [-4, .62], [-2, .7], [16, .74], [4, .8], [6, .93], [9, 1.01]]) { const Z = Math.max(.62, z * dz); g.lineTo(ROAD.vx + (su + du * 5.2) / Z, ROAD.vy + ROAD.dh / Z); } g.fill(); g.globalAlpha = 1; }
+    if (enter > 0) { if (pace > .3) for (let i = 0; i < 5; i++) { const f = (ph * .32 + i / 5) % 1; g.globalAlpha = (1 - f) * .5 * pace; g.fillStyle = '#dcebf5'; g.fillRect(x - (30 + f * 110) / z, y0 - (4 + f * 40 * hash(i)) / z, 9 / z, 9 / z); } g.globalAlpha = 1; scarfEnd(g, x, y, size, t, .35 + .65 * Math.max(pace, hop < 1 && hop > 0 ? 1 : 0)); halo(g, x + (12.6 + Math.sin(ph) * 2.4 * pace) * size, y - 46 * size, 21 * size * (1 + .5 * Math.exp(-3 * Math.max(0, since))), since > 0 ? .45 : .2); traveller(g, x, y, ph, { u: size, scarf: '#f0b45b', tail: 0, moving: still ? 0 : pace }); }
     lamps(false);
   } });
 }
