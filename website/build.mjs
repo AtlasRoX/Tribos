@@ -166,17 +166,17 @@ function renderTeaser(releases, latestVersion) {
 
 // Pictures from docs/assets/readme, with the sizes of the wide and the narrow file. The texts agree with README.md.
 const ANSWERS = [
-  ["lorenz", 765, 1352, "Simulate the Lorenz system. Are its fixed points stable?", "The fixed points and their stability in formulas, and the attractor in three dimensions, coloured by speed"],
-  ["stress", 910, 1733, "A plate with a hole is pulled. Where is the largest stress?", "The Kirsch formulas, and a map of the von Mises stress with its largest value, 300 MPa, at the top and bottom of the hole"],
-  ["orbital", 1138, 2022, "Give the hydrogen wave function for n = 4, l = 2, m = 0.", "The wave function derived in formulas, and its probability density as a heat map with bright inner and faint outer lobes"],
-  ["flow", 919, 1696, "How does air flow round a spinning cylinder?", "The velocity field in formulas, and a map of the speed with streamlines and the two stagnation points"],
-  ["orbit", 883, 1466, "Find a closed orbit between Earth and Moon.", "The equations of motion, and the closed orbit of a spacecraft with its loops"],
-  ["reading", 1327, 776, "Solve the problem in this photo.", "The picture of a problem about heat in a rod, and beside it the text read from it, with every formula set in type"],
+  ["lorenz", 1352, "Simulate the Lorenz system. Are its fixed points stable?", "The fixed points and their stability in formulas, and the attractor in three dimensions, coloured by speed"],
+  ["stress", 1733, "A plate with a hole is pulled. Where is the largest stress?", "The Kirsch formulas, and a map of the von Mises stress with its largest value, 300 MPa, at the top and bottom of the hole"],
+  ["orbital", 2022, "Give the hydrogen wave function for n = 4, l = 2, m = 0.", "The wave function derived in formulas, and its probability density as a heat map with bright inner and faint outer lobes"],
+  ["flow", 1696, "How does air flow round a spinning cylinder?", "The velocity field in formulas, and a map of the speed with streamlines and the two stagnation points"],
+  ["orbit", 1466, "Find a closed orbit between Earth and Moon.", "The equations of motion, and the closed orbit of a spacecraft with its loops"],
+  ["reading", 776, "Solve the problem in this photo.", "The picture of a problem about heat in a rod, and beside it the text read from it, with every formula set in type"],
 ];
-const answerTabs = ANSWERS.map(([id, , , q], i) =>
+const answerTabs = ANSWERS.map(([id, , q], i) =>
   `        <button type="button" class="choice" role="tab" id="ans-${id}" aria-controls="ansp-${id}" aria-selected="${i === 0}"${i ? ' tabindex="-1"' : ""}>${q}</button>`).join("\n");
-const answerPanels = ANSWERS.map(([id, h, hp, , alt], i) =>
-  `        <div role="tabpanel" id="ansp-${id}" aria-labelledby="ans-${id}"${i ? " hidden" : ""}><div class="laid" data-stones><picture><source media="(max-width: 600px)" srcset="assets/shot-${id}-phone.webp" width="1216" height="${hp}"><img src="assets/shot-${id}.webp" width="2400" height="${h}" class="block h-auto w-full" alt="${alt}"></picture></div></div>`).join("\n");
+const answerPanels = ANSWERS.map(([id, hp, , alt], i) =>
+  `        <div role="tabpanel" id="ansp-${id}" aria-labelledby="ans-${id}"${i ? " hidden" : ""}><div class="plate"><picture><source media="(max-width: 600px)" srcset="assets/shot-${id}-phone.webp" width="1216" height="${hp}"><img src="assets/answer-${id}.webp" width="2400" height="1200"${i ? ' loading="lazy"' : ""} class="block h-auto w-full" alt="${alt}"></picture></div></div>`).join("\n");
 
 const STATES = [
   ["verified", "Verified", "Every material claim was checked and supported."],
@@ -373,9 +373,10 @@ async function main() {
   for (const f of ["site.js", "world.js"]) fs.copyFileSync(path.join(src, f), path.join(dist, "assets", f));
   // Pictures that the README shows too have one place: docs/assets.
   const pictures = path.join(root, "docs", "assets");
-  const shots = [...ANSWERS.flatMap(([id]) => [`shot-${id}.webp`, `shot-${id}-phone.webp`]), "shot-project.webp", "shot-findings.webp"];
+  const shots = [...ANSWERS.flatMap(([id]) => [`shot-${id}-phone.webp`]), "shot-project.webp", "shot-findings.webp"];
   for (const f of shots) fs.copyFileSync(path.join(pictures, "readme", f), path.join(dist, "assets", f));
-  for (const f of ["contours.svg", ...STATES.map(([id]) => `state-${id}-dark.svg`)]) fs.copyFileSync(path.join(pictures, "brand", f), path.join(dist, "assets", f));
+  fs.writeFileSync(path.join(dist, "assets", "contours.svg"), fs.readFileSync(path.join(pictures, "brand", "contours.svg"), "utf8").replaceAll("currentColor", "#142431"));
+  for (const f of STATES.map(([id]) => `state-${id}-dark.svg`)) fs.copyFileSync(path.join(pictures, "brand", f), path.join(dist, "assets", f));
   const katexDist = path.dirname(webRequire.resolve("katex/dist/katex.min.css"));
   fs.mkdirSync(path.join(dist, "assets", "katex", "fonts"), { recursive: true });
   fs.copyFileSync(path.join(katexDist, "katex.min.css"), path.join(dist, "assets", "katex", "katex.min.css"));

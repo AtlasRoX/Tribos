@@ -152,61 +152,78 @@ function causeway(g, t, { vx = 1272, vy = 742, ox = -640, hw = 350, dh = 345, sc
     for (let c = -1; c < 4; c++) { const u0 = Math.max(-1, -1 + (c + off * 2) * .5 + .018), u1 = Math.min(1, -1 + (c + 1 + off * 2) * .5 - .018); if (u1 <= u0) continue; const y = P(0, (a + b) / 2)[1], hit = t > 1.75 ? Math.exp(-(((y - back) / (14 + (y - vy) * .22)) ** 2)) : 0, h = hash2(n, c); poly([P(u0, a), P(u1, a), P(u1, b), P(u0, b)], mix(h < .3 ? mix(pal[1], pal[2], .5) : h > .72 ? mix(pal[1], pal[0], .5) : pal[1], '#e9fff6', hit)); } }
   g.restore();
 }
-// One land for each scene. Sky and hills stand still, so after the first picture only the rows of the lake are drawn again.
+// One land for each scene: a small canvas of its own that the browser enlarges. Sky, hills and cliffs are drawn once. After that
+// only the lake and the grass change, ten times a second, and the lake repeats itself after five seconds.
 function makeLand({ cam = 0, chasm = null, horizon = 176, sunx = 318, suny = 118, ground = 200 } = {}) {
-  const land = canvas(LW, LH), lg = land.getContext('2d'), img = lg.createImageData(LW, LH), px = new Uint32Array(img.data.buffer), hs = [];
-  let last = -1;
-  return (g, t) => {
-  const tq = Math.floor(t * 10) / 10;
-  if (tq !== last) {
-    const first = last < 0, top = first ? 0 : horizon + 9; last = tq; const D = DAY, F = [.06, .16, .34, .6], base = [horizon - 8, horizon - 2, horizon + 4, horizon + 12], amp = [52, 44, 34, 22], fr = [.012, .017, .024, .034];
-    if (first) for (let k = 0; k < 4; k++) { const a = new Float32Array(LW); for (let x = 0; x < LW; x++) { const X = (x + cam * F[k] + 400 * k) * fr[k]; a[x] = base[k] - amp[k] * Math.pow(fbm(X), 1.35) * (k === 1 ? 1.3 : 1) - (k === 0 ? 14 * Math.exp(-(((x + cam * .06) - 330) ** 2) / 5200) : 0); } hs.push(a); }
-    for (let x = 0; x < LW; x++) {
-      const wx = x + cam; let gy = 1e9, edge = 99;
-      if (chasm) { const l = chasm[0], r = chasm[1]; if (wx < l) { gy = ground; edge = l - wx; } else if (wx > r) { gy = ground; edge = wx - r; } }
-      for (let y = top; y < LH; y++) {
-        const b = BAYER[y & 7][x & 7]; let c;
+  const cv = canvas(LW, LH), lg = cv.getContext('2d'), img = lg.createImageData(LW, LH), px = new Uint32Array(img.data.buffer), D = DAY;
+  const base = new Uint32Array(LW * LH), top = horizon + 9, blades = chasm ? 1 : 3, y0 = chasm ? top : Math.min(top, LH - 40);
+  const depth = new Float32Array(LW * LH), glint = new Float32Array(LW * LH), near = new Int16Array(LW); let last = -1;
+  const F = [.06, .16, .34, .6], foot = [horizon - 8, horizon - 2, horizon + 4, horizon + 12], amp = [52, 44, 34, 22], fr = [.012, .017, .024, .034], hs = [];
+  for (let k = 0; k < 4; k++) { const a = new Float32Array(LW); for (let x = 0; x < LW; x++) { const X = (x + cam * F[k] + 400 * k) * fr[k]; a[x] = foot[k] - amp[k] * Math.pow(fbm(X), 1.35) * (k === 1 ? 1.3 : 1) - (k === 0 ? 14 * Math.exp(-(((x + cam * .06) - 330) ** 2) / 5200) : 0); } hs.push(a); }
+  for (let x = 0; x < LW; x++) {
+    const wx = x + cam; let gy = 1e9, edge = 99;
+    if (chasm) { const l = chasm[0], r = chasm[1]; if (wx < l) { gy = ground; edge = l - wx; } else if (wx > r) { gy = ground; edge = wx - r; } }
+    near[x] = chasm ? (gy < 1e9 && edge > 1 ? gy : 0) : LH;
+    for (let y = 0; y < LH; y++) {
+      const b = BAYER[y & 7][x & 7], at = y * LW + x; let c = 0;
+      if (y < top) {
         const dx = x - sunx, dy = y - suny, dd = Math.sqrt(dx * dx + dy * dy);
         if (dd < 17) c = D.sun; else { const v = (1 - y / horizon) * 1.05 + .13 - .42 * Math.exp(-dd / 46) - .12 * Math.exp(-dd / 130); c = D.sky[clamp(Math.floor(clamp(v) * 6 + b), 0, 6)]; }
         for (let k = 0; k < 4; k++) if (y > hs[k][x]) { const d = y - hs[k][x], v = 1.75 - d / (13 + k * 6); let q = clamp(Math.floor(v + b), 0, 2); if (k > 0 && Math.floor(d) % (8 + k * 2) === 0 && d > 3 && b < .75) q = Math.max(0, q - 1); c = D.ridge[k][q]; }
-        if (y > horizon + 8) {                                        // lake
-          const d = (y - horizon - 8) / (LH - horizon - 8), w = Math.sin(y * 1.9 + Math.sin(x * .06 + tq * 1.3 + y) * 2.2 + tq * 2.1), glint = Math.exp(-(((x - sunx) / (9 + d * 40)) ** 2)) * (.5 + .5 * w);
-          let v = 1.5 + d * 3.6 + w * .42 - glint * 2.6; c = D.water[clamp(Math.floor(v + b), 0, 5)];
-        }
-        if (gy < 1e9) {                                               // cliffs
-          const dep = y - gy, rough = 5 * fbm((y + (wx > 260 ? 400 : 0)) * .09) + dep * .06 - 3; 
-          if (dep >= 0 && edge > rough) { let v = .6 + dep / 26 + (edge - rough < 5 ? -.7 : 0) + (fbm(wx * .05 + 7) - .5); if ((Math.floor(dep + fbm(wx * .03) * 16)) % 11 === 0) v -= .8; c = D.rock[clamp(Math.floor(v + b), 0, 3)]; if (dep < 2) c = D.grass[3]; }
-        } 
-        px[y * LW + x] = c;
+      } else { const d = (y - top + 1) / (LH - top + 1); depth[at] = 1.5 + d * 3.6 + b; glint[at] = 2.6 * Math.exp(-(((x - sunx) / (9 + d * 40)) ** 2)); }
+      if (gy < 1e9) {                                                 // cliffs
+        const dep = y - gy, rough = 5 * fbm((y + (wx > 260 ? 400 : 0)) * .09) + dep * .06 - 3;
+        if (dep >= 0 && edge > rough) { let v = .6 + dep / 26 + (edge - rough < 5 ? -.7 : 0) + (fbm(wx * .05 + 7) - .5); if ((Math.floor(dep + fbm(wx * .03) * 16)) % 11 === 0) v -= .8; c = D.rock[clamp(Math.floor(v + b), 0, 3)]; if (dep < 2) c = D.grass[3]; }
       }
-      const near = chasm ? (gy < 1e9 && edge > 1 ? gy : 0) : LH;    // grass
-      if (near) for (let k = 0; k < (chasm ? 1 : 3); k++) { const h1 = hash2(Math.floor(wx * (1 + k * .13)), k), len = (chasm ? 7 : 26 - k * 7) * h1 * h1, sway = Math.round(Math.sin(tq * 1.7 + wx * .05 + k) * len * .1); for (let j = 0; j < len; j++) { const yy = near - 1 - j, xx = x + Math.round(sway * (j / len) ** 2); if (xx >= 0 && xx < LW && yy >= 0) px[yy * LW + xx] = D.grass[chasm ? (j > len - 2 ? 3 : 2) : clamp((j > len - 3 ? 1 : 0) + (2 - k), 0, 3)]; } }
+      base[at] = c;                                                   // 0: water, which moves
     }
-    lg.putImageData(img, 0, 0);
   }
-  g.imageSmoothingEnabled = false; g.drawImage(land, 0, 0, W, H); g.imageSmoothingEnabled = true;
+  px.set(base);
+  const grass = [];
+  for (let x = 0; x < LW; x++) if (near[x]) for (let k = 0; k < blades; k++) { const wx = x + cam, h1 = hash2(Math.floor(wx * (1 + k * .13)), k), len = (chasm ? 7 : 26 - k * 7) * h1 * h1; if (len > 0) grass.push([x, near[x], k, len, wx * .05 + k]); }
+  const update = t => {
+    const n = Math.floor(t * 10) % 50; if (n === last) return; const first = last < 0; last = n; const f1 = n / 50 * 2 * Math.PI, f2 = f1 * 2;
+    for (let y = y0; y < LH; y++) for (let x = 0, at = y * LW; x < LW; x++, at++) {
+      if (base[at]) { px[at] = base[at]; continue; }
+      const w = Math.sin(y * 1.9 + Math.sin(x * .06 + f1 + y) * 2.2 + f2); px[at] = D.water[clamp(Math.floor(depth[at] + w * .42 - glint[at] * (.5 + .5 * w)), 0, 5)];
+    }
+    if (chasm) for (let at = (ground - 8) * LW; at < y0 * LW; at++) px[at] = base[at];
+    for (const [x, y1, k, len, p] of grass) { const sway = Math.round(Math.sin(f1 + p) * len * .1); for (let j = 0; j < len; j++) { const yy = y1 - 1 - j, xx = x + Math.round(sway * (j / len) ** 2); if (xx >= 0 && xx < LW && yy >= 0) px[yy * LW + xx] = D.grass[chasm ? (j > len - 2 ? 3 : 2) : clamp((j > len - 3 ? 1 : 0) + (2 - k), 0, 3)]; } }
+    const from = first ? 0 : Math.min(y0, chasm ? ground - 8 : y0); lg.putImageData(img, 0, 0, 0, from, LW, LH - from);
   };
+  return { cv, update };
 }
-
 
 // ---- scenes ----------------------------------------------------------------------------------------------------------------
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const SKY = '#6d95ab';
 
-/** A canvas that covers its box with the 1920 x 1080 scene. On a narrow box at least `need` units stay visible: the scene then
- *  stands at the bottom, and the sky goes on above it. */
-function stage(cv, { focus, need, paint, fps = 30 }) {
-  const g = cv.getContext('2d'); let seen = false, t0 = null, before = 0, w = 0, h = 0, k = 1;
-  const fit = () => { const r = cv.getBoundingClientRect(); w = r.width; h = r.height; k = Math.min(devicePixelRatio || 1, 1.5); cv.width = Math.round(w * k); cv.height = Math.round(h * k); };
-  const draw = now => {
-    if (!w || !h) return; if (t0 === null) t0 = now; const t = still ? 20 : (now - t0) / 1000;
-    let s = Math.max(w / W, h / H); if (w / s < need) s = w / need;
-    const x = clamp(w / 2 - focus() * s, w - W * s, 0), y = h - H * s;
-    g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = SKY; g.fillRect(0, 0, cv.width, cv.height); g.setTransform(k * s, 0, 0, k * s, k * x, k * y); g.save(); paint(g, t); g.restore();
+/** Two layers that cover their box with the 1920 x 1080 scene: the land, which the browser enlarges, and a canvas for what moves.
+ *  On a narrow box at least `need` units stay visible: the scene then stands at the bottom, and the sky goes on above it.
+ *  `paint` gets the time, the time since the last picture, and the view: its scale and the highest scene line that can be seen. */
+function stage(cv, { focus, need, paint, land }) {
+  const g = cv.getContext('2d'), ground = document.createElement('div'), view = { scale: 1, unit: 1, top: 0, id: 0 }; ground.className = 'ground'; ground.append(land.cv); cv.before(ground);
+  let seen = false, t0 = null, before = 0, w = 0, h = 0, k = 1, best = 1.5, slow = 0, x = 0, y = 0;
+  const place = () => { const s = view.unit, nx = clamp(w / 2 - focus() * s, w - W * s, 0); y = h - H * s; if (nx !== x || !land.cv.style.width) { x = nx; } land.cv.style.width = W * s + 'px'; land.cv.style.height = H * s + 'px'; land.cv.style.transform = `translate(${x}px, ${y}px)`; };
+  const fit = () => {
+    const r = cv.getBoundingClientRect(); w = r.width; h = r.height; if (!w || !h) return;
+    k = Math.min(devicePixelRatio || 1, best, Math.max(1, Math.sqrt(3e6 / (w * h)))); if (best < 1) k = best; cv.width = Math.round(w * k); cv.height = Math.round(h * k);
+    let s = Math.max(w / W, h / H); if (w / s < need) s = w / need; view.unit = s; view.scale = s * k; view.top = -(h - H * s) / s; view.id++; place();
   };
-  const loop = now => { if (!seen) return; if (now - before > 1000 / fps - 4) { before = now; draw(now); } requestAnimationFrame(loop); };
-  fit(); addEventListener('resize', () => { fit(); draw(performance.now()); });
-  new IntersectionObserver(([e]) => { const was = seen; seen = e.isIntersecting && !still; if (e.isIntersecting && still) draw(0); if (seen && !was) requestAnimationFrame(loop); }).observe(cv);
+  let atFocus = null;
+  const draw = now => {
+    if (!w || !h) return; if (t0 === null) t0 = now; const t = still ? 20 : (now - t0) / 1000, dt = Math.min(.1, (now - before) / 1000);
+    const f = focus(); if (f !== atFocus) { atFocus = f; place(); }
+    land.update(t); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, cv.width, cv.height); g.setTransform(view.scale, 0, 0, view.scale, k * x, k * y); g.save(); paint(g, t, dt, view); g.restore();
+  };
+  // Never more than about 60 pictures a second. A computer that cannot follow gets a coarser canvas instead of a slower one.
+  const loop = now => {
+    if (!seen) return; requestAnimationFrame(loop); const gap = now - before; if (gap < 13) return;
+    slow = gap > 24 && gap < 200 ? slow + 1 : Math.max(0, slow - .5); if (slow > 24 && best > .6) { best = (Math.min(best, k)) * .75; slow = 0; fit(); }
+    draw(now); before = now;
+  };
+  fit(); let resizing = 0; addEventListener('resize', () => { cancelAnimationFrame(resizing); resizing = requestAnimationFrame(() => { fit(); draw(performance.now()); }); });
+  new IntersectionObserver(([e]) => { const was = seen; seen = e.isIntersecting && !still; if (e.isIntersecting && still) draw(0); if (seen && !was) { before = performance.now(); requestAnimationFrame(loop); } }, { rootMargin: '80px' }).observe(cv);
   return { redraw: () => draw(performance.now()) };
 }
 
@@ -219,75 +236,87 @@ function emblem(g, t, x, y, s) {
 /** Birds, but none behind the words on the left of a wide page. */
 function flock(g, t, n, y0, yr, from) { g.save(); if (innerWidth >= 900) { g.beginPath(); g.rect(from, 0, W, H); g.clip(); } birds(g, t, n, C.ink, y0, yr); g.restore(); }
 const roadTime = t => t < 1.75 ? t : 1.75 + ((t - 1.75) % 9);      // laid once; then a light runs back along it every nine seconds
+const ROAD = { vx: 1408, vy: 742, ox: -560, hw: 330, dh: 345 };
+
+/** The road to the horizon. Its stones are drawn once and kept; each picture adds only the light that runs along them. */
+function makeRoad() {
+  let kept = null, id = -1;
+  return (g, t, view) => {
+    if (id !== view.id) { id = view.id; kept = canvas(Math.ceil(W * view.scale), Math.ceil((H - ROAD.vy) * view.scale)); const q = kept.getContext('2d'); q.scale(view.scale, view.scale); q.translate(0, -ROAD.vy); causeway(q, 1.7, { ...ROAD, sc: 0 }); }
+    const far = lerp(H + 10, ROAD.vy + 5, E.io(seg(t, .12, 1.35))); g.save(); g.beginPath(); g.rect(0, far, W, H - far); g.clip(); g.drawImage(kept, 0, ROAD.vy, W, kept.height / view.scale); g.restore();
+    if (t <= 1.75) return;
+    const u = seg(t, 1.75, 1.6), back = lerp(ROAD.vy - 20, H + 100, E.in(u) * .55 + .45 * u), P = (a, z) => [ROAD.vx + (ROAD.ox + a * ROAD.hw) / z, ROAD.vy + ROAD.dh / z]; if (u >= 1) return;
+    for (let k = 0; k <= 70; k++) { const z0 = .9 + k * .34, a = Math.max(.88, z0 + .02), b = z0 + .32, y = P(0, (a + b) / 2)[1], hit = Math.exp(-(((y - back) / (14 + (y - ROAD.vy) * .22)) ** 2)); if (hit < .03) continue;
+      g.globalAlpha = hit * .8; g.fillStyle = '#e9fff6'; const off = k % 2 ? .25 : 0; for (let c = -1; c < 4; c++) { const l = Math.max(-1, -1 + (c + off * 2) * .5 + .018), r = Math.min(1, -1 + (c + 1 + off * 2) * .5 - .018); if (r <= l) continue; g.beginPath(); for (const q of [P(l, a), P(r, a), P(r, b), P(l, b)]) g.lineTo(...q); g.fill(); } }
+    g.globalAlpha = 1;
+  };
+}
 
 function hero(cv) {
-  const land = makeLand({ cam: 420, sunx: 352, suny: 116 });
-  stage(cv, { focus: () => innerWidth < 900 ? 1400 : 960, need: 1040, paint: (g, t) => {
-    land(g, t + 70); flock(g, t + 74, 9, 60, 300, 980);
-    const r = roadTime(t); g.save(); causewayStill(g, r); g.restore();
-    emblem(g, t, 1408, 420, 1.28);
-    const w = seg(t, .2, 5), x = lerp(innerWidth < 900 ? 860 : -80, innerWidth < 900 ? 1080 : 640, E.sine(w)); traveller(g, x, 1040, t * 10, { u: 5, scarf: '#f0b45b', moving: w < .97 && !still ? 1 : 0 });
+  const paveRoad = makeRoad();
+  stage(cv, { land: makeLand({ cam: 420, sunx: 352, suny: 116 }), focus: () => innerWidth < 900 ? 1400 : 960, need: 1040, paint: (g, t, dt, view) => {
+    const phone = innerWidth < 900; flock(g, t + 74, 9, 60, 300, 980); paveRoad(g, roadTime(t), view);
+    // The mark stands between the menu and the water, whatever the shape of the window.
+    const up = view.top + 96 / view.unit, room = 716 - up, s = phone ? 1.28 : clamp(room / 432, .5, 1.28); emblem(g, t, 1408, phone ? 420 : up + 240 * s + (room - 432 * s) / 2, s);
+    const w = seg(t, .2, 5); traveller(g, lerp(phone ? 860 : -80, phone ? 1080 : 640, E.sine(w)), 1036, t * 10, { u: 5, scarf: '#f0b45b', moving: w < .97 && !still ? 1 : 0 });
   } });
 }
-// The road of the film moves under the eye. Here the eye stands still, so the stones do too.
-function causewayStill(g, r) { causeway(g, r, { vx: 1408, vy: 742, ox: -560, hw: 330, dh: 345, sc: 0 }); }
 
-/** The gap and its six bridges. The page's scroll position chooses the bridge. */
-const EDGE = [176, 300], SCARF = ['#8ea3b1', '#f0b45b', '#2f7dbd', '#4fd1a5', '#2f7dbd', '#b7b3f5'];
+/** The gap and its six bridges. The scroll position builds them, forwards and backwards; the scene follows it softly. */
+const EDGE = [176, 300], SCARF = ['#8ea3b1', '#f0b45b', '#2f7dbd', '#4fd1a5', '#2f7dbd', '#b7b3f5'], TRIP = 6.7;
 function crossing(root) {
-  const cv = root.querySelector('canvas'), items = [...root.querySelectorAll('[data-stage]')], dots = [...root.querySelectorAll('[data-go]')], land = makeLand({ chasm: EDGE, sunx: 238, suny: 126 });
-  let st = 0, since = -9, clock = 0, walk = 0, shown = 0;
-  const set = n => { if (n === st) return; st = n; since = clock; items.forEach((el, i) => el.toggleAttribute('data-on', i === n)); dots.forEach((el, i) => el.setAttribute('aria-current', String(i === n))); };
-  const view = stage(cv, { focus: () => innerWidth < 900 ? lerp(950, 1250, shown) : 950, need: 900, paint: (g, t) => {
-    clock = t; const a = still ? 9 : t - since; land(g, t + 20); birds(g, t + 30, 6, C.ink, 400, 110);
+  const cv = root.querySelector('canvas'), items = [...root.querySelectorAll('[data-stage]')], dots = [...root.querySelectorAll('[data-go]')];
+  let st = 0, goal = 0, pos = 0, shown = 0, pace = 0, face = 1;
+  const set = n => { if (n === st) return; st = n; items.forEach((el, i) => el.toggleAttribute('data-on', i === n)); dots.forEach((el, i) => el.setAttribute('aria-current', String(i === n))); };
+  const view = stage(cv, { land: makeLand({ chasm: EDGE, sunx: 238, suny: 126 }), focus: () => innerWidth < 900 ? Math.round(lerp(950, 1250, shown)) : 950, need: 900, paint: (g, t, dt) => {
+    pos = still || Math.abs(goal - pos) < .0005 ? goal : pos + (goal - pos) * (1 - Math.exp(-dt * 8)); set(Math.min(5, Math.floor(pos + .02)));
+    const a = st ? clamp((pos - st + .02) / .62) * .78 : 1, was = shown; shown = E.sine(seg(pos, 5.72, .9)); const step = shown - was; pace = lerp(pace, Math.abs(step) > .0002 ? 1 : 0, 1 - Math.exp(-dt * 14)); if (Math.abs(step) > .0002) face = step < 0 ? -1 : 1;
+    birds(g, t + 30, 6, C.ink, 400, 110);
     g.save(); g.globalAlpha = .2; for (let y = 0; y < 5; y++) { g.save(); g.beginPath(); g.rect(706, 926 + y * 24, 488, 13); g.clip(); g.translate(Math.sin(t * 3 + y) * 8, 1375); g.scale(1, -.5); structure(g, st, i => [0, clamp((a - i * .034) / .3)], t); g.restore(); } g.restore();
     bridge(g, st, a, t);
     paved(g, new Line([[-64, 806], [664, 806]]), 22, 0, 728, { pal: PAVE.dayblue, slab: 52 });
-    if (st >= 5) paved(g, new Line([[1236, 806], [1984, 806]]), 22, 0, 748 * E.out(seg(a, .15, 1)), { pal: PAVE.dayviolet, slab: 52 });
-    const on = walk > .97 ? 1 : 0, fy = 640; g.fillStyle = C.ink; g.fillRect(1480, fy, 12, 162); for (const [r, c] of [[46, C.ink], [34, on ? C.mint : '#dfe6e2']]) { g.beginPath(); g.arc(1486, fy - 26, r, 0, 7); g.fillStyle = c; g.fill(); }
+    if (st >= 5) paved(g, new Line([[1236, 806], [1984, 806]]), 22, 0, 748 * E.out(seg(a, .1, .6)), { pal: PAVE.dayviolet, slab: 52 });
+    const on = shown > .985, fy = 640; g.fillStyle = C.ink; g.fillRect(1480, fy, 12, 162); for (const [r, c] of [[46, C.ink], [34, on ? C.mint : '#dfe6e2']]) { g.beginPath(); g.arc(1486, fy - 26, r, 0, 7); g.fillStyle = c; g.fill(); }
     if (on) { g.strokeStyle = C.ink; g.lineWidth = 9; g.lineCap = g.lineJoin = 'round'; g.beginPath(); g.moveTo(1469, fy - 26); g.lineTo(1481, fy - 13); g.lineTo(1504, fy - 41); g.stroke(); }
-    const goal = st === 5 ? walk : 0, d = goal - shown; shown = still ? goal : shown + clamp(d, -.022, .022); const moving = Math.abs(d) > .002;
-    traveller(g, lerp(600, 1390, shown), 798, t * 10, { moving: moving && !still ? 1 : 0, scarf: SCARF[st], flip: d < -.002 ? -1 : 1 });
+    traveller(g, lerp(600, 1390, shown), 798, shown * 38, { moving: still ? 0 : pace, scarf: SCARF[st], flip: face });
   } });
-  const scroll = () => { const r = root.getBoundingClientRect(), p = clamp(-r.top / Math.max(1, r.height - innerHeight)); set(Math.min(5, Math.floor(p * 7))); walk = p > 5.6 / 7 ? 1 : 0; if (still) view.redraw(); };
-  dots.forEach((b, i) => b.addEventListener('click', () => { const r = root.getBoundingClientRect(); scrollTo({ top: scrollY + r.top + (r.height - innerHeight) * (i + .45) / 7, behavior: still ? 'auto' : 'smooth' }); }));
-  addEventListener('scroll', scroll, { passive: true }); addEventListener('resize', scroll); scroll();
+  const read = () => { const r = root.getBoundingClientRect(); goal = clamp(-r.top / Math.max(1, r.height - innerHeight)) * TRIP; if (still) view.redraw(); };
+  dots.forEach((b, i) => b.addEventListener('click', () => { const r = root.getBoundingClientRect(); scrollTo({ top: scrollY + r.top + (r.height - innerHeight) * (i === 5 ? 6.65 : i + .75) / TRIP, behavior: still ? 'auto' : 'smooth' }); }));
+  addEventListener('scroll', read, { passive: true }); addEventListener('resize', read); read(); pos = goal;
 }
 
 function shore(cv) {
-  const land = makeLand({ cam: 300, sunx: 400, suny: 112 });
-  stage(cv, { focus: () => innerWidth < 900 ? 1500 : 960, need: 1000, fps: 24, paint: (g, t) => { land(g, t + 60); flock(g, t + 64, 7, 60, 260, 760); const x = lerp(1180, 1650, E.sine(seg(t, .3, 5))); traveller(g, x, 1040, t * 10, { u: 5, scarf: '#4fd1a5', moving: t < 5.1 && !still ? 1 : 0 }); } });
+  stage(cv, { land: makeLand({ cam: 300, sunx: 400, suny: 112 }), focus: () => innerWidth < 900 ? 1500 : 960, need: 1000, paint: (g, t) => { flock(g, t + 64, 7, 60, 260, 760); const x = lerp(1180, 1650, E.sine(seg(t, .3, 5))); traveller(g, x, 1036, t * 10, { u: 5, scarf: '#4fd1a5', moving: t < 5.1 && !still ? 1 : 0 }); } });
 }
 
 // ---- parts that are drawn once ----------------------------------------------------------------------------------------------
-/** A picture box laid in stones. */
-function frame(box) {
-  const cv = document.createElement('canvas'), pad = 26; cv.setAttribute('aria-hidden', 'true'); cv.className = 'stones'; box.append(cv);
-  const draw = () => {
-    const w = box.clientWidth, h = box.clientHeight, k = Math.min(devicePixelRatio || 1, 2), th = w < 600 ? 11 : 17; if (!w || !h) return;
-    cv.width = (w + pad * 2) * k; cv.height = (h + pad * 2) * k; const g = cv.getContext('2d'); g.scale(k, k); g.translate(pad, pad);
-    const o = th / 2 - 1, P = [[-o, -o], [w + o, -o], [w + o, h + o], [-o, h + o]];
-    [1, 3, 0, 2].forEach(c => { const a = P[c], b = P[(c + 1) % 4], d = c % 2 ? [0, Math.sign(b[1] - a[1])] : [Math.sign(b[0] - a[0]), 0], e = c % 2 ? 0 : th / 2 + 1; paved(g, new Line([[a[0] - d[0] * e, a[1] - d[1] * e], [b[0] + d[0] * e, b[1] + d[1] * e]]), th, 0, Math.hypot(b[0] - a[0], b[1] - a[1]) + 2 * e, { pal: PAVE.dayblue, slab: w < 600 ? 26 : 40, seed: c }); });
-    g.clearRect(0, 0, w, h);
-    for (let i = 0; i * 74 < w - 30; i++) { if (hash(i + w) < .4) continue; const x = i * 74 + hash(i) * 40, n = 3 + Math.floor(hash(i * 3) * 3); for (let j = 0; j < n; j++) { const l = 1 + Math.floor(hash2(i, j) * 4); for (let q = 0; q < l; q++) { g.fillStyle = q > l - 2 ? C.blue : '#2f7dbd'; g.fillRect(Math.round(x + j * 4), -th - 2 - q * 3, 3, 3); } } }
-  };
-  new ResizeObserver(draw).observe(box);
+/** The road under the engines, and the traveller who walks along it to the chosen one. */
+function road(box) {
+  const cv = box.querySelector('[data-road]'), who = box.querySelector('[data-walker]'), tabs = [...box.querySelectorAll('[role=tab]')];
+  const draw = () => { const w = cv.clientWidth, h = cv.clientHeight, k = Math.min(devicePixelRatio || 1, 2); if (!w || !h) return; cv.width = w * k; cv.height = h * k; const g = cv.getContext('2d'); g.scale(k, k);
+    const up = h > w; paved(g, up ? new Line([[w / 2, 0], [w / 2, h]]) : new Line([[0, h / 2], [w, h / 2]]), up ? 14 : 26, 0, up ? h : w, { slab: up ? 40 : 64, pal: PAVE.dayblue }); };
+  const u = 2, g = who.getContext('2d'); who.width = who.height = 56 * u; let x = null, goal = 0, ph = 0, before = 0, face = 1, running = false;
+  const show = moving => { g.clearRect(0, 0, 56 * u, 56 * u); traveller(g, 28 * u, 52 * u, ph, { u, moving, col: '#d5e2ec', scarf: '#f0b45b', face: '#0b1a25', flip: face }); who.style.transform = `translate3d(${x - 28 * u}px, 0, 0)`; };
+  const walk = now => { const dt = Math.min(.05, (now - before) / 1000), d = goal - x; before = now; if (Math.abs(d) < 1) { x = goal; show(0); running = false; return; }
+    const v = Math.min(Math.abs(d), clamp(Math.abs(d) * 3.2, 60, 760) * dt); face = d < 0 ? -1 : 1; x += face * v; ph += v / 11; show(1); requestAnimationFrame(walk); };
+  const aim = jump => { const t = tabs.find(e => e.getAttribute('aria-selected') === 'true'), r = t.querySelector('.stop').getBoundingClientRect(); goal = r.left + r.width / 2 - box.getBoundingClientRect().left; if (x === null || jump || still) { x = goal; show(0); return; } if (!running) { running = true; before = performance.now(); requestAnimationFrame(walk); } };
+  new ResizeObserver(() => { draw(); aim(true); }).observe(cv); box.addEventListener('pick', () => aim(false));
 }
 
-/** The road under the engines. */
-function road(cv) {
-  const draw = () => { const w = cv.clientWidth, h = cv.clientHeight, k = Math.min(devicePixelRatio || 1, 2); if (!w || !h) return; cv.width = w * k; cv.height = h * k; const g = cv.getContext('2d'); g.scale(k, k);
-    const up = h > w, L = up ? new Line([[w / 2, 0], [w / 2, h]]) : new Line([[0, h / 2], [w, h / 2]]); paved(g, L, up ? 22 : 44, 0, L.len, { slab: up ? 40 : 62, grass: up ? 2 : 4, t: 1 }); };
+const block = () => innerWidth < 700 ? 2 : 4;
+/** The shore in front of a scene: grass in the colour of the next section. */
+function shoreline(cv) {
+  const draw = () => { const w = Math.ceil(cv.clientWidth / block()), h = Math.ceil(cv.clientHeight / block()); if (!w) return; cv.width = w; cv.height = h; const g = cv.getContext('2d'); g.fillStyle = getComputedStyle(cv).color;
+    for (let x = 0; x < w; x++) { const r = hash(x + 3), l = 2 + Math.floor(noise(x * .045) * 3 + r * r * (h - 4) * (.45 + .55 * noise(x * .021 + 9))); g.fillRect(x, h - l, 1, l); } };
   new ResizeObserver(draw).observe(cv);
 }
-
-/** The edge between two sections: blocks of the next one appear, some still in the colours of the path. */
-function blocks(cv) {
-  const draw = () => { const w = cv.clientWidth, h = cv.clientHeight, u = w < 700 ? 18 : 28, g = cv.getContext('2d'); if (!w) return; cv.width = w; cv.height = h; const to = getComputedStyle(cv).color, rows = Math.ceil(h / u);
-    for (let i = 0; i * u < w; i++) for (let j = 0; j < rows; j++) { const p = (j + 1) / rows, r = hash2(i + 3, j + 11); if (r > p * 1.12) continue; const late = r > p * .84 && j < rows - 1, s = late ? u * (.35 + .6 * hash2(j, i)) : u + .5; g.fillStyle = late ? [C.blue, '#3d7fb8', '#1c4469', C.cream][Math.floor(hash2(j * 5, i) * 4)] : to; g.fillRect(i * u + (late ? (u - s) / 2 : 0), j * u + (late ? (u - s) / 2 : 0), s, s); } };
+/** The night above a scene thins out into its sky, point by point. */
+function dusk(cv) {
+  const draw = () => { const w = Math.ceil(cv.clientWidth / block()), h = Math.ceil(cv.clientHeight / block()); if (!w) return; cv.width = w; cv.height = h; const g = cv.getContext('2d'); g.fillStyle = SKY;
+    for (let y = 0; y < h; y++) { const p = E.sine((y + .5) / h); for (let x = 0; x < w; x++) if (BAYER[y & 7][x & 7] < p) g.fillRect(x, y, 1, 1); } };
   new ResizeObserver(draw).observe(cv);
 }
 
 const each = (sel, f) => document.querySelectorAll(sel).forEach(f);
-each('[data-hero]', hero); each('[data-crossing]', crossing); each('[data-shore]', shore); each('[data-stones]', frame); each('[data-road]', road); each('[data-blocks]', blocks);
+each('[data-hero]', hero); each('[data-crossing]', crossing); each('[data-shore]', shore); each('[data-roadside]', road); each('[data-shoreline]', shoreline); each('[data-dusk]', dusk);
 })();

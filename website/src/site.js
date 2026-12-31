@@ -112,14 +112,17 @@
         document.getElementById(t.getAttribute("aria-controls")).hidden = i !== index;
       });
       if (focus) all[index].focus();
+      box.dispatchEvent(new Event("pick"));
     };
     all.forEach(function (t, i) {
       t.addEventListener("click", function () {
         pick(i);
-        // On a phone the panel can lie outside the window.
+        // Show the whole panel: under its tabs on a wide page, alone on a phone.
         var panel = document.getElementById(t.getAttribute("aria-controls"));
         var r = panel.getBoundingClientRect();
-        if (r.top < 64 || r.top > window.innerHeight * 0.75) panel.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
+        var how = reduced ? "auto" : "smooth";
+        if (window.innerWidth >= 640 && r.bottom > window.innerHeight) box.scrollIntoView({ block: "start", behavior: how });
+        else if (r.top < 64 || r.top > window.innerHeight * 0.75) panel.scrollIntoView({ block: "center", behavior: how });
       });
       t.addEventListener("keydown", function (e) {
         var n = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
@@ -189,24 +192,24 @@
     });
   });
 
-  // ---------------------------------------------------------------- the film: plays in place
-  var film = document.querySelector("[data-video]");
-  var poster = film && film.querySelector("[data-video-play]");
-  if (poster && location.protocol !== "file:") { // embeds refuse file:// pages; there the link opens the video
-    var play = function (e) {
-      e.preventDefault();
-      film.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
-      if (!poster.isConnected) return;
-      var frame = document.createElement("iframe");
-      frame.src = "https://www.youtube-nocookie.com/embed/" + film.getAttribute("data-video") + "?autoplay=1&rel=0";
-      frame.title = "The launch film of Tribos";
-      frame.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
-      frame.allowFullscreen = true;
-      frame.className = "block aspect-video w-full";
-      poster.replaceWith(frame);
-      frame.focus();
-    };
-    poster.addEventListener("click", play);
-    document.querySelectorAll("[data-play]").forEach(function (b) { b.addEventListener("click", play); });
+  // ---------------------------------------------------------------- the film: its silent part plays while it can be seen
+  var film = document.querySelector("[data-film]");
+  if (film) {
+    var video = film.querySelector("video");
+    var button = film.querySelector("[data-film-toggle]");
+    var wanted = !reduced;
+    var label = function () { button.textContent = video.paused ? "Play" : "Pause"; };
+    var start = function () { var p = video.play(); if (p) p.catch(function () {}); };
+    video.addEventListener("play", label);
+    video.addEventListener("pause", label);
+    button.addEventListener("click", function () {
+      wanted = video.paused;
+      if (wanted) start(); else video.pause();
+    });
+    if ("IntersectionObserver" in window) {
+      new IntersectionObserver(function (entries) {
+        if (entries[0].isIntersecting && wanted) start(); else video.pause();
+      }, { threshold: 0.25 }).observe(video);
+    }
   }
 })();

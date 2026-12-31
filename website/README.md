@@ -32,7 +32,7 @@ partial or placeholder, a formula KaTeX cannot read, or benchmark figures that d
 | `src/world.js` | The scenes, drawn live on canvases with the code of the launch film. They run only while they can be seen, and stand still with `prefers-reduced-motion` |
 | `src/benchmarks.json` | The figures of the benchmark table |
 | `src/unreleased.md` | Changes not yet released, in the format of `CHANGELOG.md` |
-| `src/assets/` | Logos, icons, fonts and pictures from the film |
+| `src/assets/` | Logos, icons, fonts, a silent part of the film (`film-loop.mp4`), and the answers for wide screens (`answer-*.webp`) |
 
 ## What the build does
 
@@ -61,7 +61,8 @@ and the MkDocs documentation under `/docs/`. It runs on a push to `main` that ch
 - No model and no model vendor is named on the site ("the same language model"). `build.mjs` (`REDACT`) strips such names
   from older changelog lines.
 - The app screenshots come from `docs/assets/readme/`, so that the site and the README show the same answers. Their list is
-  `ANSWERS` in `build.mjs`.
+  `ANSWERS` in `build.mjs`. `answer-*.webp` are cut from the same pictures: text on the left, figure on the right, one size.
+- The page loads nothing from other sites. The film excerpt has no sound; the whole film is a link to YouTube.
 - Colours keep the meaning that they have in [docs/design/README.md](../docs/design/README.md): green is only for what was
   checked.
 

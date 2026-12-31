@@ -63,11 +63,11 @@
     display: inline-flex; align-items: center; justify-content: center; gap: 0.6rem;
     padding: 0.85rem 1.4rem 0.8rem; font-weight: 500; font-size: 1.05rem; line-height: 1.2;
     background: var(--face, #6fb4ec); color: var(--color-ink);
-    box-shadow: inset 0 3px 0 var(--lit, #a5d3f7), 0 6px 0 var(--edge, #1c5a8f);
+    box-shadow: inset 0 2px 0 var(--lit, #a5d3f7), 0 5px 0 var(--edge, #1c5a8f);
     transition: transform 0.12s ease, box-shadow 0.12s ease, background 0.15s ease;
   }
   .brick:hover { background: var(--lit, #a5d3f7); }
-  .brick:active { transform: translateY(5px); box-shadow: inset 0 3px 0 var(--lit, #a5d3f7), 0 1px 0 var(--edge, #1c5a8f); }
+  .brick:active { transform: translateY(4px); box-shadow: inset 0 2px 0 var(--lit, #a5d3f7), 0 1px 0 var(--edge, #1c5a8f); }
   .brick-ink { --face: #0b1a25; --lit: #29475c; --edge: #04090d; color: var(--color-white); }
   .brick-green { --face: #4fd1a5; --lit: #a5f0d8; --edge: #17775a; }
 
@@ -75,22 +75,27 @@
   .day { position: relative; background: #6d95ab; color: var(--color-ink); isolation: isolate; }
   .day h1, .day h2, .day h3 { color: var(--color-ink); }
   .scene { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; }
-  .blocks { position: absolute; left: 0; bottom: -1px; width: 100%; height: 96px; color: var(--color-night); pointer-events: none; }
-  @media (max-width: 639px) { .blocks { height: 60px; } }
+  .ground { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+  .ground canvas { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; image-rendering: pixelated; }
+  /* Two soft edges: grass in front of a scene, and the night that thins out above one. */
+  .shoreline, .dusk { position: absolute; left: 0; bottom: -1px; width: 100%; pointer-events: none; image-rendering: pixelated; }
+  .shoreline { height: 44px; color: var(--color-night); }
+  .dusk { height: 128px; }
+  @media (max-width: 699px) { .shoreline { height: 22px; } .dusk { height: 96px; } }
   .night { position: relative; isolation: isolate; }
   .lines::before {
-    content: ""; position: absolute; inset: 0; z-index: -1; color: #1b2c3a; background: currentColor;
-    /* The second mask lets the lines fade out before the section ends. */
-    mask: url("contours.svg") center / cover no-repeat, linear-gradient(#0000, #000 18%, #000 60%, #0000);
-    mask-composite: intersect;
+    content: ""; position: absolute; inset: 0; z-index: -1;
+    /* The upper layer lets the lines fade out before the section ends. A picture, not a mask: a mask would be painted again
+       and again while the page scrolls. */
+    background: linear-gradient(#0a131b, #0a131b00 22%, #0a131b00 62%, #0a131b), url("contours.svg") center / cover no-repeat;
   }
 
-  /* A picture laid in stones (world.js draws them). */
-  .laid { position: relative; margin: 20px; background: #0c151d; }
-  .laid > .stones { position: absolute; left: -26px; top: -26px; width: calc(100% + 52px); height: calc(100% + 52px); pointer-events: none; }
+  /* A picture on its own plate. */
+  .plate { overflow: hidden; background: #0c161e; box-shadow: 0 0 0 2px var(--color-rule); }
+  [role="tabpanel"]:not([hidden]) { animation: appear 0.5s cubic-bezier(0.16, 1, 0.3, 1); }
 
   /* The crossing: the page scrolls, the scene stays. */
-  .crossing { height: 700vh; }
+  .crossing { height: 620vh; }
   .crossing .hold { position: sticky; top: 0; height: 100vh; height: 100svh; overflow: hidden; }
   .crossing [data-stage] { position: absolute; inset: 0 auto auto 0; opacity: 0; transform: translateY(26px); transition: opacity 0.18s ease, transform 0.18s ease; }
   .crossing [data-stage][data-on] { opacity: 1; transform: none; transition: opacity 0.35s ease 0.12s, transform 0.5s cubic-bezier(0.16, 1, 0.3, 1) 0.12s; }
@@ -105,8 +110,16 @@
   .station .stop::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: transparent; }
   .station:hover, .station[aria-selected="true"] { color: var(--color-white); }
   .station:hover svg { stroke: #a5d3f7; }
-  .station[aria-selected="true"] svg { stroke: var(--color-checked); }
-  .station[aria-selected="true"] .stop::after { background: var(--color-checked); }
+  .station[aria-selected="true"] svg { stroke: var(--color-white); }
+  .station[aria-selected="true"] .stop::after { background: var(--color-white); }
+  .station .stop::after { transition: background 0.2s ease; }
+  /* A line leads from the chosen stop down to its sheet. */
+  @media (min-width: 1024px) {
+    .station { padding-bottom: 3.25rem; }
+    .station::after { content: ""; position: absolute; bottom: 0; left: calc(50% - 1px); width: 2px; height: 2.25rem; background: var(--color-path); transform: scaleY(0); transform-origin: top; transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1); }
+    .station[aria-selected="true"]::after { transform: none; }
+  }
+  .walker { width: 112px; height: 112px; image-rendering: pixelated; will-change: transform; }
 
   /* The wall of methods. */
   .tile {
@@ -119,9 +132,9 @@
   .picked .tile { opacity: 0.3; }
   .picked .tile.hot { opacity: 1; background: var(--color-checked); color: var(--color-ink); box-shadow: inset 0 3px 0 #a5f0d8, 0 4px 0 #17775a; transform: scale(1.06); }
 
-  .choice { border-left: 5px solid var(--color-rule); padding: 0.55rem 0 0.55rem 1rem; text-align: left; font-size: 1.08rem; color: var(--color-body); transition: border-color 0.15s ease, color 0.15s ease; }
+  .choice { border-left: 3px solid var(--color-rule); padding: 0.55rem 0 0.55rem 1rem; text-align: left; font-size: 1.08rem; color: var(--color-body); transition: border-color 0.15s ease, color 0.15s ease; }
   .choice:hover { border-color: var(--color-path); color: var(--color-white); }
-  .choice[aria-pressed="true"], .choice[aria-selected="true"] { border-color: var(--color-checked); color: var(--color-white); }
+  .choice[aria-pressed="true"], .choice[aria-selected="true"] { border-color: var(--color-path); color: var(--color-white); }
 
   .chip { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.12rem 0.55rem; font-size: 0.82rem; white-space: nowrap; border: 1.5px solid currentColor; }
   .chip-ok { color: var(--color-checked); }
@@ -166,11 +179,12 @@
   .comet { animation: comet 9s linear infinite; }
 }
 
+@keyframes appear { from { opacity: 0; transform: translateY(14px); } }
 @keyframes fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @keyframes comet { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -942.48; } }
 
 @media (prefers-reduced-motion: reduce) {
   html { overflow-x: clip; scroll-behavior: auto; }
-  .comet { animation: none; }
+  .comet, [role="tabpanel"]:not([hidden]) { animation: none; }
   .js .rise, .js .step { opacity: 1; transform: none; translate: 0 0; transition: none; }
 }

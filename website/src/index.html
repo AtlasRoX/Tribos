@@ -16,20 +16,24 @@
     <p class="lead mt-6 max-w-[33rem] font-medium">Tribos answers questions in engineering, physics and mathematics. Then it tells you which claims were checked, and how.</p>
     <div class="mt-8 flex flex-wrap gap-4">
       <a class="brick brick-ink" href="https://github.com/AtlasRoX/Tribos/releases/latest">Get the Windows app</a>
-      <a class="brick" href="#film" data-play="#film">Watch the film</a>
+      <a class="brick" href="https://youtu.be/Rz-IhVKA4a4" target="_blank" rel="noopener">Watch the film</a>
     </div>
   </div>
-  <canvas class="blocks" data-blocks aria-hidden="true"></canvas>
+  <canvas class="shoreline" data-shoreline aria-hidden="true"></canvas>
 </section>
 
-<!-- The film -->
-<section class="night pt-16 pb-24 sm:pt-20" id="film">
-  <div class="wrap">
-    <div class="laid mx-auto max-w-[66rem]" data-stones data-video="Rz-IhVKA4a4">
-      <a href="https://youtu.be/Rz-IhVKA4a4" class="group relative block aspect-video overflow-hidden" data-video-play aria-label="Play the launch film">
-        <img src="assets/film-quantum.jpg" width="1600" height="900" alt="A picture from the launch film: the word Quantum in front of the cloud of a hydrogen electron" class="size-full object-cover">
-        <span class="brick absolute right-4 bottom-5 sm:right-7 sm:bottom-8"><svg class="size-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 3.5v17L20.5 12z"/></svg>Play the film</span>
-      </a>
+<!-- The film: a silent part of it plays here; the whole film with its music is on YouTube -->
+<section class="night pt-16 pb-20 sm:pt-24" id="film">
+  <div class="wrap" data-film>
+    <div class="plate">
+      <video class="block aspect-video w-full" width="1280" height="720" src="assets/film-loop.mp4" poster="assets/film-quantum.jpg" muted loop playsinline preload="none" aria-label="A silent part of the launch film: chaos, stress, quantum and flow, the 41 methods, and the bridges from argued to proved"></video>
+    </div>
+    <div class="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3">
+      <p class="lead text-white">One minute, one road.</p>
+      <div class="flex flex-wrap items-center gap-x-6 gap-y-3 sm:ml-auto">
+        <button type="button" class="link py-2" data-film-toggle>Play</button>
+        <a class="link py-2 text-path" href="https://youtu.be/Rz-IhVKA4a4" target="_blank" rel="noopener">Watch it all with sound on YouTube</a>
+      </div>
     </div>
   </div>
 </section>
@@ -39,11 +43,11 @@
   <div class="wrap">
     <h2 class="big rise max-w-4xl">Ask it like a person. Get it like a paper.</h2>
     <p class="lead rise mt-5 max-w-2xl">Parts of real answers, with nothing inside the pictures changed. Choose a question.</p>
-    <div class="mt-12 grid gap-10 lg:grid-cols-[19rem_1fr] lg:items-start" data-tabs>
-      <div class="grid gap-1.5" role="tablist" aria-label="Questions" aria-orientation="vertical">
+    <div class="mt-12 grid gap-8" data-tabs>
+      <div class="grid gap-x-8 gap-y-2 sm:grid-cols-2 lg:grid-cols-3" role="tablist" aria-label="Questions">
 {{answer_tabs}}
       </div>
-      <div class="min-w-0 max-lg:order-first">
+      <div class="min-w-0 max-sm:order-first">
 {{answer_panels}}
       </div>
     </div>
@@ -51,12 +55,13 @@
 </section>
 
 <!-- The road of tools -->
-<section id="engines" class="night bg-night py-24 sm:py-32">
+<section id="engines" class="night bg-night pt-24 pb-60 sm:pt-32 sm:pb-72">
   <div class="wrap">
     <h2 class="big rise">The model plans.<br>The tools calculate.</h2>
     <p class="lead rise mt-5 max-w-2xl">You choose the language model. It reads the question and writes the answer, but seven engines do the arithmetic. Pick a stop on the road.</p>
   </div>
 {{> engines}}
+  <canvas class="dusk" data-dusk aria-hidden="true"></canvas>
 </section>
 
 <!-- The crossing: six bridges, from words to a proof -->
@@ -78,7 +83,7 @@
       </ol>
     </div>
   </div>
-  <canvas class="blocks" data-blocks aria-hidden="true"></canvas>
+  <canvas class="shoreline" data-shoreline aria-hidden="true"></canvas>
 </section>
 
 <!-- What could not be checked -->
@@ -128,14 +133,14 @@
 {{> loop}}
     </div>
     <div class="mt-20 grid gap-12 lg:grid-cols-[1fr_1.11fr]">
-      <figure class="min-w-0"><div class="laid" data-stones><img src="assets/shot-project.webp" width="2400" height="1543" loading="lazy" class="block w-full" alt="A finished project on period doubling and chaos: two of three deliverables settled, 37 minutes of research, and what is still open"></div><figcaption class="mt-8 px-5">A project after 37 minutes: two of three parts settled, and the open one is named.</figcaption></figure>
-      <figure class="min-w-0"><div class="laid" data-stones><img src="assets/shot-findings.webp" width="2400" height="1389" loading="lazy" class="block w-full" alt="Two findings: the bifurcation diagram of the logistic map, and the period-doubling points of the sine map with the seal Replicated"></div><figcaption class="mt-8 px-5">Two of its findings, with their numbers and a seal.</figcaption></figure>
+      <figure class="min-w-0"><div class="plate"><img src="assets/shot-project.webp" width="2400" height="1543" loading="lazy" class="block w-full" alt="A finished project on period doubling and chaos: two of three deliverables settled, 37 minutes of research, and what is still open"></div><figcaption class="mt-8 px-5">A project after 37 minutes: two of three parts settled, and the open one is named.</figcaption></figure>
+      <figure class="min-w-0"><div class="plate"><img src="assets/shot-findings.webp" width="2400" height="1389" loading="lazy" class="block w-full" alt="Two findings: the bifurcation diagram of the logistic map, and the period-doubling points of the sine map with the seal Replicated"></div><figcaption class="mt-8 px-5">Two of its findings, with their numbers and a seal.</figcaption></figure>
     </div>
   </div>
 </section>
 
 <!-- Benchmarks -->
-<section id="benchmarks" class="night lines py-24 sm:py-32">
+<section id="benchmarks" class="night lines pt-24 pb-60 sm:pt-32 sm:pb-72">
   <div class="wrap">
     <h2 class="big rise max-w-4xl">One model, alone and with Tribos.</h2>
     <p class="lead rise mt-5 max-w-2xl">238 problems from five public benchmarks, answered twice by the same language model and graded the same way.</p>
@@ -176,6 +181,7 @@
       run, and repeated runs of the same system differ by a few problems. Later versions were not measured again.
     </p>
   </div>
+  <canvas class="dusk" data-dusk aria-hidden="true"></canvas>
 </section>
 
 <!-- Install -->
@@ -204,7 +210,7 @@
 <span class="k">cd</span> web <span class="k">&amp;&amp;</span> npm ci <span class="k">&amp;&amp;</span> npm run dev</code></pre>
     </div>
   </div>
-  <canvas class="blocks" data-blocks aria-hidden="true"></canvas>
+  <canvas class="shoreline" data-shoreline aria-hidden="true"></canvas>
 </section>
 
 <!-- Changelog -->
