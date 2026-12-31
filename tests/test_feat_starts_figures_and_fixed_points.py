@@ -244,3 +244,47 @@ def test_a_solver_that_ran_and_failed_stays_a_gap():
     results = {"calcula": SimpleNamespace(tool_name="calcula_run_python", success=True, metadata={}), "fea": failed}
     settle_failed_steps(SimpleNamespace(query="Give the largest stress.", execution_artifacts={}, agent_state=None, tool_results=results))
     assert "recovered_by" not in failed.metadata
+
+
+# 7. A named system with another equation, start or constant ---------------------------------------------------------
+
+VDP = "Simulate the van der Pol oscillator "
+
+
+@pytest.mark.parametrize("question", [
+    VDP + "x'' − 8(1 − x²)x' + x = 0 from x(0) = 2, x'(0) = 0 up to t = 60.",
+    VDP + "d²x/dt² − 5(1 − x²)dx/dt + x = 0 with x(0) = 1, x'(0) = 0 up to t = 30.",
+    "Simulate the Lorenz system with F = 8 up to t = 10.",
+])
+def test_the_usual_equations_do_not_stand_in_for_others(question):
+    from tribos.writer.system_facts import parse_system
+
+    assert parse_system(question) is None
+
+
+@pytest.mark.parametrize("question, rate, start", [
+    (VDP + "with μ = 5, x(0) = 2, x'(0) = 1 up to t = 60.", ("y", "5.0*y*(1 - x**2) - x"), {"x": 2.0, "y": 1.0}),
+    (VDP + "for mu = 3 from (1, 0) for 40 s.", ("y", "3.0*y*(1 - x**2) - x"), {"x": 1.0, "y": 0.0}),
+    ("Simulate the Lorenz system with r = 99 starting at (0, 1, 1.05) up to t = 40.", ("y", "x*(99.0 - z) - y"), {"x": 0.0, "y": 1.0, "z": 1.05}),
+    (LORENZ + "from (1, 2, 3) up to t = 60.", ("y", "x*(28 - z) - y"), {"x": 1.0, "y": 2.0, "z": 3.0}),
+])
+def test_a_named_system_takes_the_constants_and_the_start_of_the_question(question, rate, start):
+    import sympy as sp
+
+    from tribos.writer.system_facts import parse_system
+
+    system = parse_system(question)
+    x, y, z = sp.symbols("x y z")
+    assert system["init"] == start
+    assert sp.expand(system["rhs"][rate[0]] - eval(rate[1], {"x": x, "y": y, "z": z})) == 0
+
+
+@pytest.mark.parametrize("answer, missing", [
+    ("### 2. Period\n\nNo period value was produced for the requested $\\mu=8$ oscillator.", True),
+    ("The period could not be determined from this run.", True),
+    ("### 2. Period\n\nThe period was not computed symbolically. Its numerical value is\n\n$$T = 14.38$$", False),
+    ("### 2. Period\n\nThe period is 14.38. A closed form of the period is not available.", False),
+])
+def test_a_value_that_the_answer_only_names_is_missing(answer, missing):
+    items = assess("Simulate x'' + x = 0 from (1, 0). Give the period.", answer)
+    assert [i["status"] == "missing" for i in items if i["item"] == "period"] == [missing]

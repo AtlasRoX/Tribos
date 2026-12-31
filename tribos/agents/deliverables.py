@@ -475,6 +475,31 @@ def _passages(answer: str) -> list[str]:
     return out
 
 
+_NOT_GIVEN_RE = re.compile(
+    r"(?i)\bno\s+(?:[\w-]+\s+){0,4}?(?:was|were|is|could\s+be|can\s+be|has\s+been)\s+(?:produced|computed|calculated|determined|obtained|found|available|given)\b"
+    r"|\b(?:was|were|is|are|has|have|could|can)\s*(?:not|n't)\s+(?:yet\s+)?(?:been\s+|be\s+)?(?:produced|computed|calculated|determined|obtained|available)\b")
+
+
+def _says_not_given(item_stems: list[str], answer: str) -> bool:
+    """The answer names the value only to say that it has none: "No period value was produced." Without this the heading
+    "Period" above that sentence counted as an answer. A value of it anywhere else in the answer is an answer."""
+    refused = False
+    for section in re.split(r"(?m)^(?=#{1,6}\s)", answer or ""):
+        said, rest = False, []
+        for sentence in re.split(r"(?<=[.!?])\s+|\n\s*\n", re.sub(r"(?m)^#{1,6}\s.*$", "", section)):
+            stems = {_stem(w) for w in _words(sentence)}
+            if _NOT_GIVEN_RE.search(sentence) and all(_has(stems, s) for s in item_stems):
+                said = True
+            elif any(_has(stems, s) for s in item_stems) and re.search(r"\d", sentence):
+                return False
+            else:
+                rest.append(sentence)
+        if said and re.search(r"(?:=|\\approx|≈)\s*[-+−]?\s*\d", " ".join(rest)):
+            return False
+        refused = refused or said
+    return refused
+
+
 def _expression(text: str) -> Any:
     """A formula from the question or the answer, read by the allowlist parser; ValueError on prose or anything else."""
     from ..axiom.engine import safe_parse_expr
@@ -625,6 +650,8 @@ def assess(
         needs_work = is_point_eval or is_verdict_query or is_derivation_item or is_subst_item or is_num_checks_item
         if is_missing and quantities_asked == 1 and verb in _QUANTITY_VERBS and not needs_work and boxed(answer or ""):
             is_missing = False  # the one value that is asked for is in the box ("\\boxed{16}" for "the value of t")
+        if verb in _QUANTITY_VERBS and item_stems and not needs_work and _says_not_given(item_stems, answer or ""):
+            is_missing = True
 
         if is_missing:
             results.append({
