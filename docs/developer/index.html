@@ -1,0 +1,3222 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Your research partner for engineering and science.">
+      
+      
+      
+        <link rel="canonical" href="https://atlasrox.github.io/Tribos/docs/developer/">
+      
+      
+        <link rel="prev" href="../evals/">
+      
+      
+        <link rel="next" href="WORKFLOWS/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/logo.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.0">
+    
+    
+      
+        <title>Developer Setup - Tribos</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/_mkdocstrings.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="cyan">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#tribos-developer-guide" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Tribos" class="md-header__button md-logo" aria-label="Tribos" data-md-component="logo">
+      
+  <img src="../assets/logo.png" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Tribos
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Developer Setup
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="cyan"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="cyan"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/AtlasRoX/Tribos" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    AtlasRoX/Tribos
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Overview
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../ai-providers/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  AI Providers
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../web-search/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Web Search and Pages
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../agentic/" class="md-tabs__link">
+          
+  
+  
+  Architecture & Reasoning
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../archivon/" class="md-tabs__link">
+          
+  
+  
+  Specialist Agents
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../configuration/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Configuration Reference
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../evals/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Evaluation Harness
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="./" class="md-tabs__link">
+          
+  
+  
+  Developer & Operations
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../CONTRIBUTING/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Contributing
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Tribos" class="md-nav__button md-logo" aria-label="Tribos" data-md-component="logo">
+      
+  <img src="../assets/logo.png" alt="logo">
+
+    </a>
+    Tribos
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/AtlasRoX/Tribos" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    AtlasRoX/Tribos
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-providers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI Providers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../web-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Web Search and Pages
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture & Reasoning
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Architecture & Reasoning
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agentic/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agentic System Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agentic/auto-routing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Auto-Routing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agentic/self-improving-outer-loop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Self-Improving Outer Loop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agentic/ablation-suite/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ablation Suite
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agentic/ple-benchmark/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PLE Benchmark
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agentic/procedural-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Procedural Memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agentic/markovian-research-loop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research Loop State
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agentic/continuum-solvers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Continuum Solvers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agentic/references-agent-loop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reasoning Loop & References
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agentic/references-verification-tools-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Verification & Tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agentic/platform-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Platform API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agentic/sandbox-security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sandbox Security
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Specialist Agents
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Specialist Agents
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../archivon/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Archivon (Literature & Theorems)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../axiom/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Axiom (Symbolic Mathematics)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dynamis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Dynamis (Dynamics & Simulation)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../calcula/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Calcula (Computation & Data)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../physis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Physis (Physical & Materials Reference)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../evals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evaluation Harness
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Developer & Operations
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Developer & Operations
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Developer Setup
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Developer Setup
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#table-of-contents" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Table of Contents
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#quick-start" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Quick Start
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Quick Start">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#prerequisites" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Prerequisites
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#installation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Installation
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#configuration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Configuration
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#run-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Run it
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#development-environment" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Development Environment
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#project-structure" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Project Structure
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#main-subsystems" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Main Subsystems
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Main Subsystems">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#how-a-question-is-answered" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How a question is answered
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#where-to-read-more" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where to read more
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#verification" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Verification
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#windows-app" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Windows app
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#code-quality-and-security-tools" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Code Quality and Security Tools
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Code Quality and Security Tools">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#pre-commit-hooks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pre-commit hooks
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#dependency-management" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Dependency Management
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#testing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Testing
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Testing">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#rules" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rules
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#markers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Markers
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#developer-tools-for-measuring-tribos" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Developer Tools for Measuring Tribos
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cicd-pipeline" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CI/CD Pipeline
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#docker-and-packaging" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Docker and Packaging
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#security-practices" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Security Practices
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Security Practices">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#keys" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Keys
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#untrusted-input" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Untrusted input
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#upload-security" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upload Security
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#vulnerable-dependencies" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Vulnerable dependencies
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#common-development-tasks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Common Development Tasks
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Common Development Tasks">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#before-you-commit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Before you commit
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#add-a-setting" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Add a setting
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#add-a-tool" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Add a tool
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#add-an-api-route" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Add an API route
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#add-an-ai-provider" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Add an AI provider
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#troubleshooting" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Troubleshooting
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Troubleshooting">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-api-answers-401-or-503-to-every-request" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The API answers 401 or 503 to every request
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-web-app-does-not-reach-the-api" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The web app does not reach the API
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#model-written-code-is-refused" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Model-written code is refused
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#a-result-says-solver_unavailable" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A result says solver_unavailable
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#a-test-fails-because-of-a-blocked-connection" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A test fails because of a blocked connection
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ci-says-the-settings-reference-does-not-match" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CI says the settings reference does not match
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-python-environment-is-broken" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The Python environment is broken
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#contributing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Contributing
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Contributing">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#tool-documentation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tool documentation
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="WORKFLOWS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Workflows & CI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="AZURE_DEPLOYMENT/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Azure Deployment
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="SONARCLOUD_SETUP/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SonarCloud Setup
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CONTRIBUTING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#table-of-contents" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Table of Contents
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#quick-start" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Quick Start
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Quick Start">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#prerequisites" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Prerequisites
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#installation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Installation
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#configuration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Configuration
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#run-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Run it
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#development-environment" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Development Environment
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#project-structure" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Project Structure
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#main-subsystems" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Main Subsystems
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Main Subsystems">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#how-a-question-is-answered" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How a question is answered
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#where-to-read-more" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where to read more
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#verification" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Verification
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#windows-app" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Windows app
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#code-quality-and-security-tools" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Code Quality and Security Tools
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Code Quality and Security Tools">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#pre-commit-hooks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pre-commit hooks
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#dependency-management" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Dependency Management
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#testing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Testing
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Testing">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#rules" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rules
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#markers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Markers
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#developer-tools-for-measuring-tribos" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Developer Tools for Measuring Tribos
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cicd-pipeline" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CI/CD Pipeline
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#docker-and-packaging" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Docker and Packaging
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#security-practices" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Security Practices
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Security Practices">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#keys" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Keys
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#untrusted-input" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Untrusted input
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#upload-security" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upload Security
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#vulnerable-dependencies" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Vulnerable dependencies
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#common-development-tasks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Common Development Tasks
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Common Development Tasks">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#before-you-commit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Before you commit
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#add-a-setting" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Add a setting
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#add-a-tool" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Add a tool
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#add-an-api-route" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Add an API route
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#add-an-ai-provider" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Add an AI provider
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#troubleshooting" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Troubleshooting
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Troubleshooting">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-api-answers-401-or-503-to-every-request" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The API answers 401 or 503 to every request
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-web-app-does-not-reach-the-api" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The web app does not reach the API
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#model-written-code-is-refused" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Model-written code is refused
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#a-result-says-solver_unavailable" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A result says solver_unavailable
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#a-test-fails-because-of-a-blocked-connection" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A test fails because of a blocked connection
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ci-says-the-settings-reference-does-not-match" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CI says the settings reference does not match
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-python-environment-is-broken" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The Python environment is broken
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#contributing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Contributing
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Contributing">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#tool-documentation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tool documentation
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="tribos-developer-guide">Tribos Developer Guide</h1>
+<blockquote>
+<p><strong>Tribos</strong>: Engineering &amp; Scientific R&amp;D Assistant<br />
+<strong>Made by ChronoStrider Engineering</strong></p>
+</blockquote>
+<p>This guide helps a new contributor set up Tribos, find the right part of the code, and get a change through the checks.
+The rules for each part of the code (what to register where, what must never be done) are in
+<a href="https://github.com/AtlasRoX/Tribos/blob/main/AGENTS.md">AGENTS.md</a>. Read it before your first change.</p>
+<h2 id="table-of-contents">Table of Contents</h2>
+<ol>
+<li><a href="#quick-start">Quick Start</a></li>
+<li><a href="#development-environment">Development Environment</a></li>
+<li><a href="#project-structure">Project Structure</a></li>
+<li><a href="#main-subsystems">Main Subsystems</a></li>
+<li><a href="#code-quality-and-security-tools">Code Quality and Security Tools</a></li>
+<li><a href="#dependency-management">Dependency Management</a></li>
+<li><a href="#testing">Testing</a></li>
+<li><a href="#developer-tools-for-measuring-tribos">Developer Tools for Measuring Tribos</a></li>
+<li><a href="#cicd-pipeline">CI/CD Pipeline</a></li>
+<li><a href="#docker-and-packaging">Docker and Packaging</a></li>
+<li><a href="#security-practices">Security Practices</a></li>
+<li><a href="#common-development-tasks">Common Development Tasks</a></li>
+<li><a href="#troubleshooting">Troubleshooting</a></li>
+<li><a href="#contributing">Contributing</a></li>
+</ol>
+<hr />
+<h2 id="quick-start">Quick Start</h2>
+<h3 id="prerequisites">Prerequisites</h3>
+<ul>
+<li>Python 3.12 (CI uses 3.12; <code>uv</code> can install it: <code>uv python install 3.12</code>)</li>
+<li><a href="https://docs.astral.sh/uv/getting-started/installation/">uv</a>, the Python package manager</li>
+<li>Node.js 22 with npm, for the web app</li>
+<li>Git</li>
+<li>Optional: Docker or Podman, for the container sandbox and the continuum solvers</li>
+<li>Optional: Rust and PowerShell 7, only to build the Windows app</li>
+</ul>
+<h3 id="installation">Installation</h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="c1"># 1. Clone the repository</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/AtlasRoX/Tribos
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="nb">cd</span><span class="w"> </span>Tribos
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="c1"># 2. Install the Python dependencies (creates .venv)</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>uv<span class="w"> </span>sync<span class="w"> </span>--extra<span class="w"> </span>dev<span class="w"> </span>--frozen
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="c1"># 3. Install the web dependencies</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>npm<span class="w"> </span>--prefix<span class="w"> </span>web<span class="w"> </span>ci
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="c1"># 4. Optional: the git hooks</span>
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>uv<span class="w"> </span>run<span class="w"> </span>pre-commit<span class="w"> </span>install
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a><span class="c1"># 5. Check the installation</span>
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>uv<span class="w"> </span>run<span class="w"> </span>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import tribos; print('OK')"</span>
+</code></pre></div>
+<h3 id="configuration">Configuration</h3>
+<p>Copy <code>.env.example</code> to <code>.env</code> in the repository root. The API reads it at startup, and git ignores it. For local work
+two lines are enough:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="nv">TRIBOS_AUTH_MODE</span><span class="o">=</span>disabled<span class="w">      </span><span class="c1"># one local user, no login; for development only</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="nv">OPENAI_API_KEY</span><span class="o">=</span>...<span class="w">             </span><span class="c1"># or the key of any other provider</span>
+</code></pre></div>
+<p>Tribos favours no AI provider. <a href="../ai-providers/">AI providers</a> lists the built-in ones with their key variables, and
+shows how to use a model on your own computer without a key. Every other variable is in the
+<a href="../configuration/">configuration reference</a>.</p>
+<h3 id="run-it">Run it</h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="c1"># Terminal 1: the API on http://localhost:8000</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>uv<span class="w"> </span>run<span class="w"> </span>uvicorn<span class="w"> </span>app.backend.main:app<span class="w"> </span>--reload
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="c1"># Terminal 2: the web app on http://localhost:3000</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>npm<span class="w"> </span>--prefix<span class="w"> </span>web<span class="w"> </span>run<span class="w"> </span>dev
+</code></pre></div>
+<p><code>http://localhost:8000/api/health</code> shows whether the API is up and lists any router that failed to load. If the API runs
+at another address, set <code>NEXT_PUBLIC_API_URL</code> for the web app.</p>
+<hr />
+<h2 id="development-environment">Development Environment</h2>
+<ul>
+<li><strong>uv</strong> installs the packages and manages the virtual environment. On Windows the interpreter is
+  <code>.venv/Scripts/python.exe</code>, elsewhere <code>.venv/bin/python</code>.</li>
+<li><strong>pyproject.toml</strong> holds the dependencies and the settings of pytest, ruff, mypy, pylint, bandit and coverage.</li>
+<li><strong>uv.lock</strong> pins every package. <code>--frozen</code> installs exactly these versions.</li>
+<li><strong>hatchling</strong> builds the Python package.</li>
+<li><strong>Next.js 16 and React 19</strong> run the web app. This Next.js version differs from older ones: read <code>web/AGENTS.md</code> before
+  you change anything in <code>web/</code>.</li>
+</ul>
+<hr />
+<h2 id="project-structure">Project Structure</h2>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>Tribos/
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>├── tribos/                   # The research engine (Python package)
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>│   ├── agents/               # Orchestrator, query planning, prompts, citations
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>│   │   └── orchestration/    # The stages of one run: plan, gather, draft, verify, finalize
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>│   ├── agentic/              # Auto router, frameworks, plan graph, specialists, background jobs
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>│   │   ├── research/         # The research loop: charter, tests, ledger, judge, thesis
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>│   │   └── sandbox/          # Calcula: isolated execution of model-written Python
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>│   ├── extensions/           # Registers the tools, sources and hooks of each feature
+<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a>│   ├── tools/                # Tool registry, web search, page reading, MCP client
+<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a>│   ├── axiom/                # Symbolic mathematics and the verified mathematics agent
+<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a>│   ├── dynamis/              # Numerical simulation, ODEs, PDEs, fitting
+<a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a>│   ├── physis/               # Constants, units, fluids, chemistry
+<a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a>│   ├── archivon/             # Literature search and evidence grading
+<a id="__codelineno-3-14" name="__codelineno-3-14" href="#__codelineno-3-14"></a>│   ├── engcalc/              # Engineering calculators
+<a id="__codelineno-3-15" name="__codelineno-3-15" href="#__codelineno-3-15"></a>│   ├── scientific/           # Contracts for fully specified computations
+<a id="__codelineno-3-16" name="__codelineno-3-16" href="#__codelineno-3-16"></a>│   ├── substrate/            # Geometry inspection, materials, engineering standards
+<a id="__codelineno-3-17" name="__codelineno-3-17" href="#__codelineno-3-17"></a>│   ├── continuum/            # 3D geometry, stress, flow and circuit studies
+<a id="__codelineno-3-18" name="__codelineno-3-18" href="#__codelineno-3-18"></a>│   ├── verify/               # Checks of the finished answer
+<a id="__codelineno-3-19" name="__codelineno-3-19" href="#__codelineno-3-19"></a>│   ├── writer/               # Facts computed before drafting, outline, copy edit
+<a id="__codelineno-3-20" name="__codelineno-3-20" href="#__codelineno-3-20"></a>│   ├── memory/               # Threads, answer revisions, materials data and procedural memory
+<a id="__codelineno-3-21" name="__codelineno-3-21" href="#__codelineno-3-21"></a>│   ├── utils/llm/            # AI providers and the model factory
+<a id="__codelineno-3-22" name="__codelineno-3-22" href="#__codelineno-3-22"></a>│   ├── utils/memory/         # Research memory and the project store
+<a id="__codelineno-3-23" name="__codelineno-3-23" href="#__codelineno-3-23"></a>│   ├── sources/              # Evidence sources and their keys (arXiv, DOI, ...)
+<a id="__codelineno-3-24" name="__codelineno-3-24" href="#__codelineno-3-24"></a>│   ├── datasets/, papers/    # Uploaded data and papers
+<a id="__codelineno-3-25" name="__codelineno-3-25" href="#__codelineno-3-25"></a>│   ├── vision/               # Questions given as photos or scans
+<a id="__codelineno-3-26" name="__codelineno-3-26" href="#__codelineno-3-26"></a>│   ├── skills/               # Short procedures added to the drafting prompt
+<a id="__codelineno-3-27" name="__codelineno-3-27" href="#__codelineno-3-27"></a>│   ├── files/, export/       # Files made from an answer; report and thesis export
+<a id="__codelineno-3-28" name="__codelineno-3-28" href="#__codelineno-3-28"></a>│   ├── provenance/           # Run manifests and re-runs
+<a id="__codelineno-3-29" name="__codelineno-3-29" href="#__codelineno-3-29"></a>│   ├── harness/              # Preflight checks and sign-off of artifacts
+<a id="__codelineno-3-30" name="__codelineno-3-30" href="#__codelineno-3-30"></a>│   ├── config/               # Registry of every TRIBOS_* setting
+<a id="__codelineno-3-31" name="__codelineno-3-31" href="#__codelineno-3-31"></a>│   ├── evals/                # Evaluation harness (developer tool)
+<a id="__codelineno-3-32" name="__codelineno-3-32" href="#__codelineno-3-32"></a>│   ├── eval/ablation/        # Ablation suite (developer tool)
+<a id="__codelineno-3-33" name="__codelineno-3-33" href="#__codelineno-3-33"></a>│   └── evolve/               # Harness configuration and the offline tuning loop
+<a id="__codelineno-3-34" name="__codelineno-3-34" href="#__codelineno-3-34"></a>├── app/backend/              # FastAPI API: main.py, routers/, desktop.py (engine of the Windows app)
+<a id="__codelineno-3-35" name="__codelineno-3-35" href="#__codelineno-3-35"></a>├── web/                      # Next.js web app
+<a id="__codelineno-3-36" name="__codelineno-3-36" href="#__codelineno-3-36"></a>├── desktop/                  # Tauri shell and build scripts of the Windows app
+<a id="__codelineno-3-37" name="__codelineno-3-37" href="#__codelineno-3-37"></a>├── docker/                   # Dockerfiles (API, web, sandbox, solvers) and compose.yml
+<a id="__codelineno-3-38" name="__codelineno-3-38" href="#__codelineno-3-38"></a>├── scripts/                  # Maintenance scripts, e.g. gen_env_reference.py
+<a id="__codelineno-3-39" name="__codelineno-3-39" href="#__codelineno-3-39"></a>├── tests/                    # Python tests; the web tests are in web/tests/
+<a id="__codelineno-3-40" name="__codelineno-3-40" href="#__codelineno-3-40"></a>├── website/                  # Homepage, published with the documentation
+<a id="__codelineno-3-41" name="__codelineno-3-41" href="#__codelineno-3-41"></a>├── docs/                     # Documentation (MkDocs)
+<a id="__codelineno-3-42" name="__codelineno-3-42" href="#__codelineno-3-42"></a>├── pyproject.toml            # Dependencies and tool settings
+<a id="__codelineno-3-43" name="__codelineno-3-43" href="#__codelineno-3-43"></a>├── uv.lock                   # Pinned versions
+<a id="__codelineno-3-44" name="__codelineno-3-44" href="#__codelineno-3-44"></a>└── .pre-commit-config.yaml   # Git hooks
+</code></pre></div>
+<p><code>tribos/evals</code> and <code>tribos/eval</code> are different packages. <code>evals</code> holds the test cases and their scoring. <code>eval/ablation</code>
+runs experiments on the harness itself.</p>
+<hr />
+<h2 id="main-subsystems">Main Subsystems</h2>
+<h3 id="how-a-question-is-answered">How a question is answered</h3>
+<p><code>tribos/agents/authoritative_orchestrator.py</code> runs the stages in <code>tribos/agents/orchestration/</code> one after another:</p>
+<ol>
+<li><strong>Plan:</strong> read the question and choose the sources.</li>
+<li><strong>Gather:</strong> search the literature and run tools.</li>
+<li><strong>Draft:</strong> write the answer from the evidence. <code>tribos/writer/</code> computes requested values by code first.</li>
+<li><strong>Verify:</strong> check citations, equations and numbers against what the run observed.</li>
+<li><strong>Finalize:</strong> save the result and its record.</li>
+</ol>
+<p>The phases in <code>tribos/agentic/</code> add to this: splitting a question into parts, planning tool calls, several specialists,
+clarifying questions. <a href="../agentic/auto-routing/">Auto routing</a> decides which framework a question gets. The
+<a href="../agentic/">agentic system overview</a> describes the design.</p>
+<h3 id="where-to-read-more">Where to read more</h3>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Package</th>
+<th style="text-align: left;">What it does</th>
+<th style="text-align: left;">Details</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>tribos/agentic/research</code></td>
+<td style="text-align: left;">Works on one goal over many rounds. A test is replicated independently, and a judge applies fixed evidence rules.</td>
+<td style="text-align: left;"><a href="../agentic/research-loop/">Research loop</a>, <a href="../agentic/markovian-research-loop/">state between rounds</a></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>tribos/agentic/sandbox</code></td>
+<td style="text-align: left;">Runs model-written code in a container or, on Windows, an AppContainer.</td>
+<td style="text-align: left;"><a href="../agentic/sandbox-security/">Security</a>, <a href="../agentic/sandbox-operations/">operations</a></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>tribos/continuum</code></td>
+<td style="text-align: left;">Runs CAD, meshing, CalculiX, OpenFOAM and ngspice in an optional container image. The model writes typed specifications only.</td>
+<td style="text-align: left;"><a href="../agentic/continuum-solvers/">Continuum solvers</a></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>tribos/utils/llm</code></td>
+<td style="text-align: left;">Lists the AI providers, resolves a model name and builds the client. Always get a model with <code>get_llm</code>.</td>
+<td style="text-align: left;"><a href="../ai-providers/">AI providers</a></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>tribos/tools/web_search.py</code>, <code>browser.py</code></td>
+<td style="text-align: left;">Search the web and read pages. Every address passes a public-address check.</td>
+<td style="text-align: left;"><a href="../web-search/">Web search</a></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>tribos/memory/procedural</code></td>
+<td style="text-align: left;">Keeps methods taken from verified findings. Off by default.</td>
+<td style="text-align: left;"><a href="../agentic/procedural-memory/">Procedural memory</a></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>tribos/evolve</code></td>
+<td style="text-align: left;">Holds the harness configuration (<code>harness_config.yaml</code>) and an offline loop that proposes changes to it.</td>
+<td style="text-align: left;"><a href="../agentic/self-improving-outer-loop/">Outer loop</a></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>tribos/vision</code></td>
+<td style="text-align: left;">Reads questions from images with OCR and vision models.</td>
+<td style="text-align: left;"><a href="../agentic/image-reading/">Image reading</a></td>
+</tr>
+</tbody>
+</table>
+<p>Facts about a project are kept separately from methods: the store is <code>tribos/utils/memory/project_store.py</code>, and
+<code>tribos/agentic/project_memory.py</code> extracts the facts from runs.</p>
+<h3 id="verification">Verification</h3>
+<p><code>tribos/verify/</code> checks the finished answer. The checks are written to leave a statement undecided rather than guess.</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Module</th>
+<th style="text-align: left;">Job</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>verifier.py</code></td>
+<td style="text-align: left;">Checks that citations and claims are supported by what the run observed</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>math_claims.py</code></td>
+<td style="text-align: left;">Evaluates the equations in the answer again</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>latex_math.py</code></td>
+<td style="text-align: left;">Reads LaTeX into SymPy without <code>eval</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>stated_units.py</code></td>
+<td style="text-align: left;">Calculates with units, and tells a converted value from a contradiction</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>quantity_names.py</code></td>
+<td style="text-align: left;">Reads names with several letters, such as NTU and Re, as one quantity</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>given_values.py</code></td>
+<td style="text-align: left;">Uses values that only the question states. It can confirm an equation, never contradict one</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>units_audit.py</code></td>
+<td style="text-align: left;">Checks statements about units</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>result_record.py</code></td>
+<td style="text-align: left;">The typed record of what a run computed</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>physical.py</code></td>
+<td style="text-align: left;">Gates for geometry, meshes, simulations and circuits</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>formal/</code></td>
+<td style="text-align: left;">Optional proof checking with Lean 4</td>
+</tr>
+</tbody>
+</table>
+<h3 id="windows-app">Windows app</h3>
+<p><code>desktop/</code> is a Tauri 2 window around the exported web app. It starts the engine, <code>app/backend/desktop.py</code>, as a child
+process. See <a href="https://github.com/AtlasRoX/Tribos/blob/main/desktop/README.md">desktop/README.md</a> for building the
+installer.</p>
+<hr />
+<h2 id="code-quality-and-security-tools">Code Quality and Security Tools</h2>
+<p>The tools are configured in <code>pyproject.toml</code>. The last column says whether a finding fails CI.</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Tool</th>
+<th style="text-align: left;">Command</th>
+<th style="text-align: left;">In CI</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">Ruff, errors</td>
+<td style="text-align: left;"><code>uv run ruff check tribos app tests scripts --select F,E9</code></td>
+<td style="text-align: left;">blocks</td>
+</tr>
+<tr>
+<td style="text-align: left;">Ruff, all rules</td>
+<td style="text-align: left;"><code>uv run ruff check tribos app</code></td>
+<td style="text-align: left;">report only</td>
+</tr>
+<tr>
+<td style="text-align: left;">Bandit, high severity</td>
+<td style="text-align: left;"><code>uv run bandit -c pyproject.toml -r tribos app --severity-level high</code></td>
+<td style="text-align: left;">blocks</td>
+</tr>
+<tr>
+<td style="text-align: left;">Settings reference</td>
+<td style="text-align: left;"><code>uv run python scripts/gen_env_reference.py --check</code></td>
+<td style="text-align: left;">blocks</td>
+</tr>
+<tr>
+<td style="text-align: left;">Mypy, strict</td>
+<td style="text-align: left;">see below</td>
+<td style="text-align: left;">blocks for the listed modules</td>
+</tr>
+<tr>
+<td style="text-align: left;">pip-audit</td>
+<td style="text-align: left;"><code>uv run pip-audit</code></td>
+<td style="text-align: left;">blocks when the dependencies change, and weekly</td>
+</tr>
+<tr>
+<td style="text-align: left;">Pylint</td>
+<td style="text-align: left;"><code>uv run pylint tribos app</code></td>
+<td style="text-align: left;">report only</td>
+</tr>
+</tbody>
+</table>
+<p>Mypy is enforced only on modules that already pass it. The list is in
+<code>.github/workflows/tests_scientific_validation.yml</code>. To check one of them:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>uv<span class="w"> </span>run<span class="w"> </span>mypy<span class="w"> </span>--follow-imports<span class="o">=</span>silent<span class="w"> </span>tribos/continuum<span class="w"> </span>tribos/verify/physical.py
+</code></pre></div>
+<p>Older code still has findings under the full rule sets. Fix the findings in the lines you change, and do not run
+<code>ruff check --fix .</code> or <code>ruff format .</code> on the whole repository: the diff would hide your change.</p>
+<h3 id="pre-commit-hooks">Pre-commit hooks</h3>
+<p>After <code>uv run pre-commit install</code>, these hooks run on the files of each commit:</p>
+<ol>
+<li><strong>General checks:</strong> large files, private keys, merge conflict markers, the newline at the end of a file</li>
+<li><strong>Ruff</strong>, with automatic fixes</li>
+<li><strong>Bandit</strong>, except on tests</li>
+<li><strong>Web type check</strong>, when TypeScript files in <code>web/</code> changed</li>
+</ol>
+<p>Mypy, pip-audit and the tests are not part of the hooks. The format check is manual:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>uv<span class="w"> </span>run<span class="w"> </span>pre-commit<span class="w"> </span>run<span class="w"> </span>ruff<span class="w">                                             </span><span class="c1"># one hook, on the staged files</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>uv<span class="w"> </span>run<span class="w"> </span>pre-commit<span class="w"> </span>run<span class="w"> </span>--hook-stage<span class="w"> </span>manual<span class="w"> </span>ruff-format-check<span class="w"> </span>--files<span class="w"> </span>&lt;file&gt;
+</code></pre></div>
+<hr />
+<h2 id="dependency-management">Dependency Management</h2>
+<p>Avoid new dependencies. Look first at what <code>pyproject.toml</code> already has.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>uv<span class="w"> </span>add<span class="w"> </span><span class="s2">"package==1.2.3"</span><span class="w">                    </span><span class="c1"># runtime dependency</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>uv<span class="w"> </span>add<span class="w"> </span>--optional<span class="w"> </span>dev<span class="w"> </span><span class="s2">"package==1.2.3"</span><span class="w">     </span><span class="c1"># development tool (the dev extra)</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>uv<span class="w"> </span>lock<span class="w"> </span>--upgrade-package<span class="w"> </span>package<span class="w">          </span><span class="c1"># update one package in the lock file</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>uv<span class="w"> </span>sync<span class="w"> </span>--extra<span class="w"> </span>dev<span class="w"> </span>--frozen<span class="w">               </span><span class="c1"># install what the lock file says</span>
+</code></pre></div>
+<p>Commit <code>pyproject.toml</code> and <code>uv.lock</code> together. Some versions are pinned for a reason, for example NumPy 1.26; the
+comments in <code>pyproject.toml</code> say why.</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Extra</th>
+<th style="text-align: left;">Contents</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">none</td>
+<td style="text-align: left;">What Tribos needs to run</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>dev</code></td>
+<td style="text-align: left;">Tests, linters, security scanners, build tools</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>vision</code></td>
+<td style="text-align: left;">OCR for questions given as images</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>docs</code></td>
+<td style="text-align: left;">MkDocs and its plugins</td>
+</tr>
+</tbody>
+</table>
+<p>A runtime dependency must also be added to <code>desktop/check_runtime.py</code>, so that the Windows build tests it. The solvers in
+<code>docker/continuum-requirements.txt</code> stay out of <code>pyproject.toml</code>.</p>
+<hr />
+<h2 id="testing">Testing</h2>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="c1"># The whole Python suite (several minutes)</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>uv<span class="w"> </span>run<span class="w"> </span>pytest<span class="w"> </span>-q<span class="w"> </span>-p<span class="w"> </span>no:cacheprovider
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="c1"># One file, or the tests whose name matches</span>
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>uv<span class="w"> </span>run<span class="w"> </span>pytest<span class="w"> </span>-q<span class="w"> </span>tests/test_datasets.py
+<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>uv<span class="w"> </span>run<span class="w"> </span>pytest<span class="w"> </span>-q<span class="w"> </span>-k<span class="w"> </span><span class="s2">"stated_units"</span>
+<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a>
+<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="c1"># With coverage, as CI does</span>
+<a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a>uv<span class="w"> </span>run<span class="w"> </span>coverage<span class="w"> </span>run<span class="w"> </span>--source<span class="o">=</span>tribos,app<span class="w"> </span>--omit<span class="o">=</span><span class="s2">"*/tests/*"</span><span class="w"> </span>-m<span class="w"> </span>pytest<span class="w"> </span>tests/<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>uv<span class="w"> </span>run<span class="w"> </span>coverage<span class="w"> </span>report
+<a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a>
+<a id="__codelineno-7-11" name="__codelineno-7-11" href="#__codelineno-7-11"></a><span class="c1"># The web app</span>
+<a id="__codelineno-7-12" name="__codelineno-7-12" href="#__codelineno-7-12"></a><span class="nb">cd</span><span class="w"> </span>web
+<a id="__codelineno-7-13" name="__codelineno-7-13" href="#__codelineno-7-13"></a>npm<span class="w"> </span>run<span class="w"> </span>typecheck<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>npx<span class="w"> </span>eslint<span class="w"> </span>src<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>npm<span class="w"> </span><span class="nb">test</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>npx<span class="w"> </span>next<span class="w"> </span>build
+</code></pre></div>
+<h3 id="rules">Rules</h3>
+<ul>
+<li>Tests run offline. <code>tests/conftest.py</code> removes keys, blocks every connection except to this computer, and uses a
+  temporary data folder. Use the fakes in <code>tests/fakes.py</code> and <code>tests/agentic_fakes.py</code> instead of a real model.</li>
+<li>Every fix or feature gets a test, in a new file <code>tests/test_feat_&lt;name&gt;.py</code> or <code>web/tests/feat&lt;Name&gt;.test.mts</code>.</li>
+<li>Compare numerical results with an analytic solution where there is one.</li>
+<li><code>tests/test_math_agent.py</code> checks that the mathematics agent never accepts a wrong answer. It must stay green.</li>
+</ul>
+<h3 id="markers">Markers</h3>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Marker</th>
+<th style="text-align: left;">Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>network</code></td>
+<td style="text-align: left;">Needs the internet or a real model. Skipped unless <code>TRIBOS_LIVE_TESTS=1</code>, which uses your keys and may cost money</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>integration</code></td>
+<td style="text-align: left;">Works across components, for example with the real solvers</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>slow</code></td>
+<td style="text-align: left;">Takes more than a few seconds; leave out with <code>-m "not slow"</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>unit_mock</code></td>
+<td style="text-align: left;">Fully mocked</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>live</code></td>
+<td style="text-align: left;">End to end against a running backend or a real model; only on demand</td>
+</tr>
+</tbody>
+</table>
+<p>The tests with real solvers need the solver image:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>docker<span class="w"> </span>build<span class="w"> </span>-f<span class="w"> </span>docker/Dockerfile.continuum<span class="w"> </span>-t<span class="w"> </span>tribos-continuum:local<span class="w"> </span>.
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>uv<span class="w"> </span>run<span class="w"> </span>pytest<span class="w"> </span>-q<span class="w"> </span>-m<span class="w"> </span>integration<span class="w"> </span>tests/continuum<span class="w"> </span>-rs
+</code></pre></div>
+<hr />
+<h2 id="developer-tools-for-measuring-tribos">Developer Tools for Measuring Tribos</h2>
+<p>Tests show that the code works. These tools measure how good the answers are. Runs with a real model cost money.</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Tool</th>
+<th style="text-align: left;">Question it answers</th>
+<th style="text-align: left;">Start without a model</th>
+<th style="text-align: left;">Guide</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>tribos/evals</code></td>
+<td style="text-align: left;">How many cases does Tribos plan, retrieve and answer correctly?</td>
+<td style="text-align: left;"><code>uv run python -m tribos.evals list</code></td>
+<td style="text-align: left;"><a href="../evals/">Evaluation harness</a></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>tribos/eval/ablation</code></td>
+<td style="text-align: left;">Does an optional layer earn its tokens and time?</td>
+<td style="text-align: left;"><code>uv run python -m tribos.eval.ablation.cli run --dry-run --smoke --run-id rehearsal</code></td>
+<td style="text-align: left;"><a href="../agentic/ablation-suite/">Ablation suite</a></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>tribos/evolve</code></td>
+<td style="text-align: left;">Which small configuration change gives more verified answers, or the same for less?</td>
+<td style="text-align: left;"><code>uv run python -m tribos.evolve.cli run --dry-run --iterations 5</code></td>
+<td style="text-align: left;"><a href="../agentic/self-improving-outer-loop/">Outer loop</a></td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>The numbers of a dry run come from a stand-in model and say nothing about a real one.</li>
+<li>Product code never imports the ablation suite, and imports only <code>tribos.evolve.config</code> from <code>tribos/evolve</code>.</li>
+<li>Never tune anything on the <code>sealed_test</code> split of the ablation tasks. Use <code>dev</code>.</li>
+</ul>
+<hr />
+<h2 id="cicd-pipeline">CI/CD Pipeline</h2>
+<p>The workflows are in <code>.github/workflows/</code>. Most run only when files they cover have changed.</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Workflow</th>
+<th style="text-align: left;">What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>tests_tribos.yml</code></td>
+<td style="text-align: left;">Quality checks, the sandbox boundary, and the Python tests on Linux, macOS and Windows with a coverage gate of 75%</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>tests_scientific_validation.yml</code></td>
+<td style="text-align: left;">The tests again with a coverage gate of 76%, ruff, and strict mypy on the listed modules</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>tests_web.yml</code></td>
+<td style="text-align: left;">npm audit, lint, type check, tests and build of the web app</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>tests_desktop.yml</code></td>
+<td style="text-align: left;">Exports the web app, then runs format check, clippy and tests of the Tauri shell</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>continuum.yml</code></td>
+<td style="text-align: left;">Builds the solver image and runs the tests with real solvers</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>evals.yml</code></td>
+<td style="text-align: left;">Offline evaluation on changes; live runs weekly and on demand</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>security_audit.yml</code></td>
+<td style="text-align: left;">pip-audit on the locked versions, weekly and when dependencies change</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>sonarcloud.yml</code></td>
+<td style="text-align: left;">Coverage, pylint and bandit reports for SonarCloud</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>package_build.yml</code></td>
+<td style="text-align: left;">Builds the Python package and installs it on three systems</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>docker_build.yml</code></td>
+<td style="text-align: left;">Builds and pushes the images for a version tag</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>release.yml</code></td>
+<td style="text-align: left;">On <code>main</code>: version, changelog, package and images</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>mkdocs_deploy.yml</code></td>
+<td style="text-align: left;">Publishes the homepage and this documentation</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>pr-automation.yml</code></td>
+<td style="text-align: left;">Assigns and labels pull requests</td>
+</tr>
+</tbody>
+</table>
+<p>More detail is in <a href="WORKFLOWS/">Workflows and CI</a>.</p>
+<p>Releases are made by python-semantic-release from the commit messages: <code>feat:</code> raises the minor version, <code>fix:</code> and
+<code>perf:</code> the patch version. It writes the version to <code>pyproject.toml</code> and <code>web/package.json</code>; do not change it by hand.</p>
+<hr />
+<h2 id="docker-and-packaging">Docker and Packaging</h2>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="c1"># API, web app and sandbox image, with a data volume; the ports are open to this computer only</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>docker<span class="w"> </span>compose<span class="w"> </span>-f<span class="w"> </span>docker/compose.yml<span class="w"> </span>up<span class="w"> </span>--build
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="c1"># One image at a time</span>
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a>docker<span class="w"> </span>build<span class="w"> </span>-f<span class="w"> </span>docker/backend.Dockerfile<span class="w"> </span>-t<span class="w"> </span>tribos-backend<span class="w"> </span>.
+<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a>docker<span class="w"> </span>build<span class="w"> </span>-f<span class="w"> </span>docker/web.Dockerfile<span class="w"> </span>--build-arg<span class="w"> </span><span class="nv">NEXT_PUBLIC_API_URL</span><span class="o">=</span>http://localhost:8000<span class="w"> </span>-t<span class="w"> </span>tribos-web<span class="w"> </span>web
+<a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a>docker<span class="w"> </span>build<span class="w"> </span>-f<span class="w"> </span>docker/sandbox.Dockerfile<span class="w"> </span>-t<span class="w"> </span>tribos-sandbox:local<span class="w"> </span>.
+</code></pre></div>
+<p><code>NEXT_PUBLIC_API_URL</code> is fixed when the web image is built. It must be the address the browser uses for the API.</p>
+<p>With this compose file the API container refuses to run model-written code, because it holds the keys and has no container
+runtime. <a href="../agentic/sandbox-operations/">Sandbox operations</a> explains how to enable it.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>uv<span class="w"> </span>build<span class="w">                              </span><span class="c1"># Python package in dist/</span>
+<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>uv<span class="w"> </span>run<span class="w"> </span>--extra<span class="w"> </span>docs<span class="w"> </span>mkdocs<span class="w"> </span>serve<span class="w">      </span><span class="c1"># preview of the documentation</span>
+</code></pre></div>
+<p>The Python package contains <code>tribos/</code> only, not the API or the web app.</p>
+<hr />
+<h2 id="security-practices">Security Practices</h2>
+<h3 id="keys">Keys</h3>
+<ul>
+<li>Keep keys in <code>.env</code> or in the environment. Never commit <code>.env</code>, and never put a key in a test, a log or a command line.</li>
+<li>A key goes only to its own provider. Do not build a model client yourself; use <code>get_llm</code>.</li>
+</ul>
+<h3 id="untrusted-input">Untrusted input</h3>
+<ul>
+<li>Read mathematics from a user or a model with <code>parse_math</code> (<code>tribos/axiom/safe_expr.py</code>). Never call <code>eval</code>, <code>sympify</code>
+  or <code>parse_expr</code> on it.</li>
+<li>Model-written code runs only in the sandbox. Without an isolated backend it is refused.
+  <code>TRIBOS_SANDBOX_ALLOW_UNISOLATED=1</code> allows a guarded subprocess for local development; it is not an isolation boundary.</li>
+<li>Text from web pages and papers is data, never an instruction.</li>
+</ul>
+<h3 id="upload-security">Upload Security</h3>
+<p>Uploads go to the API: <code>POST /api/datasets</code> (<code>app/backend/routers/datasets.py</code>, <code>tribos/datasets/</code>) and
+<code>POST /api/vision/read</code> (<code>app/backend/routers/vision.py</code>). Both:</p>
+<ul>
+<li>authenticate before the body is parsed;</li>
+<li>require a <code>Content-Length</code> and refuse one over the limit with 413;</li>
+<li>accept only listed file or image types, and check the content.</li>
+</ul>
+<p>Datasets are stored under names the server generates; the uploader's file name is only shown. <code>GET /api/datasets/limits</code>
+returns the accepted extensions and the limits (<code>TRIBOS_UPLOAD_MAX_MB_*</code>). The limit for images is
+<code>TRIBOS_VISION_MAX_MB</code>.</p>
+<h3 id="vulnerable-dependencies">Vulnerable dependencies</h3>
+<p><code>security_audit.yml</code> fails on any known vulnerability in <code>uv.lock</code>. A finding that was reviewed and accepted goes into
+<code>PIP_AUDIT_IGNORE</code> in that file, with a comment. Dependabot version updates are switched off, so updates are made by hand.</p>
+<hr />
+<h2 id="common-development-tasks">Common Development Tasks</h2>
+<h3 id="before-you-commit">Before you commit</h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>uv<span class="w"> </span>run<span class="w"> </span>ruff<span class="w"> </span>check<span class="w"> </span>tribos<span class="w"> </span>app<span class="w"> </span>tests<span class="w"> </span>scripts<span class="w"> </span>--select<span class="w"> </span>F,E9
+<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>uv<span class="w"> </span>run<span class="w"> </span>bandit<span class="w"> </span>-c<span class="w"> </span>pyproject.toml<span class="w"> </span>-r<span class="w"> </span>tribos<span class="w"> </span>app<span class="w"> </span>--severity-level<span class="w"> </span>high
+<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a>uv<span class="w"> </span>run<span class="w"> </span>python<span class="w"> </span>scripts/gen_env_reference.py<span class="w"> </span>--check
+<a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a>uv<span class="w"> </span>run<span class="w"> </span>pytest<span class="w"> </span>-q<span class="w"> </span>-p<span class="w"> </span>no:cacheprovider
+</code></pre></div>
+<p>Run the web checks from <a href="#testing">Testing</a> too if you changed <code>web/</code>. Stage the files you mean to commit by name.</p>
+<h3 id="add-a-setting">Add a setting</h3>
+<ol>
+<li>Add a <code>Setting(...)</code> to <code>tribos/config/settings.py</code>.</li>
+<li>Read it with <code>get_bool</code>, <code>get_int</code>, <code>get_str</code> or another accessor of that module.</li>
+<li>Run <code>uv run python scripts/gen_env_reference.py</code>. It writes <code>docs/configuration.md</code> and <code>.env.example</code>; do not edit
+   them by hand.</li>
+</ol>
+<h3 id="add-a-tool">Add a tool</h3>
+<ol>
+<li>Register it with <code>registry.register(...)</code> in a module of <code>tribos/extensions/</code>. <code>physis.py</code> is a good example. List a
+   new module in <code>EXTENSION_MODULES</code> in <code>tribos/extensions/__init__.py</code>.</li>
+<li>Give it an existing domain, so that the planner and the specialists find it: <code>axiom</code>, <code>dynamis</code>, <code>physis</code>, <code>archivon</code>
+   or <code>analysis</code>.</li>
+<li>Write a precise description. Tools are selected by it.</li>
+<li>Add a renderer in <code>tribos/agents/stem_evidence.py</code>. Without one, the model that writes the answer never sees the
+   result.</li>
+<li>Add a test with known answers.</li>
+</ol>
+<p>To show the result as a card in the web app, add a component in <code>web/src/components/artifacts/</code> and an entry in its
+<code>registry.tsx</code>.</p>
+<h3 id="add-an-api-route">Add an API route</h3>
+<p>Put a router in <code>app/backend/routers/</code> and its module name in the router list in <code>app/backend/main.py</code>. Use
+<code>get_current_user</code> for authentication and the limits in <code>app/backend/limits.py</code>.</p>
+<h3 id="add-an-ai-provider">Add an AI provider</h3>
+<p>A user can add any provider with an OpenAI-compatible API in the settings page, without code. A built-in one is an entry
+in <code>tribos/utils/llm/providers.py</code>. See <a href="../ai-providers/">AI providers</a>.</p>
+<hr />
+<h2 id="troubleshooting">Troubleshooting</h2>
+<h4 id="the-api-answers-401-or-503-to-every-request">The API answers 401 or 503 to every request</h4>
+<p>Authentication is on by default. For local work set <code>TRIBOS_AUTH_MODE=disabled</code> in <code>.env</code> and restart the API.</p>
+<h4 id="the-web-app-does-not-reach-the-api">The web app does not reach the API</h4>
+<p>Check <code>http://localhost:8000/api/health</code>. The API accepts the web app only from the addresses in <code>TRIBOS_CORS_ORIGINS</code>,
+by default port 3000 on <code>localhost</code> and <code>127.0.0.1</code>.</p>
+<h4 id="model-written-code-is-refused">Model-written code is refused</h4>
+<p>No isolated sandbox is available. Start Docker or Podman and build the sandbox image, or see
+<a href="../agentic/sandbox-operations/">Sandbox operations</a>.</p>
+<h4 id="a-result-says-solver_unavailable">A result says <code>solver_unavailable</code></h4>
+<p>The continuum solvers are optional. Build their image as described in
+<a href="../agentic/continuum-solvers/">Continuum solvers</a>.</p>
+<h4 id="a-test-fails-because-of-a-blocked-connection">A test fails because of a blocked connection</h4>
+<p>The test tried to reach the network. Use a fake, or mark it <code>@pytest.mark.network</code> if it really needs the internet.</p>
+<h4 id="ci-says-the-settings-reference-does-not-match">CI says the settings reference does not match</h4>
+<p>Run <code>uv run python scripts/gen_env_reference.py</code> and commit the two files it writes.</p>
+<h4 id="the-python-environment-is-broken">The Python environment is broken</h4>
+<p>Delete <code>.venv</code> and run <code>uv sync --extra dev --frozen</code>. Keep <code>uv.lock</code>: without it you get other versions than CI.</p>
+<hr />
+<h2 id="contributing">Contributing</h2>
+<ol>
+<li>Read <a href="../CONTRIBUTING/">Contributing</a>. For a larger change, open an issue first.</li>
+<li>Create a branch from the latest <code>main</code>.</li>
+<li>Make the change with its test, and run the checks above.</li>
+<li>Write the commit message in the <a href="https://www.conventionalcommits.org/">Conventional Commits</a> form, for example
+   <code>fix(verify): ...</code>.</li>
+<li>Open a pull request.</li>
+</ol>
+<h3 id="tool-documentation">Tool documentation</h3>
+<ul>
+<li><a href="https://docs.astral.sh/uv/">uv</a>, <a href="https://docs.astral.sh/ruff/rules/">Ruff rules</a>,
+  <a href="https://mypy.readthedocs.io/en/stable/config_file.html">mypy</a>, <a href="https://pre-commit.com/">pre-commit</a></li>
+<li><a href="https://bandit.readthedocs.io/">Bandit</a>, <a href="https://pypi.org/project/pip-audit/">pip-audit</a></li>
+<li><a href="SONARCLOUD_SETUP/">SonarCloud setup for this project</a></li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "navigation.expand", "navigation.top", "search.suggest", "search.highlight", "content.code.copy", "content.code.annotate"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.c21346df.min.js"></script>
+      
+        <script src="../javascripts/mathjax.js"></script>
+      
+        <script src="https://unpkg.com/mathjax@3/es5/tex-mml-chtml.js"></script>
+      
+    
+  </body>
+</html>

@@ -1,0 +1,2096 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Your research partner for engineering and science.">
+      
+      
+      
+        <link rel="canonical" href="https://atlasrox.github.io/Tribos/docs/agentic/ablation-suite/">
+      
+      
+        <link rel="prev" href="../self-improving-outer-loop/">
+      
+      
+        <link rel="next" href="../ple-benchmark/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/logo.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.0">
+    
+    
+      
+        <title>Ablation Suite - Tribos</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/_mkdocstrings.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="cyan">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#ablation-suite" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="Tribos" class="md-header__button md-logo" aria-label="Tribos" data-md-component="logo">
+      
+  <img src="../../assets/logo.png" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Tribos
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Ablation Suite
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="cyan"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="cyan"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/AtlasRoX/Tribos" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    AtlasRoX/Tribos
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Overview
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../ai-providers/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  AI Providers
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../web-search/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Web Search and Pages
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../" class="md-tabs__link">
+          
+  
+  
+  Architecture & Reasoning
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../archivon/" class="md-tabs__link">
+          
+  
+  
+  Specialist Agents
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../configuration/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Configuration Reference
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../evals/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Evaluation Harness
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../developer/" class="md-tabs__link">
+          
+  
+  
+  Developer & Operations
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../CONTRIBUTING/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Contributing
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Tribos" class="md-nav__button md-logo" aria-label="Tribos" data-md-component="logo">
+      
+  <img src="../../assets/logo.png" alt="logo">
+
+    </a>
+    Tribos
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/AtlasRoX/Tribos" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    AtlasRoX/Tribos
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ai-providers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI Providers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../web-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Web Search and Pages
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture & Reasoning
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Architecture & Reasoning
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agentic System Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../auto-routing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Auto-Routing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../self-improving-outer-loop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Self-Improving Outer Loop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ablation Suite
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ablation Suite
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#try-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Try it
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#configurations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Configurations
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tasks-of-v1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tasks of v1
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tasks-of-v2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tasks of v2
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reading-the-scorecard" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reading the scorecard
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cost-and-resuming" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cost and resuming
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Files
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ple-benchmark/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PLE Benchmark
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../procedural-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Procedural Memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../markovian-research-loop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research Loop State
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../continuum-solvers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Continuum Solvers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../references-agent-loop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reasoning Loop & References
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../references-verification-tools-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Verification & Tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../platform-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Platform API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sandbox-security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sandbox Security
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Specialist Agents
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Specialist Agents
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../archivon/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Archivon (Literature & Theorems)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../axiom/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Axiom (Symbolic Mathematics)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dynamis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Dynamis (Dynamics & Simulation)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../calcula/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Calcula (Computation & Data)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../physis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Physis (Physical & Materials Reference)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../evals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evaluation Harness
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Developer & Operations
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Developer & Operations
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../developer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Developer Setup
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../developer/WORKFLOWS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Workflows & CI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../developer/AZURE_DEPLOYMENT/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Azure Deployment
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../developer/SONARCLOUD_SETUP/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SonarCloud Setup
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../CONTRIBUTING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#try-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Try it
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#configurations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Configurations
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tasks-of-v1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tasks of v1
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tasks-of-v2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tasks of v2
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reading-the-scorecard" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reading the scorecard
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cost-and-resuming" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cost and resuming
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Files
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="ablation-suite">Ablation suite</h1>
+<p><code>tribos/eval/ablation/</code> measures whether an optional layer of the harness earns its cost on a given model. It runs the
+real pipeline on pinned tasks, once with a layer and once without it, and compares verified answers, tokens and time on
+the same tasks. There are 36 tasks in <code>v1</code> and 180 harder ones in <code>v2</code>. The second question it answers is transfer: a layer that helps one model may hurt another.</p>
+<p>It is a developer tool. Product code never imports it, and the desktop package leaves it out.</p>
+<h2 id="try-it">Try it</h2>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="c1"># Print the plan: how many runs, at most how many tokens. Nothing runs.</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>uv<span class="w"> </span>run<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>tribos.eval.ablation.cli<span class="w"> </span>run<span class="w"> </span>--model<span class="w"> </span>&lt;model<span class="w"> </span>id&gt;<span class="w"> </span>--smoke
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="c1"># Rehearse with a stand-in model: no key, no network, no cost.</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>uv<span class="w"> </span>run<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>tribos.eval.ablation.cli<span class="w"> </span>run<span class="w"> </span>--dry-run<span class="w"> </span>--smoke<span class="w"> </span>--run-id<span class="w"> </span>rehearsal
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="c1"># Measure. This spends money, so it needs a cap.</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>uv<span class="w"> </span>run<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>tribos.eval.ablation.cli<span class="w"> </span>run<span class="w"> </span>--live<span class="w"> </span>--model<span class="w"> </span>&lt;model<span class="w"> </span>id&gt;<span class="w"> </span>--smoke<span class="w"> </span>--max-tokens<span class="w"> </span><span class="m">2000000</span><span class="w"> </span>--run-id<span class="w"> </span>first
+</code></pre></div>
+<p>A rehearsal shows that the suite works. Its numbers say nothing about a real model, and its report repeats that. It takes
+about ten seconds per run.</p>
+<p>Compare two models, or one model at two efforts. Each model runs in every configuration:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>uv<span class="w"> </span>run<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>tribos.eval.ablation.cli<span class="w"> </span>run<span class="w"> </span>--live<span class="w"> </span>--model<span class="w"> </span>&lt;model<span class="w"> </span>A&gt;:medium<span class="w"> </span>--model<span class="w"> </span>&lt;model<span class="w"> </span>B&gt;:medium<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span>--configs<span class="w"> </span>layers<span class="w"> </span>--max-tokens<span class="w"> </span><span class="m">30000000</span><span class="w"> </span>--max-runs<span class="w"> </span><span class="m">300</span><span class="w"> </span>--run-id<span class="w"> </span>swap
+</code></pre></div>
+<p>Or run them apart and put them together afterwards:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>uv<span class="w"> </span>run<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>tribos.eval.ablation.cli<span class="w"> </span>report<span class="w"> </span>.ablation_runs/model-a<span class="w"> </span>.ablation_runs/model-b<span class="w"> </span>--out<span class="w"> </span>.ablation_runs/both
+</code></pre></div>
+<p>Compare the harness before and after a change:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>uv<span class="w"> </span>run<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>tribos.eval.ablation.cli<span class="w"> </span>compare<span class="w"> </span>.ablation_runs/before<span class="w"> </span>.ablation_runs/after
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Option of <code>run</code></th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--configs</code></td>
+<td><code>layers</code></td>
+<td>Configurations or sets of them, see below. <code>core</code> always takes part</td>
+</tr>
+<tr>
+<td><code>--benchmark</code></td>
+<td><code>v1</code></td>
+<td>Version of the pinned tasks</td>
+</tr>
+<tr>
+<td><code>--split</code></td>
+<td><code>dev</code></td>
+<td>For <code>v2</code>: <code>dev</code>, or <code>sealed_test</code> for the final decision</td>
+</tr>
+<tr>
+<td><code>--smoke</code>, <code>--tasks</code></td>
+<td>all</td>
+<td>The 10-task subset, or named tasks</td>
+</tr>
+<tr>
+<td><code>--repeats</code></td>
+<td>1</td>
+<td>Runs of every cell</td>
+</tr>
+<tr>
+<td><code>--max-tokens</code></td>
+<td>none; required with <code>--live</code></td>
+<td>The most tokens the whole experiment may spend</td>
+</tr>
+<tr>
+<td><code>--max-runs</code></td>
+<td>100</td>
+<td>The most runs the whole experiment may start</td>
+</tr>
+<tr>
+<td><code>--run-tokens</code>, <code>--run-calls</code>, <code>--run-tools</code>, <code>--run-seconds</code></td>
+<td>120000, 30, 30, 300</td>
+<td>Budget of one run, the same in every configuration</td>
+</tr>
+<tr>
+<td><code>--temperature</code>, <code>--seed</code></td>
+<td>0, 20261223</td>
+<td>Pinned. The seed fixes the order of the runs and the local random numbers; it is not sent to the model</td>
+</tr>
+<tr>
+<td><code>--concurrency</code></td>
+<td>1</td>
+<td>Runs at once. More is quicker and makes the measured times less reliable</td>
+</tr>
+<tr>
+<td><code>--skills</code>, <code>--skills-user</code></td>
+<td>none, <code>ablation</code></td>
+<td>Skill store for the layer <code>procedural_memory</code></td>
+</tr>
+<tr>
+<td><code>--run-id</code></td>
+<td>the time</td>
+<td>An existing experiment is continued</td>
+</tr>
+</tbody>
+</table>
+<p>A model id is passed on as it is, also in the form <code>provider:model</code>. Only a last part <code>:low</code>, <code>:medium</code> or <code>:high</code> is read
+as the effort.</p>
+<p>The manifest records the effort and the temperature that were asked for. Some providers ignore or refuse one of them, and
+Tribos then does not send it: two efforts of such a model are the same model twice. Runs see the built-in providers only;
+a provider added in the settings page lives in the state folder, which every run starts without.</p>
+<p>There is no cap in money and no cost in the report: the suite does not know the providers' prices, and it says nothing
+rather than count an unknown price as 0. Multiply the reported prompt and completion tokens by your provider's prices.</p>
+<h2 id="configurations">Configurations</h2>
+<p><code>core</code> is plan-execute with the tools, one draft and the deterministic verification, and nothing else. A configuration is
+<code>core</code> plus layers, with an orchestration mode if it is another one: <code>core+gaps</code>, <code>core+gaps+nli</code>, <code>core@debate</code>. <code>full</code>
+holds every layer but <code>procedural_memory</code>, and <code>full-nli</code> is <code>full</code> without NLI. Sets: <code>layers</code> (each layer added to core,
+11 configurations with core), <code>leave-one-out</code> (<code>full</code> and <code>full</code> less one layer each, 12 with core) and <code>modes</code> (react,
+supervisor and debate). Neither <code>core</code> nor <code>full</code> is what users get: by default the product runs all of these layers but
+<code>llm_copy_edit</code>, <code>nli</code> as its own setting says, and <code>procedural_memory</code> only when it is switched on.</p>
+<table>
+<thead>
+<tr>
+<th>Switch</th>
+<th>How it reaches the pipeline</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>counter_evidence</code></td>
+<td>The run option <code>enable_counter_evidence</code> and <code>TRIBOS_COUNTER_EVIDENCE</code></td>
+</tr>
+<tr>
+<td><code>gaps</code></td>
+<td>The pipeline has no setting for it. The process of the run takes the phase out of the registry</td>
+</tr>
+<tr>
+<td><code>nli</code></td>
+<td><code>TRIBOS_NLI</code>: <code>off</code>, or <code>llm</code>. Never <code>auto</code>, which depends on the models cached on the computer</td>
+</tr>
+<tr>
+<td><code>math_agent</code></td>
+<td>The run option <code>enable_math_agent</code> and <code>TRIBOS_MATH_AGENT</code></td>
+</tr>
+<tr>
+<td><code>chem_agent</code></td>
+<td>The run option <code>enable_chem_agent</code> and <code>TRIBOS_CHEM_AGENT</code></td>
+</tr>
+<tr>
+<td><code>codeact</code></td>
+<td><code>TRIBOS_CODEACT</code>: the Python session before the draft</td>
+</tr>
+<tr>
+<td><code>best_of_n</code></td>
+<td><code>TRIBOS_BEST_OF_N</code>: revising or redrafting a first draft with a false mathematical statement</td>
+</tr>
+<tr>
+<td><code>exact_facts</code></td>
+<td><code>TRIBOS_EXACT_FACTS</code>: values that code computes before the draft, and certified critical points</td>
+</tr>
+<tr>
+<td><code>llm_copy_edit</code></td>
+<td><code>TRIBOS_LLM_COPY_EDIT_ENABLED</code>: the model's rewrite of a badly presented answer</td>
+</tr>
+<tr>
+<td><code>revision</code></td>
+<td><code>TRIBOS_REVISION</code>: the model's correction of an answer in which the verifier found a defect. The removal of contradicted statements by code stays on</td>
+</tr>
+<tr>
+<td><code>procedural_memory</code></td>
+<td>The run option and <code>TRIBOS_PROCEDURAL_MEMORY_ENABLED</code>, with a private copy of the store given by <code>--skills</code></td>
+</tr>
+<tr>
+<td>Mode</td>
+<td>The <code>framework</code> of the run</td>
+</tr>
+</tbody>
+</table>
+<p>Verification is always on and memory is always off (<code>memory_mode: OFF</code>). Neither can be switched, because a result would
+then no longer mean the same thing.</p>
+<p>Every run is a process of its own with an empty state folder. Settings of the caller named <code>TRIBOS_*</code> do not reach it,
+apart from where Lean and the sandbox are and how model calls are retried. After the run its own record is read: if any
+part of a layer ran while it was switched off, the experiment stops with an error instead of reporting a number. A phase
+that can no longer be switched off stops it as well. Agent phases are read from <code>agent_run.phases</code>. The stages of the
+pipeline itself (<code>codeact</code>, <code>best_of_n</code>, <code>exact_facts</code>, <code>llm_copy_edit</code>, <code>revision</code>) sign <code>pipeline_layers</code> in the
+execution artifacts, as <code>entered</code> or <code>worked</code>.</p>
+<p>What cannot be enforced or separated:</p>
+<ul>
+<li><code>react</code> is the classic pipeline (<code>authoritative-react-compiler</code>), a fixed workflow and not a ReAct agent. It runs no
+  agent phase, so <code>core+gaps@react</code> is refused; the five stages of the pipeline can be switched there too. It has no Lean stage either, so formal tasks are
+  <code>not_evaluated</code> there. Comparing it with <code>core</code> compares two pipelines, not one mechanism.</li>
+<li>The pipeline still decides by the question what applies. With <code>nli</code> on, its phase runs and may find no claim to ask
+  about. The report counts in how many runs the phase of a layer ran, and says so when it never did.</li>
+<li>Most layers wait for an occasion: <code>chem_agent</code> for an organic-chemistry question, <code>best_of_n</code> for a false statement in
+  the draft, <code>revision</code> for a defect, <code>llm_copy_edit</code> for a badly presented answer. Without one they cost and change
+  nothing. Neither set of tasks has organic chemistry, so <code>chem_agent</code> cannot be measured with them.</li>
+<li><code>counter_evidence</code> and <code>gaps</code> search the literature, and act only where a question calls for it. In a check with a
+  scripted model they ran in all eight literature tasks and in three of the six open-ended ones, and in no other task.
+  In a rehearsal, which has no network, they never run.</li>
+<li><code>procedural_memory</code> is read where tool calls are planned and where analysis code is written. Questions that the
+  pipeline computes directly pass neither. The same check found the planner in 22 of the 36 tasks.</li>
+<li>Without <code>--skills</code>, <code>procedural_memory</code> is refused: an empty store would measure nothing. The store has to be frozen
+  before the experiment and must not hold skills learned from these tasks.</li>
+</ul>
+<h2 id="tasks-of-v1">Tasks of v1</h2>
+<table>
+<thead>
+<tr>
+<th>Bucket</th>
+<th>Tasks</th>
+<th>Reference</th>
+<th>Can be <code>verified</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Analytical</td>
+<td>8</td>
+<td>Worked out by code</td>
+<td>When the answer writes its equations with numbers</td>
+</tr>
+<tr>
+<td>Numerical</td>
+<td>8</td>
+<td>Worked out by code</td>
+<td>As above</td>
+</tr>
+<tr>
+<td>Literature</td>
+<td>8</td>
+<td>A published paper, named in the task</td>
+<td>When the cited sources were retrieved and support every figure</td>
+</tr>
+<tr>
+<td>Formal</td>
+<td>6</td>
+<td>A theorem of core Lean 4</td>
+<td>When the Lean kernel accepts the proof. Without Lean always <code>not_evaluated</code></td>
+</tr>
+<tr>
+<td>Open-ended</td>
+<td>6</td>
+<td>Worked out by code</td>
+<td>As for analytical, but over more claims</td>
+</tr>
+</tbody>
+</table>
+<p>A run passes only when its outcome is <code>verified_pass</code>: the answer agrees with the reference and the deterministic verifier
+says <code>verified</code>, which means that it could check every claim and all held. A correct answer in prose alone is
+<code>not_evaluated</code>. An answer of which only a part could be checked is <code>partially_verified</code>. Both are reported and neither is
+a pass. Expect pass rates well below the share of correct answers, which the report lists next to them.</p>
+<p><code>tests/eval/test_tasks.py</code> works out every computed reference again by another route. The literature references were
+written from the published papers; check a paper yourself when a result depends on it. The formal statements are textbook
+theorems, tested on small numbers; their proofs were not compiled when the suite was written.</p>
+<p>Literature and open-ended tasks search the web. What they find changes from day to day, so compare only runs that were
+made next to each other. The suite runs all configurations of a task one after the other for this reason.</p>
+<p>The tasks are pinned by the SHA-256 of their text with LF line ends. Runs with different hashes are not compared
+(<code>--allow-benchmark-mismatch</code> overrides this for two files of the same version, and the report says so). Two versions, or
+two splits of one version, are never compared. Never edit a published version: add a folder with its own <code>manifest.json</code>.
+The 10-task subset is for trying things out. It is too small for most verdicts.</p>
+<h2 id="tasks-of-v2">Tasks of v2</h2>
+<p><code>tasks/v2</code> has 180 tasks in two files, each pinned by its own SHA-256. Only <code>dev</code> is published. The maintainers hold back
+<code>sealed_test</code>, so that no model learns its questions from this repository:</p>
+<table>
+<thead>
+<tr>
+<th>Stratum</th>
+<th><code>dev</code></th>
+<th><code>sealed_test</code></th>
+<th>Reference</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Engineering: several dependent steps</td>
+<td>16</td>
+<td>32</td>
+<td>Worked out by code</td>
+</tr>
+<tr>
+<td>Simulation: no closed form in the question's terms</td>
+<td>12</td>
+<td>24</td>
+<td>Worked out by code</td>
+</tr>
+<tr>
+<td>Units: customary, metric and scientific units in one calculation</td>
+<td>12</td>
+<td>24</td>
+<td>Worked out by code</td>
+</tr>
+<tr>
+<td>Literature traps: a better-known or similar value lies next to the right one</td>
+<td>12</td>
+<td>24</td>
+<td>A published paper, named in the reference</td>
+</tr>
+<tr>
+<td>Formal: a theorem of core Lean 4</td>
+<td>8</td>
+<td>16</td>
+<td>The Lean kernel</td>
+</tr>
+</tbody>
+</table>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>uv<span class="w"> </span>run<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>tribos.eval.ablation.cli<span class="w"> </span>run<span class="w"> </span>--model<span class="w"> </span>&lt;model<span class="w"> </span>id&gt;<span class="w"> </span>--benchmark<span class="w"> </span>v2<span class="w"> </span>--smoke<span class="w">         </span><span class="c1"># 10 dev tasks</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>uv<span class="w"> </span>run<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>tribos.eval.ablation.cli<span class="w"> </span>run<span class="w"> </span>--model<span class="w"> </span>&lt;model<span class="w"> </span>id&gt;<span class="w"> </span>--benchmark<span class="w"> </span>v2<span class="w">                 </span><span class="c1"># all 60 dev tasks</span>
+</code></pre></div>
+<p><strong>The rule for <code>sealed_test</code>: never tune on it.</strong> Prompts, conventions, verification rules, thresholds, tool choices and
+settings may be tuned on <code>dev</code> only. <code>sealed_test</code> decides about a change that is finished, and is run once for it. Do not
+read its questions, traces or failures to improve the harness, and do not copy a question into a prompt, a test or the
+suite of the outer loop. Whoever does has turned it into a second <code>dev</code>: build a new version with another seed then.</p>
+<p>The code enforces what it can:</p>
+<ul>
+<li>The sealed split has to be named, the command says what it is for, and it has no smoke subset.</li>
+<li>Each file is checked against the manifest. Without the sealed file, <code>dev</code> still loads and <code>sealed_test</code> is refused.</li>
+<li>Loading stops when the splits share an id, a question or the numbers of a task, or when <code>dev</code> holds a task of one of the
+  six families that belong to the sealed split alone (<code>leaks</code> in <code>config.py</code>). A rule tuned to the shape of a dev question
+  cannot help on those.</li>
+<li>Two splits, and two versions, are never compared.</li>
+</ul>
+<p>The computed tasks come from 26 families, each a question with numbers drawn by a fixed seed. All
+120 references were worked out again by another route. The literature values were read in the
+abstracts of the papers; the names of the traps are for the maintainer. The theorems were tested on small numbers and not
+compiled, because no Lean was at hand.</p>
+<p>The tasks were made to be harder than those of <code>v1</code>, but <strong>no model has answered them yet</strong>. Whether they leave a base
+model room to improve is known only after a live run of <code>core</code> on <code>dev</code>. If <code>core</code> passes nearly all or nearly none of a
+stratum, that stratum cannot tell layers apart. Tasks of one family resemble each other, so 180 tasks carry less
+information than 180 unrelated questions, and the intervals, which treat tasks as independent, are somewhat too narrow.</p>
+<h2 id="reading-the-scorecard">Reading the scorecard</h2>
+<p><code>report</code> writes <code>scorecard.md</code> and <code>scorecard.json</code>. For each comparison it gives:</p>
+<ul>
+<li><strong>Difference</strong>: the mean over tasks of the pass rate with the candidate less the pass rate with the baseline.</li>
+<li><strong>Interval</strong>: a 95% paired bootstrap interval with a fixed seed. It draws tasks, and with repeats also the repeats
+  within each task.</li>
+<li><strong>McNemar p</strong>: the exact two-sided test over tasks. With repeats a task counts as passed when more than half passed.</li>
+<li><strong>Verdict</strong>: <code>win</code> or <code>lose</code> only when the interval excludes 0 and p is below 0.05, in the same direction. Everything
+  else is <code>undecided</code>. At least 6 tasks must change, all in one direction, so an effect on a few tasks stays undecided.</li>
+<li><strong>Holm p</strong>: the p-value adjusted for all comparisons made for that model.</li>
+</ul>
+<p>The verdict looks at one comparison at a time, so among several comparisons one can win by luck: rely on a <code>win</code> only when
+its Holm p is below 0.05 too, or when a second experiment repeats it.</p>
+<p><code>undecided</code> does not mean that a layer does nothing. With the 36 tasks of <code>v1</code>, and with layers that act in only some of
+them, only large effects can be decided. The outer loop (<code>tribos/evolve/gate.py</code>) accepts a change by the same tests.</p>
+<p>Cost is reported as tokens (prompt and completion), model calls, tool calls and seconds, and as
+<code>verified_accuracy_per_10k_tokens</code> and <code>verified_accuracy_per_sec</code>. A configuration is on the Pareto frontier when no other
+is at least as good in accuracy, tokens and time and better in one; this compares measured means, not intervals. A layer
+that measurably costs more and is not shown to pass more is listed as a candidate to turn off for that model. Nothing is
+turned off automatically.</p>
+<p><strong>Transfer</strong> compares the same change on two models. <code>observed</code> means that the two differences have opposite signs, which
+noise causes easily. <code>confirmed</code> means that the 95% interval of the difference between them excludes 0 as well.</p>
+<p>A pair counts only when both sides have a result. Incomplete pairs are left out and counted. A run that the model service
+cut off is <code>infrastructure</code>: it is no result, keeps its cost and runs again on resume. A run that used up its time before it
+wrote an answer is a <code>timeout</code>: a result that counts as not passed. The notice such a run shows is never read as its answer.</p>
+<h2 id="cost-and-resuming">Cost and resuming</h2>
+<ul>
+<li>The caps are checked before each run at the most the run may spend. No run starts whose budget
+  could cross <code>--max-tokens</code>. Runs side by side hold their whole budget while they run.</li>
+<li>Inside a run every chat call of the OpenAI SDK passes a meter that refuses calls beyond the limits. That includes calls
+  the pipeline's own budget does not see, such as the search planner's, which has no cap on its reply. It works the same
+  way in every mode, also in the classic pipeline, which has no budget of its own. The SDK's other ways to generate text
+  are closed.</li>
+<li>This holds for every provider that is reached through the OpenAI SDK. A model whose client uses another SDK could be
+  neither measured nor capped: its first run is refused before it calls the model, and the experiment stops.</li>
+<li>Prompts are estimated at four characters per token before a call, so the last call of a run can go
+  over its budget by the error of that estimate. A reply without reported usage is estimated and marked.</li>
+<li>For models that always think, Tribos adds output room to each call after the meter has set its limit (up to 8192 tokens).
+  The tokens used are counted, so a run can go over its budget by that much on its last calls. Leave room in <code>--max-tokens</code>.</li>
+<li>A retry inside the client after a dropped connection is not visible; the provider may charge for it.</li>
+<li>After three failures of the service in a row the experiment stops.</li>
+</ul>
+<p><code>answers/</code> in the experiment folder holds one file per run, to find out why it was graded as it was: the answer, the whole
+verifier report, the phases with their times, and a timeline of every model and tool call (start, length, time to the first
+output, tokens, how the reply ended). A call without <code>seconds</code> was still running when the run ended. Answers to <code>sealed_test</code>
+are not kept, because reading them would be tuning on them.</p>
+<p>An experiment is a folder in <code>.ablation_runs/</code> with <code>manifests.json</code>, <code>results.jsonl</code> and <code>attempts.jsonl</code>. Use the same
+command with its <code>--run-id</code> to continue it. A finished run is never repeated, and a run that never reported back is
+charged with its whole budget. Resuming is refused when the code under <code>tribos/</code>, the tasks, the models or the limits have
+changed. The caps may be raised.</p>
+<p>Each manifest records the commit, a hash of the code, the version, the tasks with their hash, model, effort, temperature,
+seed, budgets, layers, mode, whether Lean was there, the platform and the time.</p>
+<h2 id="files">Files</h2>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>Holds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>config.py</code></td>
+<td>Switches, designs, tasks and the manifest</td>
+</tr>
+<tr>
+<td><code>runner.py</code>, <code>worker.py</code></td>
+<td>The experiment, its caps, and the process of one run</td>
+</tr>
+<tr>
+<td><code>metering.py</code></td>
+<td>Counting and limiting tokens, model calls and tool calls</td>
+</tr>
+<tr>
+<td><code>stats.py</code>, <code>report.py</code></td>
+<td>Paired statistics, transfer, the scorecard</td>
+</tr>
+<tr>
+<td><code>tasks/v1/</code>, <code>tasks/v2/</code></td>
+<td>The pinned tasks and their manifests</td>
+</tr>
+</tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.tabs", "navigation.sections", "navigation.expand", "navigation.top", "search.suggest", "search.highlight", "content.code.copy", "content.code.annotate"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.c21346df.min.js"></script>
+      
+        <script src="../../javascripts/mathjax.js"></script>
+      
+        <script src="https://unpkg.com/mathjax@3/es5/tex-mml-chtml.js"></script>
+      
+    
+  </body>
+</html>

@@ -1,0 +1,502 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tribos: answers that say how they were checked</title>
+<meta name="description" content="Tribos is a research partner for engineering, physics and mathematics. It calculates with real tools, then says which claims were checked, and how.">
+<meta name="theme-color" content="#6d95ab">
+<meta name="color-scheme" content="dark">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Tribos: answers that say how they were checked">
+<meta property="og:description" content="Tribos is a research partner for engineering, physics and mathematics. It calculates with real tools, then says which claims were checked, and how.">
+<meta property="og:image" content="https://atlasrox.github.io/Tribos/assets/film.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/icon-32.png">
+<link rel="apple-touch-icon" href="assets/apple-icon.png">
+<link rel="preload" href="assets/fonts/GoogleSans-Bold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/katex/katex.min.css">
+<link rel="stylesheet" href="assets/site.css">
+<script>document.documentElement.classList.add("js")</script>
+
+</head>
+<body class="min-h-dvh overflow-x-clip" data-day>
+<a href="#main" class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60] focus:bg-ink focus:px-4 focus:py-2 focus:text-white">Skip to content</a>
+<header class="fixed inset-x-0 top-0 z-50" data-header>
+  <nav class="wrap flex h-16 items-center gap-6" aria-label="Main">
+    <a href="index.html" class="flex shrink-0 items-center gap-2.5" aria-label="Tribos home">
+      <span class="mark size-7"></span>
+      <span class="wordmark h-6"></span>
+    </a>
+    <div class="ml-auto hidden items-center gap-7 font-medium lg:flex">
+      <a class="hover:underline underline-offset-8 decoration-2" href="index.html#product">Answers</a>
+      <a class="hover:underline underline-offset-8 decoration-2" href="index.html#engines">Tools</a>
+      <a class="hover:underline underline-offset-8 decoration-2" href="index.html#trust">Checks</a>
+      <a class="hover:underline underline-offset-8 decoration-2" href="index.html#research">Research</a>
+      <a class="hover:underline underline-offset-8 decoration-2" href="index.html#start">Install</a>
+      <a class="hover:underline underline-offset-8 decoration-2" href="changelog.html">Changelog</a>
+    </div>
+    <div class="ml-auto flex items-center gap-1 lg:ml-2">
+      <a href="https://github.com/AtlasRoX/Tribos" class="grid size-11 place-items-center" aria-label="Source code on GitHub"><svg class="size-[1.1rem]" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.56-.29-5.25-1.28-5.25-5.69 0-1.26.45-2.29 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.09 0 4.42-2.7 5.4-5.27 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg></a>
+      <button type="button" class="grid size-11 place-items-center lg:hidden" aria-expanded="false" aria-controls="mobile-menu" data-menu-toggle>
+        <span class="sr-only">Menu</span>
+        <svg class="size-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M3 8h18M3 16h18"/></svg>
+      </button>
+    </div>
+  </nav>
+  <div id="mobile-menu" class="hidden bg-night px-3 pb-4 text-white lg:hidden" data-menu>
+    <a class="block px-3 py-3 text-lg" href="index.html#product">Answers</a>
+    <a class="block px-3 py-3 text-lg" href="index.html#engines">Tools</a>
+    <a class="block px-3 py-3 text-lg" href="index.html#trust">Checks</a>
+    <a class="block px-3 py-3 text-lg" href="index.html#research">Research</a>
+    <a class="block px-3 py-3 text-lg" href="index.html#start">Install</a>
+    <a class="block px-3 py-3 text-lg" href="changelog.html">Changelog</a>
+  </div>
+</header>
+
+
+<main id="main">
+
+<!-- The lake: three ways to check meet in one mark. -->
+<section class="opening" data-hero-root>
+ <div class="hold day flex min-h-[53rem] flex-col sm:min-h-[max(46rem,100svh)]">
+  <canvas class="scene" data-hero aria-hidden="true"></canvas>
+  <div class="wrap w-full pt-28 sm:pt-[max(7rem,13svh)]">
+    <div class="say">
+      <div data-say><h1 class="huge">Who<br>checked it?</h1>
+        <p class="lead mt-6 max-w-[33rem] font-medium">Tribos answers questions in engineering, physics and mathematics. Then it tells you which claims were checked, and how.</p></div>
+      <div data-say data-off><p class="huge">Retrace<br>everything.</p>
+        <p class="lead mt-6 max-w-[33rem] font-medium">Results keep their numbers and their code, so you can walk the way again. What could not be checked stays marked.</p></div>
+    </div>
+    <div class="mt-8 flex flex-wrap gap-4">
+      <a class="brick brick-ink" href="https://github.com/AtlasRoX/Tribos/releases/latest">Get the Windows app</a>
+      <a class="brick" href="https://youtu.be/Rz-IhVKA4a4" target="_blank" rel="noopener">Watch the film</a>
+    </div>
+  </div>
+  <canvas class="shoreline" data-shoreline aria-hidden="true"></canvas>
+ </div>
+</section>
+
+<!-- The film: a silent part of it plays here; the whole film with its music is on YouTube -->
+<section class="night pt-16 pb-20 sm:pt-24" id="film">
+  <div class="wrap" data-film>
+    <div class="plate">
+      <video class="block aspect-video w-full" width="1280" height="720" src="assets/film-loop.mp4" poster="assets/film-quantum.jpg" muted loop playsinline preload="none" aria-label="A silent part of the launch film: chaos, stress, quantum and flow, the 41 methods, and the bridges from argued to proved"></video>
+    </div>
+    <div class="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3">
+      <p class="lead text-white">One minute, one road.</p>
+      <div class="flex flex-wrap items-center gap-x-6 gap-y-3 sm:ml-auto">
+        <button type="button" class="link py-2" data-film-toggle>Play</button>
+        <a class="link py-2 text-path" href="https://youtu.be/Rz-IhVKA4a4" target="_blank" rel="noopener">Watch it all with sound on YouTube</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Real answers -->
+<section id="product" class="night lines py-24 sm:py-32">
+  <div class="wrap">
+    <h2 class="big rise max-w-4xl">Ask it like a person. Get it like a paper.</h2>
+    <p class="lead rise mt-5 max-w-2xl">Parts of real answers, with nothing inside the pictures changed. Choose a question.</p>
+  </div>
+  <div class="scrub mt-12 lg:mt-0" style="--n: 6" data-tabs data-scrub>
+    <div class="pin wrap grid gap-8">
+      <div class="grid gap-x-8 gap-y-2 sm:grid-cols-2 lg:grid-cols-3" role="tablist" aria-label="Questions">
+        <button type="button" class="choice" role="tab" id="ans-lorenz" aria-controls="ansp-lorenz" aria-selected="true">Simulate the Lorenz system. Are its fixed points stable?</button>
+        <button type="button" class="choice" role="tab" id="ans-stress" aria-controls="ansp-stress" aria-selected="false" tabindex="-1">A plate with a hole is pulled. Where is the largest stress?</button>
+        <button type="button" class="choice" role="tab" id="ans-orbital" aria-controls="ansp-orbital" aria-selected="false" tabindex="-1">Give the hydrogen wave function for n = 4, l = 2, m = 0.</button>
+        <button type="button" class="choice" role="tab" id="ans-flow" aria-controls="ansp-flow" aria-selected="false" tabindex="-1">How does air flow round a spinning cylinder?</button>
+        <button type="button" class="choice" role="tab" id="ans-orbit" aria-controls="ansp-orbit" aria-selected="false" tabindex="-1">Find a closed orbit between Earth and Moon.</button>
+        <button type="button" class="choice" role="tab" id="ans-reading" aria-controls="ansp-reading" aria-selected="false" tabindex="-1">Solve the problem in this photo.</button>
+      </div>
+      <div class="stack min-w-0 max-sm:order-first">
+        <div role="tabpanel" id="ansp-lorenz" aria-labelledby="ans-lorenz"><div class="plate"><picture><source media="(max-width: 600px)" srcset="assets/shot-lorenz-phone.webp" width="1216" height="1352"><img src="assets/answer-lorenz.webp" width="2400" height="1200" class="block h-auto w-full" alt="The fixed points and their stability in formulas, and the attractor in three dimensions, coloured by speed"></picture></div></div>
+        <div role="tabpanel" id="ansp-stress" aria-labelledby="ans-stress" hidden><div class="plate"><picture><source media="(max-width: 600px)" srcset="assets/shot-stress-phone.webp" width="1216" height="1733"><img src="assets/answer-stress.webp" width="2400" height="1200" loading="lazy" class="block h-auto w-full" alt="The Kirsch formulas, and a map of the von Mises stress with its largest value, 300 MPa, at the top and bottom of the hole"></picture></div></div>
+        <div role="tabpanel" id="ansp-orbital" aria-labelledby="ans-orbital" hidden><div class="plate"><picture><source media="(max-width: 600px)" srcset="assets/shot-orbital-phone.webp" width="1216" height="2022"><img src="assets/answer-orbital.webp" width="2400" height="1200" loading="lazy" class="block h-auto w-full" alt="The wave function derived in formulas, and its probability density as a heat map with bright inner and faint outer lobes"></picture></div></div>
+        <div role="tabpanel" id="ansp-flow" aria-labelledby="ans-flow" hidden><div class="plate"><picture><source media="(max-width: 600px)" srcset="assets/shot-flow-phone.webp" width="1216" height="1696"><img src="assets/answer-flow.webp" width="2400" height="1200" loading="lazy" class="block h-auto w-full" alt="The velocity field in formulas, and a map of the speed with streamlines and the two stagnation points"></picture></div></div>
+        <div role="tabpanel" id="ansp-orbit" aria-labelledby="ans-orbit" hidden><div class="plate"><picture><source media="(max-width: 600px)" srcset="assets/shot-orbit-phone.webp" width="1216" height="1466"><img src="assets/answer-orbit.webp" width="2400" height="1200" loading="lazy" class="block h-auto w-full" alt="The equations of motion, and the closed orbit of a spacecraft with its loops"></picture></div></div>
+        <div role="tabpanel" id="ansp-reading" aria-labelledby="ans-reading" hidden><div class="plate"><picture><source media="(max-width: 600px)" srcset="assets/shot-reading-phone.webp" width="1216" height="776"><img src="assets/answer-reading.webp" width="2400" height="1200" loading="lazy" class="block h-auto w-full" alt="The picture of a problem about heat in a rod, and beside it the text read from it, with every formula set in type"></picture></div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- The road of tools -->
+<section id="engines" class="night bg-night pt-24 pb-60 sm:pt-32 sm:pb-72 lg:pb-52">
+  <div class="wrap">
+    <h2 class="big rise">The model plans.<br>The tools calculate.</h2>
+    <p class="lead rise mt-5 max-w-2xl">You choose the language model. It reads the question and writes the answer, but seven engines do the arithmetic. Pick a stop on the road.</p>
+  </div>
+  <div class="scrub mt-10 lg:mt-0" style="--n: 7" data-tabs data-scrub>
+  <div class="pin">
+  <div class="relative" data-roadside>
+    <canvas class="pointer-events-none absolute left-[0.8rem] h-[29rem] w-8 lg:inset-x-0 lg:top-[6.5rem] lg:left-0 lg:h-10 lg:w-full" data-road aria-hidden="true"></canvas>
+    <canvas class="walker pointer-events-none absolute top-0 left-0 hidden lg:block" data-walker aria-hidden="true"></canvas>
+    <div class="wrap relative grid gap-1 lg:grid-cols-7 lg:gap-0 lg:pt-[7rem]" role="tablist" aria-label="The seven engines">
+      <button type="button" class="station lg:flex-col lg:gap-4" role="tab" id="eng-0" aria-controls="engp-0" aria-selected="true"><span class="stop"></span><span class="flex items-center gap-3 lg:flex-col lg:gap-1"><svg viewBox="-104 -96 208 192" aria-hidden="true"><path d="M46-78C10-104 8-50 0 0C-8 50-10 104-46 78"/></svg><span class="lg:text-center"><span class="block text-xl font-medium text-white">Exact algebra</span><span class="block text-muted">Axiom</span></span></span></button>
+      <button type="button" class="station lg:flex-col lg:gap-4" role="tab" id="eng-1" aria-controls="engp-1" aria-selected="false" tabindex=-1><span class="stop"></span><span class="flex items-center gap-3 lg:flex-col lg:gap-1"><svg viewBox="-104 -96 208 192" aria-hidden="true"><path d="M92.4 0.0 L86.9 20.2 L76.4 37.9 L61.8 52.3 L44.3 62.7 L25.1 68.6 L5.5 70.0 L-13.4 67.0 L-30.2 60.1 L-44.3 49.9 L-54.8 37.2 L-61.4 23.0 L-63.8 8.3 L-62.2 -6.2 L-56.9 -19.4 L-48.3 -30.6 L-37.4 -39.3 L-24.8 -45.1 L-11.4 -47.9 L2.0 -47.5 L14.4 -44.2 L25.2 -38.4 L33.8 -30.6 L39.9 -21.4 L43.2 -11.4 L43.6 -1.3 L41.4 8.3 L36.7 16.8 L30.1 23.8 L22.0 29.0 L13.0 32.0 L3.8 33.0 L-5.1 31.8 L-13.2 28.8 L-20.1 24.2 L-25.2 18.4 L-28.6 11.8 L-30.0 4.8 L-29.5 -2.0 L-27.2 -8.3 L-23.4 -13.8 L-18.3 -18.0 L-12.5 -21.0 L-6.2 -22.4 L0.1 -22.4 L6.0 -21.1 L11.2 -18.5 L15.4 -14.9 L18.5 -10.7 L20.2 -6.0 L20.6 -1.2 L19.7 3.3 L17.6 7.4 L14.6 10.8 L10.9 13.4 L6.7 14.9 L2.4 15.5 L-1.9 15.1 L-5.8 13.8 L-9.1 11.7 L-11.6 9.0 L-13.3 6.0 L-14.1 2.7 L-13.9 -0.5 L-13.0 -3.5 L-11.3 -6.2 L-9.0 -8.3 L-6.2 -9.7 L-3.3 -10.5 L-0.3 -10.6"/></svg><span class="lg:text-center"><span class="block text-xl font-medium text-white">Simulation</span><span class="block text-muted">Dynamis</span></span></span></button>
+      <button type="button" class="station lg:flex-col lg:gap-4" role="tab" id="eng-2" aria-controls="engp-2" aria-selected="false" tabindex=-1><span class="stop"></span><span class="flex items-center gap-3 lg:flex-col lg:gap-1"><svg viewBox="-104 -96 208 192" aria-hidden="true"><path d="M-66-52L-8 0L-66 52M12 56H74"/></svg><span class="lg:text-center"><span class="block text-xl font-medium text-white">Python</span><span class="block text-muted">Calcula</span></span></span></button>
+      <button type="button" class="station lg:flex-col lg:gap-4" role="tab" id="eng-3" aria-controls="engp-3" aria-selected="false" tabindex=-1><span class="stop"></span><span class="flex items-center gap-3 lg:flex-col lg:gap-1"><svg viewBox="-104 -96 208 192" aria-hidden="true"><path d="M-92-34H92V34H-92ZM-69-34V-12M-46-34V4M-23-34V-12M0-34V4M23-34V-12M46-34V4M69-34V-12"/></svg><span class="lg:text-center"><span class="block text-xl font-medium text-white">Units</span><span class="block text-muted">Physis</span></span></span></button>
+      <button type="button" class="station lg:flex-col lg:gap-4" role="tab" id="eng-4" aria-controls="engp-4" aria-selected="false" tabindex=-1><span class="stop"></span><span class="flex items-center gap-3 lg:flex-col lg:gap-1"><svg viewBox="-104 -96 208 192" aria-hidden="true"><path d="M0-48C-26-72-62-72-90-62V54C-62 44-26 44 0 68C26 44 62 44 90 54V-62C62-72 26-72 0-48V68"/></svg><span class="lg:text-center"><span class="block text-xl font-medium text-white">Papers</span><span class="block text-muted">Archivon</span></span></span></button>
+      <button type="button" class="station lg:flex-col lg:gap-4" role="tab" id="eng-5" aria-controls="engp-5" aria-selected="false" tabindex=-1><span class="stop"></span><span class="flex items-center gap-3 lg:flex-col lg:gap-1"><svg viewBox="-104 -96 208 192" aria-hidden="true"><path d="M-46-76V76M-46 0H62"/></svg><span class="lg:text-center"><span class="block text-xl font-medium text-white">Proofs</span><span class="block text-muted">Formal</span></span></span></button>
+      <button type="button" class="station lg:flex-col lg:gap-4" role="tab" id="eng-6" aria-controls="engp-6" aria-selected="false" tabindex=-1><span class="stop"></span><span class="flex items-center gap-3 lg:flex-col lg:gap-1"><svg viewBox="-104 -96 208 192" aria-hidden="true"><path d="M0-78L68-39V39L0 78L-68 39V-39ZM0 0L68-39M0 0L-68-39M0 0V78"/></svg><span class="lg:text-center"><span class="block text-xl font-medium text-white">3D parts</span><span class="block text-muted">Continuum</span></span></span></button>
+    </div>
+    <div class="wrap stack mt-8 lg:mt-0">
+      <div role="tabpanel" id="engp-0" aria-labelledby="eng-0" class="sheet grid gap-8 p-6 sm:p-9 lg:grid-cols-[1fr_1.25fr] lg:items-center">
+        <div><h3 class="text-3xl font-bold tracking-tight">Axiom</h3><p class="mt-3 lead">Equations, calculus, linear algebra, number theory and identities, in exact arithmetic. It does not round, so an identity is true or it is not.</p></div>
+        <div class="relative grid min-h-60 grid-cols-[minmax(0,1fr)] place-items-center bg-night px-6 pt-10 pb-16 text-white"><div class="max-w-full overflow-x-auto text-[1.2rem] sm:text-[1.65rem]"><span class="katex"><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:2.3262em;vertical-align:-0.9119em;"></span><span class="mop"><span class="mop op-symbol large-op" style="margin-right:0.4445em;position:relative;top:-0.0011em;">∫</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.4143em;"><span style="top:-1.7881em;margin-left:-0.4445em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">0</span></span></span></span><span style="top:-3.8129em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">∞</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.9119em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal">e</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:1.0369em;"><span style="top:-3.113em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">−</span><span class="mord mtight"><span class="mord mathnormal mtight">x</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8913em;"><span style="top:-2.931em;margin-right:0.0714em;"><span class="pstrut" style="height:2.5em;"></span><span class="katex-sizing reset-size3 size1 mtight"><span class="mord mtight"><span class="mord mtight">2</span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord mathnormal">d</span><span class="mord mathnormal">x</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:2.1633em;vertical-align:-0.686em;"></span><span class="mord"><span class="mopen nulldelimiter"></span><span class="mfrac"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.4773em;"><span style="top:-2.314em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord">2</span></span></span><span style="top:-3.23em;"><span class="pstrut" style="height:3em;"></span><span class="frac-line" style="border-bottom-width:0.04em;"></span></span><span style="top:-3.677em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord sqrt"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.8003em;"><span class="svg-align" style="top:-3em;"><span class="pstrut" style="height:3em;"></span><span class="mord" style="padding-left:0.833em;"><span class="mord mathnormal" style="margin-right:0.0359em;">π</span></span></span><span style="top:-2.7603em;"><span class="pstrut" style="height:3em;"></span><span class="hide-tail" style="min-width:0.853em;height:1.08em;"><svg xmlns="http://www.w3.org/2000/svg" width="400em" height="1.08em" viewBox="0 0 400000 1080" preserveAspectRatio="xMinYMin slice"><path d="M95,702
+c-2.7,0,-7.17,-2.7,-13.5,-8c-5.8,-5.3,-9.5,-10,-9.5,-14
+c0,-2,0.3,-3.3,1,-4c1.3,-2.7,23.83,-20.7,67.5,-54
+c44.2,-33.3,65.8,-50.3,66.5,-51c1.3,-1.3,3,-2,5,-2c4.7,0,8.7,3.3,12,10
+s173,378,173,378c0.7,0,35.3,-71,104,-213c68.7,-142,137.5,-285,206.5,-429
+c69,-144,104.5,-217.7,106.5,-221
+l0 -0
+c5.3,-9.3,12,-14,20,-14
+H400000v40H845.2724
+s-225.272,467,-225.272,467s-235,486,-235,486c-2.7,4.7,-9,7,-19,7
+c-6,0,-10,-1,-12,-3s-194,-422,-194,-422s-65,47,-65,47z
+M834 80h400000v40h-400000z"/></svg></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2397em;"><span></span></span></span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.686em;"><span></span></span></span></span></span><span class="mclose nulldelimiter"></span></span></span></span></span></div><span class="chip absolute bottom-5 left-5 chip-ok">exact</span></div>
+      </div>
+      <div role="tabpanel" id="engp-1" aria-labelledby="eng-1" class="sheet grid gap-8 p-6 sm:p-9 lg:grid-cols-[1fr_1.25fr] lg:items-center" hidden>
+        <div><h3 class="text-3xl font-bold tracking-tight">Dynamis</h3><p class="mt-3 lead">Differential equations in time and space, stability, continuation, fitting and optimisation. A second integration checks the run.</p></div>
+        <div class="relative grid min-h-60 grid-cols-[minmax(0,1fr)] place-items-center bg-night px-6 pt-10 pb-16 text-white"><div class="max-w-full overflow-x-auto text-[1.2rem] sm:text-[1.65rem]"><span class="katex"><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.7512em;vertical-align:-0.0833em;"></span><span class="mord katex-accent"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.6679em;"><span style="top:-3em;"><span class="pstrut" style="height:3em;"></span><span class="mord mathnormal">x</span></span><span style="top:-3em;"><span class="pstrut" style="height:3em;"></span><span class="accent-body" style="left:-0.2222em;"><span class="mord">¨</span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">8</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mopen">(</span><span class="mord">1</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1.0641em;vertical-align:-0.25em;"></span><span class="mord"><span class="mord mathnormal">x</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8141em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">2</span></span></span></span></span></span></span></span></span><span class="mclose">)</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord katex-accent"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.6679em;"><span style="top:-3em;"><span class="pstrut" style="height:3em;"></span><span class="mord mathnormal">x</span></span><span style="top:-3em;"><span class="pstrut" style="height:3em;"></span><span class="accent-body" style="left:-0.1111em;"><span class="mord">˙</span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.4306em;"></span><span class="mord mathnormal">x</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.6444em;"></span><span class="mord">0</span></span></span></span></div><span class="chip absolute bottom-5 left-5 chip-ok">integrated twice</span></div>
+      </div>
+      <div role="tabpanel" id="engp-2" aria-labelledby="eng-2" class="sheet grid gap-8 p-6 sm:p-9 lg:grid-cols-[1fr_1.25fr] lg:items-center" hidden>
+        <div><h3 class="text-3xl font-bold tracking-tight">Calcula</h3><p class="mt-3 lead">Python in a sandbox, for your data and for everything that has no formula. The code behind every chart is one click away.</p></div>
+        <div class="relative grid min-h-60 grid-cols-[minmax(0,1fr)] place-items-center bg-night px-6 pt-10 pb-16 text-white"><div class="max-w-full overflow-x-auto text-[1.2rem] sm:text-[1.65rem]"><span class="code block text-left text-[0.95rem] sm:text-[1.15rem]"><span class="k">&gt;&gt;&gt;</span> sum(1/k**2 for k in range(1, 10**6 + 1))<br>1.64493306685</span></div><span class="chip absolute bottom-5 left-5 chip-dim">computed</span></div>
+      </div>
+      <div role="tabpanel" id="engp-3" aria-labelledby="eng-3" class="sheet grid gap-8 p-6 sm:p-9 lg:grid-cols-[1fr_1.25fr] lg:items-center" hidden>
+        <div><h3 class="text-3xl font-bold tracking-tight">Physis</h3><p class="mt-3 lead">CODATA constants, units, materials, real fluids, organic structures, and calculators for beams, shafts, vessels and pipes that name their reference.</p></div>
+        <div class="relative grid min-h-60 grid-cols-[minmax(0,1fr)] place-items-center bg-night px-6 pt-10 pb-16 text-white"><div class="max-w-full overflow-x-auto text-[1.2rem] sm:text-[1.65rem]"><span class="katex"><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.1389em;">T</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:2.0463em;vertical-align:-0.686em;"></span><span class="mord"><span class="mopen nulldelimiter"></span><span class="mfrac"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.3603em;"><span style="top:-2.314em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">ω</span></span></span><span style="top:-3.23em;"><span class="pstrut" style="height:3em;"></span><span class="frac-line" style="border-bottom-width:0.04em;"></span></span><span style="top:-3.677em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.1389em;">P</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.686em;"><span></span></span></span></span></span><span class="mclose nulldelimiter"></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:2.2519em;vertical-align:-0.8804em;"></span><span class="mord"><span class="mopen nulldelimiter"></span><span class="mfrac"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.3714em;"><span style="top:-2.314em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord">1500</span><span class="mspace"> </span><span class="mord"><span class="mord mathrm">rpm</span></span></span></span><span style="top:-3.23em;"><span class="pstrut" style="height:3em;"></span><span class="frac-line" style="border-bottom-width:0.04em;"></span></span><span style="top:-3.677em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord">15</span><span class="mspace"> </span><span class="mord"><span class="mord mathrm" style="margin-right:0.0139em;">kW</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.8804em;"><span></span></span></span></span></span><span class="mclose nulldelimiter"></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.6833em;"></span><span class="mord">95.5</span><span class="mspace"> </span><span class="mord"><span class="mord mathrm">N</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord mathrm">m</span></span></span></span></span></div><span class="chip absolute bottom-5 left-5 chip-ok">units agree</span></div>
+      </div>
+      <div role="tabpanel" id="engp-4" aria-labelledby="eng-4" class="sheet grid gap-8 p-6 sm:p-9 lg:grid-cols-[1fr_1.25fr] lg:items-center" hidden>
+        <div><h3 class="text-3xl font-bold tracking-tight">Archivon</h3><p class="mt-3 lead">Searches arXiv, zbMATH, Crossref, OpenAlex, Semantic Scholar and NASA ADS. Your own papers are read, and their results calculated again.</p></div>
+        <div class="relative grid min-h-60 grid-cols-[minmax(0,1fr)] place-items-center bg-night px-6 pt-10 pb-16 text-white"><div class="max-w-full overflow-x-auto text-[1.2rem] sm:text-[1.65rem]"><span class="block text-left text-[1.05rem] sm:text-[1.3rem]">A citation counts only if this run found it. One from memory is <span class="text-wrong line-through">removed</span>.</span></div><span class="chip absolute bottom-5 left-5 chip-care">sourced</span></div>
+      </div>
+      <div role="tabpanel" id="engp-5" aria-labelledby="eng-5" class="sheet grid gap-8 p-6 sm:p-9 lg:grid-cols-[1fr_1.25fr] lg:items-center" hidden>
+        <div><h3 class="text-3xl font-bold tracking-tight">Formal</h3><p class="mt-3 lead">Statements and proofs in Lean 4. The proof is repaired until it compiles, and an audit accepts only the standard axioms.</p></div>
+        <div class="relative grid min-h-60 grid-cols-[minmax(0,1fr)] place-items-center bg-night px-6 pt-10 pb-16 text-white"><div class="max-w-full overflow-x-auto text-[1.2rem] sm:text-[1.65rem]"><span class="code block text-left text-[0.95rem] sm:text-[1.15rem]"><span class="k">theorem</span> odd_add_odd (a b : ℤ) :<br>&nbsp;&nbsp;Odd a → Odd b → Even (a + b)</span></div><span class="chip absolute bottom-5 left-5 chip-proved">proved</span></div>
+      </div>
+      <div role="tabpanel" id="engp-6" aria-labelledby="eng-6" class="sheet grid gap-8 p-6 sm:p-9 lg:grid-cols-[1fr_1.25fr] lg:items-center" hidden>
+        <div><h3 class="text-3xl font-bold tracking-tight">Continuum</h3><p class="mt-3 lead">Optional: 3D parts, stress, flow and analog circuits, in a container image of their own.</p></div>
+        <div class="relative grid min-h-60 grid-cols-[minmax(0,1fr)] place-items-center bg-night px-6 pt-10 pb-16 text-white"><div class="max-w-full overflow-x-auto text-[1.2rem] sm:text-[1.65rem]"><span class="block text-left text-[1.05rem] sm:text-[1.3rem]">Geometry, then a mesh, then the solver. The study keeps every file.</span></div><span class="chip absolute bottom-5 left-5 chip-dim">optional</span></div>
+      </div>
+    </div>
+  </div>
+  </div>
+  </div>
+
+  <canvas class="dusk" data-dusk aria-hidden="true"></canvas>
+</section>
+
+<!-- The crossing: six bridges, from words to a proof -->
+<section id="trust" class="day crossing" data-crossing>
+  <div class="hold">
+    <canvas class="scene" aria-hidden="true"></canvas>
+    <div class="wrap relative pt-24 sm:pt-[max(6.5rem,13svh)]">
+      <h2 class="text-xl font-medium">How far was a claim checked?</h2>
+      <div class="-ml-3.5 flex lg:absolute lg:top-[max(6.1rem,calc(13svh-0.5rem))] lg:right-6 lg:ml-0">
+      <button type="button" data-go aria-current="true" aria-label="Argued"></button><button type="button" data-go aria-label="Sourced"></button><button type="button" data-go aria-label="Computed"></button><button type="button" data-go aria-label="Replicated"></button><button type="button" data-go aria-label="Certified"></button><button type="button" data-go aria-label="Proved"></button>
+    </div>
+      <ol class="relative mt-3 h-64">
+        <li data-stage data-on><h3 class="huge">Argued.</h3><p class="lead mt-4 max-w-md font-medium">An argument alone, without a calculation or a source.</p></li>
+        <li data-stage><h3 class="huge !text-[#6b3a00]">Sourced.</h3><p class="lead mt-4 max-w-md font-medium">Taken from a source that this run really found.</p></li>
+        <li data-stage><h3 class="huge !text-[#0a4c86]">Computed.</h3><p class="lead mt-4 max-w-md font-medium">Calculated once, with the code kept beside it.</p></li>
+        <li data-stage><h3 class="huge !text-[#064a38]">Replicated.</h3><p class="lead mt-4 max-w-md font-medium">A second program, written without sight of the first, agrees on every quantity.</p></li>
+        <li data-stage><h3 class="huge !text-[#0a4c86]">Certified.</h3><p class="lead mt-4 max-w-md font-medium">Every quantity is an exact integer, and the second program reproduced it exactly.</p></li>
+        <li data-stage><h3 class="huge !text-[#43359a]">Proved.</h3><p class="lead mt-4 max-w-md font-medium">Lean 4 accepted the statement, and the audit found only standard axioms.</p></li>
+      </ol>
+    </div>
+  </div>
+  <canvas class="shoreline" data-shoreline aria-hidden="true"></canvas>
+</section>
+
+<!-- What could not be checked -->
+<section class="night bg-night py-24 sm:py-32">
+  <div class="wrap grid gap-16 lg:grid-cols-[0.8fr_1fr] lg:items-center">
+    <div class="min-w-0">
+      <h2 class="big rise">And it says what it could not check.</h2>
+      <p class="lead rise mt-5 max-w-lg">Code checks the draft: citations, figures, units and every equation. A draft that fails gets one revision, and that revision may add no new facts.</p>
+      <dl class="mt-9 grid gap-5 sm:grid-cols-2">
+        <div><dt class="flex items-center gap-3 text-xl font-medium text-white"><img src="assets/state-verified-dark.svg" width="64" height="32" alt="">Verified</dt><dd class="mt-1">Every material claim was checked and supported.</dd></div>
+        <div><dt class="flex items-center gap-3 text-xl font-medium text-white"><img src="assets/state-checked-dark.svg" width="64" height="32" alt="">Checked</dt><dd class="mt-1">What could be checked holds. The rest could not be checked.</dd></div>
+        <div><dt class="flex items-center gap-3 text-xl font-medium text-white"><img src="assets/state-failed-dark.svg" width="64" height="32" alt="">Failed</dt><dd class="mt-1">A check failed, and the answer says so.</dd></div>
+        <div><dt class="flex items-center gap-3 text-xl font-medium text-white"><img src="assets/state-not-evaluated-dark.svg" width="64" height="32" alt="">Not evaluated</dt><dd class="mt-1">Nothing could be checked. This never counts as a pass.</dd></div>
+      </dl>
+    </div>
+    <div class="min-w-0">
+  <!-- The console: a run, played step by step. -->
+  <div class="relative max-w-3xl" data-console>
+    <div class="sheet text-left">
+      <div class="flex items-center overflow-x-auto border-b-2 border-rule " role="tablist" aria-label="Example runs">
+        <button class="tab shrink-0 px-4 py-3 font-medium sm:px-5" role="tab" id="tab-eng" aria-controls="sc-eng" aria-selected="true" data-tab="eng">Engineering<span class="progress"></span></button>
+        <button class="tab shrink-0 px-4 py-3 font-medium sm:px-5" role="tab" id="tab-photo" aria-controls="sc-photo" aria-selected="false" tabindex="-1" data-tab="photo">From a photo<span class="progress"></span></button>
+        <button class="tab shrink-0 px-4 py-3 font-medium sm:px-5" role="tab" id="tab-research" aria-controls="sc-research" aria-selected="false" tabindex="-1" data-tab="research">Research<span class="progress"></span></button>
+        <button class="tab shrink-0 px-4 py-3 font-medium sm:px-5" role="tab" id="tab-proof" aria-controls="sc-proof" aria-selected="false" tabindex="-1" data-tab="proof">Proof<span class="progress"></span></button>
+        
+      </div>
+
+      <div class="relative min-h-[23rem] p-5 sm:p-7">
+        <!-- Engineering -->
+        <div class="scenario" role="tabpanel" id="sc-eng" aria-labelledby="tab-eng" data-scenario="eng">
+          <div class="step flex items-start gap-3">
+            <span class="grid h-10 shrink-0 place-items-center text-muted">You</span>
+            <p class="bg-field px-4 py-2 text-white">A 30 mm steel shaft transmits 15 kW at 1500 rpm. What is the peak shear stress?</p>
+          </div>
+          <ol class="timeline mt-6 space-y-3.5">
+            <li class="step flex gap-3"><span class="node"></span><div class="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2"><span class="text-body">Planned 3 steps: torque, stress, units</span><span class="chip chip-dim">plan</span></div></li>
+            <li class="step flex gap-3"><span class="node ok"></span><div class="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2"><span class="overflow-x-auto"><span class="katex"><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.1389em;">T</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord mathnormal" style="margin-right:0.1389em;">P</span><span class="mord">/</span><span class="mord mathnormal" style="margin-right:0.0359em;">ω</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.6833em;"></span><span class="mord">95.5</span><span class="mspace"> </span><span class="mord"><span class="mord mathrm">N</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord mathrm">m</span></span></span></span></span></span><span class="chip chip-ok">✓ computed</span></div></li>
+            <li class="step flex gap-3"><span class="node ok"></span><div class="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2"><span class="overflow-x-auto"><span class="katex"><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.5806em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.1132em;">τ</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1514em;"><span style="top:-2.55em;margin-left:-0.1132em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mop mtight"><span class="mtight">m</span><span class="mtight">a</span><span class="mtight">x</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1.0641em;vertical-align:-0.25em;"></span><span class="mord">16</span><span class="mord mathnormal" style="margin-right:0.1389em;">T</span><span class="mord">/</span><span class="mord mathnormal" style="margin-right:0.0359em;">π</span><span class="mord"><span class="mord mathnormal">d</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8141em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">3</span></span></span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.6833em;"></span><span class="mord">18.0</span><span class="mspace"> </span><span class="mord"><span class="mord mathrm">MPa</span></span></span></span></span></span><span class="chip chip-ok">✓ re-evaluated</span></div></li>
+            <li class="step flex gap-3"><span class="node bad"></span><div class="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2"><span class="text-muted line-through decoration-wrong">“as reported by Smith et al. (2019)”</span><span class="chip chip-bad">✗ not in evidence</span></div></li>
+          </ol>
+          <div class="step mt-6 flex flex-wrap items-center justify-between gap-3 border-2 border-checked px-4 py-3">
+            <span class="flex items-center gap-3"><span class="font-medium text-checked">Answer</span><span class="katex"><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.5806em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.1132em;">τ</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1514em;"><span style="top:-2.55em;margin-left:-0.1132em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mop mtight"><span class="mtight">m</span><span class="mtight">a</span><span class="mtight">x</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.6833em;"></span><span class="mord">18.0</span><span class="mspace"> </span><span class="mord"><span class="mord mathrm">MPa</span></span></span></span></span></span>
+            <span class="chip chip-ok">verified, 1 claim removed</span>
+          </div>
+        </div>
+
+        <!-- Photo -->
+        <div class="scenario" role="tabpanel" id="sc-photo" aria-labelledby="tab-photo" data-scenario="photo" hidden>
+          <div class="step flex items-start gap-3">
+            <span class="grid h-10 shrink-0 place-items-center text-muted">You</span>
+            <div class="bg-field px-4 py-2 text-white"><span class="mr-2 inline-flex items-center gap-1.5 bg-night px-2 py-0.5 text-sm text-body"><svg class="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="2"/><path d="m21 17-5-5-8 7"/></svg>problem.jpg</span>Solve the problem in this photo.</div>
+          </div>
+          <ol class="timeline mt-6 space-y-3.5">
+            <li class="step flex gap-3"><span class="node"></span><div class="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2"><span class="text-body">Read four ways: two text readers, two vision readings</span><span class="chip chip-ok">4 readings agree</span></div></li>
+            <li class="step flex gap-3"><span class="node ok"></span><div class="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2"><span class="overflow-x-auto"><span class="katex"><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.8974em;vertical-align:-0.0833em;"></span><span class="mord"><span class="mord mathnormal">x</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8141em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">4</span></span></span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.8974em;vertical-align:-0.0833em;"></span><span class="mord">5</span><span class="mord"><span class="mord mathnormal">x</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8141em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">2</span></span></span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.6444em;"></span><span class="mord">4</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.8389em;vertical-align:-0.1944em;"></span><span class="mord">0</span><span class="mpunct">,</span><span class="mspace"> </span><span class="mspace"> </span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord mathnormal">x</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">∈</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.6889em;"></span><span class="mord mathbb">R</span></span></span></span></span><span class="chip chip-ok">✓ transcribed</span></div></li>
+            <li class="step flex gap-3"><span class="node ok"></span><div class="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2"><span class="overflow-x-auto"><span class="katex"><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:1.0641em;vertical-align:-0.25em;"></span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal">x</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8141em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">2</span></span></span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1.0641em;vertical-align:-0.25em;"></span><span class="mord">1</span><span class="mclose">)</span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal">x</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8141em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">2</span></span></span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">4</span><span class="mclose">)</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.6444em;"></span><span class="mord">0</span></span></span></span></span><span class="chip chip-ok">✓ factored exactly</span></div></li>
+            <li class="step flex gap-3"><span class="node ok"></span><div class="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2"><span class="text-body">All four roots substituted back</span><span class="chip chip-ok">✓ checked</span></div></li>
+          </ol>
+          <div class="step mt-6 flex flex-wrap items-center justify-between gap-3 border-2 border-checked px-4 py-3">
+            <span class="flex items-center gap-3"><span class="font-medium text-checked">Answer</span><span class="katex"><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.5782em;vertical-align:-0.0391em;"></span><span class="mord mathnormal">x</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">∈</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mopen">{</span><span class="mord">−</span><span class="mord">2</span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord">−</span><span class="mord">1</span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord">1</span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord">2</span><span class="mclose">}</span></span></span></span></span>
+            <span class="chip chip-ok">verified · exact</span>
+          </div>
+        </div>
+
+        <!-- Research -->
+        <div class="scenario" role="tabpanel" id="sc-research" aria-labelledby="tab-research" data-scenario="research" hidden>
+          <div class="step flex items-start gap-3">
+            <span class="grid h-10 shrink-0 place-items-center text-muted">You</span>
+            <p class="bg-field px-4 py-2 text-white">Investigate the stopping time of the Collatz map.</p>
+          </div>
+          <ol class="timeline mt-6 space-y-3.5">
+            <li class="step flex gap-3"><span class="node"></span><div class="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2"><span class="text-body">Charter: 3 hypotheses, 8 tests</span><span class="chip chip-dim">plan</span></div></li>
+            <li class="step flex gap-3"><span class="node ok"></span><div class="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2"><span class="text-body">Rounds 1–5: tests in parallel, failures retried</span><span class="chip chip-ok">✓ 12 findings</span></div></li>
+            <li class="step flex gap-3"><span class="node ok"></span><div class="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2"><span class="text-body">F39 · fluctuation test, two independent codes</span><span class="chip chip-ok">✓ replicated</span></div></li>
+            <li class="step flex gap-3"><span class="node"></span><div class="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2"><span class="text-body">Theorem 3 formalised</span><span class="chip chip-proved">✓ proof-checked</span></div></li>
+          </ol>
+          <div class="step mt-6 flex flex-wrap items-center justify-between gap-3 border-2 border-checked px-4 py-3">
+            <span class="flex items-center gap-3"><span class="font-medium text-checked">Thesis</span><span>Concluded after 5 rounds</span></span>
+            <span class="flex gap-1.5"><span class="chip chip-dim">PDF</span><span class="chip chip-dim">Word</span><span class="chip chip-dim">Markdown</span></span>
+          </div>
+        </div>
+
+        <!-- Proof -->
+        <div class="scenario" role="tabpanel" id="sc-proof" aria-labelledby="tab-proof" data-scenario="proof" hidden>
+          <div class="step flex items-start gap-3">
+            <span class="grid h-10 shrink-0 place-items-center text-muted">You</span>
+            <p class="bg-field px-4 py-2 text-white">Prove that the sum of two odd integers is even.</p>
+          </div>
+          <ol class="timeline mt-6 space-y-3.5">
+            <li class="step flex gap-3"><span class="node"></span><div class="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2"><span class="text-body">Statement formalised for the proof checker</span><span class="chip chip-dim">formal</span></div></li>
+            <li class="step flex gap-3"><span class="node ok"></span><div class="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2"><span class="text-body">The formal statement says what was asked</span><span class="chip chip-ok">✓ matches</span></div></li>
+            <li class="step flex gap-3"><span class="node ok"></span><div class="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2"><span class="text-body">Proof compiles, with no gaps left open</span><span class="chip chip-ok">✓ compiles</span></div></li>
+            <li class="step flex gap-3"><span class="node ok"></span><div class="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2"><span class="text-body">Only standard axioms used</span><span class="chip chip-ok">✓ audited</span></div></li>
+          </ol>
+          <div class="step mt-6 flex flex-wrap items-center justify-between gap-3 border-2 border-proved px-4 py-3">
+            <span class="flex items-center gap-3"><span class="font-medium text-proved">Proof</span><span class="katex"><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mopen">(</span><span class="mord">2</span><span class="mord mathnormal">a</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">1</span><span class="mclose">)</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mopen">(</span><span class="mord">2</span><span class="mord mathnormal">b</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">1</span><span class="mclose">)</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">2</span><span class="mopen">(</span><span class="mord mathnormal">a</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.7778em;vertical-align:-0.0833em;"></span><span class="mord mathnormal">b</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">1</span><span class="mclose">)</span></span></span></span></span>
+            <span class="chip chip-proved">proof-checked</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+    </div>
+  </div>
+</section>
+
+<!-- 41 methods -->
+<section class="night bg-night">
+ <div class="scrub" style="--n: 4" data-methods data-scrub>
+  <div class="pin night lines max-lg:py-24">
+  <div class="wrap grid w-full gap-14 lg:grid-cols-[0.72fr_1fr] lg:items-center">
+    <div>
+      <h2><span class="rise block text-[clamp(8rem,20vw,16rem)] leading-[0.8] font-bold tracking-[-0.06em]">41</span><span class="rise mt-6 block text-3xl font-bold tracking-tight sm:text-4xl">ways to integrate.</span></h2>
+      <p class="mt-4 text-xl text-checked">It picks the one that fits.</p>
+      <div class="mt-9 grid gap-1.5" role="group" aria-label="What do your equations look like?">
+        <button type="button" class="choice" aria-pressed="false" data-pick="smooth">Smooth</button>
+        <button type="button" class="choice" aria-pressed="false" data-pick="stiff">Stiff: fast and slow parts together</button>
+        <button type="button" class="choice" aria-pressed="false" data-pick="energy">Motion without friction, over a long time</button>
+        <button type="button" class="choice" aria-pressed="false" data-pick="given">A method from a textbook, with a given step</button>
+      </div>
+    </div>
+    <div class="min-w-0">
+      <ul class="grid grid-cols-3 gap-2 sm:grid-cols-5 sm:gap-2.5" data-wall>
+        <li class="tile" data-kind="given">Euler</li>
+        <li class="tile" data-kind="">Midpoint</li>
+        <li class="tile" data-kind="given">Heun</li>
+        <li class="tile" data-kind="">Ralston2</li>
+        <li class="tile" data-kind="">Ralston3</li>
+        <li class="tile" data-kind="">Kutta3</li>
+        <li class="tile" data-kind="">SSP33</li>
+        <li class="tile" data-kind="given">RK4</li>
+        <li class="tile" data-kind="">Kutta38</li>
+        <li class="tile" data-kind="">Butcher5</li>
+        <li class="tile" data-kind="given">Butcher6</li>
+        <li class="tile" data-kind="">RK23</li>
+        <li class="tile" data-kind="smooth">RK45</li>
+        <li class="tile" data-kind="smooth">DOP853</li>
+        <li class="tile" data-kind="smooth">Tsit5</li>
+        <li class="tile" data-kind="">CashKarp</li>
+        <li class="tile" data-kind="">Fehlberg45</li>
+        <li class="tile" data-kind="smooth">Vern6</li>
+        <li class="tile" data-kind="smooth">Vern7</li>
+        <li class="tile" data-kind="smooth">Vern8</li>
+        <li class="tile" data-kind="smooth">Vern9</li>
+        <li class="tile" data-kind="">SSP43</li>
+        <li class="tile" data-kind="stiff">Radau</li>
+        <li class="tile" data-kind="stiff">BDF</li>
+        <li class="tile" data-kind="stiff">LSODA</li>
+        <li class="tile" data-kind="stiff">TR-BDF2</li>
+        <li class="tile" data-kind="stiff">ESDIRK43</li>
+        <li class="tile" data-kind="">Rosenbrock23</li>
+        <li class="tile" data-kind="">RODAS4</li>
+        <li class="tile" data-kind="stiff">Rodas5P</li>
+        <li class="tile" data-kind="given">BackwardEuler</li>
+        <li class="tile" data-kind="energy">Verlet</li>
+        <li class="tile" data-kind="">ForestRuth4</li>
+        <li class="tile" data-kind="">PEFRL4</li>
+        <li class="tile" data-kind="">BlanesMoan4</li>
+        <li class="tile" data-kind="">Yoshida6</li>
+        <li class="tile" data-kind="energy">BlanesMoan6</li>
+        <li class="tile" data-kind="energy">KahanLi8</li>
+        <li class="tile" data-kind="">GaussLegendre4</li>
+        <li class="tile" data-kind="energy">GaussLegendre6</li>
+        <li class="tile" data-kind="">Nystrom5</li>
+      </ul>
+
+    </div>
+  </div>
+  </div>
+ </div>
+</section>
+
+<!-- Research -->
+<section id="research" class="night lines pt-24 pb-60 sm:pt-32 sm:pb-72">
+  <div class="wrap">
+    <div class="grid items-center gap-14 lg:grid-cols-2">
+      <div class="min-w-0">
+        <h2 class="big rise">Some questions take more than one round.</h2>
+        <p class="lead rise mt-5 max-w-xl">A research project first writes down what would settle the question. Then it tests, keeps every finding with its numbers and its code, and lets fixed rules decide what is done.</p>
+        <p class="lead rise mt-4 max-w-xl">It stops when the question is settled, when it makes no more progress, or at a safety limit. It says which, and it writes the thesis.</p>
+      </div>
+    <svg viewBox="-70 40 740 520" class="w-full" role="img" aria-label="A charter starts the work. Rounds of tests fill a ledger, a judge rules on the evidence, and the work goes round again until it is settled and becomes a thesis.">
+      <circle cx="300" cy="300" r="150" fill="none" stroke="#1c4469" stroke-width="22"/>
+      <circle cx="300" cy="300" r="150" fill="none" stroke="#6fb4ec" stroke-width="16" stroke-dasharray="44.12 3"/>
+      <circle class="comet" cx="300" cy="300" r="150" fill="none" stroke="#f4f9fc" stroke-width="16" stroke-linecap="butt" stroke-dasharray="44 898.48"/>
+      <path d="M172 300H224" stroke="#4fd1a5" stroke-width="7" stroke-linecap="round" stroke-dasharray="1 13"/>
+      <g transform="translate(300 300)"><path d="M-46-58H28L46-40V58H-46Z" fill="#f4f9fc"/><path d="M-28-28H22M-28-8H28M-28 12H28M-28 32H4" stroke="#1c4469" stroke-width="6" stroke-linecap="round"/></g>
+      <text x="300" y="388" text-anchor="middle" fill="#4fd1a5" font-size="22" font-weight="700">Thesis</text>
+      <circle cx="300" cy="150" r="17" fill="#0a131b" stroke="#f4f9fc" stroke-width="7"/><text x="300" y="86" text-anchor="middle" fill="#f4f9fc" class="text-[27px] max-sm:text-[38px]" font-weight="700">Charter</text><text x="300" y="111" text-anchor="middle" fill="#9fb2bf" font-size="18" class="max-sm:hidden">what would settle it</text>
+      <circle cx="450" cy="300" r="17" fill="#0a131b" stroke="#f4f9fc" stroke-width="7"/><text x="478" y="296" text-anchor="start" fill="#f4f9fc" class="text-[27px] max-sm:text-[38px]" font-weight="700">Round</text><text x="478" y="321" text-anchor="start" fill="#9fb2bf" font-size="18" class="max-sm:hidden">tests run in parallel</text>
+      <circle cx="300" cy="450" r="17" fill="#0a131b" stroke="#f4f9fc" stroke-width="7"/><text x="300" y="506" text-anchor="middle" fill="#f4f9fc" class="text-[27px] max-sm:text-[38px]" font-weight="700">Ledger</text><text x="300" y="531" text-anchor="middle" fill="#9fb2bf" font-size="18" class="max-sm:hidden">numbers, code, seals</text>
+      <circle cx="150" cy="300" r="17" fill="#0a131b" stroke="#f4f9fc" stroke-width="7"/><text x="122" y="296" text-anchor="end" fill="#f4f9fc" class="text-[27px] max-sm:text-[38px]" font-weight="700">Judge</text><text x="122" y="321" text-anchor="end" fill="#9fb2bf" font-size="18" class="max-sm:hidden">rules on evidence</text>
+    </svg>
+
+    </div>
+    <div class="mt-20 grid gap-12 lg:grid-cols-[1fr_1.11fr]">
+      <figure class="min-w-0"><div class="plate"><img src="assets/shot-project.webp" width="2400" height="1543" loading="lazy" class="block w-full" alt="A finished project on period doubling and chaos: two of three deliverables settled, 37 minutes of research, and what is still open"></div><figcaption class="mt-8 px-5">A project after 37 minutes: two of three parts settled, and the open one is named.</figcaption></figure>
+      <figure class="min-w-0"><div class="plate"><img src="assets/shot-findings.webp" width="2400" height="1389" loading="lazy" class="block w-full" alt="Two findings: the bifurcation diagram of the logistic map, and the period-doubling points of the sine map with the seal Replicated"></div><figcaption class="mt-8 px-5">Two of its findings, with their numbers and a seal.</figcaption></figure>
+    </div>
+  </div>
+  <canvas class="dusk" data-dusk aria-hidden="true"></canvas>
+</section>
+
+<!-- Install -->
+<section id="start" class="day">
+  <canvas class="scene" data-shore aria-hidden="true"></canvas>
+  <div class="wrap grid gap-14 pt-28 pb-80 sm:pt-36 lg:grid-cols-[1fr_1.1fr] lg:items-start">
+    <div>
+      <h2 class="big">Now on Windows.</h2>
+      <p class="lead mt-5 max-w-md font-medium">Your question, your model, your PC. One installer of 226 MB holds all of it, and you need no Python and no administrator rights.</p>
+      <a class="brick brick-ink mt-8" href="https://github.com/AtlasRoX/Tribos/releases/latest">Download version 1.8.2</a>
+      <p class="mt-8 max-w-md bg-night p-4 text-body">The installer is self-signed, so Windows shows a warning. The release page lists the values to compare before you run it.</p>
+    </div>
+    <div class="min-w-0 bg-night text-white">
+      <div class="flex items-center justify-between gap-4 border-b-2 border-rule py-2 pr-2 pl-5"><h3 class="font-medium !text-white">Or run it from source</h3><button type="button" class="px-4 py-2 font-medium text-path hover:text-white" data-copy="#quickstart-code">Copy</button></div>
+<pre class="code overflow-x-auto p-5"><code id="quickstart-code"><span class="c"># 1. Get the code and the dependencies</span>
+<span class="k">git</span> clone https://github.com/AtlasRoX/Tribos.git <span class="k">&amp;&amp;</span> cd Tribos
+<span class="k">uv</span> sync --extra dev --extra vision --frozen
+
+<span class="c"># 2. Put your model's API key in .env</span>
+<span class="k">cp</span> .env.example .env
+
+<span class="c"># 3. Start the API</span>
+<span class="k">uv</span> run uvicorn app.backend.main:app --host 127.0.0.1 --port 8000
+
+<span class="c"># 4. In a second terminal, the app on http://localhost:3000</span>
+<span class="k">cd</span> web <span class="k">&amp;&amp;</span> npm ci <span class="k">&amp;&amp;</span> npm run dev</code></pre>
+    </div>
+  </div>
+  <canvas class="shoreline" data-shoreline aria-hidden="true"></canvas>
+</section>
+
+<!-- Changelog -->
+<section id="changelog" class="night bg-night pt-24 pb-10 sm:pt-32">
+  <div class="wrap">
+    <h2 class="big rise">The path so far.</h2>
+    <div class="mt-12 grid gap-10 md:grid-cols-3">
+      <article class="border-t-[6px] border-[#235580] pt-5">
+        <h3 class="flex items-center gap-3 text-3xl font-bold tracking-tight"><a class="hover:underline" href="changelog.html#v1-8-2">v1.8.2</a> <span class="text-base font-normal tracking-normal"><span class="chip chip-ok">latest</span></span></h3>
+        <time class="mt-1 block text-muted" datetime="2026-12-31">31 December 2026</time>
+        <ul class="mt-4 space-y-3 leading-snug"><li>Tribos is licensed under the Apache License 2.0</li><li>New banner, and a link to the launch film</li><li>The literature, cell data, dosing and target tools carry names that say what they do</li></ul><p class="mt-3 text-muted">and 1 more</p>
+      </article>
+      <article class="border-t-[6px] border-[#235580] pt-5">
+        <h3 class="flex items-center gap-3 text-3xl font-bold tracking-tight"><a class="hover:underline" href="changelog.html#v1-8-1">v1.8.1</a> <span class="text-base font-normal tracking-normal"></span></h3>
+        <time class="mt-1 block text-muted" datetime="2026-12-31">31 December 2026</time>
+        <ul class="mt-4 space-y-3 leading-snug"><li>A solver that is missing and was not asked for does not make an answer incomplete</li><li>A value that the answer says it does not have is reported as missing</li><li>The place of a value is no item of its own that could be missing</li></ul><p class="mt-3 text-muted">and 10 more</p>
+      </article>
+      <article class="border-t-[6px] border-[#235580] pt-5">
+        <h3 class="flex items-center gap-3 text-3xl font-bold tracking-tight"><a class="hover:underline" href="changelog.html#v1-8-0">v1.8.0</a> <span class="text-base font-normal tracking-normal"></span></h3>
+        <time class="mt-1 block text-muted" datetime="2026-12-31">31 December 2026</time>
+        <ul class="mt-4 space-y-3 leading-snug"><li>One part of a question no longer decides how all its parts are answered</li><li>Rounded constants and parts at a constant temperature no longer cause false warnings</li><li>41 integration methods, chosen by what the equations need</li></ul>
+      </article>
+    </div>
+    <a href="changelog.html" class="brick mt-12">Read the whole changelog</a>
+  </div>
+</section>
+
+</main>
+
+<footer class="night bg-night">
+  <div class="wrap pt-20 pb-10">
+    <div class="flex flex-col gap-12 md:flex-row md:justify-between">
+      <div class="max-w-sm">
+        <a href="index.html" class="inline-flex items-center gap-3 text-white" aria-label="Tribos home"><span class="mark size-9"></span><span class="wordmark h-8"></span></a>
+        <p class="mt-5"><span class="text-white">τρίβος</span>: a path worn by many feet, and also diligent inquiry.</p>
+      </div>
+      <div>
+        <p class="text-white">Researched and developed by</p>
+        <div class="mt-4 flex flex-wrap items-center gap-8">
+          <img src="assets/ghostcache.png" width="488" height="200" alt="GhostCache" class="h-14 w-auto" loading="lazy">
+          <img src="assets/chronostrider.png" width="800" height="240" alt="ChronoStrider" class="h-12 w-auto" loading="lazy">
+        </div>
+      </div>
+    </div>
+    <div class="mt-16 flex flex-wrap gap-x-7 gap-y-3 border-t-2 border-rule pt-6 text-muted">
+      <a class="link hover:text-white" href="https://github.com/AtlasRoX/Tribos">Source code</a>
+      <a class="link hover:text-white" href="docs/">Documentation</a>
+      <a class="link hover:text-white" href="changelog.html">Changelog</a>
+      <a class="link hover:text-white" href="https://youtu.be/Rz-IhVKA4a4">Launch film</a>
+      <a class="link hover:text-white" href="https://github.com/AtlasRoX/Tribos/blob/main/LICENSE">Apache License 2.0</a>
+      <span class="sm:ml-auto">© 2026 ChronoStrider Engineering, version 1.8.2</span>
+    </div>
+  </div>
+</footer>
+<script src="assets/site.js" defer></script>
+<script src="assets/world.js" defer></script>
+
+</body>
+</html>

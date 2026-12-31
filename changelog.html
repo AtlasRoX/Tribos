@@ -1,0 +1,534 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Changelog of Tribos</title>
+<meta name="description" content="What changed in Tribos, release by release.">
+<meta name="theme-color" content="#0a131b">
+<meta name="color-scheme" content="dark">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Changelog of Tribos">
+<meta property="og:description" content="What changed in Tribos, release by release.">
+<meta property="og:image" content="https://atlasrox.github.io/Tribos/assets/film.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/icon-32.png">
+<link rel="apple-touch-icon" href="assets/apple-icon.png">
+<link rel="preload" href="assets/fonts/GoogleSans-Bold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/katex/katex.min.css">
+<link rel="stylesheet" href="assets/site.css">
+<script>document.documentElement.classList.add("js")</script>
+
+</head>
+<body class="min-h-dvh overflow-x-clip">
+<a href="#main" class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60] focus:bg-ink focus:px-4 focus:py-2 focus:text-white">Skip to content</a>
+<header class="fixed inset-x-0 top-0 z-50" data-header>
+  <nav class="wrap flex h-16 items-center gap-6" aria-label="Main">
+    <a href="index.html" class="flex shrink-0 items-center gap-2.5" aria-label="Tribos home">
+      <span class="mark size-7"></span>
+      <span class="wordmark h-6"></span>
+    </a>
+    <div class="ml-auto hidden items-center gap-7 font-medium lg:flex">
+      <a class="hover:underline underline-offset-8 decoration-2" href="index.html#product">Answers</a>
+      <a class="hover:underline underline-offset-8 decoration-2" href="index.html#engines">Tools</a>
+      <a class="hover:underline underline-offset-8 decoration-2" href="index.html#trust">Checks</a>
+      <a class="hover:underline underline-offset-8 decoration-2" href="index.html#research">Research</a>
+      <a class="hover:underline underline-offset-8 decoration-2" href="index.html#start">Install</a>
+      <a class="hover:underline underline-offset-8 decoration-2" href="changelog.html">Changelog</a>
+    </div>
+    <div class="ml-auto flex items-center gap-1 lg:ml-2">
+      <a href="https://github.com/AtlasRoX/Tribos" class="grid size-11 place-items-center" aria-label="Source code on GitHub"><svg class="size-[1.1rem]" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.56-.29-5.25-1.28-5.25-5.69 0-1.26.45-2.29 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.09 0 4.42-2.7 5.4-5.27 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg></a>
+      <button type="button" class="grid size-11 place-items-center lg:hidden" aria-expanded="false" aria-controls="mobile-menu" data-menu-toggle>
+        <span class="sr-only">Menu</span>
+        <svg class="size-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M3 8h18M3 16h18"/></svg>
+      </button>
+    </div>
+  </nav>
+  <div id="mobile-menu" class="hidden bg-night px-3 pb-4 text-white lg:hidden" data-menu>
+    <a class="block px-3 py-3 text-lg" href="index.html#product">Answers</a>
+    <a class="block px-3 py-3 text-lg" href="index.html#engines">Tools</a>
+    <a class="block px-3 py-3 text-lg" href="index.html#trust">Checks</a>
+    <a class="block px-3 py-3 text-lg" href="index.html#research">Research</a>
+    <a class="block px-3 py-3 text-lg" href="index.html#start">Install</a>
+    <a class="block px-3 py-3 text-lg" href="changelog.html">Changelog</a>
+  </div>
+</header>
+
+
+<main id="main">
+  <section class="night lines pt-32 pb-14 sm:pt-44">
+    <div class="wrap">
+      <h1 class="big">The path so far.</h1>
+      <p class="lead mt-5 max-w-2xl">What changed in Tribos, release by release.</p>
+      <nav class="mt-8 flex max-w-4xl flex-wrap gap-x-5 gap-y-2" aria-label="Versions">
+        <a href="#v1-8-2" class="link hover:text-white">v1.8.2</a>
+        <a href="#v1-8-1" class="link hover:text-white">v1.8.1</a>
+        <a href="#v1-8-0" class="link hover:text-white">v1.8.0</a>
+        <a href="#v1-7-1" class="link hover:text-white">v1.7.1</a>
+        <a href="#v1-7-0" class="link hover:text-white">v1.7.0</a>
+        <a href="#v1-6-12" class="link hover:text-white">v1.6.12</a>
+        <a href="#v1-6-11" class="link hover:text-white">v1.6.11</a>
+        <a href="#v1-6-10" class="link hover:text-white">v1.6.10</a>
+        <a href="#v1-6-9" class="link hover:text-white">v1.6.9</a>
+        <a href="#v1-6-8" class="link hover:text-white">v1.6.8</a>
+        <a href="#v1-6-7" class="link hover:text-white">v1.6.7</a>
+        <a href="#v1-6-6" class="link hover:text-white">v1.6.6</a>
+        <a href="#v1-6-5" class="link hover:text-white">v1.6.5</a>
+        <a href="#v1-6-4" class="link hover:text-white">v1.6.4</a>
+        <a href="#v1-6-3" class="link hover:text-white">v1.6.3</a>
+        <a href="#v1-6-2" class="link hover:text-white">v1.6.2</a>
+        <a href="#v1-6-1" class="link hover:text-white">v1.6.1</a>
+        <a href="#v1-6-0" class="link hover:text-white">v1.6.0</a>
+        <a href="#v1-5-0" class="link hover:text-white">v1.5.0</a>
+        <a href="#v1-4-0" class="link hover:text-white">v1.4.0</a>
+        <a href="#v1-3-0" class="link hover:text-white">v1.3.0</a>
+        <a href="#v1-2-1" class="link hover:text-white">v1.2.1</a>
+        <a href="#v1-2-0" class="link hover:text-white">v1.2.0</a>
+        <a href="#v1-1-1" class="link hover:text-white">v1.1.1</a>
+        <a href="#v1-1-0" class="link hover:text-white">v1.1.0</a>
+        <a href="#v1-0-0" class="link hover:text-white">v1.0.0</a>
+      </nav>
+    </div>
+  </section>
+
+  <section class="wrap pb-20">
+    <ol class="border-l-[6px] border-[#235580]">
+      <li id="v1-8-2" class="relative scroll-mt-24 pb-16 pl-8 sm:pl-14">
+        <span class="absolute top-2 -left-[17px] size-7 rounded-full border-[6px] border-white bg-checked"></span>
+        <div class="flex flex-wrap items-baseline gap-x-5 gap-y-2">
+          <h2 class="text-4xl font-bold tracking-tight">v1.8.2</h2>
+          <time class="text-muted" datetime="2026-12-31">31 December 2026</time>
+          <span class="chip chip-ok">latest</span>
+        </div>
+        <div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Documentation</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed">Tribos is licensed under the Apache License 2.0</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">readme</span>New banner, and a link to the launch film</li></ul></div>
+<div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Refactoring</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed">The literature, cell data, dosing and target tools carry names that say what they do</li>
+<li class="log-item leading-relaxed">Settings and labels of versions before 1.0 are no longer read</li></ul></div>
+      </li>
+      <li id="v1-8-1" class="relative scroll-mt-24 pb-16 pl-8 sm:pl-14">
+        <span class="absolute top-2 -left-[17px] size-7 rounded-full border-[6px] border-white bg-night"></span>
+        <div class="flex flex-wrap items-baseline gap-x-5 gap-y-2">
+          <h2 class="text-4xl font-bold tracking-tight">v1.8.1</h2>
+          <time class="text-muted" datetime="2026-12-31">31 December 2026</time>
+          
+        </div>
+        <div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Bug Fixes</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">agents</span>A solver that is missing and was not asked for does not make an answer incomplete</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">agents</span>A value that the answer says it does not have is reported as missing</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">agents</span>The place of a value is no item of its own that could be missing</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">agents</span>The writer is not told which tool belongs to a part</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">axiom</span>A condition after &quot;from&quot;, &quot;at&quot; or &quot;for&quot; is read and not taken into the equation</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">clarify</span>A start written as a point is read and no longer asked for</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">figures</span>A system that code integrates gets smooth figures, and a chaotic end state no seal</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">figures</span>The largest value of a run is read between its samples</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">figures</span>The orbit of a fast or chaotic run is a smooth curve</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">sandbox</span>Labels on a dark figure are light</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">verify</span>The condition for a fixed point is not checked with the end of the run</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">web</span>Axis numbers of a finding can be read in the dark, and check names are not covered</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">writer</span>A named system takes the equation, the constants and the start of the question</li></ul></div>
+      </li>
+      <li id="v1-8-0" class="relative scroll-mt-24 pb-16 pl-8 sm:pl-14">
+        <span class="absolute top-2 -left-[17px] size-7 rounded-full border-[6px] border-white bg-night"></span>
+        <div class="flex flex-wrap items-baseline gap-x-5 gap-y-2">
+          <h2 class="text-4xl font-bold tracking-tight">v1.8.0</h2>
+          <time class="text-muted" datetime="2026-12-31">31 December 2026</time>
+          
+        </div>
+        <div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Bug Fixes</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">agentic</span>One part of a question no longer decides how all its parts are answered</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">verify</span>Rounded constants and parts at a constant temperature no longer cause false warnings</li></ul></div>
+<div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Features</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">dynamis</span>41 integration methods, chosen by what the equations need</li></ul></div>
+      </li>
+      <li id="v1-7-1" class="relative scroll-mt-24 pb-16 pl-8 sm:pl-14">
+        <span class="absolute top-2 -left-[17px] size-7 rounded-full border-[6px] border-white bg-night"></span>
+        <div class="flex flex-wrap items-baseline gap-x-5 gap-y-2">
+          <h2 class="text-4xl font-bold tracking-tight">v1.7.1</h2>
+          <time class="text-muted" datetime="2026-12-30">30 December 2026</time>
+          
+        </div>
+        <div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Bug Fixes</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">dynamis</span>A rate of exactly 1 no longer turns the mass of a rocket into a time</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">figures</span>A process that was solved in phases is drawn as a whole</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">verify</span>The moment of a run no longer makes its result unsupported</li></ul></div>
+      </li>
+      <li id="v1-7-0" class="relative scroll-mt-24 pb-16 pl-8 sm:pl-14">
+        <span class="absolute top-2 -left-[17px] size-7 rounded-full border-[6px] border-white bg-night"></span>
+        <div class="flex flex-wrap items-baseline gap-x-5 gap-y-2">
+          <h2 class="text-4xl font-bold tracking-tight">v1.7.0</h2>
+          <time class="text-muted" datetime="2026-12-30">30 December 2026</time>
+          
+        </div>
+        <div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Bug Fixes</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">agentic</span>Control questions are calculated step by step, and a forgotten bracket no longer costs a model call</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">agentic</span>Statistics, reactors, cycles and pendulums are calculated instead of answered from memory</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">answers</span>A constant with two values is sent back, numbers of the question count as values, and one-step writing is off by default</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">settings</span>Shorten the description of TRIBOS_ONE_PASS to the allowed length</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">verify</span>Minutes are no longer read as a minimum</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">verify</span>The fourth derivative is no fourth power, and a unit to the power 0 no longer stops the check</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">verify</span>Values in minutes, ranges, places and the value at infinity no longer make a right answer wrong</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">verify</span>A name inside a calculation and the place of an extremum are no stated values</li></ul></div>
+<div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Features</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">axiom</span>The model reads a mathematical question a second time, and only two equal readings are called verified</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">verify</span>The checks share one reading of the answer and compare the closing list with the working</li></ul></div>
+      </li>
+      <li id="v1-6-12" class="relative scroll-mt-24 pb-16 pl-8 sm:pl-14">
+        <span class="absolute top-2 -left-[17px] size-7 rounded-full border-[6px] border-white bg-night"></span>
+        <div class="flex flex-wrap items-baseline gap-x-5 gap-y-2">
+          <h2 class="text-4xl font-bold tracking-tight">v1.6.12</h2>
+          <time class="text-muted" datetime="2026-12-30">30 December 2026</time>
+          
+        </div>
+        <div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Bug Fixes</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">answers</span>A correction no longer loses parts of an answer, and cut answers say so</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">export</span>Formulas, units, tables and result panels arrive whole in every format</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">math</span>Formulas, conditions and limits are read as written, and only checked results are called verified</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">research</span>Papers, units in papers and citations are read correctly, and withdrawn work is left out</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">server</span>Damaged files, full disks and sleep no longer end jobs or projects</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">solvers</span>Roots, optima, equilibria and stop conditions are confirmed before they are reported</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">verify</span>Wrong final values are caught, and right results raise fewer false alarms</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">web</span>No chat or answer is removed without a question, and regenerating keeps the old answer until the new one is there</li></ul></div>
+<div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Features</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">lumo</span>Reports about messages between agents are no longer held back (Lumo 1.6)</li></ul></div>
+      </li>
+      <li id="v1-6-11" class="relative scroll-mt-24 pb-16 pl-8 sm:pl-14">
+        <span class="absolute top-2 -left-[17px] size-7 rounded-full border-[6px] border-white bg-night"></span>
+        <div class="flex flex-wrap items-baseline gap-x-5 gap-y-2">
+          <h2 class="text-4xl font-bold tracking-tight">v1.6.11</h2>
+          <time class="text-muted" datetime="2026-12-29">29 December 2026</time>
+          
+        </div>
+        <div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Bug Fixes</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">agents</span>The question is read whole, and its simulations come with figures</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">desktop</span>Alt+F4 asks before it stops an answer</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">export</span>Tables, formulas and figures arrive whole in every format</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">math</span>Matrices, steep integrals, long roots and stated units are solved and checked</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">verify</span>Right results are no longer called contradicted</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">web</span>Charts, simulations, projects and settings are easier to read and use</li></ul></div>
+<div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Features</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">providers</span>Meta's the model models can answer</li></ul></div>
+      </li>
+      <li id="v1-6-10" class="relative scroll-mt-24 pb-16 pl-8 sm:pl-14">
+        <span class="absolute top-2 -left-[17px] size-7 rounded-full border-[6px] border-white bg-night"></span>
+        <div class="flex flex-wrap items-baseline gap-x-5 gap-y-2">
+          <h2 class="text-4xl font-bold tracking-tight">v1.6.10</h2>
+          <time class="text-muted" datetime="2026-12-29">29 December 2026</time>
+          
+        </div>
+        <div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Bug Fixes</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">lumo</span>Sentences whose values have traded places no longer support each other</li></ul></div>
+      </li>
+      <li id="v1-6-9" class="relative scroll-mt-24 pb-16 pl-8 sm:pl-14">
+        <span class="absolute top-2 -left-[17px] size-7 rounded-full border-[6px] border-white bg-night"></span>
+        <div class="flex flex-wrap items-baseline gap-x-5 gap-y-2">
+          <h2 class="text-4xl font-bold tracking-tight">v1.6.9</h2>
+          <time class="text-muted" datetime="2026-12-29">29 December 2026</time>
+          
+        </div>
+        <div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Bug Fixes</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">web</span>The model's thoughts are a small window that fades out</li></ul></div>
+      </li>
+      <li id="v1-6-8" class="relative scroll-mt-24 pb-16 pl-8 sm:pl-14">
+        <span class="absolute top-2 -left-[17px] size-7 rounded-full border-[6px] border-white bg-night"></span>
+        <div class="flex flex-wrap items-baseline gap-x-5 gap-y-2">
+          <h2 class="text-4xl font-bold tracking-tight">v1.6.8</h2>
+          <time class="text-muted" datetime="2026-12-28">28 December 2026</time>
+          
+        </div>
+        <div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Bug Fixes</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">ci</span>Workflows get no more rights or keys than they need</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">lumo</span>Uploads and university pages weigh like any web page</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">security</span>Close holes in the checking of code and formulas</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">verify</span>Wrong statements that passed are found, and right ones are left alone</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">web</span>Deleting asks in a dialog of Tribos, and failed checks are not hidden</li></ul></div>
+      </li>
+      <li id="v1-6-7" class="relative scroll-mt-24 pb-16 pl-8 sm:pl-14">
+        <span class="absolute top-2 -left-[17px] size-7 rounded-full border-[6px] border-white bg-night"></span>
+        <div class="flex flex-wrap items-baseline gap-x-5 gap-y-2">
+          <h2 class="text-4xl font-bold tracking-tight">v1.6.7</h2>
+          <time class="text-muted" datetime="2026-12-28">28 December 2026</time>
+          
+        </div>
+        <div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Bug Fixes</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed">Several faults in the code for 1.6.7</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">sandbox</span>A solver run that stops early says so</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">verify</span>Two more right statements are not marked as wrong</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">verify</span>Rounded minutes are right in every notation</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">verify</span>A start stated before the later equation is not marked as wrong</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">verify</span>A start the question gives is not marked as wrong</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">verify</span>A false alarm no longer replaces a right answer</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">verify</span>Correct values of a later stage are not marked as wrong</li></ul></div>
+      </li>
+      <li id="v1-6-6" class="relative scroll-mt-24 pb-16 pl-8 sm:pl-14">
+        <span class="absolute top-2 -left-[17px] size-7 rounded-full border-[6px] border-white bg-night"></span>
+        <div class="flex flex-wrap items-baseline gap-x-5 gap-y-2">
+          <h2 class="text-4xl font-bold tracking-tight">v1.6.6</h2>
+          <time class="text-muted" datetime="2026-12-27">27 December 2026</time>
+          
+        </div>
+        <div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Bug Fixes</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">dynamis</span>A simulation ends at its condition instead of running on</li></ul></div>
+<div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Features</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">web</span>The model's thoughts are shown while it works on the answer</li></ul></div>
+      </li>
+      <li id="v1-6-5" class="relative scroll-mt-24 pb-16 pl-8 sm:pl-14">
+        <span class="absolute top-2 -left-[17px] size-7 rounded-full border-[6px] border-white bg-night"></span>
+        <div class="flex flex-wrap items-baseline gap-x-5 gap-y-2">
+          <h2 class="text-4xl font-bold tracking-tight">v1.6.5</h2>
+          <time class="text-muted" datetime="2026-12-27">27 December 2026</time>
+          
+        </div>
+        <div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Bug Fixes</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">dynamis</span>Equations whose units do not agree are not solved</li></ul></div>
+      </li>
+      <li id="v1-6-4" class="relative scroll-mt-24 pb-16 pl-8 sm:pl-14">
+        <span class="absolute top-2 -left-[17px] size-7 rounded-full border-[6px] border-white bg-night"></span>
+        <div class="flex flex-wrap items-baseline gap-x-5 gap-y-2">
+          <h2 class="text-4xl font-bold tracking-tight">v1.6.4</h2>
+          <time class="text-muted" datetime="2026-12-27">27 December 2026</time>
+          
+        </div>
+        <div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Features</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">desktop</span>The page learns where a download was saved</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">web</span>Alerts say what became of a download, a copy or a background job</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">web</span>The row under the question keeps only what is needed for every question</li></ul></div>
+      </li>
+      <li id="v1-6-3" class="relative scroll-mt-24 pb-16 pl-8 sm:pl-14">
+        <span class="absolute top-2 -left-[17px] size-7 rounded-full border-[6px] border-white bg-night"></span>
+        <div class="flex flex-wrap items-baseline gap-x-5 gap-y-2">
+          <h2 class="text-4xl font-bold tracking-tight">v1.6.3</h2>
+          <time class="text-muted" datetime="2026-12-27">27 December 2026</time>
+          
+        </div>
+        <div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Bug Fixes</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">web</span>The names of the tools under the question are never cut</li></ul></div>
+      </li>
+      <li id="v1-6-2" class="relative scroll-mt-24 pb-16 pl-8 sm:pl-14">
+        <span class="absolute top-2 -left-[17px] size-7 rounded-full border-[6px] border-white bg-night"></span>
+        <div class="flex flex-wrap items-baseline gap-x-5 gap-y-2">
+          <h2 class="text-4xl font-bold tracking-tight">v1.6.2</h2>
+          <time class="text-muted" datetime="2026-12-27">27 December 2026</time>
+          
+        </div>
+        <div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Bug Fixes</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">verify</span>The results of a run have to fit together</li></ul></div>
+      </li>
+      <li id="v1-6-1" class="relative scroll-mt-24 pb-16 pl-8 sm:pl-14">
+        <span class="absolute top-2 -left-[17px] size-7 rounded-full border-[6px] border-white bg-night"></span>
+        <div class="flex flex-wrap items-baseline gap-x-5 gap-y-2">
+          <h2 class="text-4xl font-bold tracking-tight">v1.6.1</h2>
+          <time class="text-muted" datetime="2026-12-27">27 December 2026</time>
+          
+        </div>
+        <div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Bug Fixes</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">llm</span>The NVIDIA client goes through the proxy of the environment</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">sandbox</span>Python calculations run in the installed application</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">verify</span>A value at another instant is no contradiction</li></ul></div>
+<div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Documentation</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed">Remove the demo video credits from the README</li></ul></div>
+<div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Features</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed">Lumo 1.3, web pages cannot pose as many sources or choose which curated sentences count</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">eval</span>Tribos as an entry for the PLE engineering benchmark</li></ul></div>
+      </li>
+      <li id="v1-6-0" class="relative scroll-mt-24 pb-16 pl-8 sm:pl-14">
+        <span class="absolute top-2 -left-[17px] size-7 rounded-full border-[6px] border-white bg-night"></span>
+        <div class="flex flex-wrap items-baseline gap-x-5 gap-y-2">
+          <h2 class="text-4xl font-bold tracking-tight">v1.6.0</h2>
+          <time class="text-muted" datetime="2026-12-26">26 December 2026</time>
+          
+        </div>
+        <div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Bug Fixes</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed">A radian is a plain number, and a missing value is named first</li>
+<li class="log-item leading-relaxed">A misread length is not computed with again, and its value is always compared</li>
+<li class="log-item leading-relaxed">A result built on a misread length stays open, and a time step is not the time</li>
+<li class="log-item leading-relaxed">A result built on a misread number goes back, or is reported</li>
+<li class="log-item leading-relaxed">A value at one moment is not used at others, and nouns are no requests</li>
+<li class="log-item leading-relaxed">A writing call that ran out while thinking keeps its working</li>
+<li class="log-item leading-relaxed">A wrong conclusion fails the check, and tools refuse arguments they do not know</li>
+<li class="log-item leading-relaxed">Allow for rounding in the unit check, and grade the value after the name</li>
+<li class="log-item leading-relaxed">Check calculator answers against the calculation, not against sources</li>
+<li class="log-item leading-relaxed">Grouped digits are one number, and a solver refuses values it would ignore</li>
+<li class="log-item leading-relaxed">Let the model write answers that came from a stored report</li>
+<li class="log-item leading-relaxed">Only half or twice a given length counts as a misread number</li>
+<li class="log-item leading-relaxed">Read unit conversions, record timeouts, keep the answers of an ablation run</li>
+<li class="log-item leading-relaxed">Sandbox isolation gap, file replacement on Windows and the CI failures</li>
+<li class="log-item leading-relaxed">Say plainly when an AI provider refuses the key</li>
+<li class="log-item leading-relaxed">Show what Lean checked, and keep results in the evidence</li>
+<li class="log-item leading-relaxed">Simulations start despite a misplaced bracket, and invented runs are caught</li>
+<li class="log-item leading-relaxed">Small errors in the working are reported, and a box that is there is found</li>
+<li class="log-item leading-relaxed">Start the engineering loop for sizing questions</li>
+<li class="log-item leading-relaxed">Stop endless thinking in time to write the answer</li>
+<li class="log-item leading-relaxed">The working in the answer uses the length the result was computed with</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">ci</span>Ask for more memory than the sandbox allows when checking its limit</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">ci</span>Create the venv the sandbox image copies, allow the macOS encoding variable</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">ci</span>Recorded evals, package metadata and vulnerable dependencies</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">sandbox</span>Make the container backend run, stop its container on a timeout, and test the real boundary</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">verify</span>A short decimal worked out in a step is rounded</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">verify</span>Calculate with units inside terms, read names such as NTU as factors</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">verify</span>Check equations with temperatures in degrees Celsius</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">verify</span>Read values only the question states, scale the rounding tolerance</li></ul></div>
+<div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Continuous Integration</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">deps</span>Bump the actions group across 1 directory with 2 updates</li></ul></div>
+<div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Documentation</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed">Bring the READMEs up to date with the code</li>
+<li class="log-item leading-relaxed">Correct claims that no longer match the code</li>
+<li class="log-item leading-relaxed">Update the test baseline in AGENTS.md</li></ul></div>
+<div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Features</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">desktop</span>Sign the app and the installer</li>
+<li class="log-item leading-relaxed">A misread length is computed again as the question gives it</li>
+<li class="log-item leading-relaxed">A simulation is computed, or the answer says it was not</li>
+<li class="log-item leading-relaxed">Answers open with the answer, not with a report template</li>
+<li class="log-item leading-relaxed">Check the final result with an independent second solution</li>
+<li class="log-item leading-relaxed">Compound names are read by OPSIN, and starting materials are counted</li>
+<li class="log-item leading-relaxed">Continuum and circuit solvers, and a research loop with bounded state</li>
+<li class="log-item leading-relaxed">Convection edges in the PDE solver, and no value without a run</li>
+<li class="log-item leading-relaxed">Engineering loop with calculators, and plainer, faster answers</li>
+<li class="log-item leading-relaxed">Free web search and page reading, without a key</li>
+<li class="log-item leading-relaxed">Harden verification and the sandbox, pinned v2 benchmark, ablation switches</li>
+<li class="log-item leading-relaxed">Lumo 1.0 decides which evidence the answer may use</li>
+<li class="log-item leading-relaxed">Lumo 1.1, fewer false contradictions and named near-duplicates</li>
+<li class="log-item leading-relaxed">Lumo 1.2, edited copies are named to the model</li>
+<li class="log-item leading-relaxed">Simulate systems that change in time, and catch runs nobody made</li>
+<li class="log-item leading-relaxed">Simulations are run twice, and computed results are written faster</li>
+<li class="log-item leading-relaxed">The equations in the answer are compared with those the run solved</li>
+<li class="log-item leading-relaxed">The second check is a program that Tribos runs</li>
+<li class="log-item leading-relaxed">Use any AI provider, and add your own</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">eval</span>Live-model ablation suite with paired exact statistics</li></ul></div>
+<div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Refactoring</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed">Remove code that nothing uses</li></ul></div>
+<div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Testing</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed">Do not race with the end of the process the Lean timeout kills</li></ul></div>
+      </li>
+      <li id="v1-5-0" class="relative scroll-mt-24 pb-16 pl-8 sm:pl-14">
+        <span class="absolute top-2 -left-[17px] size-7 rounded-full border-[6px] border-white bg-night"></span>
+        <div class="flex flex-wrap items-baseline gap-x-5 gap-y-2">
+          <h2 class="text-4xl font-bold tracking-tight">v1.5.0</h2>
+          <time class="text-muted" datetime="2026-12-23">23 December 2026</time>
+          
+        </div>
+        <div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Bug Fixes</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">agents</span>Textbook exercises need no search; the aromatic blocking-group strategy</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">evals</span>Set aside three items whose key is wrong or cannot be graded fairly</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">physis</span>Bounded symmetry search and embedding; chemistry checks off the event loop</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">verify): letter products and the question's own equation; fix(agents</span>Mixing from separate compartments</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">website</span>67 tools and twelve independent checks</li></ul></div>
+<div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Documentation</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed">Describe the Windows application in the README</li></ul></div>
+<div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Features</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">backend</span>Run as a desktop engine, with an AppContainer sandbox on Windows</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">desktop</span>Tribos as a Windows application</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">physis</span>Fused ring names with hydro prefixes and bridges</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">physis): bridged bicycles in plain words; fix(agents</span>Binary storage units</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">web</span>A curve for every chat, a larger composer and a string with harmonics</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">web</span>New interface, desktop mode and one shared right-hand panel</li></ul></div>
+      </li>
+      <li id="v1-4-0" class="relative scroll-mt-24 pb-16 pl-8 sm:pl-14">
+        <span class="absolute top-2 -left-[17px] size-7 rounded-full border-[6px] border-white bg-night"></span>
+        <div class="flex flex-wrap items-baseline gap-x-5 gap-y-2">
+          <h2 class="text-4xl font-bold tracking-tight">v1.4.0</h2>
+          <time class="text-muted" datetime="2026-11-07">7 November 2026</time>
+          
+        </div>
+        <div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Bug Fixes</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">website</span>The changelog page names no outside library</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">website</span>The benchmark table shows one complete run of the current version</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">agents</span>&quot;the difference between&quot; two quantities is a positive amount</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">verify</span>Values at two named points are not a contradiction</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">writer</span>A named system is integrated within the facts time limit</li></ul></div>
+<div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Build System</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">web</span>The web app's linter moves to its current major version</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">deps</span>The language-model client libraries and file locking move to releases without known advisories</li></ul></div>
+<div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Continuous Integration</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed">Align the workflows with the public repository</li></ul></div>
+<div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Features</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">agents</span>Opt-in majority voting for choose-one questions</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">physis</span>Point groups, bridged and spiro names, option SMILES numbered alike</li></ul></div>
+<div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Testing</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed">Build the sync test's fake key at run time</li>
+<li class="log-item leading-relaxed">Second round of fixes and enhancements</li></ul></div>
+      </li>
+      <li id="v1-3-0" class="relative scroll-mt-24 pb-16 pl-8 sm:pl-14">
+        <span class="absolute top-2 -left-[17px] size-7 rounded-full border-[6px] border-white bg-night"></span>
+        <div class="flex flex-wrap items-baseline gap-x-5 gap-y-2">
+          <h2 class="text-4xl font-bold tracking-tight">v1.3.0</h2>
+          <time class="text-muted" datetime="2026-11-07">7 November 2026</time>
+          
+        </div>
+        <div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Bug Fixes</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">website</span>The changelog page names no outside product</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">website</span>The footer links to the hosted documentation</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">evals</span>Fairer grading and eight more flawed benchmark items set aside</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">verify</span>No false contradictions for congruence chains, unit prefixes or case lists</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">routing</span>Words that narrate an exercise no longer require literature search</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">planner</span>Answer options are never requests, and stem letters are not options</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">install</span>Install the vision extra in the Docker image and the README quick start</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">mcp</span>Drop the retired gene-pathway tool from the MCP allowlist</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">engcalc</span>Accept the input names model planners send, and say how to retry</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">router</span>STEM routing examples and no biomedical intents in the query planner</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">evals</span>An exact answer followed by its approximation is graded on the exact part</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">web</span>Label legacy tool names by their current engine or as retired</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">deps</span>Pin pyarrow to 23.0.1 and relock with the project version</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">evals</span>Benchmark the app's default pipeline and grade both systems fairly</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">writer</span>Answer the intended reading, keep computed precision, prefer given data</li></ul></div>
+<div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Build System</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">deps</span>Add a cheminformatics toolkit for organic structure checks</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">deps</span>Minor and patch upgrades from the Dependabot group</li></ul></div>
+<div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Chores</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed">One name, tagline and version across the API, web app, docs and release</li></ul></div>
+<div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Continuous Integration</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed">Stop Dependabot version updates</li></ul></div>
+<div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Documentation</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed">Link source files by GitHub URL so mkdocs --strict builds</li></ul></div>
+<div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Features</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">agents</span>Chemeia, a chemistry agent for organic questions</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">physis</span>Organic structure facts and stereodescriptors as geometry</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">website</span>Homepage and changelog</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">physis</span>Real-fluid properties from reference equations of state</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">agents</span>Field conventions for exercises, and an opt-in independent cross-check</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">evals</span>Paired benchmark against the base model, fair grading, report</li></ul></div>
+<div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Testing</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed">Regression tests for the failure-analysis fixes</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">router</span>STEM routing benchmark and held-out set replace the biomedical questions</li></ul></div>
+      </li>
+      <li id="v1-2-1" class="relative scroll-mt-24 pb-16 pl-8 sm:pl-14">
+        <span class="absolute top-2 -left-[17px] size-7 rounded-full border-[6px] border-white bg-night"></span>
+        <div class="flex flex-wrap items-baseline gap-x-5 gap-y-2">
+          <h2 class="text-4xl font-bold tracking-tight">v1.2.1</h2>
+          <time class="text-muted" datetime="2026-11-05">5 November 2026</time>
+          
+        </div>
+        <div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Bug Fixes</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">context</span>Abbreviations no longer split sentences in the Lumo gate</li></ul></div>
+<div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Testing</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">context</span>Sentences keep abbreviations and decimals together</li></ul></div>
+      </li>
+      <li id="v1-2-0" class="relative scroll-mt-24 pb-16 pl-8 sm:pl-14">
+        <span class="absolute top-2 -left-[17px] size-7 rounded-full border-[6px] border-white bg-night"></span>
+        <div class="flex flex-wrap items-baseline gap-x-5 gap-y-2">
+          <h2 class="text-4xl font-bold tracking-tight">v1.2.0</h2>
+          <time class="text-muted" datetime="2026-11-05">5 November 2026</time>
+          
+        </div>
+        <div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Documentation</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed">Remove biomedical-era leftovers and another project's template docs</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">readme</span>Anti-hallucination and context sections, YouTube demo thumbnail</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">readme</span>Link the demo video on YouTube</li>
+<li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">readme</span>Link the demo video release</li></ul></div>
+<div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Features</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">context</span>Name the admission gate the Lumo Admission Gate</li></ul></div>
+      </li>
+      <li id="v1-1-1" class="relative scroll-mt-24 pb-16 pl-8 sm:pl-14">
+        <span class="absolute top-2 -left-[17px] size-7 rounded-full border-[6px] border-white bg-night"></span>
+        <div class="flex flex-wrap items-baseline gap-x-5 gap-y-2">
+          <h2 class="text-4xl font-bold tracking-tight">v1.1.1</h2>
+          <time class="text-muted" datetime="2026-11-05">5 November 2026</time>
+          
+        </div>
+        <div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Bug Fixes</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">web</span>Research charts render at full size and in colour on the Findings tab</li></ul></div>
+<div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">Documentation</h3><ul class="mt-2 space-y-2"><li class="log-item leading-relaxed"><span class="mr-2 font-medium text-path">readme</span>New README with cover banner, demo, screenshots</li></ul></div>
+      </li>
+      <li id="v1-1-0" class="relative scroll-mt-24 pb-16 pl-8 sm:pl-14">
+        <span class="absolute top-2 -left-[17px] size-7 rounded-full border-[6px] border-white bg-night"></span>
+        <div class="flex flex-wrap items-baseline gap-x-5 gap-y-2">
+          <h2 class="text-4xl font-bold tracking-tight">v1.1.0</h2>
+          <time class="text-muted" datetime="2026-11-04">4 November 2026</time>
+          
+        </div>
+        <p class="mt-4 text-muted">Nothing that a user would see.</p>
+      </li>
+      <li id="v1-0-0" class="relative scroll-mt-24 pb-16 pl-8 sm:pl-14">
+        <span class="absolute top-2 -left-[17px] size-7 rounded-full border-[6px] border-white bg-night"></span>
+        <div class="flex flex-wrap items-baseline gap-x-5 gap-y-2">
+          <h2 class="text-4xl font-bold tracking-tight">v1.0.0</h2>
+          <time class="text-muted" datetime="2026-11-04">4 November 2026</time>
+          
+        </div>
+        <p class="mt-4">Initial Release</p>
+      </li>
+    </ol>
+  </section>
+</main>
+
+<footer class="night bg-night">
+  <div class="wrap pt-20 pb-10">
+    <div class="flex flex-col gap-12 md:flex-row md:justify-between">
+      <div class="max-w-sm">
+        <a href="index.html" class="inline-flex items-center gap-3 text-white" aria-label="Tribos home"><span class="mark size-9"></span><span class="wordmark h-8"></span></a>
+        <p class="mt-5"><span class="text-white">τρίβος</span>: a path worn by many feet, and also diligent inquiry.</p>
+      </div>
+      <div>
+        <p class="text-white">Researched and developed by</p>
+        <div class="mt-4 flex flex-wrap items-center gap-8">
+          <img src="assets/ghostcache.png" width="488" height="200" alt="GhostCache" class="h-14 w-auto" loading="lazy">
+          <img src="assets/chronostrider.png" width="800" height="240" alt="ChronoStrider" class="h-12 w-auto" loading="lazy">
+        </div>
+      </div>
+    </div>
+    <div class="mt-16 flex flex-wrap gap-x-7 gap-y-3 border-t-2 border-rule pt-6 text-muted">
+      <a class="link hover:text-white" href="https://github.com/AtlasRoX/Tribos">Source code</a>
+      <a class="link hover:text-white" href="docs/">Documentation</a>
+      <a class="link hover:text-white" href="changelog.html">Changelog</a>
+      <a class="link hover:text-white" href="https://youtu.be/Rz-IhVKA4a4">Launch film</a>
+      <a class="link hover:text-white" href="https://github.com/AtlasRoX/Tribos/blob/main/LICENSE">Apache License 2.0</a>
+      <span class="sm:ml-auto">© 2026 ChronoStrider Engineering, version 1.8.2</span>
+    </div>
+  </div>
+</footer>
+<script src="assets/site.js" defer></script>
+<script src="assets/world.js" defer></script>
+
+</body>
+</html>

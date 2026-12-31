@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 32" width="120" height="32" role="img" aria-labelledby="t d">
+<title id="t">Computed</title>
+<desc id="d">One line: calculated once.</desc>
+<path d="M4 16H116" fill="none" stroke="#a0b3c1" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
