@@ -358,6 +358,7 @@ function shoreline(cv) {
   const draw = () => { const w = Math.ceil(cv.clientWidth / block()), h = Math.ceil(cv.clientHeight / block()); if (!w) return; cv.width = w; cv.height = h; const g = cv.getContext('2d'); g.fillStyle = getComputedStyle(cv).color;
     for (let x = 0; x < w; x++) { const r = hash(x + 3), l = 2 + Math.floor(noise(x * .045) * 3 + r * r * (h - 4) * (.45 + .55 * noise(x * .021 + 9))); g.fillRect(x, h - l, 1, l); } };
   new ResizeObserver(draw).observe(cv);
+  new MutationObserver(draw).observe(document.body, { attributes: true, attributeFilter: ['data-md-color-scheme'] });   // the documentation has a light theme
 }
 /** The night above a scene thins out into its sky, point by point. */
 function dusk(cv) {
