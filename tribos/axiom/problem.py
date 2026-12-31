@@ -26,6 +26,7 @@ from ..utils import output_contract
 from .definitions import misread_functions, substitute_definitions
 from .safe_expr import _GREEK as _GREEK_LETTERS
 from .safe_expr import SAFE_NAMES, separate_greek, separate_indexed, separate_unknown
+from .stated_start import stated_start, unknowns
 from . import engine as _engine
 
 TaskKind = Literal[
@@ -720,6 +721,13 @@ def _parse_ode(text: str, low: str, spec: ProblemSpec) -> bool:
     var = fm.group(3) or (named[0][1] if named else None) or (
         "t" if re.search(r"\bt\b|\([^()=]*[A-Za-z]t\)", t) or fname == "x" or len(fname) > 1 else "x"
     )
+    # "from (1, 0)", "starting at x = 1, x' = 0": where it starts, and no part of the equation.
+    orders = unknowns(t)
+    start, said = stated_start(t, orders)
+    for phrase in said:
+        t = t.replace(phrase, ", ", 1)
+    if len(orders) > 1:
+        start = {}  # a system: this is one equation of it
     pieces = re.split(r"[,;\n]|\band\b|\bwith\b|\bgiven\b|\bwhere\b|\bsubject to\b|"
                       r"(?i:\b(?:initial|boundary)\s+(?:conditions?|values?)\s*:)", t)
     main = None
@@ -757,6 +765,8 @@ def _parse_ode(text: str, low: str, spec: ProblemSpec) -> bool:
             main = words or p
     if main is None:
         return False
+    for condition, value in start.items():
+        spec.ics.setdefault(condition, value)
     main = re.sub(r"^(?:the\s+)?(?:differential\s+)?(?:equation\s+)?", "", main.strip(), flags=re.I)
     # Prose before the equation ("Investigate a forced damped system governed by m x'' + ...") is not part of it.
     main = re.sub(r"^.*?\b(?:governed|given|described|modell?ed|defined)\s+by\b:?", "", main, flags=re.I).strip()
