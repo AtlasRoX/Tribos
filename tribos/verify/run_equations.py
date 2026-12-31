@@ -41,6 +41,11 @@ _OTHER_CASE = re.compile(
     r"in general|instead|not)\b", re.I)
 # A part of the process with other conditions: "with the feed stopped", "after the pump failure"; not "to prevent failure".
 _OTHER_STAGE = re.compile(r"\b(?:after|once|when|with|since|now that)\b[^.$]{0,60}?\b(?:stop(?:s|ped)?|fail(?:s|ed|ure)|off)\b", re.I)
+# The temperature is held: "At constant 320 K", "for isothermal operation". Another system than a run whose temperature changes.
+_ISOTHERMAL = re.compile(r"\bisothermal(?:ly)?\b|\b(?:constant|fixed|held|kept)\b(?: (?:at|a|the)\b)*[\s$~]*(?:temperature\b|(?-i:T)\b|"
+                         r"\d+(?:\.\d+)?[\s$~\\,;]*(?:\\(?:text|mathrm|rm)\s*\{?\s*)?(?:\^?\{?\\?circ\}?\s*C\b|°\s?C\b|K\b))", re.I)
+# Something beside the vessel is held at a temperature, not what the run computes: "with the jacket held at 300 K".
+_BESIDE = re.compile(r"\b(?:jacket|coolant|cooling|ambient|surround\w*|air|bath|wall|surface|inlet|feed|face|side|end)\b|T_\{?(?:j|c|a|w|s|in|\\infty)\b", re.I)
 _SET_TO_ZERO = re.compile(r"((?:\\[A-Za-z]+|[A-Za-z])(?:_(?:\{[^$=]{0,30}?\}|[A-Za-z0-9]))?)\s*=\s*0(?![\d.])")
 _CONSERVED = re.compile(r"\b(?:conserved|invariant|first integral|constant of (?:the )?motion|integral of (?:the )?motion)\b", re.I)
 _SCALES = (*(10.0**n for n in range(-9, 10) if n), 60.0, 3600.0, 1 / 60.0, 1 / 3600.0)  # the same equation in another unit
@@ -292,6 +297,7 @@ class _Written:
     tex: list[str]
     lead: str
     after: str
+    section: str = ""  # what stands above it under the same heading, the heading included
 
 
 def _written(answer: str) -> list[_Written]:
@@ -305,6 +311,8 @@ def _written(answer: str) -> list[_Written]:
         lead = re.split(r"(?<=[.!?:;])\s|\n\s*\n(?=\S)", answer[max(0, position - 200):position].rstrip())[-1]
         end = max(answer.find(body, position), position) + len(body)
         after = re.split(r"[.;\n]", answer[end:end + 80].lstrip("$\\)] \n,"))[0]
+        above = answer[max(0, position - 1500):position]
+        section = above[max(above.rfind("\n#"), 0):]
         body = re.sub(r"\\begin\{(?:aligned|align\*?|cases|gathered)\}|\\end\{(?:aligned|align\*?|cases|gathered)\}|&", " ", body)
         body = re.sub(r"\\[,;:!]|\\ ", " ", body)
         for part in re.split(r"\\\\|\\qquad|\\quad|;|,\s*(?=\\(?:d?dot|d?frac\{d))", body):
@@ -313,7 +321,7 @@ def _written(answer: str) -> list[_Written]:
                     tokens = _clean_tokens(statement)
                     split = _split_relations(tokens) if tokens else None
                     if split and len(split[0]) > 1 and all(r == "eq" for r in split[1]):
-                        out.append(_Written(split[0], [_tex(t) for t in split[0]], lead, after))
+                        out.append(_Written(split[0], [_tex(t) for t in split[0]], lead, after, section))
             except (latex_math.Unsupported, ValueError, RecursionError):
                 continue
     return out
@@ -435,6 +443,13 @@ def _states_at_zero(text: str, flow: _Flow) -> dict[sp.Basic, sp.Expr]:
     return {flow.states[n]: sp.Integer(0) for n in named if n in flow.states}
 
 
+def _held(section: str, flows: Sequence[_Flow]) -> bool:
+    """This part of the answer holds the temperature that the runs compute."""
+    if not any(re.fullmatch(r"t(?:emp\w*|_?[a-z0-9]{1,3})?", name, re.I) for flow in flows for name in flow.states):
+        return False
+    return any(not _BESIDE.search(section[max(0, m.start() - 40):m.end() + 20]) for m in _ISOTHERMAL.finditer(section))
+
+
 def _other_stage(text: str, flows: Sequence[_Flow]) -> bool:
     """The words beside an equation say that it is for another stage than the runs: something stopped, or a parameter that the
     runs give a value is zero now ("With Q_in = 0"). "With v_i = 0" names no parameter of theirs."""
@@ -487,7 +502,7 @@ def compared_equations(answer: str, tool_results: Mapping[str, Any] | None) -> l
                         verdicts.append(flow.keeps(right))
                 except (ValueError, TypeError, AttributeError, KeyError, NameError, SyntaxError):
                     continue
-            if True not in verdicts and any(_other_stage(text, flows) for text in (lead, row.after)):
+            if True not in verdicts and (_held(row.section, flows) or any(_other_stage(text, flows) for text in (lead, row.after))):
                 continue
             if True in verdicts or False in verdicts:
                 rate = a is not None and (_has_rate(a) or _has_rate(b))

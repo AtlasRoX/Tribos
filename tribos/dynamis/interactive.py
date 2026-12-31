@@ -22,7 +22,7 @@ import sympy as sp
 from scipy import integrate
 
 from tribos.axiom.engine import safe_parse_expr
-from tribos.dynamis.engine import ODE_PRESETS, dynamis_simulate_ode
+from tribos.dynamis.engine import ODE_PRESETS, dynamis_simulate_ode, suited_method
 from tribos.dynamis.limits import (
     ARRAY_MODULES,
     MAX_BIFURCATION_STEPS,
@@ -31,6 +31,7 @@ from tribos.dynamis.limits import (
     DeadlineExceeded,
     SpecError,
 )
+from tribos.dynamis.methods import method_of, solver_of
 from tribos.dynamis.pieces import lsoda_turn
 
 MAX_STATES = 12
@@ -39,7 +40,6 @@ MAX_EXPR_CHARS = 500
 MAX_EXTREMA_PER_VALUE = 64
 MAX_ABS_VALUE = 1e15
 MAX_DURATION = 1e6
-METHODS = ("RK45", "RK23", "DOP853", "Radau", "BDF", "LSODA")
 # A batched sweep integrates several parameter values as one system; its post-transient samples are capped at about
 # this many floats in memory, and each value is sampled at most BIFURCATION_SAMPLES times.
 _SWEEP_FLOAT_BUDGET = 4_000_000
@@ -97,6 +97,10 @@ def preset_spec(model_name: str) -> dict[str, Any]:
     }
 
 
+def _fixed_steps(method: str) -> bool:
+    return method != "auto" and not method_of(method).adaptive
+
+
 def resolve_spec(spec: Mapping[str, Any]) -> dict[str, Any]:
     """A validated, complete spec {rhs, parameters, initial_state, t_span, method, model_name}.
 
@@ -152,13 +156,14 @@ def resolve_spec(spec: Mapping[str, Any]) -> dict[str, Any]:
         raise SpecError(f"The time span may be at most {MAX_DURATION:g} long.")
 
     method = str(spec.get("method") or base.get("method") or "RK45").strip()
-    match = next((m for m in (*METHODS, "RK4") if m.lower() == method.lower()), None)
-    if match is None:
-        raise SpecError(f"Unknown integration method {method!r}; use one of {', '.join(METHODS)}.")
+    try:
+        match = "auto" if method.lower() == "auto" else method_of(method).name
+    except ValueError as exc:
+        raise SpecError(str(exc)) from None
     fixed: dict[str, Any] = {}
-    if match == "RK4":
+    if _fixed_steps(match):
         if spec.get("step_size") is None and spec.get("num_steps") is None:
-            raise SpecError("Fixed-step RK4 needs the original step_size or num_steps; it was not replaced by RK45.")
+            raise SpecError(f"Fixed-step {match} needs the original step_size or num_steps; it was not replaced by RK45.")
         if spec.get("step_size") is not None:
             h = _finite(spec["step_size"], "step_size")
             if h <= 0:
@@ -233,6 +238,8 @@ def simulate(spec: Mapping[str, Any], num_points: int = 400, deadline: float | N
         **{k: resolved[k] for k in ("step_size", "num_steps") if k in resolved},
     )
     result["model_name"] = name
+    if resolved["method"] == "auto":
+        resolved["method"] = result["method"]  # a spec names the method that was used, so that it can be run again
     result["spec"] = resolved
     return _clean_result(result)
 
@@ -380,7 +387,7 @@ def bifurcation(
     """
     started = time.monotonic()
     resolved = resolve_spec(spec)
-    if resolved["method"] == "RK4":
+    if _fixed_steps(resolved["method"]):
         raise SpecError("The bifurcation sweep uses adaptive integration; select that method explicitly for exploration. The original fixed-step result was not changed.")
     param = _name(parameter, "Parameter")
     if param not in resolved["parameters"]:
@@ -412,6 +419,8 @@ def bifurcation(
     small = min(1.0, float(np.max(np.abs(y0)))) or 1.0
     size = abs(float(y0[obs_idx])) or small
     values = np.linspace(p0, p1, n_steps)
+    if resolved["method"] == "auto":
+        resolved["method"] = suited_method(resolved["rhs"], states, resolved["parameters"], resolved["initial_state"], (t0, t1), "auto")[0]
     method = resolved["method"]
 
     def integrate_values(pvals: np.ndarray) -> np.ndarray | None:
@@ -429,7 +438,7 @@ def bifurcation(
 
         try:
             with lsoda_turn(method):
-                sol = integrate.solve_ivp(rhs_fn, (t0, t1), np.repeat(y0, m), method=method, t_eval=t_eval,
+                sol = integrate.solve_ivp(rhs_fn, (t0, t1), np.repeat(y0, m), method=solver_of(method), t_eval=t_eval,
                                           rtol=1e-6, atol=1e-9 * small)
         except DeadlineExceeded:
             raise

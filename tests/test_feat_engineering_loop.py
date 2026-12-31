@@ -176,6 +176,15 @@ def test_statistics_of_data_in_the_question_are_recognised(question, expected):
     ("A rocket engine lifts a payload of 5.2 t with 210 t of propellant. What speed does it reach?", True),
     ("Why do turbine blades fail at 1000 °C?", False),
     ("Review recent papers on fatigue of welded steel joints at 10 Hz and 200 MPa.", False),
+    # One part of three wants a proof: the other two are still calculated.
+    ("A steel beam of 2 m carries 5 kN at its middle.\n(a) Find the largest bending moment in kN m.\n"
+     "(b) Prove that the deflection is largest at the middle.\n(c) Find the largest deflection in mm for I = 8.0e-6 m^4.", True),
+    ("Prove that a steel beam of 2 m that carries 5 kN at its middle bends most there.", False),
+    # Papers in one part of three: the same. Papers in most parts: a literature question.
+    ("A steel beam of 2 m carries 5 kN at its middle.\n(a) Find the largest bending moment in kN m.\n"
+     "(b) Find the largest deflection in mm for I = 8.0e-6 m^4.\n(c) Search the literature for two papers on beam vibration.", True),
+    ("A steel beam of 2 m carries 5 kN at its middle.\n(a) Find papers on beam vibration.\n(b) Give the DOI of each.\n"
+     "(c) Find the largest bending moment in kN m.", False),
 ])
 def test_a_sizing_question_gets_the_loop_and_a_literature_question_does_not(question, expected):
     registry, _ = build_recording_registry()

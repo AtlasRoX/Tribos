@@ -39,7 +39,8 @@ class DynamisSimulateOdeInput(ToolInput):
     )
     method: str = Field(
         default="RK45",
-        description="Fixed-step RK4 (requires step_size or num_steps), or adaptive RK45, RK23, DOP853, Radau, BDF, LSODA",
+        description="Normally \"auto\": the solver that fits the equations is chosen and named in the result. Otherwise the method the question names, "
+                    "e.g. RK45, DOP853, Tsit5, Vern8, Radau, BDF, LSODA; with fixed steps (requires step_size or num_steps) RK4, Euler, Heun, Verlet",
     )
     num_points: int = Field(
         default=200,
@@ -63,8 +64,8 @@ class DynamisSimulateOdeInput(ToolInput):
         default=None,
         description="Optional built-in preset name (harmonic_oscillator, damped_oscillator, lorenz, lotka_volterra, van_der_pol, sir, pendulum, rc_circuit, rlc_circuit). A preset takes only its own parameters, e.g. damped_oscillator: omega, zeta (not m, c, k); for others leave it out and give rhs.",
     )
-    step_size: float | None = Field(default=None, gt=0, description="Exact RK4 step in the time variable's units.")
-    num_steps: int | None = Field(default=None, ge=1, le=9999, description="Exact number of RK4 steps, not output points.")
+    step_size: float | None = Field(default=None, gt=0, description="Exact step of a fixed-step method such as RK4, in the time variable's units.")
+    num_steps: int | None = Field(default=None, ge=1, le=9999, description="Exact number of steps of a fixed-step method such as RK4, not output points.")
     analytic_reference: bool = Field(default=False, description="Compare the endpoint to a matrix-exponential solution if the system is autonomous affine linear.")
     units: dict[str, str] | None = Field(default=None, description="Unit of t and of each state and parameter as given, '1' for a plain number, e.g. {'t':'s','T':'K','UA':'W/K'}. Checked before solving; nothing is converted.")
     left_out: dict[str, str] | None = Field(default=None, description="Set by the program: quantities whose value is 1 that rhs may leave out, with their units.")

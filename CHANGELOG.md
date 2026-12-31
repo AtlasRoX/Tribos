@@ -2,6 +2,18 @@
 
 <!-- version list -->
 
+## v1.8.0 (2026-12-31)
+
+### Bug Fixes
+
+- **agentic**: One part of a question no longer decides how all its parts are answered
+
+- **verify**: Rounded constants and parts at a constant temperature no longer cause false warnings
+
+### Features
+
+- **dynamis**: 41 integration methods, chosen by what the equations need
+
 ## v1.7.1 (2026-12-30)
 
 ### Bug Fixes

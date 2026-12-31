@@ -17,14 +17,13 @@ from contextvars import ContextVar
 from typing import Any
 
 import numpy as np
-from scipy import integrate, optimize
+from scipy import optimize
 
 from tribos.config.settings import get_float
 
+from .methods import method_of, solver_of
 from .pieces import bounds_of_pieces, inside, lsoda_turn
 
-SOLVERS: dict[str, Any] = {"RK23": integrate.RK23, "RK45": integrate.RK45, "DOP853": integrate.DOP853,
-                           "Radau": integrate.Radau, "BDF": integrate.BDF, "LSODA": integrate.LSODA}
 BLOCK = 5_000  # accepted steps between two looks at the pace
 MAX_STEPS = 1_000_000  # every step keeps its interpolant, about 1 kB
 MAX_STEPS_AHEAD = 10_000_000  # at the pace of the last block; ten times the limit, since a run can get faster again
@@ -49,6 +48,19 @@ def time_limit() -> float:
 def one_time_limit() -> Iterator[None]:
     """All integrations inside this block share one time limit (a parameter scan is many)."""
     token = _deadline.set(time.monotonic() + time_limit())
+    try:
+        yield
+    finally:
+        _deadline.reset(token)
+
+
+@contextmanager
+def time_limit_since(begun: float) -> Iterator[None]:
+    """The time limit that is already counting, or that of a run which began then (time.monotonic): for a second attempt."""
+    if _deadline.get() is not None:
+        yield
+        return
+    token = _deadline.set(begun + time_limit())
     try:
         yield
     finally:
@@ -124,7 +136,7 @@ class Watch:
 
 
 TOLERANCE = 1e-10  # absolute, for a state of the size 1 or more
-_MORE_WORK = 20  # times the first run, for the run that knows how small the states are
+_MORE_WORK, _FREE_WORK = 20, 150_000  # evaluations: times the first run, and in any case, for the run that knows how small the states are
 _MORE_TIME, _FREE_SECONDS = 3.0, 10.0  # the same in time: three times the first run, but never less than ten seconds
 _ROUNDING = 1e-15  # of the largest state: a smaller state is the rounding error of the others
 
@@ -133,12 +145,16 @@ class _TooMuchWork(RuntimeError):
     pass
 
 
-def sized_tolerances(run: Callable[[Any, Callable[[Any], Any]], tuple[Any, np.ndarray]]) -> tuple[Any, np.ndarray]:
+def sized_tolerances(run: Callable[[Any, Callable[[Any], Any]], tuple[Any, np.ndarray]], starts: np.ndarray | None = None) -> tuple[Any, np.ndarray]:
     """run(atol, counted) with an absolute tolerance that fits the size of each state, and that tolerance. run returns its
     result and the largest value of each state; it has to wrap the right-hand side in counted.
 
     With 1e-10 for every state the charge of a 1 pF capacitor, 5e-12 C, is all tolerance: it came out as 0. A state that is
-    only rounding noise cannot meet a tolerance of its own size; the first result then stands."""
+    only rounding noise cannot meet a tolerance of its own size; the first result then stands.
+
+    starts: the initial values. A population that begins with 1e-30 of its final size grows by a rate that acts on 1e-30: under a
+    tolerance that fits its final size a solver may take the start for nothing."""
+    begin = np.zeros(1) if starts is None else np.abs(np.asarray(starts, dtype=float))
     used, limit, until = 0, None, None
 
     def counted(function: Any) -> Any:
@@ -157,8 +173,10 @@ def sized_tolerances(run: Callable[[Any, Callable[[Any], Any]], tuple[Any, np.nd
     for _ in range(4):
         fitting = TOLERANCE * np.where(sizes > _ROUNDING * np.max(sizes, initial=0.0), np.minimum(sizes, 1.0), 1.0)
         if not np.any(tolerance > 100 * fitting):
-            break
-        limit, used = _MORE_WORK * used + 20_000, 0
+            fitting = np.where((begin > 0) & (begin < tolerance), TOLERANCE * begin, tolerance)
+            if not np.any(tolerance > 100 * fitting):
+                break
+        limit, used = _MORE_WORK * used + _FREE_WORK, 0
         try:
             result, sizes = run(np.minimum(tolerance, fitting), counted)
         except RuntimeError:
@@ -175,20 +193,19 @@ def run_until(
     which it changes its sign: the equations need not hold there. A zero that is only touched (1 + cos(t) at pi) counts when the
     condition has moved away from it again. The second value says how: "crosses", "touches", or "ends" when the equations do;
     without a time "fades" when the condition came nearer to zero than the solver can tell."""
-    def run(atol: Any, counted: Callable[[Any], Any]) -> tuple[tuple[float | None, str], np.ndarray]:
-        with lsoda_turn(method):
-            return _run_until(counted(function), condition, initial, t_span, method, names, rtol, atol, switches)
+    solver = solver_of(method)
 
-    return sized_tolerances(run)[0]
+    def run(atol: Any, counted: Callable[[Any], Any]) -> tuple[tuple[float | None, str], np.ndarray]:
+        with lsoda_turn(method_of(method).name):
+            return _run_until(counted(function), condition, initial, t_span, solver, names, rtol, atol, switches)
+
+    return sized_tolerances(run, np.asarray(initial, dtype=float))[0]
 
 
 def _run_until(
     function: Callable[[float, np.ndarray], np.ndarray], condition: Callable[..., Any], initial: Sequence[float], t_span: tuple[float, float],
-    method: str, names: Sequence[str], rtol: float, atol: Any, switches: Sequence[float],
+    kind: type[Any], names: Sequence[str], rtol: float, atol: Any, switches: Sequence[float],
 ) -> tuple[tuple[float | None, str], np.ndarray]:
-    kind = next((v for k, v in SOLVERS.items() if k.upper() == method.upper()), None)
-    if kind is None:
-        raise ValueError(f"Unknown method {method!r}. Available: {', '.join(SOLVERS)}.")
     t0, tf = float(t_span[0]), float(t_span[1])
     refuse_undefined_start(function(t0, np.asarray(initial, dtype=float)), names)
     watch, reached = Watch(names, t_span), t0
@@ -337,4 +354,4 @@ class _Zeros:
         return None
 
 
-__all__ = ["MAX_STEPS_AHEAD", "STEPS_AHEAD_ON_A_SWITCH", "IntegrationStopped", "StandsStill", "Watch", "one_time_limit", "patience", "refuse_undefined_start", "run_until", "sized_tolerances", "time_limit"]
+__all__ = ["MAX_STEPS_AHEAD", "STEPS_AHEAD_ON_A_SWITCH", "IntegrationStopped", "StandsStill", "Watch", "one_time_limit", "patience", "refuse_undefined_start", "run_until", "sized_tolerances", "time_limit", "time_limit_since"]

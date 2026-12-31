@@ -64,7 +64,7 @@ export function SimulationArtifact({ data, scan, figuresShown = false }: Simulat
   // The end of the run as a point in time: a run from 5 h to 24 h ends at 24 h, not at its duration of 19 h.
   const end = duration !== null ? inTime(fmt(t0 + duration)) : "";
   const explorable = Boolean(api && data?.spec && typeof data.spec === "object" && data.spec.rhs);
-  const adaptive = /^(?:RK45|RK23|DOP853|Radau|BDF|LSODA)$/i.test(backend);
+  const adaptive = /^adaptive/.test(str(data?.solver?.step_control)) || /^(?:RK45|RK23|DOP853|Radau|BDF|LSODA)$/i.test(backend);
   const tolerance = isNum(data?.rtol) ? `rtol ${data.rtol.toExponential(0)}` : "";
   const trajectories =
     data?.trajectories && typeof data.trajectories === "object" && !Array.isArray(data.trajectories)

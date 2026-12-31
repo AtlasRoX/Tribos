@@ -121,6 +121,16 @@ def test_written_out_odes_are_not_clarified():
     assert not any("BioModels" in o for o in asked[0]["options"])
 
 
+def test_a_device_described_with_its_data_is_not_clarified():
+    """The question gives a reactor in words and numbers; Tribos asked which system it should simulate."""
+    reactor = ("Simulate a jacketed batch reactor with a first-order reaction A -> B: start concentration 2000 mol/m^3, start temperature "
+               "320 K, volume 1 m^3, heat of reaction -150 kJ/mol, cooling UA = 4 kW/K, jacket temperature 300 K. "
+               "Find the highest reactor temperature in K.")
+    assert not clarify_mod.detect_signals(_sim_ctx(), reactor)
+    for vague in ("Simulate a pendulum", "Simulate a batch reactor at 320 K", "Simulate the pump for 100 s and plot it"):
+        assert clarify_mod.detect_signals(_sim_ctx(), vague)[0]["signal"] == "simulation_without_model", vague
+
+
 # LOG-24 ---------------------------------------------------------------------------------------------------------------
 def test_hdf5_and_mat_attachments_count_as_datasets():
     a = SimpleNamespace(kind="hdf5", display_name="run_a.h5", id="ds_1")

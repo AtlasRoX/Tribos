@@ -951,6 +951,10 @@ NON_GENE_ACRONYMS: frozenset[str] = frozenset(
         "STM", "NMR", "IR", "UV", "VIS", "RAMAN", "codata", "NIST", "ISO", "IEEE", "ASME",
         "ASTM", "SIAM", "AMS", "APS", "AIP", "IOP", "ACM", "NASA", "CERN", "ITER",
         "HR", "CI", "OR", "RR", "OS", "PFS", "DFS", "EFS", "ORR", "CR", "PR", "SD", "PD",
+        # the integration methods of tribos.dynamis.methods
+        "RK23", "DOP853", "LSODA", "RADAU", "TSIT5", "FEHLBERG45", "VERN6", "VERN7", "VERN8", "VERN9", "SSP33", "SSP43", "RALSTON2",
+        "RALSTON3", "KUTTA3", "KUTTA38", "BUTCHER5", "BUTCHER6", "TR-BDF2", "TRBDF2", "ESDIRK43", "ROSENBROCK23", "RODAS4", "RODAS5P",
+        "FORESTRUTH4", "PEFRL4", "BLANESMOAN4", "BLANESMOAN6", "YOSHIDA6", "KAHANLI8", "NYSTROM5", "GAUSSLEGENDRE4", "GAUSSLEGENDRE6",
         "RCT", "FDA", "EMA", "WHO", "NIH", "DNA", "RNA", "PCR", "ATP", "ADP", "GTP", "GDP",
         "BMI", "ECG", "EEG", "MRI", "CT", "PET", "ICU", "IV", "PO", "BID", "TID", "QD",
     }

@@ -30,7 +30,7 @@ Tribos honestly reports limitations and refuses to substitute toy approximations
    - Complex 3D CAD stress/strain meshes are not solved natively.
    - Structural analyses are limited to verified 1D beam, shaft, bolt, and thin-walled pressure vessel engineering formulations.
 3. **Stiff High-Order Stated ODE Systems without Stability Tuning**:
-   - Fixed-step RK4 will diverge on stiff ODE systems (e.g. Robertson kinetics); adaptive stiff solvers (e.g. Radau/BDF) must be explicitly requested.
+   - Fixed-step RK4 will diverge on stiff ODE systems (e.g. Robertson kinetics); use `method="auto"`, which recognises a stiff system and takes LSODA or Radau, or name a stiff solver.
 4. **Universal Automated Theorem Proving**:
    - Open unsolved conjectures (e.g. Erdős–Straus, Riemann Hypothesis) cannot be proved universally; Tribos verifies stated instances, parametric families, and congruence classes without asserting global resolution.
 

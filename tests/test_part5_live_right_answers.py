@@ -57,3 +57,11 @@ def test_the_moment_of_a_run_is_no_result_to_confirm():
     assert states_confirmed_results(r"At $t = 20\ \mathrm{s}$ the speed is 577.7 m/s.", run)
     assert not states_confirmed_results("At $t=20$ s the altitude is 6126 m.", run)
     assert not states_confirmed_results("At $t=21$ s the altitude is 6026 m.", run)
+
+
+def test_the_length_of_a_run_is_no_result_to_confirm():
+    run = {"n1": ToolResult(success=True, tool_name="dynamis_simulate_ode", data={"units": {"t": "s"}, "t_span": [0.0, 7200.0]})}
+    assert states_confirmed_results("Integration to 7200 s gives essentially complete conversion and a single temperature peak", run)
+    assert not states_confirmed_results("Integration to 3600 s gives a single temperature peak", run)
+    assert not states_confirmed_results("Integration to 7200 s gives a peak of 377 K", run)
+    assert not states_confirmed_results("The reaction needs 7200 s to finish", run)

@@ -53,7 +53,8 @@ export function exploredSpec(base: SimSpec, parameters: Record<string, number>, 
     parameters: { ...(base.parameters ?? {}), ...parameters },
     initial_state: { ...(base.initial_state ?? {}), ...initial },
     t_span: [t0, end],
-    ...(base.method === "RK4" && typeof base.step_size === "number" && base.step_size > 0
+    // Only a method with fixed steps has a step size.
+    ...(typeof base.step_size === "number" && base.step_size > 0
       ? { num_steps: Math.round((end - t0) / base.step_size) } : {}),
   };
 }
