@@ -31,8 +31,10 @@ def test_a_single_ask_has_no_plan():
 
 
 def test_the_writer_answers_in_plan_order():
-    note = writer_note(build_task_plan(ODE))
-    assert "### 1." in note and note.index("Solve x''") < note.index("Plot x(t)") < note.index("Python (sandbox)")
+    plan = build_task_plan(ODE)
+    note = writer_note(plan)
+    places = [note.index(f"{i}. {step['title']}") for i, step in enumerate(plan, 1)]
+    assert "### 1." in note and note.index("Solve x''") < note.index("Plot x(t)") and places == sorted(places) and plan[-1]["kind"] == "code"
 
 
 def test_steps_close_from_the_artifacts_never_by_claim():

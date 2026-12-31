@@ -193,11 +193,12 @@ def writer_note(plan: list[dict[str, Any]]) -> str:
     """The answer follows the plan: one short section per step, in order."""
     if len(plan or []) < 2:
         return ""
-    lines = "\n".join(f"{i}. {s['title']} ({s['tool']})" for i, s in enumerate(plan, 1) if s["kind"] != "file")
+    lines = "\n".join(f"{i}. {s['title']}" for i, s in enumerate(plan, 1) if s["kind"] != "file")
     return ("TASK PLAN: the question has these parts. Answer them in this order, each under a short heading that names "
-            "the part (### 1. ..., ### 2. ...), using that part's tool results; keep each section to what the part "
-            "asks. A part whose tool did not produce a result says so in one sentence instead of guessing. A figure "
-            "or file is described, not redrawn.\n" + lines)
+            "the part (### 1. ..., ### 2. ...), using the results that belong to it; keep each section to what the part "
+            "asks and state its value there, also when it stands in the first sentence of the answer. A part that needs a "
+            "calculation nobody made says so in one sentence instead of guessing. Never write that a tool or a library gave "
+            "no separate output: the reader sees the results, not the tools. A figure or file is described, not redrawn.\n" + lines)
 
 
 def close_plan(plan: list[dict[str, Any]], artifacts: dict[str, Any], answer: str) -> list[dict[str, Any]]:
@@ -236,7 +237,8 @@ def close_plan(plan: list[dict[str, Any]], artifacts: dict[str, Any], answer: st
 
                 detail = f"Lean accepted this statement: {shown_statement(formal.get('statement'), 300)}"
         elif kind == "simulate":
-            sim = arts.get("dynamis") or arts.get("oderun") or arts.get("ode_verification") or arts.get("plot")
+            by_code = _dict("computed_results").get("kind") in ("dynamical_system", "nbody_gravity", "pde_heat", "pde_poisson")
+            sim = by_code or arts.get("dynamis") or arts.get("oderun") or arts.get("ode_verification") or arts.get("plot")
             status = "done" if sim else "not_run"
         elif kind == "code":
             ok = int(codeact.get("ok_cells") or 0)
