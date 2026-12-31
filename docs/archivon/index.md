@@ -3,13 +3,13 @@
 > **Tribos Literature Specialist**  
 > **Made by ChronoStrider Engineering**
 
-**Archivon** is Tribos's scholarly retrieval and evidence-grounding engine for mathematics, physics, and engineering. It executes federated retrieval across preprint servers, peer-reviewed journals, mathematical review indexes, and citation graphs, verifying research integrity and grounding factual claims with immutable identifiers.
+**Archivon** is Tribos's scholarly retrieval and evidence-grounding engine for mathematics, physics, and engineering. It executes federated retrieval across preprint servers, peer-reviewed journals, mathematical review indexes, and citation graphs, looks for retractions and corrections, and gives each paper with its identifier, so that a reader can look it up.
 
 ---
 
 ## 1. Role & Architectural Overview
 
-Archivon serves as the primary scientific literature grounding layer for Tribos, ensuring that all theoretical derivations, experimental bounds, and engineering parameters are anchored in peer-reviewed literature or established preprints.
+Archivon finds the papers that an answer can lean on. An answer that needs no literature is written without it. A citation shows where a statement comes from; it does not show that the paper is right, and a preprint has not been reviewed.
 
 ```mermaid
 flowchart TD
@@ -21,8 +21,8 @@ flowchart TD
     ArchivonEngine --> ZbMATH["zbMATH Open API (Theorems, Reviews & Zbl IDs)"]
     ArchivonEngine --> NASA["NASA ADS API (Astrophysics & Space Science)"]
     
-    Arxiv & S2 & OpenAlex & Crossref & ZbMATH & NASA --> Fusion["Reciprocal Rank Fusion (RRF) & Cross-Encoder Reranker"]
-    Fusion --> Integrity["Retraction & Erratum Verification"]
+    Arxiv & S2 & OpenAlex & Crossref & ZbMATH & NASA --> Fusion["Merge Duplicates & Rank by Relevance"]
+    Fusion --> Integrity["Retraction & Erratum Lookup"]
     Integrity --> GroundedEvidence["Claim-Level Grounded Evidence with DOIs / arXiv IDs"]
 ```
 
@@ -30,9 +30,9 @@ flowchart TD
 
 1. **Federated STEM Multi-Source Search**: Queries arXiv, Semantic Scholar, OpenAlex, Crossref, zbMATH Open, and NASA ADS concurrently with rate-limited, cached HTTP adapters and circuit breakers.
 2. **STEM Entity & Concept Extraction**: Identifies mathematical equations, theorem names (e.g., *Navier-Stokes existence*, *Noether's theorem*, *Poincaré conjecture*), physical parameters, and authors via specialized STEM tokenizers.
-3. **Hybrid Dense + Lexical Reranking**: Merges lexical BM25 retrieval with dense scientific embeddings (`SPECTER2` / `Nomic-Embed`), followed by cross-encoder passage-level reranking.
-4. **Claim-Level Citation Grounding**: Every theoretical statement or empirical constant in synthesized responses is mapped to verified `arXiv:`, `doi:`, or `zbl:` identifiers.
-5. **Academic Integrity & Retraction Auditing**: Validates publication status against Crossref and Retraction Watch databases to flag retractions, errata, or expressions of concern.
+3. **Ranking**: Merges the records that several sources have of one paper, then orders the papers by how many words of the question their title and abstract share, by the kind of study, by citations, and by whether an abstract is there. There is no embedding model or cross-encoder in this step.
+4. **Citations with Identifiers**: Papers come with their `arXiv:`, `doi:` or `zbl:` identifier, and the verifier compares cited statements with the text that was retrieved. A statement without a source is not given one.
+5. **Retraction Lookup**: Asks Crossref (which carries the Retraction Watch notices) and OpenAlex for retractions, errata and expressions of concern. When neither can be asked, the status is `unchecked`, not clean.
 
 ---
 
@@ -101,7 +101,7 @@ Executes federated literature search across STEM preprint and journal databases,
 
 ### `archivon_paper_details`
 
-Fetches comprehensive bibliographic metadata, abstract, citation graph statistics, open-access PDF links, and retraction status for a specific scientific document by canonical identifier.
+Fetches bibliographic metadata, abstract, citation graph statistics, open-access PDF links, and retraction status for a specific scientific document by canonical identifier.
 
 - **Domain**: `archivon`
 - **Adapter Type**: `DIRECT_REST`

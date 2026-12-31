@@ -3,7 +3,7 @@
 > **Tribos Computation Specialist**  
 > **Made by ChronoStrider Engineering**
 
-**Calcula** is Tribos's sandboxed scientific computing and experimental dataset analysis engine. Operating within a secure, network-isolated subprocess sandbox, Calcula executes arbitrary scientific Python code (NumPy, SciPy, SymPy, Pandas, Pint, Matplotlib, NetworkX, mpmath, and statsmodels) and automatically inspects, summarizes, and validates uploaded experimental datasets (`CSV`, `TSV`, `HDF5`, `MAT`, `Parquet`, `XLSX`).
+**Calcula** is Tribos's sandboxed scientific computing and experimental dataset analysis engine. Calcula runs scientific Python code in a sandbox (NumPy, SciPy, SymPy, Pandas, Pint, Matplotlib, NetworkX, mpmath, and statsmodels) and inspects and summarizes uploaded datasets (`CSV`, `TSV`, `HDF5`, `MAT`, `Parquet`, `XLSX`).
 
 ---
 
@@ -14,8 +14,8 @@ Calcula enables Program-Aided Language (PAL) and CodeAct execution patterns, all
 ```mermaid
 flowchart TD
     AnalysisRequest["Analytical Code or Dataset Upload"] --> SandboxManager["Calcula Sandbox Controller"]
-    SandboxManager --> SecurityPolicy["Security Boundaries: Zero Network, Subprocess Sandbox, AST Filter"]
-    SecurityPolicy --> PythonRunner["Isolated Python Subprocess Environment"]
+    SandboxManager --> SecurityPolicy["Limits: No Network, Sandbox, AST Filter"]
+    SecurityPolicy --> PythonRunner["Python in a Separate Process"]
     
     PythonRunner --> ScientificStack["NumPy, SciPy, SymPy, Pandas, Pint, Matplotlib, mpmath, statsmodels"]
     PythonRunner --> DatasetHandler["Dataset Ingestion (CSV, TSV, HDF5, MAT, Parquet)"]
@@ -27,11 +27,11 @@ flowchart TD
 
 ### Key Capabilities
 
-1. **Subprocess Sandbox Security**: Runs Python code in a sandboxed subprocess without network access, subject to memory ceilings (`TRIBOS_SANDBOX_MEMORY_MB`, default 1024 MB) and wall-clock execution cutoffs (`TRIBOS_SANDBOX_TIMEOUT_S`, default 60s).
-2. **Comprehensive Scientific Software Stack**: Out-of-the-box availability of NumPy, SciPy, SymPy, Pandas, Pint, Matplotlib, NetworkX, mpmath, scikit-learn, and statsmodels.
+1. **Sandbox**: Runs Python code in a process of its own, with network access blocked, subject to memory ceilings (`TRIBOS_SANDBOX_MEMORY_MB`, default 1024 MB) and wall-clock execution cutoffs (`TRIBOS_SANDBOX_TIMEOUT_S`, default 60s). How strong the wall is depends on the backend: a container or a Windows AppContainer isolates the code, while the plain subprocess backend is defence in depth only. See [Sandbox security](../agentic/sandbox-security.md) for what each one does not stop.
+2. **Scientific Python Packages**: Comes with NumPy, SciPy, SymPy, Pandas, Pint, Matplotlib, NetworkX, mpmath, scikit-learn, and statsmodels.
 3. **Automated Dataset Profiling**: Ingests uploaded data files (`CSV`, `TSV`, `XLSX`, `Parquet`, `JSON`, `HDF5`, and `MAT`), extracting row counts, column data types, missing value percentages, distributions, and summary statistics.
 4. **Program-Aided Reasoning & Plotting**: Executes custom data transforms, FFT spectral analyses, and Monte Carlo uncertainty propagations, returning open Matplotlib figures as base64-encoded PNGs.
-5. **Cryptographic Provenance**: Computes SHA-256 digests over code and input dataset IDs, tagging every result with an immutable canonical ID (`comp:calcula_run_python:<hash>`).
+5. **Cryptographic Provenance**: Computes SHA-256 digests over code and input dataset IDs, tagging every result with a canonical ID that changes when the code or the data change (`comp:calcula_run_python:<hash>`).
 
 ---
 
@@ -156,9 +156,9 @@ Inspects an attached dataset file and returns its dimensions, columns, data type
 
 ## 3. Integration with Tribos Reasoning Pipeline
 
-- **Program-Aided Verification**: When an empirical verification cannot be evaluated symbolically by Axiom or analytically through Dynamis ODE presets, the agentic planner writes a self-contained Python script to verify numerical bounds.
-- **Reflexion Numerical Checking**: `TribosVerifier` verifies that numbers asserted in the final report match the `result` dictionary values emitted by `calcula_run_python`.
-- **Dataset Provenance**: Uploaded datasets are verified for integrity upon ingestion and cited as immutable data artifacts in final reports.
+- **Program-Aided Verification**: When an empirical verification cannot be evaluated symbolically by Axiom or analytically through Dynamis ODE presets, the agentic planner writes a self-contained Python script to calculate the numbers. The model writes this script, so a mistake in it is possible.
+- **Reflexion Numerical Checking**: `TribosVerifier` compares numbers in the final report with the values in the `result` dictionary of `calcula_run_python`. This shows that the report repeats the calculation correctly, not that the calculation was the right one.
+- **Dataset Provenance**: An uploaded file is checked for its type, size and structure, and the report cites it by its dataset ID. Whether the measurements in it are right is not checked.
 
 ---
 

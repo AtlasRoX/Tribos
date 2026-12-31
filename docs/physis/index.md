@@ -3,13 +3,13 @@
 > **Tribos Reference Specialist**  
 > **Made by ChronoStrider Engineering**
 
-**Physis** (*φύσις* — "nature, physical reality") is Tribos's authoritative scientific reference engine for physical constants, unit conversions, dimensional homogeneity verification, integer sequences, materials properties, and encyclopedic scientific concepts.
+**Physis** (*φύσις* — "nature, physical reality") is Tribos's reference engine for physical constants, unit conversions, unit checks of equations, integer sequences, materials properties, and encyclopedic scientific concepts.
 
 ---
 
 ## 1. Role & Architectural Overview
 
-Physis acts as the empirical grounding engine for Tribos, ensuring calculations and theoretical derivations are anchored in verified fundamental constants, correct physical dimensions, and established materials data.
+Physis looks values up, so that the language model does not quote them from memory. Constants come from CODATA with their uncertainties. A unit check finds equations whose sides cannot be equal; it cannot find a wrong factor without a unit, such as a missing ½.
 
 ```mermaid
 flowchart TD
@@ -24,12 +24,12 @@ flowchart TD
 
 ### Key Capabilities
 
-1. **Exact Fundamental Physical Constants**: Direct access to NIST CODATA 2022 constants (speed of light, Planck constant, gravitational constant, elementary charge, Rydberg constant, etc.) with physical units and standard uncertainties.
-2. **Dimensional Analysis & Unit Conversions**: Complete SI and non-SI conversion using Pint, including dimensional homogeneity checks of analytical equations ($[M^a L^b T^c I^d \Theta^e N^f J^g]$).
+1. **Physical Constants**: NIST CODATA 2022 constants (speed of light, Planck constant, gravitational constant, elementary charge, Rydberg constant, etc.) with units and standard uncertainties. A few are exact by definition, such as the speed of light; the others are measured.
+2. **Dimensional Analysis & Unit Conversions**: Conversion between SI and other units with Pint, and dimensional homogeneity checks of analytical equations ($[M^a L^b T^c I^d \Theta^e N^f J^g]$).
 3. **Integer Sequences (OEIS)**: Automated query of the On-Line Encyclopedia of Integer Sequences by A-number, term sequences, or combinatorial concepts.
 4. **Materials Science Properties**: Electronic, structural, and mechanical properties via Materials Project API v2 (band gaps, crystal systems, density) backed by a 25-material curated engineering reference table.
-5. **Encyclopedic Grounding**: Real-time retrieval of mathematical definitions, physical laws, and theorems from Wikipedia.
-6. **Computational Fact Checking**: Optional Wolfram|Alpha querying when `TRIBOS_WOLFRAM_APPID` is configured.
+5. **Encyclopedic Grounding**: Looks up definitions, laws and theorems on Wikipedia, as a starting point and not as proof.
+6. **Wolfram|Alpha**: An optional second source, asked when `TRIBOS_WOLFRAM_APPID` is configured.
 
 ---
 
@@ -37,7 +37,7 @@ flowchart TD
 
 ### `physis_constants`
 
-Looks up exact NIST CODATA 2022 physical constants, symbols, units, and uncertainties.
+Looks up NIST CODATA 2022 physical constants, symbols, units, and uncertainties.
 
 - **Domain**: `physis`
 - **Adapter Type**: `LOCAL_COMPUTE`

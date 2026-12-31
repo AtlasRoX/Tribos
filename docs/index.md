@@ -20,7 +20,7 @@ Every question is split into parts. Each part goes to the agent that has the rig
 
     Scientific Literature & Citations
 
-    Federated multi-source search across arXiv, zbMATH Open, Crossref, OpenAlex, Semantic Scholar, and NASA ADS; reciprocal rank fusion (RRF), cross-encoder reranking, claim-level citation grounding, and retraction verification.
+    Federated multi-source search across arXiv, zbMATH Open, Crossref, OpenAlex, Semantic Scholar, and NASA ADS; duplicates merged, ranked by relevance, claim-level citation grounding, and retraction verification.
 
     `archivon_literature_search`, `archivon_paper_details`, `archivon_recommend`
 
@@ -28,7 +28,7 @@ Every question is split into parts. Each part goes to the agent that has the rig
 
     Symbolic Mathematics & Formal Verification
 
-    Exact computer algebra via SymPy: closed-form equation solving, calculus (differentiation, integration, limits, series), ODE `dsolve`, exact linear algebra, and dual symbolic/mpmath identity verification.
+    Exact computer algebra via SymPy: closed-form equation solving, calculus (differentiation, integration, limits, series), ODE `dsolve`, exact linear algebra, and identity tests by symbols and by numbers.
 
     `axiom_simplify`, `axiom_solve`, `axiom_calculus`, `axiom_dsolve`, `axiom_linalg`, `axiom_verify_identity`, `axiom_latex`
 
@@ -66,14 +66,14 @@ Tribos supports five interchangeable multi-agent orchestration frameworks config
 2. **Authoritative ReAct Compiler (`authoritative-react-compiler`)**: Structured deterministic pipeline executing parallel Stage 1 evidence gathering followed by Stage 2 numerical/symbolic computation and Reflexion auditing.
 3. **Centralized Supervisor (`multi-agent-supervisor`)**: Magentic-One-style progress ledger delegating subtasks dynamically to Archivon, Axiom, Dynamis, Calcula, and Physis.
 4. **Specialist Swarm (`multi-agent-swarm`)**: Peer-to-peer delegation where specialist agents directly hand off context and intermediate findings to each other until synthesis is complete.
-5. **Multi-Agent Debate (`multi-agent-debate`)**: Multi-agent peer debate where mathematical, physical, and computational claims undergo rigorous cross-agent critique before finalizing the derivation.
+5. **Multi-Agent Debate (`multi-agent-debate`)**: Multi-agent peer debate where mathematical, physical, and computational claims are criticized by other agents before the derivation is finished.
 
 ## The derivation comes with the answer
 
-Scientific responses emitted by Tribos adhere strictly to a derivation-first structure:
-- **Result**: Immediate, unambiguous answer to the inquiry with dimensional units.
+Scientific answers are asked to follow this structure:
+- **Result**: The answer first, with its units.
 - **Derivation**: Step-by-step mathematical derivation formatted in LaTeX notation, rendered on the frontend via KaTeX and documented via MathJax.
-- **Verification**: Exact symbolic back-substitution, dimensional homogeneity verification ($LHS \equiv RHS$), or numerical simulation checks.
+- **Verification**: What was checked and how: solutions put back into the equations, units, or a simulation. What could not be checked is said.
 - **Assumptions & Limits**: Physical regimes of validity (e.g., non-relativistic, laminar, low Reynolds number, ideal gas).
 - **References**: Inline grounded citations to preprints (`arXiv:`), journals (`doi:`), theorem databases (`zbl:`), or constants (`nist:`).
 
