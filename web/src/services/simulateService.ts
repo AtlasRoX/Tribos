@@ -15,7 +15,10 @@ function post<T>(api: SimulateApi, path: string, body: unknown, signal?: AbortSi
   });
 }
 
-export function simulate(api: SimulateApi, spec: SimSpec, numPoints = 400, signal?: AbortSignal) {
+/** The most samples the API gives (tribos/dynamis/limits.py). A chaotic run of 60 s has 20 of them in each turn. */
+export const EXPLORE_POINTS = 2000;
+
+export function simulate(api: SimulateApi, spec: SimSpec, numPoints = EXPLORE_POINTS, signal?: AbortSignal) {
   return post<Record<string, unknown>>(api, "", { ...spec, num_points: numPoints }, signal);
 }
 
