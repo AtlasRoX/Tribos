@@ -6,11 +6,6 @@
   --s2: #d95926;
   --s3: #199e70;
   --s4: #c98500;
-  --gu-line: var(--border-subtle);
-  --gu-ink: var(--text-main);
-  --gu-muted: var(--text-muted);
-  --gu-faint: var(--text-faint);
-  --gu-ok: var(--nvidia-green);
   position: relative;
   margin: 4px 0 20px;
   border: 1px solid var(--border-subtle);
@@ -23,7 +18,6 @@
   --s2: #d95926;
   --s3: #199e70;
   --s4: #c98500;
-  --gu-ok: var(--nvidia-green);
   margin: 14px 0;
   /* react-markdown places code-block replacements inside <pre>: undo its typography. */
   white-space: normal;
@@ -66,7 +60,7 @@
 }
 .panelSource {
   font-size: var(--text-xs);
-  color: var(--gu-ok);
+  color: var(--nvidia-green);
   white-space: nowrap;
 }
 .panelToggle:hover .chevron {
@@ -178,7 +172,7 @@
   align-items: center;
   gap: 6px;
   font-size: var(--text-xs);
-  color: var(--gu-muted);
+  color: var(--text-muted);
 }
 .tileLabel::first-letter {
   text-transform: uppercase;
@@ -186,7 +180,7 @@
 .seal {
   width: 13px;
   height: 13px;
-  color: var(--gu-ok);
+  color: var(--nvidia-green);
   flex: none;
 }
 .tileExact {
@@ -202,18 +196,18 @@
   overflow-wrap: anywhere;
 }
 .approx {
-  color: var(--gu-faint);
+  color: var(--text-faint);
   margin-right: 4px;
   font-size: 0.8em;
 }
 .tileUnit {
   margin-left: 6px;
   font-size: var(--text-sm);
-  color: var(--gu-muted);
+  color: var(--text-muted);
 }
 .tileNote {
   font-size: var(--text-xs);
-  color: var(--gu-faint);
+  color: var(--text-faint);
 }
 
 /* Equation */
@@ -235,7 +229,7 @@
 }
 .eqPart dt {
   font-size: var(--text-xs);
-  color: var(--gu-muted);
+  color: var(--text-muted);
   margin-bottom: 2px;
 }
 .eqPart dd {
@@ -248,10 +242,10 @@
   align-items: center;
   gap: 5px;
   padding: 2px 9px 2px 7px;
-  border: 1px solid color-mix(in srgb, var(--gu-ok) 40%, transparent);
+  border: 1px solid color-mix(in srgb, var(--nvidia-green) 40%, transparent);
   border-radius: 999px;
   font-size: var(--text-xs);
-  color: var(--gu-ok);
+  color: var(--nvidia-green);
 }
 .badgeOk > svg {
   width: 13px;
@@ -282,10 +276,10 @@
   overflow: hidden;
 }
 .checkList li {
-  display: grid;
-  grid-template-columns: 16px 1fr auto;
+  display: flex;
+  flex-wrap: wrap; /* in a narrow card a long detail stands under the name, never over it */
   align-items: center;
-  gap: 10px;
+  gap: 3px 10px;
   padding: 9px 12px;
   font-size: var(--text-sm);
   color: var(--text-body);
@@ -298,22 +292,14 @@
   height: 15px;
 }
 .checkName {
+  flex: 1 1 150px;
   min-width: 0;
 }
 .checkDetail {
   font-size: var(--text-xs);
   color: var(--text-faint);
-  text-align: right;
-  white-space: nowrap;
-}
-@media (max-width: 520px) {
-  .checkList li {
-    grid-template-columns: 16px 1fr;
-  }
-  .checkDetail {
-    grid-column: 2;
-    text-align: left;
-  }
+  min-width: 0;
+  margin-left: 25px;
 }
 .markLabel {
   font-size: 11px;
@@ -330,7 +316,7 @@
   padding: 0;
   list-style: none;
   font-size: var(--text-xs);
-  color: var(--gu-muted);
+  color: var(--text-muted);
 }
 .checks li {
   display: inline-flex;
@@ -342,7 +328,7 @@
   height: 13px;
 }
 .checkOk > svg {
-  color: var(--gu-ok);
+  color: var(--nvidia-green);
 }
 .checkFail {
   color: var(--danger);
@@ -380,7 +366,7 @@
   width: 30px;
   height: 26px;
   cursor: pointer;
-  color: var(--gu-faint);
+  color: var(--text-faint);
 }
 .toggle button[aria-pressed="true"] {
   background: var(--bg-surface-active);
@@ -401,7 +387,7 @@
   padding: 0;
   list-style: none;
   font-size: var(--text-xs);
-  color: var(--gu-muted);
+  color: var(--text-muted);
 }
 .legend li {
   display: inline-flex;
@@ -437,12 +423,12 @@
 }
 .axis text {
   font-size: 11px;
-  fill: var(--gu-faint);
+  fill: var(--text-faint);
   font-variant-numeric: tabular-nums;
 }
 .axis .axisTitle {
   font-family: var(--font-sans);
-  fill: var(--gu-muted);
+  fill: var(--text-muted);
   font-size: 11.5px;
 }
 .line {
@@ -502,7 +488,7 @@
 }
 .directLabel {
   font-size: 11.5px;
-  fill: var(--gu-muted);
+  fill: var(--text-muted);
 }
 .mark {
   fill: var(--s1);
@@ -530,10 +516,10 @@
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
   pointer-events: none;
   font-size: var(--text-xs);
-  color: var(--gu-ink);
+  color: var(--text-main);
 }
 .tipHead {
-  color: var(--gu-muted);
+  color: var(--text-muted);
   margin-bottom: 4px;
 }
 .tipRow {
@@ -572,7 +558,7 @@
   font-weight: 600;
   font-size: var(--text-xs);
   letter-spacing: 0.03em;
-  color: var(--gu-muted);
+  color: var(--text-muted);
   background: var(--table-head-bg);
   border-bottom: 1px solid var(--border-subtle);
   white-space: nowrap;
@@ -595,7 +581,7 @@
 .caption {
   margin: 8px 2px 0;
   font-size: var(--text-xs);
-  color: var(--gu-faint);
+  color: var(--text-faint);
 }
 
 /* Callout */
@@ -619,7 +605,7 @@
   --tone: var(--warning);
 }
 .tone_ok {
-  --tone: var(--gu-ok);
+  --tone: var(--nvidia-green);
 }
 .calloutIcon {
   width: 17px;
@@ -664,7 +650,7 @@
   border: 1px solid var(--border-strong);
   border-radius: 50%;
   font-size: var(--text-xs);
-  color: var(--gu-muted);
+  color: var(--text-muted);
 }
 .steps li:not(:last-child)::after {
   content: "";
@@ -683,7 +669,7 @@
 }
 .stepNote {
   font-size: var(--text-xs);
-  color: var(--gu-muted);
+  color: var(--text-muted);
 }
 
 @media (max-width: 520px) {
