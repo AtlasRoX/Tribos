@@ -1,11 +1,12 @@
-// Tribos homepage: the hero console, pointer-lit cards, reveal on scroll, mobile menu, copy buttons, demo video.
+// Tribos homepage: headings that rise, the played run, tabs, the wall of methods, menu, copy buttons and the film.
+// The drawn scenes are in world.js.
 (function () {
   "use strict";
 
   var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   // ---------------------------------------------------------------- reveal on scroll
-  var items = document.querySelectorAll(".reveal");
+  var items = document.querySelectorAll(".rise");
   if ("IntersectionObserver" in window && !reduced) {
     var io = new IntersectionObserver(function (entries) {
       entries.forEach(function (e) {
@@ -20,28 +21,15 @@
     items.forEach(function (el) { el.classList.add("in"); });
   }
 
-  // ---------------------------------------------------------------- header hairline once the page scrolls
+  // ---------------------------------------------------------------- the header stands on the sky, then on the night
   var header = document.querySelector("[data-header]");
   if (header) {
-    var edge = function () {
-      var scrolled = window.scrollY > 8;
-      header.classList.toggle("border-smoke", scrolled);
-      header.classList.toggle("border-smoke/0", !scrolled);
-    };
+    var edge = function () { header.classList.toggle("solid", window.scrollY > 24); };
     window.addEventListener("scroll", edge, { passive: true });
     edge();
   }
 
-  // ---------------------------------------------------------------- pointer-lit cards
-  document.querySelectorAll(".spot").forEach(function (card) {
-    card.addEventListener("pointermove", function (e) {
-      var r = card.getBoundingClientRect();
-      card.style.setProperty("--x", (e.clientX - r.left) + "px");
-      card.style.setProperty("--y", (e.clientY - r.top) + "px");
-    });
-  });
-
-  // ---------------------------------------------------------------- the hero console
+  // ---------------------------------------------------------------- the played run
   var consoleEl = document.querySelector("[data-console]");
   if (consoleEl) {
     var tabs = Array.prototype.slice.call(consoleEl.querySelectorAll("[data-tab]"));
@@ -114,16 +102,46 @@
     }
   }
 
-  // ---------------------------------------------------------------- gallery filter
-  var filters = document.querySelectorAll("[data-filter]");
-  var cards = document.querySelectorAll("[data-gallery] [data-tags]");
-  filters.forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      var want = btn.getAttribute("data-filter");
-      filters.forEach(function (b) { b.setAttribute("aria-pressed", String(b === btn)); });
-      cards.forEach(function (card) {
-        var tags = (card.getAttribute("data-tags") || "").split(/\s+/);
-        card.hidden = want !== "all" && tags.indexOf(want) < 0;
+  // ---------------------------------------------------------------- tabs: the questions, and the stops on the road
+  document.querySelectorAll("[data-tabs]").forEach(function (box) {
+    var all = Array.prototype.slice.call(box.querySelectorAll("[role=tab]"));
+    var pick = function (index, focus) {
+      all.forEach(function (t, i) {
+        t.setAttribute("aria-selected", String(i === index));
+        t.tabIndex = i === index ? 0 : -1;
+        document.getElementById(t.getAttribute("aria-controls")).hidden = i !== index;
+      });
+      if (focus) all[index].focus();
+    };
+    all.forEach(function (t, i) {
+      t.addEventListener("click", function () {
+        pick(i);
+        // On a phone the panel can lie outside the window.
+        var panel = document.getElementById(t.getAttribute("aria-controls"));
+        var r = panel.getBoundingClientRect();
+        if (r.top < 64 || r.top > window.innerHeight * 0.75) panel.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
+      });
+      t.addEventListener("keydown", function (e) {
+        var n = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+        if (!n) return;
+        e.preventDefault();
+        pick((i + n + all.length) % all.length, true);
+      });
+    });
+  });
+
+  // ---------------------------------------------------------------- the wall of methods
+  document.querySelectorAll("[data-methods]").forEach(function (box) {
+    var wall = box.querySelector("[data-wall]");
+    var picks = box.querySelectorAll("[data-pick]");
+    picks.forEach(function (b) {
+      b.addEventListener("click", function () {
+        var on = b.getAttribute("aria-pressed") !== "true";
+        picks.forEach(function (x) { x.setAttribute("aria-pressed", String(on && x === b)); });
+        wall.classList.toggle("picked", on);
+        wall.querySelectorAll("[data-kind]").forEach(function (t) {
+          t.classList.toggle("hot", on && t.getAttribute("data-kind") === b.getAttribute("data-pick"));
+        });
       });
     });
   });
@@ -171,19 +189,24 @@
     });
   });
 
-  // ---------------------------------------------------------------- demo video: click to play in place
-  document.querySelectorAll("[data-video]").forEach(function (box) {
-    var play = box.querySelector("[data-video-play]");
-    if (!play || location.protocol === "file:") return; // embeds refuse file:// pages; the link still opens the video
-    play.addEventListener("click", function (e) {
+  // ---------------------------------------------------------------- the film: plays in place
+  var film = document.querySelector("[data-video]");
+  var poster = film && film.querySelector("[data-video-play]");
+  if (poster && location.protocol !== "file:") { // embeds refuse file:// pages; there the link opens the video
+    var play = function (e) {
       e.preventDefault();
+      film.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
+      if (!poster.isConnected) return;
       var frame = document.createElement("iframe");
-      frame.src = "https://www.youtube-nocookie.com/embed/" + box.getAttribute("data-video") + "?autoplay=1&rel=0";
-      frame.title = "Tribos demo video";
+      frame.src = "https://www.youtube-nocookie.com/embed/" + film.getAttribute("data-video") + "?autoplay=1&rel=0";
+      frame.title = "The launch film of Tribos";
       frame.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
       frame.allowFullscreen = true;
-      frame.className = "block aspect-video w-full rounded-[1rem]";
-      play.replaceWith(frame);
-    });
-  });
+      frame.className = "block aspect-video w-full";
+      poster.replaceWith(frame);
+      frame.focus();
+    };
+    poster.addEventListener("click", play);
+    document.querySelectorAll("[data-play]").forEach(function (b) { b.addEventListener("click", play); });
+  }
 })();

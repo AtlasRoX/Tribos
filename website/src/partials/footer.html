@@ -1,32 +1,27 @@
-<footer class="relative overflow-hidden border-t border-smoke bg-soot">
-  <div class="relative mx-auto max-w-6xl px-5 pt-16 pb-10 sm:px-8">
-    <div class="flex flex-col gap-10 md:flex-row md:items-start md:justify-between">
+<footer class="night bg-night">
+  <div class="wrap pt-20 pb-10">
+    <div class="flex flex-col gap-12 md:flex-row md:justify-between">
       <div class="max-w-sm">
-        <a href="index.html" class="inline-flex items-center gap-2.5 text-cream" aria-label="Tribos home">
-          <span class="mark size-7"></span>
-          <span class="wordmark h-[22px]"></span>
-        </a>
-        <p class="mt-4 text-[0.95rem] leading-relaxed text-sand">
-          <span class="font-greek text-lg text-cream">τρίβος</span>, a worn path; diligent inquiry. A research partner for
-          engineering, physics and mathematics that shows which claims were checked, and how.
-        </p>
+        <a href="index.html" class="inline-flex items-center gap-3 text-white" aria-label="Tribos home"><span class="mark size-9"></span><span class="wordmark h-8"></span></a>
+        <p class="mt-5"><span class="text-white">τρίβος</span>: a path worn by many feet, and also diligent inquiry.</p>
       </div>
-      <div class="grid grid-cols-2 gap-x-14 gap-y-3 text-[0.93rem] sm:grid-cols-3">
-        <a class="link-u text-sand hover:text-cream" href="index.html#product">Product</a>
-        <a class="link-u text-sand hover:text-cream" href="index.html#trust">Trust</a>
-        <a class="link-u text-sand hover:text-cream" href="index.html#benchmarks">Benchmarks</a>
-        <a class="link-u text-sand hover:text-cream" href="index.html#research">Research</a>
-        <a class="link-u text-sand hover:text-cream" href="index.html#start">Get started</a>
-        <a class="link-u text-sand hover:text-cream" href="changelog.html">Changelog</a>
-        <a class="link-u text-sand hover:text-cream" href="https://github.com/AtlasRoX/Tribos" target="_blank" rel="noopener">Source code</a>
-        <a class="link-u text-sand hover:text-cream" href="docs/" target="_blank" rel="noopener">Documentation</a>
-        <a class="link-u text-sand hover:text-cream" href="https://youtu.be/yac5XH8Yyl8" target="_blank" rel="noopener">Demo video</a>
+      <div>
+        <p class="text-white">Researched and developed by</p>
+        <div class="mt-4 flex flex-wrap items-center gap-8">
+          <img src="assets/ghostcache.png" width="488" height="200" alt="GhostCache" class="h-14 w-auto" loading="lazy">
+          <img src="assets/chronostrider.png" width="800" height="240" alt="ChronoStrider" class="h-12 w-auto" loading="lazy">
+        </div>
       </div>
     </div>
-    <div class="mt-14 flex flex-col gap-2 border-t border-smoke pt-6 text-xs text-dust sm:flex-row sm:items-center sm:justify-between">
-      <p>© 2026 ChronoStrider Engineering</p>
-      <p class="font-mono">v{{version}}</p>
+    <div class="mt-16 flex flex-wrap gap-x-7 gap-y-3 border-t-2 border-rule pt-6 text-muted">
+      <a class="link hover:text-white" href="https://github.com/AtlasRoX/Tribos">Source code</a>
+      <a class="link hover:text-white" href="docs/">Documentation</a>
+      <a class="link hover:text-white" href="changelog.html">Changelog</a>
+      <a class="link hover:text-white" href="https://youtu.be/Rz-IhVKA4a4">Launch film</a>
+      <a class="link hover:text-white" href="https://github.com/AtlasRoX/Tribos/blob/main/LICENSE">Apache License 2.0</a>
+      <span class="sm:ml-auto">© 2026 ChronoStrider Engineering, version {{version}}</span>
     </div>
   </div>
 </footer>
 <script src="assets/site.js" defer></script>
+<script src="assets/world.js" defer></script>

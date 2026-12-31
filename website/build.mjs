@@ -95,18 +95,7 @@ function inline(s) {
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
 }
 
-const SECTION_STYLE = {
-  "Features": "text-mint",
-  "Bug Fixes": "text-ember",
-  "Performance Improvements": "text-iris",
-  "Documentation": "text-iris",
-  "Testing": "text-dust",
-  "Refactoring": "text-dust",
-  "Build System": "text-dust",
-  "Chores": "text-dust",
-};
-
-// The site names no model vendor or outside product: older changelog lines that did are shown without it.
+// The site names no model or model vendor: older changelog lines that did are shown without it.
 const REDACT = [
   [/,?\s*and Meta Muse Spark overview/gi, ""],
   [/\bMeta Muse Spark\b/gi, "the model"],
@@ -129,29 +118,25 @@ function formatDate(iso) {
 }
 
 const badgeFor = (r, latestVersion) =>
-  !r.version ? '<span class="chip chip-bad">in progress</span>' : r.version === latestVersion ? '<span class="chip chip-ok">latest</span>' : "";
+  !r.version ? '<span class="chip chip-care">in progress</span>' : r.version === latestVersion ? '<span class="chip chip-ok">latest</span>' : "";
 
 function renderRelease(r, latestVersion) {
   const sections = r.sections
     .filter((s) => s.items.length)
     .map((s) => {
       const items = s.items
-        .map((it) => {
-          const scope = it.scope ? `<span class="mr-2 rounded-md bg-cream/[0.07] px-1.5 py-0.5 font-mono text-[0.72rem] text-iris">${escapeHtml(it.scope)}</span>` : "";
-          const hash = it.hash ? ` <span class="ml-1 font-mono text-[0.7rem] text-dust">${it.hash.slice(0, 7)}</span>` : "";
-          return `<li class="log-item leading-relaxed text-cream/90">${scope}${inline(redact(it.text))}${hash}</li>`;
-        })
+        .map((it) => `<li class="log-item leading-relaxed">${it.scope ? `<span class="mr-2 font-medium text-path">${escapeHtml(it.scope)}</span>` : ""}${inline(redact(it.text))}</li>`)
         .join("\n");
-      return `<div class="mt-6"><h3 class="font-mono text-xs font-medium tracking-[0.14em] uppercase ${SECTION_STYLE[s.title] || "text-dust"}">${escapeHtml(s.title)}</h3><ul class="mt-3 space-y-2.5 text-[0.98rem]">${items}</ul></div>`;
+      return `<div class="mt-6 max-w-3xl"><h3 class="text-lg font-medium">${escapeHtml(s.title)}</h3><ul class="mt-2 space-y-2">${items}</ul></div>`;
     })
     .join("\n");
-  const note = r.note ? `<p class="mt-4 text-sand">${inline(redact(r.note))}</p>` : "";
-  const empty = !sections && !note ? '<p class="mt-4 text-sand">Release with no user-facing changes listed.</p>' : "";
-  return `      <li id="${anchor(r)}" class="reveal relative scroll-mt-28 pb-14 pl-8 sm:pl-12">
-        <span class="absolute top-2 -left-[7px] size-3.5 rounded-full ${r.version ? "border-2 border-iris bg-coal shadow-[0_0_14px_rgb(174_159_255/.6)]" : "bg-ember shadow-[0_0_16px_rgb(255_138_76/.8)]"}"></span>
-        <div class="flex flex-wrap items-baseline gap-x-4 gap-y-2">
-          <h2 class="display text-4xl">${escapeHtml(title(r))}</h2>
-          <time class="font-mono text-xs text-dust" ${r.date ? `datetime="${r.date}"` : ""}>${formatDate(r.date)}</time>
+  const note = r.note ? `<p class="mt-4">${inline(redact(r.note))}</p>` : "";
+  const empty = !sections && !note ? '<p class="mt-4 text-muted">Nothing that a user would see.</p>' : "";
+  return `      <li id="${anchor(r)}" class="relative scroll-mt-24 pb-16 pl-8 sm:pl-14">
+        <span class="absolute top-2 -left-[17px] size-7 rounded-full border-[6px] border-white ${r.version === latestVersion ? "bg-checked" : "bg-night"}"></span>
+        <div class="flex flex-wrap items-baseline gap-x-5 gap-y-2">
+          <h2 class="text-4xl font-bold tracking-tight">${escapeHtml(title(r))}</h2>
+          <time class="text-muted" ${r.date ? `datetime="${r.date}"` : ""}>${formatDate(r.date)}</time>
           ${badgeFor(r, latestVersion)}
         </div>
         ${note}${sections}${empty}
@@ -162,29 +147,54 @@ function renderTeaser(releases, latestVersion) {
   return releases
     .slice(0, 3)
     .map((r) => {
-      const items = r.sections.flatMap((s) => s.items.map((it) => ({ ...it, section: s.title })));
-      const dot = (s) => (s === "Bug Fixes" ? "bg-ember" : s === "Features" ? "bg-mint" : "bg-iris");
-      const top = items.slice(0, 3).map((it) => `<li class="flex gap-2.5"><span class="mt-2 size-1.5 shrink-0 rounded-full ${dot(it.section)}"></span><span>${inline(redact(it.text))}</span></li>`).join("");
-      const more = items.length > 3 ? `<p class="mt-4 font-mono text-xs text-dust">+ ${items.length - 3} more</p>` : "";
-      const body = top ? `<ul class="mt-5 space-y-2.5 text-[0.93rem] leading-snug text-sand">${top}</ul>${more}` : `<p class="mt-5 text-[0.93rem] text-sand">${inline(redact(r.note || "Maintenance release."))}</p>`;
-      return `      <a href="changelog.html#${anchor(r)}" class="spot block p-6">
-        <div class="flex items-center justify-between gap-3"><span class="display text-3xl">${escapeHtml(title(r))}</span>${badgeFor(r, latestVersion)}</div>
-        <time class="mt-1 block font-mono text-xs text-dust">${formatDate(r.date)}</time>
+      const items = r.sections.flatMap((s) => s.items);
+      const top = items.slice(0, 3).map((it) => `<li>${inline(redact(it.text))}</li>`).join("");
+      const more = items.length > 3 ? `<p class="mt-3 text-muted">and ${items.length - 3} more</p>` : "";
+      const body = top ? `<ul class="mt-4 space-y-3 leading-snug">${top}</ul>${more}` : `<p class="mt-4">${inline(redact(r.note || "Maintenance release."))}</p>`;
+      return `      <article class="border-t-[6px] border-[#235580] pt-5">
+        <h3 class="flex items-center gap-3 text-3xl font-bold tracking-tight"><a class="hover:underline" href="changelog.html#${anchor(r)}">${escapeHtml(title(r))}</a> <span class="text-base font-normal tracking-normal">${badgeFor(r, latestVersion)}</span></h3>
+        <time class="mt-1 block text-muted" ${r.date ? `datetime="${r.date}"` : ""}>${formatDate(r.date)}</time>
         ${body}
-      </a>`;
+      </article>`;
     })
     .join("\n");
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Real answers, and the status of an answer
+// ---------------------------------------------------------------------------------------------------------------
+
+// Pictures from docs/assets/readme, with the sizes of the wide and the narrow file. The texts agree with README.md.
+const ANSWERS = [
+  ["lorenz", 765, 1352, "Simulate the Lorenz system. Are its fixed points stable?", "The fixed points and their stability in formulas, and the attractor in three dimensions, coloured by speed"],
+  ["stress", 910, 1733, "A plate with a hole is pulled. Where is the largest stress?", "The Kirsch formulas, and a map of the von Mises stress with its largest value, 300 MPa, at the top and bottom of the hole"],
+  ["orbital", 1138, 2022, "Give the hydrogen wave function for n = 4, l = 2, m = 0.", "The wave function derived in formulas, and its probability density as a heat map with bright inner and faint outer lobes"],
+  ["flow", 919, 1696, "How does air flow round a spinning cylinder?", "The velocity field in formulas, and a map of the speed with streamlines and the two stagnation points"],
+  ["orbit", 883, 1466, "Find a closed orbit between Earth and Moon.", "The equations of motion, and the closed orbit of a spacecraft with its loops"],
+  ["reading", 1327, 776, "Solve the problem in this photo.", "The picture of a problem about heat in a rod, and beside it the text read from it, with every formula set in type"],
+];
+const answerTabs = ANSWERS.map(([id, , , q], i) =>
+  `        <button type="button" class="choice" role="tab" id="ans-${id}" aria-controls="ansp-${id}" aria-selected="${i === 0}"${i ? ' tabindex="-1"' : ""}>${q}</button>`).join("\n");
+const answerPanels = ANSWERS.map(([id, h, hp, , alt], i) =>
+  `        <div role="tabpanel" id="ansp-${id}" aria-labelledby="ans-${id}"${i ? " hidden" : ""}><div class="laid" data-stones><picture><source media="(max-width: 600px)" srcset="assets/shot-${id}-phone.webp" width="1216" height="${hp}"><img src="assets/shot-${id}.webp" width="2400" height="${h}" class="block h-auto w-full" alt="${alt}"></picture></div></div>`).join("\n");
+
+const STATES = [
+  ["verified", "Verified", "Every material claim was checked and supported."],
+  ["checked", "Checked", "What could be checked holds. The rest could not be checked."],
+  ["failed", "Failed", "A check failed, and the answer says so."],
+  ["not-evaluated", "Not evaluated", "Nothing could be checked. This never counts as a pass."],
+];
+const states = STATES.map(([id, name, text]) =>
+  `        <div><dt class="flex items-center gap-3 text-xl font-medium text-white"><img src="assets/state-${id}-dark.svg" width="64" height="32" alt="">${name}</dt><dd class="mt-1">${text}</dd></div>`).join("\n");
+
+// ---------------------------------------------------------------------------------------------------------------
 // Benchmarks
 // ---------------------------------------------------------------------------------------------------------------
 
-// A validated pair on the white surface (dataviz palette checks: lightness band, chroma, colour-blind separation,
-// 3:1 contrast): the same model alone in ochre, Tribos in indigo.
-const BASE_COLOUR = "#b8892f";
-const TRIBOS_COLOUR = "#4a56c9";
-const SURFACE = "#ffffff";
+// Amber and blue stay apart for colour-blind readers, and both stand out from the sheet.
+const BASE_COLOUR = "#f0b45b";
+const TRIBOS_COLOUR = "#6fb4ec";
+const SURFACE = "#101e2a";
 const AXIS_MIN = 80;
 
 const pct = (k, n) => (100 * k) / n;
@@ -197,11 +207,11 @@ function benchmarkRow(name, what, n, base, tribos, total = false) {
   // The difference of the values as shown (97.5% - 94.5% reads +3.0, not the unrounded +2.9).
   const delta = Math.round(t * 10) / 10 - Math.round(b * 10) / 10;
   const deltaHtml = Math.abs(delta) >= 0.05
-    ? `<span class="ml-1.5 font-mono text-xs ${delta > 0 ? "text-mint" : "text-rose"}">${delta > 0 ? "+" : "−"}${Math.abs(delta).toFixed(1)}</span>`
+    ? `<span class="ml-1.5 text-sm ${delta > 0 ? "text-checked" : "text-wrong"}">${delta > 0 ? "+" : "−"}${Math.abs(delta).toFixed(1)}</span>`
     : "";
   const [lo, hi] = [Math.min(axis(b), axis(t)), Math.max(axis(b), axis(t))];
   const label = `${name}: same model alone ${fmt(b)} (${base} of ${n}), Tribos ${fmt(t)} (${tribos} of ${n})`;
-  const grid = [25, 50, 75].map((x) => `<span class="absolute inset-y-0 w-px bg-cream/[0.07]" style="left:${x}%"></span>`).join("");
+  const grid = [25, 50, 75].map((x) => `<span class="absolute inset-y-0 w-px bg-rule" style="left:${x}%"></span>`).join("");
   const ring = `box-shadow:0 0 0 2px ${SURFACE}`;
   const dot = (v, colour, who, k) =>
     `<span class="absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full" style="left:${axis(v)}%;background:${colour};${ring}" title="${who}: ${fmt(v)} (${k} of ${n})"></span>`;
@@ -209,14 +219,14 @@ function benchmarkRow(name, what, n, base, tribos, total = false) {
   const dots = base === tribos
     ? `<span class="absolute top-1/2 size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full" style="left:${axis(t)}%;background:linear-gradient(90deg, ${BASE_COLOUR} 50%, ${TRIBOS_COLOUR} 50%);${ring}" title="Both: ${fmt(t)} (${tribos} of ${n})"></span>`
     : dot(b, BASE_COLOUR, "Same model, alone", base) + dot(t, TRIBOS_COLOUR, "Tribos", tribos);
-  return `          <tr class="${total ? "border-t border-cream/15 bg-cream/[0.03]" : ""}">
-            <th scope="row" class="px-5 py-4 font-normal sm:px-6"><span class="block ${total ? "font-semibold" : "font-medium"}">${escapeHtml(name)}</span><span class="block text-sm text-dust">${escapeHtml(what)}</span></th>
-            <td class="hidden px-3 py-4 text-right font-mono text-sm text-dust sm:table-cell">${n}</td>
-            <td class="px-3 py-4 text-right tabular-nums text-sand">${fmt(b)}</td>
-            <td class="py-4 pr-5 pl-3 text-right tabular-nums whitespace-nowrap sm:pr-3 ${total ? "font-semibold" : "font-medium"}">${fmt(t)}${deltaHtml}</td>
-            <td class="hidden py-4 pr-5 pl-6 sm:pr-6 md:table-cell">
+  return `          <tr class="${total ? "bg-field text-white" : ""}">
+            <th scope="row" class="px-5 py-4 font-normal sm:px-6"><span class="block ${total ? "font-bold" : "font-medium"} text-white">${escapeHtml(name)}</span><span class="block text-sm text-muted">${escapeHtml(what)}</span></th>
+            <td class="hidden px-3 py-4 text-right text-muted sm:table-cell">${n}</td>
+            <td class="px-3 py-4 text-right tabular-nums">${fmt(b)}</td>
+            <td class="py-4 pr-5 pl-3 text-right tabular-nums whitespace-nowrap sm:pr-3 ${total ? "font-bold" : "font-medium"}">${fmt(t)}${deltaHtml}</td>
+            <td class="hidden py-4 pr-8 pl-8 md:table-cell">
               <span class="relative block h-6" role="img" aria-label="${escapeHtml(label)}">${grid}
-                <span class="absolute top-1/2 h-0.5 -translate-y-1/2 rounded-full bg-cream/25" style="left:${lo}%;width:${hi - lo}%"></span>
+                <span class="absolute top-1/2 h-0.5 -translate-y-1/2 rounded-full bg-muted" style="left:${lo}%;width:${hi - lo}%"></span>
                 ${dots}
               </span>
             </td>
@@ -325,8 +335,12 @@ async function main() {
       file: "index.html",
       vars: {
         ...common,
-        title: "Tribos · Hard questions, checked answers",
-        description: "Tribos is a research partner for engineering, physics and mathematics. It does the work with real tools, then shows which claims were checked, and how.",
+        theme_color: "#6d95ab",
+        title: "Tribos: answers that say how they were checked",
+        description: "Tribos is a research partner for engineering, physics and mathematics. It calculates with real tools, then says which claims were checked, and how.",
+        answer_tabs: answerTabs,
+        answer_panels: answerPanels,
+        states,
         changelog_teaser: renderTeaser(releases, version),
         benchmark_rows: renderBenchmarks(
           JSON.parse(fs.readFileSync(path.join(src, "benchmarks.json"), "utf8")),
@@ -338,11 +352,12 @@ async function main() {
       file: "changelog.html",
       vars: {
         ...common,
-        title: "Changelog · Tribos",
+        theme_color: "#0a131b",
+        title: "Changelog of Tribos",
         description: "What changed in Tribos, release by release.",
         changelog: releases.map((r) => renderRelease(r, version)).join("\n"),
         version_links: releases
-          .map((r) => `        <a href="#${anchor(r)}" class="filter !text-sm">${escapeHtml(title(r))}</a>`)
+          .map((r) => `        <a href="#${anchor(r)}" class="link hover:text-white">${escapeHtml(title(r))}</a>`)
           .join("\n"),
       },
     },
@@ -355,7 +370,12 @@ async function main() {
   }
 
   copyDir(path.join(src, "assets"), path.join(dist, "assets"), (name) => !["mark.png", "wordmark.png"].includes(name));
-  fs.copyFileSync(path.join(src, "site.js"), path.join(dist, "assets", "site.js"));
+  for (const f of ["site.js", "world.js"]) fs.copyFileSync(path.join(src, f), path.join(dist, "assets", f));
+  // Pictures that the README shows too have one place: docs/assets.
+  const pictures = path.join(root, "docs", "assets");
+  const shots = [...ANSWERS.flatMap(([id]) => [`shot-${id}.webp`, `shot-${id}-phone.webp`]), "shot-project.webp", "shot-findings.webp"];
+  for (const f of shots) fs.copyFileSync(path.join(pictures, "readme", f), path.join(dist, "assets", f));
+  for (const f of ["contours.svg", ...STATES.map(([id]) => `state-${id}-dark.svg`)]) fs.copyFileSync(path.join(pictures, "brand", f), path.join(dist, "assets", f));
   const katexDist = path.dirname(webRequire.resolve("katex/dist/katex.min.css"));
   fs.mkdirSync(path.join(dist, "assets", "katex", "fonts"), { recursive: true });
   fs.copyFileSync(path.join(katexDist, "katex.min.css"), path.join(dist, "assets", "katex", "katex.min.css"));

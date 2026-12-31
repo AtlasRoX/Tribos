@@ -91,6 +91,15 @@ Nothing in the app uses these parts yet. This is where they fit:
 `mark.svg` and `contours.svg` have no colour of their own: inline in a page they take the colour of the text (`currentColor`).
 For the other parts, copy the shapes into a component and use the tokens above.
 
+## On public pages
+
+The website has the look of the launch film: a pixel lake by day and by night, a road of bricks, stone bridges and the
+traveller with the staff. The scenes are code (`website/src/world.js`), not pictures. The rules above still hold there:
+
+- Green is only for what was checked. A bridge is finished only where a claim is proved.
+- Dark blue ground, flat colours, square corners. The type is Google Sans Flex.
+- One scene in view moves at a time, and `prefers-reduced-motion` stops them all.
+
 ## Files and changes
 
 | Folder | Contents |

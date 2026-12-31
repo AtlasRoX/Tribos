@@ -1,7 +1,7 @@
 # Tribos homepage
 
 The project's homepage (`index.html`) and changelog (`changelog.html`): static HTML, Tailwind CSS v4, KaTeX rendered at
-build time, no runtime framework. It is separate from the app in [`web/`](../web/README.md) and never calls the backend.
+build time, no runtime framework. Its look is the world of the launch film: the lake, the brick road, the bridges and the traveller. It is separate from the app in [`web/`](../web/README.md) and never calls the backend.
 
 ## Build and view
 
@@ -28,10 +28,11 @@ partial or placeholder, a formula KaTeX cannot read, or benchmark figures that d
 | `build.mjs` | The whole build |
 | `src/index.html`, `src/changelog.html` | The two pages |
 | `src/partials/` | Shared parts (head, navigation, footer) and the larger sections of the homepage |
-| `src/styles.css`, `src/site.js` | Styles, and the small script the pages load |
+| `src/styles.css`, `src/site.js` | Styles, and the small script for tabs, menu, copy buttons and the film |
+| `src/world.js` | The scenes, drawn live on canvases with the code of the launch film. They run only while they can be seen, and stand still with `prefers-reduced-motion` |
 | `src/benchmarks.json` | The figures of the benchmark table |
 | `src/unreleased.md` | Changes not yet released, in the format of `CHANGELOG.md` |
-| `src/assets/` | Logo, icons and app screenshots |
+| `src/assets/` | Logos, icons, fonts and pictures from the film |
 
 ## What the build does
 
@@ -41,7 +42,7 @@ partial or placeholder, a formula KaTeX cannot read, or benchmark figures that d
   `src/unreleased.md`, the changes not yet released. Clear `src/unreleased.md` after a release.
 - Compiles `src/styles.css` with Tailwind against the classes the built pages use, inlines the two logo masks and
   minifies the result into `dist/assets/site.css`.
-- Copies the images, `site.js` and KaTeX's stylesheet and fonts into `dist/assets/`.
+- Copies the images, the two scripts and KaTeX's stylesheet and fonts into `dist/assets/`.
 
 ## Deploy
 
@@ -57,9 +58,12 @@ and the MkDocs documentation under `/docs/`. It runs on a push to `main` that ch
   The summary tiles are written by hand in `src/index.html`, and the build fails if they disagree with it. Never show
   GPQA question text.
 - Every claim matches the README and the code; the version in the footer comes from `CHANGELOG.md`.
-- No model vendor, model name or outside product is named on the site (describe the capability instead: "a formal proof
-  checker", "the same language model"). `build.mjs` (`REDACT`) strips such names from older changelog lines.
-- Images carry no such names either: the YouTube thumbnail and the README banner do, so the site uses app screenshots.
+- No model and no model vendor is named on the site ("the same language model"). `build.mjs` (`REDACT`) strips such names
+  from older changelog lines.
+- The app screenshots come from `docs/assets/readme/`, so that the site and the README show the same answers. Their list is
+  `ANSWERS` in `build.mjs`.
+- Colours keep the meaning that they have in [docs/design/README.md](../docs/design/README.md): green is only for what was
+  checked.
 
 ## Read more
 
